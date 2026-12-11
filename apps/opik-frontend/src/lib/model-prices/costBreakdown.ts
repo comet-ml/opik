@@ -3,7 +3,6 @@ import type {
   ModelPriceResolution,
   ModelPriceRow,
   PriceField,
-  PricedFieldPartOf,
 } from "./types";
 import type { CatalogType } from "./catalog";
 import { CATALOG_TYPE_LABELS, findBuiltIn } from "./catalog";
@@ -41,7 +40,6 @@ export interface CostLine {
   ratePerMillion: string;
   usesInputRate: boolean;
   cost: number;
-  carved?: number;
 }
 
 export interface UnitCostLine {
@@ -50,13 +48,8 @@ export interface UnitCostLine {
   unit: string;
   rate: string;
   ratePer: number;
-  partOf: PricedFieldPartOf;
   amount: number;
-  billed: number;
   cost: number;
-  capped: boolean;
-  builtIn: boolean;
-  carved: boolean;
 }
 
 export type FreshnessStatus = "current" | "changed" | "unrecorded";
@@ -242,69 +235,18 @@ const linesOf = (
   });
 };
 
-type Carving = {
-  tokens: Record<CostLineName, number>;
-  carved: Partial<Record<CostLineName, number>>;
-  units: UnitCostLine[];
-};
-
-// A count the provider reports as text only never held the carved tokens, so the backend takes nothing out of it.
-const TEXT_ONLY_COUNT = /(^|\.)text_tokens$/;
-
-// A carve-out bills tokens already counted as input or output at its own rate, so the backend takes them out of that
-// side and credits what they had cost as text. The credit is the carved tokens at the side's text rate, so a credit of
-// 0 means nothing was carved, unless that rate is 0 and the credit can't tell.
-const carvesFrom = (
-  side: CostLineName,
-  textCredit: string,
-  rates: Record<string, string>,
-  sources: Record<CostLineName, string>,
-) =>
-  Number(textCredit) > 0 ||
-  (!isPositive(rates[side]) && !TEXT_ONLY_COUNT.test(sources[side] ?? ""));
-
-const carveUnits = (
-  tokens: Record<CostLineName, number>,
-  sources: Record<CostLineName, string>,
-  resolution?: Pick<ModelPriceResolution, "lines" | "unit_lines">,
-): Carving => {
-  const adjusted = { ...tokens };
-  const carved: Partial<Record<CostLineName, number>> = {};
-  const rates = resolution ? ratesOf(resolution) : {};
-  const units = (resolution?.unit_lines ?? []).map((line): UnitCostLine => {
-    const side = line.part_of;
-    const carves =
-      side !== "none" && carvesFrom(side, line.text_credit, rates, sources);
-    if (carves) {
-      const taken = Math.min(line.billed, adjusted[side]);
-      adjusted[side] -= taken;
-      carved[side] = (carved[side] ?? 0) + taken;
-    }
-    return {
-      fieldKey: line.field_key,
-      label: line.label,
-      unit: line.unit,
-      rate: line.rate,
-      ratePer: line.rate_per,
-      partOf: line.part_of,
-      amount: line.amount,
-      billed: line.billed,
-      cost: Number(line.cost) || 0,
-      capped: line.capped,
-      builtIn: line.source === "built_in",
-      carved: carves,
-    };
-  });
-  return { tokens: adjusted, carved, units };
-};
-
-const withCarved = (
-  lines: CostLine[],
-  carved: Partial<Record<CostLineName, number>>,
-): CostLine[] =>
-  lines.map((line) =>
-    carved[line.name] ? { ...line, carved: carved[line.name] } : line,
-  );
+const unitLinesOf = (
+  resolution?: Pick<ModelPriceResolution, "unit_lines">,
+): UnitCostLine[] =>
+  (resolution?.unit_lines ?? []).map((line) => ({
+    fieldKey: line.field_key,
+    label: line.label,
+    unit: line.unit,
+    rate: line.rate,
+    ratePer: line.rate_per,
+    amount: line.amount,
+    cost: Number(line.cost) || 0,
+  }));
 
 const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
   const byKey = new Map<string, UnitCostLine>();
@@ -316,10 +258,7 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
         ? {
             ...merged,
             amount: merged.amount + unit.amount,
-            billed: merged.billed + unit.billed,
             cost: merged.cost + unit.cost,
-            capped: merged.capped || unit.capped,
-            carved: merged.carved || unit.carved,
           }
         : unit,
     );
@@ -330,7 +269,7 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
 export const hasCustomRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
-  Boolean(resolution.unit_lines?.some((line) => line.source !== "built_in")) ||
+  Boolean(resolution.unit_lines?.length) ||
   Boolean(pricingRowOf(resolution)?.custom_rates?.length);
 
 const readSpan = (span: CostedSpan): SpanReading => {
@@ -395,12 +334,8 @@ export const priceSpan = (
   resolution: ModelPriceResolution,
 ): SpanBreakdown => {
   const { tokens, sources, hints } = readSpan(span);
-  const carving = carveUnits(tokens, sources, resolution);
-  const lines = withCarved(
-    linesOf(carving.tokens, sources, resolution),
-    carving.carved,
-  );
-  const units = carving.units;
+  const lines = linesOf(tokens, sources, resolution);
+  const units = unitLinesOf(resolution);
   const linesTotal = sumOf([
     ...lines.map((line) => line.cost),
     ...units.map((unit) => unit.cost),
@@ -549,7 +484,6 @@ export const priceGroup = (
     tokens[name] = 0;
     sources[name] = "";
   });
-  const carved: Partial<Record<CostLineName, number>> = {};
   const units: UnitCostLine[] = [];
   const hints: UsageHint[] = [];
   const fromVersions: number[] = [];
@@ -559,23 +493,16 @@ export const priceGroup = (
   let today = 0;
   group.spans.forEach((span, index) => {
     const read = group.readings[index];
-    const carving = carveUnits(
-      read.tokens,
-      read.sources,
-      spanResolutions?.[index],
-    );
-    const spanLines = linesOf(carving.tokens, read.sources, resolution);
+    const spanLines = linesOf(read.tokens, read.sources, resolution);
+    const spanUnits = unitLinesOf(spanResolutions?.[index]);
     const spanToday = sumOf([
       ...spanLines.map((line) => line.cost),
-      ...carving.units.map((unit) => unit.cost),
+      ...spanUnits.map((unit) => unit.cost),
     ]);
     today += spanToday;
-    units.push(...carving.units);
+    units.push(...spanUnits);
     COST_LINE_NAMES.forEach((name) => {
-      tokens[name] += carving.tokens[name];
-      if (carving.carved[name]) {
-        carved[name] = (carved[name] ?? 0) + (carving.carved[name] ?? 0);
-      }
+      tokens[name] += read.tokens[name];
       if (!sources[name] && read.tokens[name])
         sources[name] = read.sources[name];
     });
@@ -594,7 +521,7 @@ export const priceGroup = (
     if (origin.kind === "organization") fromVersions.push(origin.listVersion);
   });
   return {
-    lines: withCarved(linesOf(tokens, sources, resolution), carved),
+    lines: linesOf(tokens, sources, resolution),
     units: mergeUnits(units),
     billed: group.cost,
     today,

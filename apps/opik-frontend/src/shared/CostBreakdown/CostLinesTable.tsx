@@ -19,7 +19,7 @@ const unitRateOf = (unit: UnitCostLine) =>
   `${formatExactPrice(unit.rate)} / ${describeRatePer(unit.ratePer, unit.unit)}`;
 
 const unitFormulaOf = (unit: UnitCostLine) => {
-  const product = `${formatTokens(unit.billed)} × ${formatExactPrice(unit.rate)}`;
+  const product = `${formatTokens(unit.amount)} × ${formatExactPrice(unit.rate)}`;
   const quoted =
     unit.ratePer === 1 ? product : `${product} ÷ ${formatTokens(unit.ratePer)}`;
   return `${quoted} = ${formatExactCost(unit.cost)}`;
@@ -45,8 +45,6 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
 
   const lines = visibleLines(breakdown.lines, units);
   const DetailsIcon = isDetailsOpen ? ChevronDown : ChevronRight;
-  const hasCarved = lines.some((line) => line.carved);
-  const hasCapped = units.some((unit) => unit.capped);
 
   return (
     <div className="flex flex-col gap-2">
@@ -59,10 +57,7 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
           {lines.map((line) => (
             <React.Fragment key={line.name}>
               <span>{COST_LINE_LABELS[line.name]}</span>
-              <span className="text-right">
-                {formatTokens(line.tokens)}
-                {line.carved ? <sup className="text-muted-slate">†</sup> : null}
-              </span>
+              <span className="text-right">{formatTokens(line.tokens)}</span>
               <span className="text-right">
                 {rateOf(line)}
                 {line.usesInputRate && (
@@ -82,15 +77,9 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
           <span className="text-right text-muted-slate">Cost</span>
           {units.map((unit) => (
             <React.Fragment key={unit.fieldKey}>
-              <span>
-                {unit.label}
-                {unit.builtIn && (
-                  <span className="text-muted-slate"> (built-in rate)</span>
-                )}
-              </span>
+              <span>{unit.label}</span>
               <span className="text-right">
-                {describeAmount(unit.billed, unit.unit)}
-                {unit.capped && <sup className="text-muted-slate">‡</sup>}
+                {describeAmount(unit.amount, unit.unit)}
               </span>
               <span className="text-right">{unitRateOf(unit)}</span>
               <span className="text-right">{formatExactCost(unit.cost)}</span>
@@ -101,17 +90,6 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
       {lines.some((line) => line.usesInputRate) && (
         <span className="comet-body-xs text-muted-slate">
           * No cache price, so these tokens bill at the input rate.
-        </span>
-      )}
-      {hasCarved && (
-        <span className="comet-body-xs text-muted-slate">
-          † Leaves out the tokens a rate below bills instead.
-        </span>
-      )}
-      {hasCapped && (
-        <span className="comet-body-xs text-muted-slate">
-          ‡ The span reported more than its tokens hold, so only what it has is
-          billed at this rate.
         </span>
       )}
       <button
@@ -164,13 +142,6 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
                   </React.Fragment>
                 ))}
               </div>
-              {units
-                .filter((unit) => unit.carved)
-                .map((unit) => (
-                  <span key={unit.fieldKey} className="text-muted-slate">
-                    {`${unit.label} are counted in the ${unit.partOf} tokens, so they're taken out of that line and billed at this rate instead.`}
-                  </span>
-                ))}
             </>
           )}
         </div>

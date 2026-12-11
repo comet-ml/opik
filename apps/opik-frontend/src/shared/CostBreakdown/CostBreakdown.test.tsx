@@ -4,8 +4,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
 import {
   CUSTOM_RATES,
-  audioInputLine,
   searchLine,
+  videoLine,
 } from "@/lib/model-prices/customRates.fixture";
 import { TooltipProvider } from "@/ui/tooltip";
 import SpanCostBreakdown from "./SpanCostBreakdown";
@@ -412,17 +412,10 @@ describe("ThreadCostBreakdown", () => {
   });
 });
 
-const AUDIO_LINE = audioInputLine({
-  amount: 40,
-  billed: 40,
-  cost: "0.0016",
-  text_credit: "0.0000048",
-});
-
 const customRated = (searches: number): ModelPriceResolution => ({
   ...OVERRIDE,
-  // 50 text input tokens × $0.12 + 1 output × $0.6 per 1M, plus the custom rates.
-  cost: String(0.000006 + 0.0000006 + 0.0016 + (searches * 10) / 1000),
+  // 90 input tokens × $0.12 + 1 output × $0.6 per 1M, plus 2 video seconds × $0.1 and searches × $10 per 1K.
+  cost: String(0.0000108 + 0.0000006 + 0.2 + (searches * 10) / 1000),
   match: {
     provider: "openai",
     name_form: "exact",
@@ -431,7 +424,7 @@ const customRated = (searches: number): ModelPriceResolution => ({
       custom_rates: CUSTOM_RATES,
     },
   },
-  unit_lines: [AUDIO_LINE, searchLine(searches)],
+  unit_lines: [videoLine(2), searchLine(searches)],
 });
 
 describe("custom rates in the cost breakdown", () => {
@@ -440,7 +433,7 @@ describe("custom rates in the cost breakdown", () => {
     resolveBatch.mockReset();
   });
 
-  it("shows what each custom rate added to a span", () => {
+  it("shows what each custom rate added to a span on top of its tokens", () => {
     const priced = customRated(3);
     resolve.mockReturnValue({ data: priced, isPending: false });
     render(
@@ -449,24 +442,81 @@ describe("custom rates in the cost breakdown", () => {
       />,
     );
 
+    expect(screen.getByText("90")).toBeTruthy();
+    expect(screen.getByText("$0.0000108")).toBeTruthy();
     expect(screen.getByText("Priced on its own")).toBeTruthy();
     expect(screen.getByText("Web searches")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
     expect(screen.getByText("$0.03")).toBeTruthy();
-    expect(screen.getByText("$40 / 1M tokens")).toBeTruthy();
-    expect(screen.getByText("50")).toBeTruthy();
-    expect(
-      screen.getByText("† Leaves out the tokens a rate below bills instead."),
-    ).toBeTruthy();
+    expect(screen.getByText("Video seconds")).toBeTruthy();
+    expect(screen.getByText("2 seconds")).toBeTruthy();
+    expect(screen.getByText("$0.1 / second")).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
 
     fireEvent.click(screen.getByText("Calculation details"));
 
+    expect(screen.getByText("90 × $0.12 ÷ 1M = $0.0000108")).toBeTruthy();
     expect(screen.getByText("3 × $10 ÷ 1,000 = $0.03")).toBeTruthy();
+    expect(screen.getByText("2 × $0.1 = $0.20")).toBeTruthy();
+  });
+
+  it("keeps audio tokens in the token lines and adds a custom rate on top", () => {
+    // Token lines: 700 input × $2 + 200 cache read × $0.5 + 100 cache write × $2.5 + 50 output × $8 per 1M. The
+    // backend bills the 100 audio tokens inside the input at a built-in audio rate of $40 per 1M, so its token cost
+    // is 100 × $38 per 1M more than the lines, as on a span without custom rates. The custom rate adds 3 searches.
+    const tokenCost = 0.0014 + 0.0001 + 0.00025 + 0.0004 + 0.0038;
+    const cost = tokenCost + 0.03;
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(3),
+        cost: String(cost),
+        lines: [
+          { name: "input", rate_per_million: "2", source: "organization" },
+          { name: "output", rate_per_million: "8", source: "organization" },
+          {
+            name: "cache_read",
+            rate_per_million: "0.5",
+            source: "organization",
+          },
+          {
+            name: "cache_write",
+            rate_per_million: "2.5",
+            source: "organization",
+          },
+        ],
+        unit_lines: [searchLine(3)],
+      },
+      isPending: false,
+    });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 50,
+            total_tokens: 1050,
+            "prompt_tokens_details.cached_tokens": 200,
+            "prompt_tokens_details.cache_write_tokens": 100,
+            "prompt_tokens_details.audio_tokens": 100,
+          },
+          total_estimated_cost: cost,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("$0.03595")).toBeTruthy();
+    ["Input", "Cache read", "Cache write", "Output"].forEach((label) =>
+      expect(screen.getByText(label)).toBeTruthy(),
+    );
+    expect(screen.getByText("700")).toBeTruthy();
+    expect(screen.getByText("$0.0014")).toBeTruthy();
+    expect(screen.getByText("Web searches")).toBeTruthy();
+    expect(screen.getByText("$0.03")).toBeTruthy();
     expect(
       screen.getByText(
-        "Audio input tokens are counted in the input tokens, so they're taken out of that line and billed at this rate instead.",
+        "The breakdown may not add up exactly: this model may bill audio tokens at rates not shown here.",
       ),
     ).toBeTruthy();
   });
@@ -524,94 +574,14 @@ describe("custom rates in the cost breakdown", () => {
       },
     ]);
 
-    renderThread(0.0832);
+    renderThread(Number(customRated(3).cost) + Number(customRated(5).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(resolveBatch).toHaveBeenCalledTimes(1);
     expect(resolveBatch.mock.calls[0][0]).toHaveLength(2);
     expect(screen.getByText("8 requests")).toBeTruthy();
+    expect(screen.getByText("4 seconds")).toBeTruthy();
     expect(screen.getByText("Still current", { exact: false })).toBeTruthy();
-  });
-
-  it("shows a custom rate on built-in audio tokens as its own line", () => {
-    // 50 text input tokens × $0.12 + 1 output × $0.6 per 1M, plus 40 audio tokens × $40 per 1M.
-    const cost = 0.000006 + 0.0000006 + 0.0016;
-    resolve.mockReturnValue({
-      data: {
-        ...customRated(0),
-        cost: String(cost),
-        unit_lines: [AUDIO_LINE],
-      },
-      isPending: false,
-    });
-    render(
-      <SpanCostBreakdown
-        span={{
-          ...span,
-          usage: {
-            prompt_tokens: 90,
-            completion_tokens: 1,
-            total_tokens: 91,
-            "prompt_tokens_details.audio_tokens": 40,
-          },
-          total_estimated_cost: cost,
-        }}
-      />,
-    );
-
-    expect(screen.getByText("Audio input tokens")).toBeTruthy();
-    expect(screen.getByText("40 tokens")).toBeTruthy();
-    expect(screen.getByText("50")).toBeTruthy();
-    expect(screen.getByText("· Still current")).toBeTruthy();
-    expect(screen.queryByText(/may not add up/)).toBeNull();
-  });
-
-  it("lists a built-in audio slice next to a custom rate so the lines add up", () => {
-    // 50 text input × $0.12, 1 text output × $0.6, 40 audio input × $40 (custom), 10 audio output × $80 (built-in),
-    // per 1M.
-    const cost = 0.000006 + 0.0000006 + 0.0016 + 0.0008;
-    resolve.mockReturnValue({
-      data: {
-        ...customRated(0),
-        cost: String(cost),
-        unit_lines: [
-          AUDIO_LINE,
-          {
-            ...AUDIO_LINE,
-            field_key: "audio_output_tokens",
-            label: "Audio output tokens",
-            rate: "80",
-            part_of: "output" as const,
-            amount: 10,
-            billed: 10,
-            cost: "0.0008",
-            text_credit: "0.000006",
-            source: "built_in" as const,
-          },
-        ],
-      },
-      isPending: false,
-    });
-    render(
-      <SpanCostBreakdown
-        span={{
-          ...span,
-          usage: {
-            prompt_tokens: 90,
-            completion_tokens: 11,
-            total_tokens: 101,
-            "prompt_tokens_details.audio_tokens": 40,
-            "completion_tokens_details.audio_tokens": 10,
-          },
-          total_estimated_cost: cost,
-        }}
-      />,
-    );
-
-    expect(screen.getByText("(built-in rate)")).toBeTruthy();
-    expect(screen.getByText("$80 / 1M tokens")).toBeTruthy();
-    expect(screen.getByText("1")).toBeTruthy();
-    expect(screen.queryByText(/may not add up/)).toBeNull();
   });
 
   it("shows the group's token lines when each span's prices fail to load", () => {
@@ -623,7 +593,7 @@ describe("custom rates in the cost breakdown", () => {
     });
     threadOf([{ ...span, total_estimated_cost: Number(customRated(3).cost) }]);
 
-    renderThread(0.0316);
+    renderThread(Number(customRated(3).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.queryByText(/Couldn't load/)).toBeNull();

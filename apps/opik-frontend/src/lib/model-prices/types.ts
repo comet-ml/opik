@@ -48,9 +48,6 @@ export type PricedFieldUnit =
   | "token"
   | "unit";
 
-// "input" or "output": the units are tokens already counted on that side, billed at the field's rate instead.
-export type PricedFieldPartOf = "none" | "input" | "output";
-
 export interface ModelPriceFieldDef {
   id?: string | null;
   field_key: string;
@@ -58,7 +55,6 @@ export interface ModelPriceFieldDef {
   category: PricedFieldCategory;
   unit: PricedFieldUnit;
   rate_per: number;
-  part_of: PricedFieldPartOf;
   note?: string | null;
   built_in?: boolean;
   created_at?: string | null;
@@ -200,6 +196,8 @@ export interface ModelPriceResolution {
   list_version: number;
   match?: ModelPriceMatch | null;
   lines: ModelPriceResolutionLine[];
+  // Only the organization's custom rates, each billed on top of the token cost; built-in audio and reasoning rates
+  // stay inside the token cost.
   unit_lines?: ModelPriceUnitLine[] | null;
 }
 
@@ -210,16 +208,8 @@ export interface ModelPriceUnitLine {
   // USD per rate_per units.
   rate: string;
   rate_per: number;
-  part_of: PricedFieldPartOf;
   amount: number;
-  // What was billed at the rate: less than amount when a carve-out ran out of tokens.
-  billed: number;
   cost: string;
-  // What the carved tokens had cost as text, taken off the token cost, in USD.
-  text_credit: string;
-  capped: boolean;
-  // built_in for an audio or reasoning slice still at Opik's rate, listed so the lines next to it add up.
-  source?: PriceSource;
 }
 
 export interface ModelPriceResolveBatch {
