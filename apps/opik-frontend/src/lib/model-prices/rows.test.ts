@@ -1,4 +1,4 @@
-import { changedFields } from "./rows";
+import { changedFields, isPriceEdited } from "./rows";
 import type { ModelPriceRow } from "./types";
 
 const alias = (model: string, provider: string): ModelPriceRow => ({
@@ -22,5 +22,15 @@ describe("changedFields", () => {
     expect(
       changedFields(alias("gpt-4o", "openai"), alias(" gpt-4o ", "openai ")),
     ).toEqual({});
+  });
+});
+
+describe("isPriceEdited", () => {
+  it("compares prices as numbers written out, not as typed", () => {
+    expect(isPriceEdited("1.50", "1.5")).toBe(false);
+    expect(isPriceEdited(" 2 ", "2.0")).toBe(false);
+    expect(isPriceEdited("1.5", "1.6")).toBe(true);
+    expect(isPriceEdited(undefined, "")).toBe(false);
+    expect(isPriceEdited(undefined, "0")).toBe(true);
   });
 });

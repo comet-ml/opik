@@ -1,4 +1,9 @@
-import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceRate,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 
 const DECIMAL = /^-?(\d+\.?\d*|\.\d+)$/;
@@ -20,6 +25,27 @@ export const canonicalPrice = (value?: string | null): string => {
   return negative && plain !== "0" ? `-${plain}` : plain;
 };
 
+export const isPriceEdited = (
+  base?: string | null,
+  mine?: string | null,
+): boolean => canonicalPrice(mine) !== canonicalPrice(base);
+
+// Rates in one order with canonical numbers, so two lists that bill the same compare equal.
+export const byFieldKey = (
+  left: { field_key: string },
+  right: { field_key: string },
+) => left.field_key.localeCompare(right.field_key);
+
+export const canonicalRates = (
+  rates?: ModelPriceRate[] | null,
+): ModelPriceRate[] =>
+  (rates ?? [])
+    .map((rate) => ({
+      field_key: text(rate.field_key),
+      rate: canonicalPrice(rate.rate),
+    }))
+    .sort(byFieldKey);
+
 export const toEditableRow = (row: ModelPriceRow): ModelPriceRow => {
   const editable: ModelPriceRow = {
     model: text(row.model),
@@ -38,6 +64,11 @@ export const toEditableRow = (row: ModelPriceRow): ModelPriceRow => {
         editable[field] = price;
       }
     });
+    // A row sent without custom_rates keeps its saved rates, so only a list the row carries is sent, even an
+    // empty one, which clears them. An alias bills its target's rates and keeps none.
+    if (Array.isArray(row.custom_rates)) {
+      editable.custom_rates = canonicalRates(row.custom_rates);
+    }
   }
   const note = text(row.note);
   if (note) {
@@ -52,6 +83,7 @@ const EDITABLE_FIELDS: (keyof ModelPriceRow)[] = [
   "kind",
   ...PRICE_FIELDS,
   "alias_of",
+  "custom_rates",
   "note",
 ];
 
@@ -61,6 +93,11 @@ const comparable = (row: ModelPriceRow, field: keyof ModelPriceRow) => {
       text(row.alias_of?.model),
       text(row.alias_of?.provider),
     ]);
+  }
+  if (field === "custom_rates") {
+    return row.kind === "alias"
+      ? "[]"
+      : JSON.stringify(canonicalRates(row.custom_rates));
   }
   const value = row[field] as string | null | undefined;
   return (PRICE_FIELDS as string[]).includes(field)
@@ -81,8 +118,15 @@ export const changedFields = (
   return changes;
 };
 
+// No rates and an empty list bill the same, so they're the same row.
+const comparableRow = (row: ModelPriceRow) => {
+  const editable = toEditableRow(row);
+  if (editable.custom_rates?.length === 0) delete editable.custom_rates;
+  return JSON.stringify(editable);
+};
+
 export const isSameRow = (left: ModelPriceRow, right: ModelPriceRow) =>
-  JSON.stringify(toEditableRow(left)) === JSON.stringify(toEditableRow(right));
+  comparableRow(left) === comparableRow(right);
 
 export const identityOf = (row: ModelPriceRow) =>
   `${text(row.model).toLowerCase()}|${text(row.provider).toLowerCase()}`;

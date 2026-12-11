@@ -4,6 +4,51 @@ const HEADER =
   "model,provider,type,priced_like,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m,cache_write_price_per_1m,last_updated_at";
 
 describe("parsePriceCsv", () => {
+  it("leaves the custom_rates column out and says so, keeping a row priced only by rates", () => {
+    const upload = parsePriceCsv(
+      [
+        `${HEADER},custom_rates`,
+        'gpt-4o,openai,Override,,2,,,,,"web_search_requests=10/1000; image_count=0.04/1"',
+        "search-only,Any provider,Custom,,,,,,,web_search_requests=25/1000",
+        "acme-llama,Any provider,Custom,,0.6,,,,,",
+      ].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows).toEqual([
+      {
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+        output_price: null,
+        cache_read_price: null,
+        cache_write_price: null,
+      },
+      {
+        model: "search-only",
+        provider: "",
+        kind: "fixed",
+        input_price: null,
+        output_price: null,
+        cache_read_price: null,
+        cache_write_price: null,
+      },
+      {
+        model: "acme-llama",
+        provider: "",
+        kind: "fixed",
+        input_price: "0.6",
+        output_price: null,
+        cache_read_price: null,
+        cache_write_price: null,
+      },
+    ]);
+    expect(upload.notes).toEqual([
+      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
+    ]);
+  });
+
   it("reads back the rows Export as CSV writes", () => {
     const upload = parsePriceCsv(
       [

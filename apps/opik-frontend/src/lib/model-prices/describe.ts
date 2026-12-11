@@ -6,7 +6,8 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { inheritedPrice, toEditableRow } from "./rows";
+import { inheritedPrice, isSameRow, toEditableRow } from "./rows";
+import { describeFieldChanges, describeRawRate, fieldLabel } from "./fields";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
   input_price: "Input",
@@ -23,10 +24,19 @@ export const describeProvider = (provider?: string | null) =>
 export const rowLabel = (row: ModelPriceRow) =>
   `${row.model} on ${describeProvider(row.provider)}`;
 
-export const describeRemoval = (fallsBackToBuiltIn: boolean) =>
-  fallsBackToBuiltIn
-    ? "Spans saved after this use Opik's built-in price for this model. Spans already saved keep their cost."
-    : "Spans saved after this won't have a price for this model. Spans already saved keep their cost.";
+export const describeRemoval = (
+  fallsBackToBuiltIn: boolean,
+  hasCustomRates = false,
+) =>
+  [
+    fallsBackToBuiltIn
+      ? "Spans saved after this use Opik's built-in price for this model."
+      : "Spans saved after this won't have a price for this model.",
+    hasCustomRates ? "Its custom rates are removed too." : "",
+    "Spans already saved keep their cost.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 export const SPANS_OWN_PROVIDER_SUFFIX = " on the span's own provider";
 
@@ -43,7 +53,30 @@ export const describePrices = (row: ModelPriceRow) => {
   const parts = PRICE_FIELDS.filter((field) => editable[field]).map(
     (field) => `${PRICE_LABELS[field].toLowerCase()} ${editable[field]}`,
   );
+  const rates = (editable.custom_rates ?? []).map(describeRawRate);
+  // Tokens then bill at Opik's built-in price, or nothing for a model it has no price for.
+  if (!parts.length && rates.length)
+    parts.push("built-in token prices, if any");
+  parts.push(...rates);
   return parts.length ? parts.join(" · ") : "built-in prices";
+};
+
+const describeRateChanges = (from: ModelPriceRow, to: ModelPriceRow) => {
+  const before = new Map(
+    (from.custom_rates ?? []).map((rate) => [rate.field_key, rate.rate]),
+  );
+  const after = new Map(
+    (to.custom_rates ?? []).map((rate) => [rate.field_key, rate.rate]),
+  );
+  const keys = [...new Set([...before.keys(), ...after.keys()])].sort();
+  return keys
+    .filter((key) => before.get(key) !== after.get(key))
+    .map(
+      (key) =>
+        `rate ${key} ${before.get(key) ?? "not set"} → ${
+          after.get(key) ?? "removed"
+        }`,
+    );
 };
 
 export const describeRowPrice = (row: ModelPriceRow) =>
@@ -97,6 +130,7 @@ export const describeChanges = (
         );
       }
     });
+    lines.push(...describeRateChanges(from, to));
   }
   if (from.note !== to.note) {
     lines.push("note changed");
@@ -104,10 +138,26 @@ export const describeChanges = (
   return lines;
 };
 
+const describeFieldEntry = (entry: ModelPriceHistoryEntry) => {
+  const { before_field: before, after_field: after } = entry;
+  if (entry.action === "created" && after) return `added ${fieldLabel(after)}`;
+  if (entry.action === "deleted" && before) {
+    return `removed ${fieldLabel(before)}`;
+  }
+  if (before && after) {
+    const changes = describeFieldChanges(before, after);
+    return `${fieldLabel(after)}: ${
+      changes.length ? changes.join(", ") : "no visible change"
+    }`;
+  }
+  return `${entry.action} a field`;
+};
+
 export const describeHistoryEntry = (
   entry: ModelPriceHistoryEntry,
   builtInOf: BuiltInOf,
 ) => {
+  if (entry.entity === "field") return describeFieldEntry(entry);
   if (entry.action === "created" && entry.after) {
     return `added ${rowLabel(entry.after)}: ${describeRowPrice(entry.after)}`;
   }
@@ -122,6 +172,29 @@ export const describeHistoryEntry = (
   }
   return `${entry.action} a row`;
 };
+
+const withoutRates = (row?: ModelPriceRow | null) =>
+  row ? { ...row, custom_rates: undefined } : row;
+
+// With custom rates off, the backend still lists field changes and rate-only updates, only without their rates, and
+// the screen shows neither.
+export const withoutCustomRates = (
+  entries: ModelPriceHistoryEntry[],
+): ModelPriceHistoryEntry[] =>
+  entries.flatMap((entry) => {
+    if (entry.entity === "field") return [];
+    const stripped = {
+      ...entry,
+      before: withoutRates(entry.before),
+      after: withoutRates(entry.after),
+    };
+    const ratesOnly =
+      entry.action === "updated" &&
+      stripped.before &&
+      stripped.after &&
+      isSameRow(stripped.before, stripped.after);
+    return ratesOnly ? [] : [stripped];
+  });
 
 export interface HistoryVersion {
   version: number;
@@ -171,7 +244,7 @@ export const groupLoadedHistory = (
 ): HistoryVersion[] => {
   const seen = new Set<string>();
   const unique = entries.filter((entry) => {
-    const key = `${entry.list_version}|${entry.row_id}`;
+    const key = `${entry.list_version}|${entry.entity ?? "price"}|${entry.row_id}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -194,6 +267,14 @@ export const describeReplaceResult = (
     }`;
   }),
   deleted: result.deleted.map((row) => rowLabel(row)),
+  fieldsCreated: (result.fields_created ?? []).map(fieldLabel),
+  fieldsUpdated: (result.fields_updated ?? []).map((change) => {
+    const changes = describeFieldChanges(change.before, change.after);
+    return `${fieldLabel(change.after)}: ${
+      changes.length ? changes.join(", ") : "no visible change"
+    }`;
+  }),
+  fieldsDeleted: (result.fields_deleted ?? []).map(fieldLabel),
 });
 
 export const summarizeBatch = (counts: {

@@ -29,7 +29,15 @@ export const failureMessageOf = (outcome: SaveOutcome) =>
     ? outcome.message
     : undefined;
 
-const useSaveModelPrices = ({ toastFailures = true } = {}) => {
+type SaveOptions = {
+  toastFailures?: boolean;
+  subject?: string;
+};
+
+const useSaveModelPrices = ({
+  toastFailures = true,
+  subject = "Prices",
+}: SaveOptions = {}) => {
   const { toast } = useToast();
   const { refetch } = useModelPrices();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
@@ -38,12 +46,13 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
     async (
       request: ModelPriceReplace,
       dryRun: boolean,
-      savedNote?: string,
+      noteOf?: (result: ModelPriceReplaceResult) => string | undefined,
     ): Promise<SaveOutcome> => {
       try {
         const result = await mutateAsync({ request, dryRun });
         if (result.saved) {
-          const saved = `Prices saved as version ${result.version}`;
+          const saved = `${subject} saved as version ${result.version}`;
+          const savedNote = noteOf?.(result);
           toast(
             savedNote
               ? { title: saved, description: savedNote }
@@ -67,7 +76,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
             : SAVE_ERROR_MESSAGES[failure.kind];
         if (toastFailures) {
           toast({
-            title: SAVE_FAILURE_TITLE,
+            title: `${subject} not saved`,
             description: message,
             variant: "destructive",
           });
@@ -78,7 +87,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
         };
       }
     },
-    [mutateAsync, refetch, toast, toastFailures],
+    [mutateAsync, refetch, toast, toastFailures, subject],
   );
 
   return { send, isSaving: isPending };

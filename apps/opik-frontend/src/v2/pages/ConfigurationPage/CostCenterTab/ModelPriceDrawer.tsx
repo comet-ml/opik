@@ -38,17 +38,22 @@ import {
   LITELLM_KEYS,
   ModelPriceList,
   ModelPriceProblem,
+  ModelPriceRate,
   ModelPriceRow,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   blockingWarnings,
+  byFieldKey,
   canonicalPrice,
+  canonicalRates,
   describePerToken,
   describeRemoval,
   drawerValuesOf,
   emptyIfLabel,
   errorsForRow,
+  fieldByKey,
+  fieldsOf,
   findBuiltIn,
   followInheritedCache,
   identityOf,
@@ -58,10 +63,14 @@ import {
   overrideFields,
   priceKeyOf,
   problemsForRow,
+  rebaseRates,
   rebaseValues,
   replaceOne,
+  savedRowNote,
+  validateRates,
   validateRow,
 } from "@/lib/model-prices";
+import CustomRatesEditor, { RateLine } from "./CustomRatesEditor";
 import {
   PRICE_UNIT_SUFFIX,
   TYPE_TAG_VARIANT,
@@ -243,6 +252,21 @@ const typeOf = (
   return loadedRow ? "override" : "default";
 };
 
+const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>
+  row?.kind === "alias" ? [] : (row?.custom_rates ?? []);
+
+const rateLinesOf = (
+  row: ModelPriceRow | undefined,
+  nextId: () => number,
+): RateLine[] =>
+  ratesOf(row).map((rate) => ({
+    id: nextId(),
+    fieldKey: rate.field_key,
+    rate: rate.rate,
+  }));
+
+const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
+
 const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   setOpen,
   target,
@@ -276,6 +300,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const [lines, setLines] = useState<Line[]>(() => initialLines(entry));
   const [note, setNote] = useState(entry?.row?.note ?? "");
+  const [rateLines, setRateLines] = useState<RateLine[]>(() =>
+    rateLinesOf(entry?.row, () => (nextId.current += 1)),
+  );
+  const customRatesEnabled = Boolean(list.custom_rates_enabled);
+  const fields = useMemo(() => fieldsOf(list), [list]);
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [warnings, setWarnings] = useState<ModelPriceProblem[]>([]);
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
@@ -348,6 +377,22 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setLines((current) =>
       rebaseLines(current, merged.prices, () => (nextId.current += 1)),
     );
+    setRateLines(
+      rebaseRates(
+        ratesOf(loaded.row),
+        rateLines.map((line) => ({
+          id: line.id,
+          field_key: line.fieldKey,
+          rate: line.rate,
+        })),
+        ratesOf(latestRow),
+        (rate) => ({ ...rate, id: (nextId.current += 1) }),
+      ).map((rate) => ({
+        id: rate.id,
+        fieldKey: rate.field_key,
+        rate: rate.rate,
+      })),
+    );
     setLoaded({ row: latestRow, values: theirs });
     setChangedElsewhere({ version: list.version, removed: !latestRow });
     setProblems([]);
@@ -362,6 +407,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       kind,
       note: note.trim() || undefined,
     };
+    // Sent whole, even empty, which clears the saved rates. With custom rates off the backend refuses any, so
+    // none are sent and it keeps what is saved.
+    if (customRatesEnabled && kind === "fixed") {
+      base.custom_rates = rateLines.map((line) => ({
+        field_key: line.fieldKey,
+        rate: line.rate.trim(),
+      }));
+    }
     if (kind === "alias") {
       return {
         ...base,
@@ -416,6 +469,22 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     );
   };
 
+  const editRates = (update: (current: RateLine[]) => RateLine[]) => {
+    resetFeedback();
+    setRateLines(update);
+  };
+  const addRate = () =>
+    editRates((current) => {
+      nextId.current += 1;
+      return [...current, { id: nextId.current, fieldKey: "", rate: "" }];
+    });
+  const changeRate = (id: number, changes: Partial<RateLine>) =>
+    editRates((current) =>
+      current.map((line) => (line.id === id ? { ...line, ...changes } : line)),
+    );
+  const removeRate = (id: number) =>
+    editRates((current) => current.filter((line) => line.id !== id));
+
   const usedFields = new Set(lines.map((line) => line.field));
   const freeFields = PRICE_FIELDS.filter((field) => !usedFields.has(field));
 
@@ -450,7 +519,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     const next = remove ? undefined : buildRow();
     const hasOverride =
       next && keepsBuiltIn && kind === "fixed"
-        ? PRICE_FIELDS.some((field) => next[field])
+        ? PRICE_FIELDS.some((field) => next[field]) ||
+          Boolean(next.custom_rates?.length)
         : true;
     return next && !hasOverride && !next.note ? undefined : next;
   };
@@ -463,6 +533,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       const found = validateRow(rowToSave).filter(
         (problem) => !(keepsBuiltIn && problem.code === "no_price"),
       );
+      if (rowToSave.custom_rates) {
+        // Checked in the order they're sent, so a problem names the same rate as one the backend reports.
+        found.push(
+          ...validateRates(
+            canonicalRates(rowToSave.custom_rates),
+            fieldByKey(fields),
+          ),
+        );
+      }
       if (duplicate) {
         found.push({
           row: null,
@@ -486,7 +565,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       return;
     }
     const { request, index } = replaceOne(list, loaded.row, rowToSave);
-    let savedNotes = notes;
     if (!warnings.length) {
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
@@ -500,17 +578,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       const rowWarnings =
         index >= 0 ? problemsForRow(preview.result.warnings, index) : [];
       const found = blockingWarnings(rowWarnings, isCustomPrice);
-      savedNotes = rowWarnings.filter(isInformational);
       if (found.length) {
         setWarnings(found);
-        setNotes(savedNotes);
+        setNotes(rowWarnings.filter(isInformational));
         return;
       }
     }
-    const outcome = await send(
-      request,
-      false,
-      savedNotes.map((savedNote) => savedNote.message).join(" ") || undefined,
+    const outcome = await send(request, false, (result) =>
+      savedRowNote(
+        index >= 0 ? problemsForRow(result.warnings, index) : [],
+        rowToSave,
+        isCustomPrice,
+      ),
     );
     if (outcome.kind === "saved") {
       setOpen(false);
@@ -522,6 +601,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
   };
 
+  // The backend and validateRates number rates in the order they're sent, a stable sort by usage key. A problem is
+  // matched to the line at its place in that order, not by key, as new lines with no field picked share the key "".
+  const sentLineIds = rateLines
+    .map((line) => ({ id: line.id, field_key: line.fieldKey.trim() }))
+    .sort(byFieldKey)
+    .map((line) => line.id);
+  const rateProblemsOf = (line: RateLine) =>
+    problems.filter((problem) => {
+      const index = RATE_PROBLEM_INDEX.exec(problem.field ?? "")?.[1];
+      return index !== undefined && sentLineIds[Number(index)] === line.id;
+    });
   const fieldProblems = (field: string) =>
     problems.filter((problem) => problem.field === field);
   const isShownByItsField = (field?: string | null) => {
@@ -529,6 +619,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     if (field === "note") return true;
     if (field === "model") return isNew;
     if (field.startsWith("alias_of")) return kind === "alias";
+    if (field === "custom_rates" || field.startsWith("custom_rates[")) {
+      return customRatesEnabled && kind === "fixed";
+    }
     return kind === "fixed" && usedFields.has(field as PriceField);
   };
   const priceProblems = problems.filter(
@@ -931,6 +1024,21 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </div>
         )}
 
+        {customRatesEnabled && kind === "fixed" && (
+          <CustomRatesEditor
+            lines={rateLines}
+            fields={fields}
+            readOnly={readOnly}
+            problemsOf={rateProblemsOf}
+            generalProblems={problems.filter(
+              (problem) => problem.field === "custom_rates",
+            )}
+            onAdd={addRate}
+            onChange={changeRate}
+            onRemove={removeRate}
+          />
+        )}
+
         {readOnly ? (
           note && (
             <div className="space-y-1.5">
@@ -1080,7 +1188,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         setOpen={(next) => !next && setConfirming(undefined)}
         onConfirm={() => save(true)}
         title={`Delete ${title}`}
-        description={describeRemoval(Boolean(identityBuiltIn))}
+        description={describeRemoval(
+          Boolean(identityBuiltIn),
+          Boolean(loaded.row?.custom_rates?.length),
+        )}
         confirmText={DELETE_MODEL_LABEL}
         confirmButtonVariant="destructive"
       />

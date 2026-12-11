@@ -72,6 +72,9 @@ const describeSkippedDefaults = (count: number) =>
     CATALOG_TYPE_LABELS.override
   }.`;
 
+const SKIPPED_RATES_NOTE =
+  "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
+
 type CsvRecord = { values: string[]; line: number };
 
 const isLineBreak = (input: string, i: number) =>
@@ -160,6 +163,7 @@ const parseRecords = (
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
   let skippedDefaults = 0;
+  let skippedRates = false;
   records.forEach((record, index) => {
     const model = cell(record, "model");
     if (!model) {
@@ -184,6 +188,8 @@ const parseRecords = (
       return;
     }
 
+    const hasRates = Boolean(cell(record, "custom_rates"));
+    if (hasRates) skippedRates = true;
     const row: ModelPriceRow = { model, provider, kind: "fixed" };
     let priced = false;
     PRICE_FIELDS.forEach((field) => {
@@ -205,7 +211,8 @@ const parseRecords = (
       priced = true;
     });
     if (note !== undefined) row.note = note;
-    if (priced) {
+    // A row with only custom rates still goes through, so a saved model keeps its rates when the file comes back.
+    if (priced || hasRates) {
       rows.push(row);
     } else {
       errors.push(`${model}: no price columns found.`);
@@ -214,7 +221,10 @@ const parseRecords = (
   return {
     rows,
     errors,
-    notes: skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : [],
+    notes: [
+      ...(skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : []),
+      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
+    ],
   };
 };
 

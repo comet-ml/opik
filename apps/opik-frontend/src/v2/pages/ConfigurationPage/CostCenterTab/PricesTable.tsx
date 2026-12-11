@@ -31,10 +31,13 @@ import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPE_LABELS,
   CatalogEntry,
+  ModelPriceFieldDef,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
+  describeRates,
+  fieldByKey,
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
@@ -107,6 +110,65 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   size: 240,
 };
 
+export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
+
+type CustomRatesMeta = { fields: Map<string, ModelPriceFieldDef> };
+
+const ratesOf = (
+  entry: CatalogEntry,
+  fields: Map<string, ModelPriceFieldDef>,
+) =>
+  entry.row?.kind === "alias"
+    ? []
+    : describeRates(entry.row?.custom_rates, fields);
+
+const CustomRatesCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const { fields } = (context.column.columnDef.meta?.custom ??
+    {}) as Partial<CustomRatesMeta>;
+  const [first, ...more] = ratesOf(context.row.original, fields ?? new Map());
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      {first ? (
+        <TooltipWrapper
+          content={
+            <span className="flex flex-col gap-0.5">
+              {[first, ...more].map((rate) => (
+                <span key={rate}>{rate}</span>
+              ))}
+            </span>
+          }
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate">{first}</span>
+            {more.length > 0 && (
+              <span className="shrink-0 text-muted-slate">
+                +{more.length} more
+              </span>
+            )}
+          </span>
+        </TooltipWrapper>
+      ) : (
+        <span>{NO_VALUE}</span>
+      )}
+    </CellWrapper>
+  );
+};
+
+const customRatesColumn = (
+  fields: Map<string, ModelPriceFieldDef>,
+): ColumnData<CatalogEntry> => ({
+  id: CUSTOM_RATES_COLUMN_ID,
+  label: "Custom rates",
+  type: COLUMN_TYPE.string,
+  accessorFn: (entry) => ratesOf(entry, fields).join(" · ") || NO_VALUE,
+  cell: CustomRatesCell as never,
+  customMeta: { fields } satisfies CustomRatesMeta,
+  size: 200,
+});
+
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {
     id: "provider",
@@ -131,6 +193,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     cell: PriceCell as never,
     size: 140,
   })),
+  customRatesColumn(new Map()),
   {
     id: "last_updated_at",
     label: "Last updated",
@@ -146,6 +209,7 @@ export const DEFAULT_SELECTED_COLUMNS = [
   "type",
   "input_price",
   "output_price",
+  CUSTOM_RATES_COLUMN_ID,
   "last_updated_at",
 ];
 
@@ -171,6 +235,7 @@ type PricesTableProps = {
   onClearFilters: () => void;
   canEdit: boolean;
   onRemove: (entry: CatalogEntry) => void;
+  fields: ModelPriceFieldDef[];
 };
 
 const PricesTable: React.FC<PricesTableProps> = ({
@@ -188,6 +253,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
   onClearFilters,
   canEdit,
   onRemove,
+  fields,
 }) => {
   const columns = useMemo<ColumnDef<CatalogEntry>[]>(
     () => [
@@ -197,10 +263,14 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
-      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(PRICE_COLUMNS, {
-        selectedColumns,
-        columnsOrder,
-      }),
+      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(
+        PRICE_COLUMNS.map((column) =>
+          column.id === CUSTOM_RATES_COLUMN_ID
+            ? customRatesColumn(fieldByKey(fields))
+            : column,
+        ),
+        { selectedColumns, columnsOrder },
+      ),
       ...(canEdit
         ? [
             {
@@ -213,7 +283,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove],
+    [selectedColumns, columnsOrder, canEdit, onRemove, fields],
   );
 
   const rowPinning = useMemo<RowPinningState>(
