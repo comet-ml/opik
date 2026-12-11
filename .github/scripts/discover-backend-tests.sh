@@ -15,7 +15,7 @@ INTEGRATION_TEST_TIMEOUT=4m
 UNIT_FORKS=4
 INTEGRATION_FORKS=2
 TEST_DIR="src/test/java"
-PATTERN="DropwizardAppExtensionProvider\|MySQLContainer\|ClickHouseContainer\|RedisContainer\|MinIOContainer"
+PATTERN="DropwizardAppExtensionProvider\|MySQLContainer\|ClickHouseContainer\|ClonedDatabases\|RedisContainer\|MinIOContainer"
 
 # Classify: integration tests reference container/Dropwizard patterns
 integration_files=()
