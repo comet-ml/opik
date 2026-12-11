@@ -154,13 +154,13 @@ smolagents, LiveKit and Langfuse.
 
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
-| Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Input | `gen_ai.prompt`, `gen_ai.prompt.variables`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.memory.query.text` | `input.value` | `input`, `input.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.tool.call.result`, `gen_ai.retrieval.documents`, `gen_ai.memory.records` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
+| Metadata | `gen_ai.request.*` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -168,7 +168,10 @@ smolagents, LiveKit and Langfuse.
 Some other rules apply:
 
 - A more specific attribute has priority over a prefix. For example, `gen_ai.request.model` sets the model, and the
-  other `gen_ai.request.*` attributes go to the input.
+  other `gen_ai.request.*` attributes go to the metadata.
+- GenAI attributes stored in the metadata keep their full name as the key, for example `gen_ai.request.max_tokens`.
+- The `*_ref` attributes are URIs that point to content stored outside the span, so Opik stores them in the metadata
+  and keeps the input and output for the content itself.
 - `gen_ai.usage.cost` and `gen_ai.usage.cost.amount` set the span's estimated cost. `gen_ai.usage.cost.currency` and
   `gen_ai.usage.cost.source` are stored in metadata. Opik doesn't convert currencies: estimated cost is displayed and
   aggregated as USD, whatever currency is reported.
@@ -180,8 +183,10 @@ Some other rules apply:
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
 - A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
-  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
-  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
+  `embeddings` and `realtime_inference` set the span type to `llm`, `execute_tool` sets it to `tool`, and
+  `invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`, `plan`, `retrieval`, `fetch_response`,
+  `user_speech`, `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`,
+  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
