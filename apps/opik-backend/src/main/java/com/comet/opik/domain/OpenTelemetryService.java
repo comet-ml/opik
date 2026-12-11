@@ -206,7 +206,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             }
             if (invalidOpikIdSpanCount > 0) {
                 log.warn(
-                        "Ignored '{}', '{}' or '{}' values that are not UUIDv7, spans '{}', workspaceId '{}'",
+                        "Ignored Opik id attributes that are not UUIDv7, attributes '{}, {}, {}', spans '{}', workspaceId '{}'",
                         GeneralMappingRules.OPIK_TRACE_ID_ATTR, GeneralMappingRules.OPIK_SPAN_ID_ATTR,
                         GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, invalidOpikIdSpanCount, workspaceId);
             }
@@ -218,7 +218,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             OpenTelemetryServiceImpl::mergeSpans))
                     .flatMapMany(spansByProjectId -> {
                         log.info(
-                                "Storing OpenTelemetry spans in workspaceId '{}': {}. Spans without a valid '{}' on the span, its resource or an ancestor in the batch go to project '{}'",
+                                "Storing OpenTelemetry spans, spans without a project on the span, its resource or an ancestor go to the fallback project, workspaceId '{}', projects '{}', attribute '{}', fallbackProject '{}'",
                                 workspaceId, describeProjects(spansByProjectId.values()),
                                 GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, fallbackProjectName);
                         return Flux.fromIterable(spansByProjectId.values());
@@ -372,7 +372,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                 return Mono.empty();
                             });
                 })
-                .doOnNext(traceId -> log.debug("TraceId '{}' created", traceId))
+                .doOnNext(traceId -> log.debug("Created trace, traceId '{}'", traceId))
                 .then(Mono.defer(() -> {
                     var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
 
@@ -409,8 +409,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             error -> onRedisError("lookup", otelTraceIdRedisKey, error).then(freshOpikTraceId));
 
             return cachedOpikTraceId.switchIfEmpty(Mono.defer(() -> freshOpikTraceId.flatMap(opikTraceId -> {
-                log.debug("Creating mapping in Redis for otel trace id '{}' -> opik trace id '{}'", otelTraceIdRedisKey,
-                        opikTraceId);
+                log.debug(
+                        "Creating the OTel to Opik trace id mapping in Redis, otelTraceIdRedisKey '{}', opikTraceId '{}'",
+                        otelTraceIdRedisKey, opikTraceId);
                 return redisson.getBucket(otelTraceIdRedisKey)
                         .set(opikTraceId, ttl)
                         .onErrorResume(RedisException.class,
