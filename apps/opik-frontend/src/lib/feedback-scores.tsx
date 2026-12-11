@@ -177,30 +177,32 @@ export const setTracesCache = async (
       queryKey: [TRACES_KEY],
     }) ?? {};
 
-  query.map(async ({ queryKey }) => {
-    await queryClient.cancelQueries({ queryKey });
+  await Promise.all(
+    query.map(async ({ queryKey }) => {
+      await queryClient.cancelQueries({ queryKey });
 
-    queryClient.setQueryData(
-      queryKey,
-      (originalData: UseTracesListResponse) => {
-        // [TRACES_KEY] also prefixes queries with other shapes (e.g. the exists probe)
-        if (!Array.isArray(originalData?.content)) return originalData;
+      queryClient.setQueryData(
+        queryKey,
+        (originalData: UseTracesListResponse) => {
+          // [TRACES_KEY] also prefixes queries with other shapes (e.g. the exists probe)
+          if (!Array.isArray(originalData?.content)) return originalData;
 
-        return {
-          ...originalData,
-          content: originalData.content.map((trace) => {
-            if (trace.id === params.traceId) {
-              return {
-                ...trace,
-                feedback_scores: mutate(trace.feedback_scores),
-              };
-            }
-            return trace;
-          }),
-        };
-      },
-    );
-  });
+          return {
+            ...originalData,
+            content: originalData.content.map((trace) => {
+              if (trace.id === params.traceId) {
+                return {
+                  ...trace,
+                  feedback_scores: mutate(trace.feedback_scores),
+                };
+              }
+              return trace;
+            }),
+          };
+        },
+      );
+    }),
+  );
 };
 
 export const setSpansCache = async (
