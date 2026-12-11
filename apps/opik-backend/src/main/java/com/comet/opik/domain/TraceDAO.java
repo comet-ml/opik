@@ -1730,7 +1730,7 @@ class TraceDAOImpl implements TraceDAO {
              LEFT JOIN feedback_scores_agg fsagg ON fsagg.entity_id = t.id
              LEFT JOIN span_feedback_scores_agg sfsagg ON sfsagg.trace_id = t.id
              <endif>
-             <if(!exclude_usage || !exclude_total_estimated_cost || !exclude_span_count || !exclude_llm_span_count || !exclude_has_tool_spans || !exclude_providers)>LEFT JOIN spans_agg s ON t.id = s.trace_id<endif>
+             <if(sort_has_span_statistics || !exclude_usage || !exclude_total_estimated_cost || !exclude_span_count || !exclude_llm_span_count || !exclude_has_tool_spans || !exclude_providers)>LEFT JOIN spans_agg s ON t.id = s.trace_id<endif>
              LEFT JOIN comments_agg c ON t.id = c.entity_id
              LEFT JOIN guardrails_agg gagg ON gagg.entity_id = t.id
              <if(sort_has_experiment || !exclude_experiment)>LEFT JOIN experiments_agg eaag ON eaag.trace_id = t.id<endif>
