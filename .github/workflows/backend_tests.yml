@@ -114,17 +114,17 @@ jobs:
                 echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
 
             # On top of the "cache: maven" above: other workflows save that key first, from a job that only compiles,
-            # so it has no test plugins and no test dependencies. Only the test jobs save this key, and the first one
-            # that passes saves it. After a pom.xml change or a Maven upgrade the last cache is restored, so only
-            # what changed is downloaded. When this cache is missing, the job still has the one above.
-            # This file is in the key because the mvn command, the JDK and the runner are set here.
-            - name: Cache the Maven repository
-              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+            # so it has no test plugins and no test dependencies. After a pom.xml change or a Maven upgrade the last
+            # cache is restored, so only what changed is downloaded. When this cache is missing, the job still has
+            # the one above. Bump "v1" when the mvn command or the JDK below changes: that starts a clean cache.
+            - name: Restore the Maven repository of the tests
+              id: maven-cache
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
               with:
                 path: ~/.m2/repository
-                key: backend-tests-maven-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml', '.github/workflows/backend_tests.yml') }}
+                key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
                 restore-keys: |
-                  backend-tests-maven-${{ runner.os }}-
+                  backend-tests-maven-v1-${{ runner.os }}-
 
             - name: Run ${{ matrix.name }}
               env:
@@ -137,6 +137,15 @@ jobs:
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
+
+            # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
+            # push the caches of other workflows out of the store. The first job to finish saves it.
+            - name: Save the Maven repository of the tests
+              if: ${{ github.event_name == 'push' && steps.maven-cache.outputs.cache-hit != 'true' }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
             # Only on pushes to main, and only for the integration groups: the split reads no other times
             - name: Collect the class run times
