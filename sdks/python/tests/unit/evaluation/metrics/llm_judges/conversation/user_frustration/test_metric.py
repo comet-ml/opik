@@ -413,3 +413,37 @@ def test_score__punctuated_yes_verdict__still_counts_as_frustrated(mock_model):
     assert result.value == 1.0
     assert result.reason == "The user is frustrated."
     assert result.scoring_failed is False
+
+
+@pytest.mark.parametrize("window_size", [0, -1])
+def test_init__non_positive_window_size__raises_ValueError(mock_model, window_size):
+    """A window of no turns would send the judge an empty transcript per turn.
+
+    Before the check, every window was ``[]``, the judge was still called once per
+    turn, and whatever it answered about the empty transcript became the score.
+    """
+    with pytest.raises(ValueError, match="window_size must be at least 1"):
+        UserFrustrationMetric(model=mock_model, track=False, window_size=window_size)
+
+    mock_model.generate_chat_completion.assert_not_called()
+
+
+def test_score__window_size_one__judges_each_turn_on_its_own(
+    mock_model, simple_conversation
+):
+    mock_model.generate_chat_completion.side_effect = _no_frustration_side_effect
+
+    metric = UserFrustrationMetric(
+        model=mock_model, include_reason=False, track=False, window_size=1
+    )
+    metric.score(conversation=simple_conversation)
+
+    prompts = [
+        call.kwargs["messages"][-1]["content"]
+        for call in mock_model.generate_chat_completion.call_args_list
+    ]
+    assert len(prompts) == 3
+    assert "Hello!" in prompts[0]
+    assert "Hello!" not in prompts[1]
+    assert "What's the weather like?" in prompts[1]
+    assert "That's helpful, thanks!" in prompts[2]
