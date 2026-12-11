@@ -9,6 +9,7 @@ import com.comet.opik.domain.token_usage.SpanUsageFactory;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
 
@@ -20,29 +21,43 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+@Slf4j
 @UtilityClass
 class ModelPriceExplainer {
 
+    // Never fails, like the pricing it explains: a span whose breakdown can't be built must not fail a whole batch.
     CustomModelPriceResolution explain(@NonNull CustomModelPriceResolveRequest request, @NonNull PriceLayers layers) {
         Map<String, Integer> usage = Optional.ofNullable(request.usage()).orElse(Map.of());
         PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers);
+        var resolution = CustomModelPriceResolution.builder()
+                .model(request.model())
+                .provider(request.provider())
+                .cost(priced.cost().stripTrailingZeros().toPlainString())
+                .costSource(priced.source())
+                .listVersion(layers.getListVersion());
+        try {
+            return withBreakdown(resolution, request, usage, layers).build();
+        } catch (RuntimeException exception) {
+            log.warn("Failed to explain the price of model '{}', provider '{}'", request.model(), request.provider(),
+                    exception);
+            return resolution.lines(List.of()).build();
+        }
+    }
+
+    private CustomModelPriceResolution.CustomModelPriceResolutionBuilder withBreakdown(
+            CustomModelPriceResolution.CustomModelPriceResolutionBuilder resolution,
+            CustomModelPriceResolveRequest request, Map<String, Integer> usage, PriceLayers layers) {
         Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolve(request.model(),
                 request.provider(), layers);
         String provider = ProviderRegistry.resolve(request.provider(), request.model()).orElse(null);
         SpanUsage spanUsage = SpanUsageFactory.create(provider, usage);
         int tierBasis = SpanCostCalculator.tierBasis(spanUsage);
-        return CustomModelPriceResolution.builder()
-                .model(request.model())
-                .provider(request.provider())
-                .cost(priced.cost().stripTrailingZeros().toPlainString())
-                .costSource(priced.source())
-                .listVersion(layers.getListVersion())
-                .match(match.map(ModelPriceExplainer::matchOf).orElse(null))
-                .lines(match.map(found -> linesOf(found, tierBasis)).orElse(List.of()))
-                .unitLines(match.map(found -> unitLinesOf(spanUsage, found.price(), layers))
-                        .filter(lines -> !lines.isEmpty())
-                        .orElse(null))
-                .build();
+        CustomModelPriceMatch matched = match.map(ModelPriceExplainer::matchOf).orElse(null);
+        List<CustomModelPriceLine> lines = match.map(found -> linesOf(found, tierBasis)).orElse(List.of());
+        List<CustomModelPriceUnitLine> unitLines = match.map(found -> unitLinesOf(spanUsage, found.price(), layers))
+                .filter(charges -> !charges.isEmpty())
+                .orElse(null);
+        return resolution.match(matched).lines(lines).unitLines(unitLines);
     }
 
     private CustomModelPriceMatch matchOf(ModelPriceResolver.PriceMatch match) {

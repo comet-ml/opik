@@ -1,11 +1,12 @@
 import {
   costsMatch,
+  groupSpanCosts,
   hasCustomRates,
   priceGroup,
   priceSpan,
   visibleLines,
 } from "./costBreakdown";
-import type { CostedSpan, ModelCostGroup } from "./costBreakdown";
+import type { CostedSpan } from "./costBreakdown";
 import type { ModelPriceResolution, ModelPriceUnitLine } from "./types";
 import {
   CUSTOM_RATES,
@@ -161,18 +162,7 @@ describe("hasCustomRates", () => {
 });
 
 describe("priceGroup with custom rates", () => {
-  const group = (spans: CostedSpan[]): ModelCostGroup => ({
-    key: "gpt-4o-audio|openai",
-    model: "gpt-4o-audio",
-    provider: "openai",
-    spans,
-    inputTokens: 0,
-    outputTokens: 0,
-    cost: spans.reduce(
-      (sum, item) => sum + (item.total_estimated_cost ?? 0),
-      0,
-    ),
-  });
+  const group = (spans: CostedSpan[]) => groupSpanCosts(spans).groups[0];
 
   it("charges each span for its own usage and adds the charges up by field", () => {
     const breakdown = priceGroup(group([span(3), span(5)]), resolution(3), [

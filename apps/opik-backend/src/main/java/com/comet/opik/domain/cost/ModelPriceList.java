@@ -17,10 +17,6 @@ public record ModelPriceList(@NonNull String organizationId, long version, @NonN
         fields = fields == null ? List.of() : List.copyOf(fields);
     }
 
-    public PriceLayers toLayers() {
-        return toLayers(true);
-    }
-
     /**
      * With custom rates off for the organization, its saved fields and rates stay stored but price nothing: the rows
      * are layered without their rates, so spans are priced as before custom rates. A fixed row that only set rates is

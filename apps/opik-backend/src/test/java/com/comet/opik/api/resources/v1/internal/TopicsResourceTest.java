@@ -16,7 +16,6 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.domain.topics.PrototypeVectors;
 import com.comet.opik.domain.topics.Topic;
-import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicProject;
 import com.comet.opik.domain.topics.TopicProjectDAO;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
@@ -255,7 +254,7 @@ class TopicsResourceTest {
         // as another run's save would write it.
         template.inTransaction(WRITE, handle -> handle.attach(TopicProjectDAO.class).saveList(workspaceId, projectId,
                 null, TopicsTestData.newId(), Instant.now(), tomorrowStart(),
-                new PrototypeVectors(List.of(TopicsTestData.unit(1))), TopicEmbedding.MODEL));
+                new PrototypeVectors(List.of(TopicsTestData.unit(1)))));
         var before = data.topics(projectId);
         var listRunId = data.topicProject(projectId).listRunId();
 

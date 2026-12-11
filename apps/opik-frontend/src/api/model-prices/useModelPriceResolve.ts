@@ -24,10 +24,9 @@ const resolveModelPrice = async (
 };
 
 export default function useModelPriceResolve(
-  { model, provider, usage }: ModelPriceResolveRequest,
+  request: ModelPriceResolveRequest,
   options?: QueryConfig<ModelPriceResolution>,
 ) {
-  const request = { model, provider, usage };
   const query = useQuery({
     queryKey: [MODEL_PRICE_RESOLVE_KEY, request],
     queryFn: (context) => resolveModelPrice(context, request),
@@ -35,7 +34,6 @@ export default function useModelPriceResolve(
     ...options,
   });
   // Prices can change in another tab or through the API, and the card says whether a span's prices are
-  // "Still current", so an old cached answer is held back until the refetch confirms or replaces it.
-  const isRevalidating = query.isFetching && query.isStale;
-  return { ...query, isPending: query.isPending || isRevalidating };
+  // "Still current", so callers hold an old cached answer back until the refetch confirms or replaces it.
+  return { ...query, isRevalidating: query.isFetching && query.isStale };
 }

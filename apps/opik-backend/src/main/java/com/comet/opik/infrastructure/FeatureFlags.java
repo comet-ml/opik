@@ -3,12 +3,16 @@ package com.comet.opik.infrastructure;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.ForbiddenException;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Utility class for checking feature flags and toggles.
@@ -19,6 +23,7 @@ import java.util.Arrays;
 public class FeatureFlags {
 
     private final @NonNull OpikConfiguration config;
+    private volatile CustomRatesOrganizations customRatesOrganizations;
 
     /**
      * Checks if dataset versioning feature is enabled.
@@ -95,9 +100,27 @@ public class FeatureFlags {
         if (toggles == null || !toggles.isModelPricesEnabled() || !toggles.isCustomRatesEnabled()) {
             return false;
         }
-        String organizations = toggles.getCustomRatesOrganizations();
-        return StringUtils.isBlank(organizations) || Arrays.stream(organizations.split(","))
-                .map(String::strip)
-                .anyMatch(organizationId::equals);
+        var organizations = customRatesOrganizations(toggles.getCustomRatesOrganizations());
+        return organizations.everyOrganization() || organizations.ids().contains(organizationId);
+    }
+
+    // Kept against the string it was parsed from, so a value set later is parsed again rather than served stale.
+    private CustomRatesOrganizations customRatesOrganizations(String raw) {
+        var parsed = customRatesOrganizations;
+        if (parsed == null || !Objects.equals(parsed.raw(), raw)) {
+            parsed = CustomRatesOrganizations.builder()
+                    .raw(raw)
+                    .everyOrganization(StringUtils.isBlank(raw))
+                    .ids(Arrays.stream(StringUtils.defaultString(raw).split(","))
+                            .map(String::strip)
+                            .collect(Collectors.toUnmodifiableSet()))
+                    .build();
+            customRatesOrganizations = parsed;
+        }
+        return parsed;
+    }
+
+    @Builder(toBuilder = true)
+    private record CustomRatesOrganizations(String raw, boolean everyOrganization, @NonNull Set<String> ids) {
     }
 }

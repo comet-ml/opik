@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -140,10 +141,6 @@ public class CustomModelPriceValidator {
 
     @Builder(toBuilder = true)
     private record RowKey(@NonNull String modelName, @NonNull String provider) {
-    }
-
-    public Result validate(@NonNull List<JsonNode> rows) {
-        return validate(rows, null, true);
     }
 
     /**
@@ -516,7 +513,7 @@ public class CustomModelPriceValidator {
     // Token prices, or a rate on audio or reasoning tokens: none of them apply on a model priced per unit.
     private boolean hasTokenPrice(CustomModelPrice price) {
         return Stream.of(price.inputPerMillion(), price.outputPerMillion(), price.cacheReadPerMillion(),
-                price.cacheWritePerMillion()).anyMatch(java.util.Objects::nonNull)
+                price.cacheWritePerMillion()).anyMatch(Objects::nonNull)
                 || price.customRates().stream()
                         .anyMatch(rate -> ModelPriceField.splitsTokens(rate.fieldKey()));
     }
