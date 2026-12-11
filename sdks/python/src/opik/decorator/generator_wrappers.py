@@ -146,6 +146,8 @@ class BaseTrackedGenerator(Generic[YieldType]):
     def _handle_generator_exception_before_raising(
         self, exception: BaseException
     ) -> None:
+        if self._created_span_data is None:
+            return
         if not self._mark_span_finished():
             return
 
@@ -211,7 +213,9 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         except StopIteration:
             self._handle_stop_iteration_before_raising()
             raise
-        except Exception as exception:
+        except BaseException as exception:
+            # StopIteration is handled above; catch BaseException so non-Exception
+            # terminations still finalize the started span with error info.
             self._handle_generator_exception_before_raising(exception)
             raise
 
@@ -310,7 +314,9 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         except StopAsyncIteration:
             self._handle_stop_iteration_before_raising()
             raise
-        except Exception as exception:
+        except BaseException as exception:
+            # StopAsyncIteration is handled above; catch BaseException so task
+            # cancellation finalizes the started span instead of leaving it open.
             self._handle_generator_exception_before_raising(exception)
             raise
 
