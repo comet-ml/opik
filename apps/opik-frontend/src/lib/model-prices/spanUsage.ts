@@ -456,6 +456,7 @@ const OPENAI_CACHE_WRITES = [
   "prompt_tokens_details.cache_creation_tokens",
   "cache_creation_input_tokens",
   "cache_creation.input_tokens",
+  "cache_write.input_tokens",
   "cache_write_tokens",
   "cache_creation_tokens",
 ];
@@ -529,6 +530,7 @@ const OPENAI_VARIANTS: InputVariant[] = [
       ];
       const writeNames = [
         "cache_creation.input_tokens",
+        "cache_write.input_tokens",
         "cache_creation_input_tokens",
       ];
       return openAiBuckets(variant, {
@@ -676,8 +678,14 @@ const fromLiteLlmCacheOutside = (
 // OTel GenAI usage, whose input counts the cache inside, for formats whose own input excludes it.
 const fromOtelGenAi = (variant: VariantInput) => {
   const { keys } = variant;
+  const writeNames = [
+    "cache_creation.input_tokens",
+    "cache_write.input_tokens",
+  ];
   const cacheRead = keys.get("cache_read.input_tokens");
-  const cacheWrite = keys.get("cache_creation.input_tokens");
+  const cacheWrite = keys.first(...writeNames);
+  const cacheWriteName =
+    keys.firstName(...writeNames) ?? "cache_creation.input_tokens";
   const inputName = keys.firstName("input_tokens", "prompt_tokens") ?? "";
   const reportedInput = keys.first("input_tokens", "prompt_tokens");
   const output = keys.first("output_tokens", "completion_tokens");
@@ -694,14 +702,14 @@ const fromOtelGenAi = (variant: VariantInput) => {
         ? inputName
         : minus(inputName, [
             cacheRead > 0 && "cache_read.input_tokens",
-            cacheWrite > 0 && "cache_creation.input_tokens",
+            cacheWrite > 0 && cacheWriteName,
           ]),
     cacheRead,
     cacheReadSource: "cache_read.input_tokens",
     writes: {
       fiveMinutes: cacheWrite,
       oneHour: 0,
-      source: "cache_creation.input_tokens",
+      source: cacheWriteName,
     },
     output,
     outputSource:
@@ -714,7 +722,8 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
     matches: (keys) =>
       (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
       (keys.has("cache_read.input_tokens") ||
-        keys.has("cache_creation.input_tokens")),
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
     read: fromOtelGenAi,
   },
   {
