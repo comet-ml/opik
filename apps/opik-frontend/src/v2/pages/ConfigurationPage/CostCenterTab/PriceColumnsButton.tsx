@@ -3,6 +3,7 @@ import ColumnsButton, {
   ColumnsButtonProps,
 } from "@/shared/ColumnsButton/ColumnsButton";
 import { CatalogEntry, PRICE_FIELDS, PRICE_LABELS } from "@/lib/model-prices";
+import { Tag } from "@/ui/tag";
 
 const describeHidden = (labels: string[]) =>
   `Columns · ${labels.length} price ${
@@ -23,12 +24,14 @@ const PriceColumnsButton: React.FC<ColumnsButtonProps<CatalogEntry>> = (
         tooltip={hiddenLabels.length ? describeHidden(hiddenLabels) : undefined}
       />
       {hiddenLabels.length > 0 && (
-        <span
+        <Tag
           data-testid="hidden-price-columns"
-          className="pointer-events-none absolute -right-1.5 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border border-border bg-[var(--tag-gray-bg)] px-0.5 text-[9px] leading-none text-muted-slate dark:text-foreground"
+          variant="gray"
+          size="sm"
+          className="pointer-events-none absolute -right-2 -top-2 rounded-full px-1"
         >
           +{hiddenLabels.length}
-        </span>
+        </Tag>
       )}
     </div>
   );

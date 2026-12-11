@@ -1076,6 +1076,18 @@ navigation:
           - page: Unused skills
             path: ./docs-v2/cost_intelligence/savings/unused-skills.mdx
             slug: unused-skills
+      - section: Features
+        skip-slug: true
+        contents:
+          - page: Sessions
+            path: ./docs-v2/cost_intelligence/sessions.mdx
+            slug: sessions
+          - page: Tickets
+            path: ./docs-v2/cost_intelligence/tickets.mdx
+            slug: tickets
+          - page: AI fluency
+            path: ./docs-v2/cost_intelligence/ai-fluency.mdx
+            slug: ai-fluency
       - page: Query spend with MCP
         path: ./docs-v2/cost_intelligence/mcp-server.mdx
         slug: mcp-server

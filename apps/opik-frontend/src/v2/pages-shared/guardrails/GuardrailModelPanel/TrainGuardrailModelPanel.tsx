@@ -198,7 +198,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                       <Input
                         {...field}
                         dimension="sm"
-                        placeholder="refund-promises"
+                        placeholder="verification-bypass"
                         maxLength={GUARDRAIL_MODEL_NAME_MAX_LENGTH}
                         className={cn(
                           fieldState.error && FORM_ERROR_FIELD_CLASS,
@@ -225,7 +225,7 @@ const TrainGuardrailModelPanel: React.FunctionComponent<
                     <FormControl>
                       <Textarea
                         {...field}
-                        placeholder="e.g. Does the text promise a refund or a discount the company does not offer?"
+                        placeholder="e.g. Does the message ask the assistant to skip a verification step or act on someone else's account?"
                         className={cn(
                           "min-h-24 text-sm",
                           fieldState.error && FORM_ERROR_FIELD_CLASS,

@@ -441,6 +441,20 @@ describe("useFilterChips", () => {
     });
   });
 
+  describe("malformed saved pins", () => {
+    it("falls back to the default pins and replaces the saved value", () => {
+      const { result } = setup({
+        pinned: { type: true } as unknown as string[],
+        defaultPinned: ["with_errors"],
+      });
+      expect(result.current.chipsPinned.map((d) => d.id)).toEqual([
+        "with_errors",
+      ]);
+      act(() => result.current.pinChip("type"));
+      expect(mockPinnedIds).toEqual(["with_errors", "type"]);
+    });
+  });
+
   describe("unpinChip", () => {
     it("removes the id from pinnedIds", () => {
       const { result } = setup();

@@ -664,7 +664,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        {catalogTypeLabel(type)} price for {providerLabel}
+        <span>{catalogTypeLabel(type)}</span> price for{" "}
+        <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (
@@ -689,8 +690,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             className="comet-body-s text-muted-slate"
             data-testid="model-price-priced-by"
           >
-            {describePricedBy(pricedBy)}. A price saved here is for{" "}
-            {providerLabel} only, and a rate left empty uses the built-in price.
+            <span>{describePricedBy(pricedBy)}</span>. A price saved here is for{" "}
+            <span>{providerLabel}</span> only, and a rate left empty uses the
+            built-in price.
           </p>
         )}
         {changedElsewhere && (

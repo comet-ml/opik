@@ -22,7 +22,7 @@ import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 
 /** Direct reads and writes of the tables the topic vectors tests check: topic_vectors, ai_label_status, projects. */
 @RequiredArgsConstructor
-class TopicVectorsTables {
+public class TopicVectorsTables {
 
     private final @NonNull TransactionTemplate template;
     private final @NonNull TransactionTemplateAsync templateAsync;
@@ -31,7 +31,7 @@ class TopicVectorsTables {
      * The workspace's vectors of {@code traceIds}: the latest row of each (project, task, trace, task version), unless
      * deleted. The driver returns BFloat16 as raw 16-bit values, so the vector is read as Float32.
      */
-    List<TopicVector> vectors(String workspaceId, Collection<UUID> traceIds) {
+    public List<TopicVector> vectors(String workspaceId, Collection<UUID> traceIds) {
         return templateAsync.nonTransaction(connection -> Flux
                 .from(connection.createStatement("""
                         SELECT workspace_id, project_id, task, trace_id, trace_created_at, task_version, embed_model,
@@ -55,7 +55,7 @@ class TopicVectorsTables {
     }
 
     /** The latest {@code topic_vector_status} row of each trace that has one, by trace id: its reason. */
-    Map<UUID, String> statuses(String workspaceId, Collection<UUID> traceIds) {
+    public Map<UUID, String> statuses(String workspaceId, Collection<UUID> traceIds) {
         return templateAsync.nonTransaction(connection -> Flux
                 .from(connection.createStatement("""
                         SELECT trace_id, reason
@@ -109,7 +109,7 @@ class TopicVectorsTables {
                 .execute());
     }
 
-    void insertStatusAt(String workspaceId, UUID projectId, UUID traceId, int taskVersion, Instant updatedAt) {
+    public void insertStatusAt(String workspaceId, UUID projectId, UUID traceId, int taskVersion, Instant updatedAt) {
         project(workspaceId, projectId);
         execute("""
                 INSERT INTO ai_label_status (workspace_id, project_id, task, trace_id, trace_created_at, task_version,

@@ -185,6 +185,7 @@ class RateLimitE2ETest {
                         .customLimits(Map.of(CUSTOM_LIMIT, customLimit, GET_SPAN_ID_LIMIT, getSpanIdLimit,
                                 SINGLE_TRACING_OPS_LIMIT, singleTracingOpsLimit, ipRatedLimit.userFacingBucketName(),
                                 ipRatedLimit))
+                        .extensions(List.of(CustomRatedBean.class, ClientIpRatedBean.class))
                         .build());
     }
 

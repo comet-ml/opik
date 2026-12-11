@@ -267,6 +267,9 @@ from .credential import Credential
 from .credential_public import CredentialPublic
 from .credential_write import CredentialWrite
 from .custom_model_price_alias_of import CustomModelPriceAliasOf
+from .custom_model_price_catalog import CustomModelPriceCatalog
+from .custom_model_price_catalog_entry import CustomModelPriceCatalogEntry
+from .custom_model_price_catalog_entry_type import CustomModelPriceCatalogEntryType
 from .custom_model_price_change import CustomModelPriceChange
 from .custom_model_price_history_entry import CustomModelPriceHistoryEntry
 from .custom_model_price_history_entry_action import CustomModelPriceHistoryEntryAction
@@ -276,11 +279,13 @@ from .custom_model_price_line_source import CustomModelPriceLineSource
 from .custom_model_price_list import CustomModelPriceList
 from .custom_model_price_match import CustomModelPriceMatch
 from .custom_model_price_problems import CustomModelPriceProblems
+from .custom_model_price_rates import CustomModelPriceRates
 from .custom_model_price_replace_result import CustomModelPriceReplaceResult
 from .custom_model_price_resolution import CustomModelPriceResolution
 from .custom_model_price_resolution_cost_source import CustomModelPriceResolutionCostSource
 from .custom_model_price_row import CustomModelPriceRow
 from .custom_model_price_row_kind import CustomModelPriceRowKind
+from .custom_model_price_row_ref import CustomModelPriceRowRef
 from .dashboard_page_public import DashboardPagePublic
 from .dashboard_public import DashboardPublic
 from .dashboard_public_scope import DashboardPublicScope
@@ -591,6 +596,8 @@ from .percentage_values import PercentageValues
 from .percentage_values_detailed import PercentageValuesDetailed
 from .percentage_values_public import PercentageValuesPublic
 from .permission import Permission
+from .pinned_insights_view import PinnedInsightsView
+from .pinned_insights_views import PinnedInsightsViews
 from .problem import Problem
 from .problem_code import ProblemCode
 from .project import Project
@@ -1058,6 +1065,9 @@ __all__ = [
     "CredentialPublic",
     "CredentialWrite",
     "CustomModelPriceAliasOf",
+    "CustomModelPriceCatalog",
+    "CustomModelPriceCatalogEntry",
+    "CustomModelPriceCatalogEntryType",
     "CustomModelPriceChange",
     "CustomModelPriceHistoryEntry",
     "CustomModelPriceHistoryEntryAction",
@@ -1067,11 +1077,13 @@ __all__ = [
     "CustomModelPriceList",
     "CustomModelPriceMatch",
     "CustomModelPriceProblems",
+    "CustomModelPriceRates",
     "CustomModelPriceReplaceResult",
     "CustomModelPriceResolution",
     "CustomModelPriceResolutionCostSource",
     "CustomModelPriceRow",
     "CustomModelPriceRowKind",
+    "CustomModelPriceRowRef",
     "DashboardPagePublic",
     "DashboardPublic",
     "DashboardPublicScope",
@@ -1375,6 +1387,8 @@ __all__ = [
     "PercentageValuesDetailed",
     "PercentageValuesPublic",
     "Permission",
+    "PinnedInsightsView",
+    "PinnedInsightsViews",
     "Problem",
     "ProblemCode",
     "Project",
