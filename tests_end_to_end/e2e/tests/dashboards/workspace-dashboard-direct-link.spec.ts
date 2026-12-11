@@ -36,7 +36,18 @@ test.describe(
 
     test(
       'a workspace dashboard opened by its link shows the stored pin state, and pinning from it reaches the sidebar',
-      { tag: ['@cap:dashboards.pin-dashboard'] },
+      {
+        tag: [
+          '@cap:dashboards.pin-dashboard',
+          // The route itself is the other half of the subject, not setup: no
+          // spec had ever visited `/dashboards/$dashboardId` for a WORKSPACE
+          // dashboard, and the heading assertion below is what says the route
+          // resolved the id it was given rather than falling through to the
+          // list. `open-dashboard` named exactly that as uncovered, so without
+          // the tag the work is invisible to the coverage map.
+          '@cap:dashboards.open-dashboard',
+        ],
+      },
       async ({ pinnableWorkspaceDashboards, testNamespace, page }) => {
         const { pinned, unpinned } = pinnableWorkspaceDashboards;
         const dashboards = new DashboardsPage(page);
