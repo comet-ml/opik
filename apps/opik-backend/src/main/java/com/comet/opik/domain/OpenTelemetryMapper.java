@@ -207,8 +207,10 @@ public class OpenTelemetryMapper {
 
         // The operation details events carry the same attributes as the span when content is captured on events.
         // They come first, so the span's own attributes win.
-        var spanAndEventAttributes = Stream.concat(
-                OpenTelemetryEventsMapper.operationDetailsAttributes(events).stream(), attributes.stream()).toList();
+        var detailsAttributes = OpenTelemetryEventsMapper.operationDetailsAttributes(events);
+        var spanAndEventAttributes = detailsAttributes.isEmpty()
+                ? attributes
+                : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
 
         // Iterate over each attribute key-value pair
         for (KeyValue attribute : spanAndEventAttributes) {
@@ -422,21 +424,21 @@ public class OpenTelemetryMapper {
      * @param output the output node to populate
      */
     private static void extractToolOutputEvent(List<Span.Event> events, ObjectNode output) {
-        findLastEvent(events, TOOL_OUTPUT_EVENT_NAME)
+        findLastEvent(events, Set.of(TOOL_OUTPUT_EVENT_NAME))
                 .ifPresent(event -> event.getAttributesList().stream()
                         .filter(attribute -> TOOL_OUTPUT_CONTENT_KEYS.contains(attribute.getKey()))
                         .forEach(attribute -> extractToJsonColumn(output, attribute.getKey(), attribute.getValue())));
     }
 
     /**
-     * Finds the last span event with the given name; the last one wins when several exist.
+     * Finds the last span event with one of the given names; the last one wins when several exist.
      */
-    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, String name) {
+    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, Set<String> names) {
         if (CollectionUtils.isEmpty(events)) {
             return Optional.empty();
         }
         return events.stream()
-                .filter(event -> name.equals(event.getName()))
+                .filter(event -> names.contains(event.getName()))
                 .reduce((first, second) -> second);
     }
 
@@ -467,15 +469,20 @@ public class OpenTelemetryMapper {
      *     {@code error.type}) / {@code exception.message} / {@code exception.stacktrace}.</li>
      *     <li>A span {@code STATUS_CODE_ERROR} status with an optional message.</li>
      * </ul>
-     * The exception event is richer, so it takes precedence; the last one wins when several exist.
+     * The exception event is richer, so it takes precedence. When several exist, the last one with a stacktrace
+     * wins, else the last one.
      *
      * @param otelSpan the OpenTelemetry span to inspect
      * @return the extracted error info, or empty when the span did not fail
      */
     static Optional<ErrorInfo> extractErrorInfo(Span otelSpan) {
-        var exceptionEvent = otelSpan.getEventsList().stream()
-                .filter(event -> EXCEPTION_EVENT_NAMES.contains(event.getName()))
-                .reduce((first, last) -> last);
+        // A GenAI exception event often repeats the core one without its stacktrace, so the richer event wins
+        var withStacktrace = otelSpan.getEventsList().stream()
+                .filter(event -> StringUtils.isNotBlank(
+                        eventAttribute(event.getAttributesList(), EXCEPTION_STACKTRACE_ATTR)))
+                .toList();
+        var exceptionEvent = findLastEvent(withStacktrace, EXCEPTION_EVENT_NAMES)
+                .or(() -> findLastEvent(otelSpan.getEventsList(), EXCEPTION_EVENT_NAMES));
 
         if (exceptionEvent.isPresent()) {
             var attributes = exceptionEvent.get().getAttributesList();

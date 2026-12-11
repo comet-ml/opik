@@ -79,7 +79,8 @@ public class OpenTelemetryEventsMapper {
         Objects.requireNonNull(metadata);
 
         var eventsArray = JsonUtils.createArrayNode();
-        events.stream().filter(event -> !isMapped(event)).forEach(event -> {
+        // The operation details become the input and output; the other events, evaluations included, stay raw
+        events.stream().filter(event -> !OPERATION_DETAILS_EVENT.equals(event.getName())).forEach(event -> {
             var eventNode = JsonUtils.createObjectNode();
             eventNode.put(EVENT_NAME_KEY, event.getName());
             eventNode.put(EVENT_TIME_UNIX_NANO_KEY, event.getTimeUnixNano());
@@ -97,16 +98,6 @@ public class OpenTelemetryEventsMapper {
         if (!eventsArray.isEmpty()) {
             metadata.set(METADATA_EVENTS_KEY, eventsArray);
         }
-    }
-
-    /**
-     * Events stored as Opik data rather than raw: the operation details (input and output) and the evaluation
-     * results that make a feedback score. An evaluation that can't make one stays raw, so it isn't lost.
-     */
-    private static boolean isMapped(Span.Event event) {
-        return OPERATION_DETAILS_EVENT.equals(event.getName())
-                || (EVALUATION_RESULT_EVENT.equals(event.getName())
-                        && toFeedbackScore(event.getAttributesList()).isPresent());
     }
 
     /**

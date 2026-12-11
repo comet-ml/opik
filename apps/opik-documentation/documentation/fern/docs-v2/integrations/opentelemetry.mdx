@@ -184,9 +184,10 @@ Some other rules apply:
   `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
-- Opik adds the span events to the metadata of the span, under `opentelemetry.events`, except the GenAI events that it
-  turns into Opik data (see [GenAI span events](#genai-span-events)). An `exception` event, a GenAI exception event, or a
-  span status of `ERROR`, becomes the error of the span.
+- Opik adds the span events to the metadata of the span, under `opentelemetry.events`, except the
+  `gen_ai.client.inference.operation.details` event, which becomes the input and output of the span (see
+  [GenAI span events](#genai-span-events)). An `exception` event, a GenAI exception event, or a span status of `ERROR`,
+  becomes the error of the span.
 
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
@@ -207,13 +208,18 @@ Opik reads the span events of the
 
 - The `gen_ai.evaluation.*` attributes set on a span also become a feedback score on that span, and stay in its
   metadata.
-- A feedback score needs a name and a numeric value. An evaluation with only a label, or a value that is not a number,
-  stays in the span events.
+- Evaluation events also stay in the span events, with their `gen_ai.response.id` and time.
+- A feedback score needs a name and a finite numeric value in the feedback score range. An evaluation with only a label,
+  or with a value that is not a number, makes no score.
 - A span keeps one feedback score per name: the last evaluation of a name wins. Sending the same batch again replaces
-  the scores rather than adding new ones. The scores have the source `sdk`.
-- When both the span and an operation details event set the same attribute, the span attribute wins.
-- When a span has several exception events, the last one becomes the error of the span. Exception events also stay in
-  the span events, so earlier exceptions are not lost.
+  the scores rather than adding new ones. The scores have the source `sdk`. An evaluation event replaces the score from
+  the span evaluation attributes with the same name.
+- If Opik fails to store the feedback scores, the export fails even though the spans are stored. This is deliberate:
+  the exporter sends the batch again, which stores the same spans and scores again instead of losing the scores.
+- When both the span and an operation details event set the same attribute, the span attribute wins and the value of
+  the event is discarded.
+- When a span has several exception events, the last one with an `exception.stacktrace` becomes the error of the span,
+  or the last one if none has a stacktrace. Exception events also stay in the span events, so the others are not lost.
 - Other events, such as `gen_ai.client.realtime_session.started` and `gen_ai.client.realtime_session.ended`, stay in the
   span events.
 

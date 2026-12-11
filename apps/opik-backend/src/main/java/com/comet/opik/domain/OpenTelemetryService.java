@@ -1,5 +1,6 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
@@ -254,7 +255,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
             // get or create a mapping of otel trace id -> opik trace id
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
-                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project.name(), integrationName));
+                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project, integrationName));
         });
     }
 
@@ -266,8 +267,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return "otelTraceId:" + workspaceId + ":" + projectId + ":" + otelId;
     }
 
-    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
+    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, Project project,
             String integrationName) {
+        var projectName = project.name();
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
@@ -295,15 +297,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // score names, so it replaces the scores rather than adding to them.
         var feedbackScores = mappedSpans.stream()
                 .flatMap(entry -> OpenTelemetryEventsMapper.extractFeedbackScores(entry.getKey()).stream()
-                        .<FeedbackScoreBatchItem>map(score -> FeedbackScoreBatchItem.builder()
-                                .id(entry.getValue().id())
-                                .projectName(projectName)
-                                .name(score.name())
-                                .value(score.value())
-                                .categoryName(score.categoryName())
-                                .reason(score.reason())
-                                .source(score.source())
-                                .build()))
+                        .map(score -> toSpanScore(entry.getValue(), score)))
                 .toList();
 
         // Some integrations (e.g. PydanticAI/Logfire) put cumulative usage tokens on parent/agent spans
@@ -384,9 +378,25 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
                     return spanService.create(spanBatch);
                 }))
+                // After the spans, not alongside them: the score events lead to span lookups (annotation queue
+                // routing). A failed score insert fails the export on purpose, so the exporter resends the batch,
+                // which stores the same spans and scores again rather than losing the scores.
                 .flatMap(storedSpans -> feedbackScores.isEmpty()
                         ? Mono.just(storedSpans)
-                        : feedbackScoreService.scoreBatchOfSpans(feedbackScores).thenReturn(storedSpans));
+                        : feedbackScoreService.scoreBatchOfProjectSpans(project.id(), feedbackScores)
+                                .thenReturn(storedSpans));
+    }
+
+    private static FeedbackScoreBatchItem toSpanScore(com.comet.opik.api.Span span, FeedbackScore score) {
+        return FeedbackScoreBatchItem.builder()
+                .id(span.id())
+                .projectName(span.projectName())
+                .name(score.name())
+                .value(score.value())
+                .categoryName(score.categoryName())
+                .reason(score.reason())
+                .source(score.source())
+                .build();
     }
 
     private Mono<Map<String, UUID>> otelToOpikTraceIdMapper(Map<ByteString, Long> otelTraceIds, UUID projectId,
