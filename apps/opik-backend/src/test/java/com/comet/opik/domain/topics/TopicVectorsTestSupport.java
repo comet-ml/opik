@@ -30,6 +30,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,8 +65,10 @@ public final class TopicVectorsTestSupport {
     private final @NonNull TopicVectorBackfillService backfillService;
     private final @NonNull TopicWorkspaceService workspaceService;
 
-    /** The long-read retry keys in Redis, as a key pattern. */
-    public static final String LONG_READ_RETRY_KEYS = "%s*".formatted(LongReadRetry.KEY_PREFIX);
+    /** The workspace's long-read retry key in Redis. */
+    public static String longReadRetryKey(String workspaceId) {
+        return LongReadRetry.key(workspaceId);
+    }
 
     /**
      * A tick service as Guice builds it, on the app's beans, with its own {@code workspaces} and a writer that inserts
@@ -160,9 +163,19 @@ public final class TopicVectorsTestSupport {
 
     /** {@code count} projects of the caller, created concurrently through the projects API, in no set order. */
     public List<UUID> projects(Caller caller, int count) {
-        return Flux.range(0, count)
-                .flatMap(i -> Mono.fromCallable(() -> project(caller)).subscribeOn(Schedulers.boundedElastic()),
-                        count)
+        return createProjects(Collections.nCopies(count, caller)).stream().map(Map.Entry::getValue).toList();
+    }
+
+    /** One project per caller, created concurrently through the projects API, by workspace id. */
+    public Map<String, UUID> projects(List<Caller> callers) {
+        return createProjects(callers).stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    /** A project for each of {@code callers}, all created at once through the projects API, with its workspace id. */
+    private List<Map.Entry<String, UUID>> createProjects(List<Caller> callers) {
+        return Flux.fromIterable(callers)
+                .flatMap(caller -> Mono.fromCallable(() -> Map.entry(caller.workspaceId(), project(caller)))
+                        .subscribeOn(Schedulers.boundedElastic()), callers.size())
                 .collectList()
                 .block();
     }
@@ -220,11 +233,9 @@ public final class TopicVectorsTestSupport {
         var traceIds = IntStream.range(0, count).mapToObj(i -> TopicsTestData.newId()).toList();
         labelsDAO.insert(traceIds.stream().map(traceId -> outputLabel(workspaceId, projectId, traceId, 1)).toList())
                 .block();
-        var tables = tables();
-        for (int i = 0; i < count; i++) {
-            tables.insertStatusAt(workspaceId, projectId, traceIds.get(i), 1,
-                    Instant.now().minus(daysAgo, ChronoUnit.DAYS).plusSeconds(i));
-        }
+        var first = Instant.now().minus(daysAgo, ChronoUnit.DAYS);
+        tables().insertStatusesAt(workspaceId, projectId, 1, IntStream.range(0, count).boxed()
+                .collect(Collectors.toMap(traceIds::get, i -> first.plusSeconds(i))));
         return traceIds;
     }
 

@@ -353,6 +353,12 @@ To send all the spans to one project, use a fixed value such as `"<your-project-
   projects, the spans that are not in the project of the root span do not show under any trace.
 </Note>
 
+## Redact sensitive data
+
+Opik stores your spans as it receives them. To remove emails, phone numbers, and other personal data before the spans
+reach Opik, send them through an OpenTelemetry Collector that redacts them. See
+[OpenTelemetry Collector redaction](/production/pii-redaction/opentelemetry-collector).
+
 ## Send spans to Opik and to other backends
 
 One OpenTelemetry `TracerProvider` can send each span to more than one backend. Add one `BatchSpanProcessor` for each
