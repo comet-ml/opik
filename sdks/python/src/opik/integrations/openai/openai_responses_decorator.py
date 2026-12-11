@@ -10,7 +10,7 @@ from typing import (
 from typing_extensions import override
 
 import openai
-from openai import _types as _openai_types
+from openai import _legacy_response, _types as _openai_types
 
 from opik.types import LLMProvider
 import opik.dict_utils as dict_utils
@@ -96,6 +96,8 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         current_span_data: span.SpanData,
     ) -> arguments_helpers.EndSpanParameters:
+        output = _parse_raw_response(output)
+
         assert isinstance(output, openai_responses.Response)
 
         result_dict = output.model_dump(mode="json")
@@ -161,6 +163,19 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         NOT_A_STREAM = None
         return NOT_A_STREAM
+
+
+def _parse_raw_response(output: Any) -> Any:
+    """
+    Callers like langchain-openai call the Responses API through
+    `with_raw_response` to read response headers, which returns the unparsed HTTP
+    response instead of a Response. `parse()` caches its result, so the caller
+    still gets the same object from its own `parse()` call.
+    """
+    if isinstance(output, _legacy_response.LegacyAPIResponse):
+        return output.parse()
+
+    return output
 
 
 def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
