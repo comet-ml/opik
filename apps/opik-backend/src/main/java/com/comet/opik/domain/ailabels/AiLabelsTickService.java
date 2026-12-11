@@ -15,6 +15,7 @@ import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.JobView;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.comet.opik.utils.Offload;
 import com.google.common.collect.Lists;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
@@ -49,9 +50,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -74,8 +75,8 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  * local, and losing it costs at most one more 429.
  *
  * <p>No tick outlives the leader lease, so two pods never run one at once: every opik-inference call stops at its
- * phase's deadline, and once a submit fails with the service down (5xx or timeout) the tick tries no other job. Turns
- * stop at the tick budget; the jobs they filled may still be sent for one read timeout past it.
+ * phase's deadline, and once a submit fails with the service down (5xx or timeout) the tick starts no other one. Turns
+ * stop at the tick budget; the jobs they filled may still be sent, in parallel, for one read timeout past it.
  */
 @Slf4j
 @Singleton
@@ -119,16 +120,17 @@ public class AiLabelsTickService {
     private final TopicVectorsDAO topicVectorsDAO;
     private final TraceTopicsDAO traceTopicsDAO;
 
-    // Only the throttle reads the clock: the tick's deadlines are measured from its own start.
+    // The throttle and the gauges' freshness read the clock: the tick's deadlines are measured from its own start.
     private final Clock clock;
     private final Map<String, Instant> throttledUntil = new ConcurrentHashMap<>();
-    private final AtomicLong inFlightBytes = new AtomicLong();
+    // Like the sweep and the jobs below, exported only while fresh, so a pod that lost the leader lock stops reporting.
+    private final FreshSnapshot<Long> inFlightBytes;
     private long sweeps;
     // What the latest sweep saw, for the tick's dashboard: one immutable record, assigned once per sweep after all of
     // it is known, so a scrape never mixes two sweeps. Null until the first sweep, so its gauges report nothing rather
     // than a sweep of 0 buckets that never happened. A tick that skips the sweep (budget full, or not due on this pod)
-    // leaves it alone, so the gauges describe the latest sweep, and all three values are that sweep's.
-    private volatile SweepObservation lastSweep;
+    // keeps its value, and keeps it fresh, so the gauges describe the latest sweep while this pod is still ticking.
+    private final FreshSnapshot<SweepObservation> lastSweep;
 
     /** What one sweep found: its candidates, the workspaces they span, and the buckets swept before its deadline. */
     record SweepObservation(long candidates, long workspaces, long bucketsReached) {
@@ -137,7 +139,7 @@ public class AiLabelsTickService {
     // The open jobs (submitted, not yet loaded) as this pod last knew them: one immutable record, assigned whenever the
     // tick changes the set (a poll, the loads it wrote, an accepted submit), so a scrape never pairs one moment's count
     // with another's oldest. Null until the first poll, so the gauges report nothing on a pod that never ticked.
-    private volatile JobsObservation lastJobs;
+    private final FreshSnapshot<JobsObservation> lastJobs;
 
     /** The open jobs at one moment: how many, and when the oldest was submitted (null with none open). */
     record JobsObservation(long open, Instant oldestSubmittedAt) {
@@ -217,11 +219,17 @@ public class AiLabelsTickService {
         this.topicVectorsDAO = topicVectorsDAO;
         this.traceTopicsDAO = traceTopicsDAO;
         this.clock = clock;
+        Supplier<Duration> tickInterval = () -> config.getTickInterval().toJavaDuration();
+        this.inFlightBytes = new FreshSnapshot<>(clock, tickInterval);
+        this.lastJobs = new FreshSnapshot<>(clock, tickInterval);
+        // A sweep runs at most once a tick, and no more often than sweepInterval.
+        this.lastSweep = new FreshSnapshot<>(clock, () -> Collections.max(
+                List.of(tickInterval.get(), config.getSweepInterval().toJavaDuration())));
 
         var meter = GlobalOpenTelemetry.get().getMeter("opik.ai_labels");
         meter.gaugeBuilder("ai_labels.budget.in_flight").ofLongs().setUnit("By")
                 .setDescription("Cost of submitted, not yet loaded, jobs")
-                .buildWithCallback(measurement -> measurement.record(inFlightBytes.get()));
+                .buildWithCallback(measurement -> inFlightBytes.fresh().ifPresent(measurement::record));
         meter.gaugeBuilder("ai_labels.budget.limit").ofLongs().setUnit("By")
                 .setDescription("The global in-flight budget")
                 .buildWithCallback(measurement -> measurement.record(config.getBudgetBytes()));
@@ -245,12 +253,11 @@ public class AiLabelsTickService {
                 .buildWithCallback(measurement -> observed(measurement, SweepObservation::bucketsReached));
         meter.gaugeBuilder("ai_labels.jobs.open").ofLongs()
                 .setDescription("Jobs submitted to opik-inference whose results are not yet loaded")
-                .buildWithCallback(measurement -> Optional.ofNullable(lastJobs)
-                        .ifPresent(jobs -> measurement.record(jobs.open())));
+                .buildWithCallback(measurement -> lastJobs.fresh().ifPresent(jobs -> measurement.record(jobs.open())));
         meter.gaugeBuilder("ai_labels.jobs.oldest_open_seconds").setUnit("s")
                 .setDescription("Age of the oldest open job, from its submit to now; 0 with none open")
-                .buildWithCallback(measurement -> Optional.ofNullable(lastJobs)
-                        .ifPresent(jobs -> measurement.record(jobs.oldestOpenSeconds(Instant.now()))));
+                .buildWithCallback(measurement -> lastJobs.fresh()
+                        .ifPresent(jobs -> measurement.record(jobs.oldestOpenSeconds(clock.instant()))));
         this.jobsSubmitted = meter.counterBuilder("ai_labels.jobs.submitted")
                 .setDescription("Jobs opik-inference accepted and the tick recorded as open")
                 .build();
@@ -304,6 +311,8 @@ public class AiLabelsTickService {
     }
 
     public void tick(@NonNull Instant start) {
+        // This pod is ticking: a sweep it ran stays current while it skips the next ones (a full budget, say).
+        lastSweep.keepFresh();
         var budget = config.getTickBudget().toJavaDuration();
         timed("load", () -> pollAndLoad(start.plus(share(budget, LOAD_SHARE)), start.plus(budget)));
 
@@ -367,7 +376,7 @@ public class AiLabelsTickService {
     void pollAndLoad(Instant deadline, Instant tickEnd) {
         var jobs = template.inTransaction(READ_ONLY, handle -> handle.attach(AiLabelJobDAO.class).submitted());
         // Before loading, so a status call that fails still reports them; write() publishes what is left after.
-        lastJobs = JobsObservation.of(jobs);
+        lastJobs.set(JobsObservation.of(jobs));
         if (jobs.isEmpty()) {
             return;
         }
@@ -454,10 +463,10 @@ public class AiLabelsTickService {
             return null;
         });
         var loadedIds = Set.copyOf(jobIds);
-        lastJobs = JobsObservation.of(polled.stream().filter(job -> !loadedIds.contains(job.jobId())).toList());
+        lastJobs.set(JobsObservation.of(polled.stream().filter(job -> !loadedIds.contains(job.jobId())).toList()));
         for (var result : checkedJobs) {
             countOutcomes(result.job().endpoint(), result.statuses());
-            inFlightBytes.addAndGet(-result.job().bytes());
+            inFlightBytes.update(0L, bytes -> bytes - result.job().bytes());
             jobAge.record(Duration.between(result.job().submittedAt(), now).toMillis() / 1_000.0,
                     Attributes.of(stringKey("endpoint"), result.job().endpoint().getValue()));
         }
@@ -660,27 +669,24 @@ public class AiLabelsTickService {
             candidates.addAll(sweepService.sweep(buckets.get(index), index, tasks).collectList().block());
             swept++;
         }
-        lastSweep = new SweepObservation(candidates.size(),
-                candidates.stream().map(Candidate::workspaceId).distinct().count(), swept);
+        lastSweep.set(new SweepObservation(candidates.size(),
+                candidates.stream().map(Candidate::workspaceId).distinct().count(), swept));
         return candidates;
     }
 
-    /** Records one value of the latest sweep, or nothing before the first. */
+    /** Records one value of the latest sweep, or nothing before the first or once it is stale. */
     private void observed(ObservableLongMeasurement measurement, ToLongFunction<SweepObservation> value) {
-        var sweep = lastSweep;
-        if (sweep != null) {
-            measurement.record(value.applyAsLong(sweep));
-        }
+        lastSweep.fresh().ifPresent(sweep -> measurement.record(value.applyAsLong(sweep)));
     }
 
     /** The latest sweep on this pod, or null before the first. */
     SweepObservation lastSweep() {
-        return lastSweep;
+        return lastSweep.latest();
     }
 
     /** The open jobs as this pod last knew them, or null before its first poll. */
     JobsObservation lastJobs() {
-        return lastJobs;
+        return lastJobs.latest();
     }
 
     // --- 3. Submit ---
@@ -703,7 +709,8 @@ public class AiLabelsTickService {
      * Shares the free budget out in passes over the workspaces, shuffled each tick so none is always first. In each
      * pass a workspace's turn gets {@code free ÷ workspaces left in the pass}, renders about as many traces as that
      * share can take, and admits whole traces within it. Admitted items fill a job per (workspace, job key), sent when
-     * full and at the end.
+     * full and at the end. Turns admit one after another, but the chunks of the next {@code renderConcurrency} turns
+     * render while they wait, so a tick's render time grows with its workspaces over that, not with each of them.
      */
     void submit(List<Candidate> candidates, List<AiLabelTask> tasks, long free, Instant start, Instant deadline) {
         if (candidates.isEmpty()) {
@@ -720,6 +727,8 @@ public class AiLabelsTickService {
                         .computeIfAbsent(candidate.workspaceId(), workspaceId -> new ArrayDeque<>())
                         .add(candidate));
         var ready = new HashMap<String, Deque<Admissible>>();
+        // Chunks rendering ahead of their workspace's turn.
+        var rendering = new HashMap<String, CompletableFuture<Rendered>>();
         // Turns stop at the deadline, and the jobs they filled are sent after it, so sends get one read timeout more.
         var jobs = new Jobs(start, deadline, deadline.plus(inference.getReadTimeout().toJavaDuration()));
 
@@ -727,20 +736,29 @@ public class AiLabelsTickService {
         Collections.shuffle(active);
         while (!active.isEmpty() && free >= config.getMinItemBytes() && !jobs.serviceDown
                 && Instant.now().isBefore(deadline)) {
-            var pass = active.iterator();
-            int left = active.size();
-            while (pass.hasNext() && free >= config.getMinItemBytes() && !jobs.serviceDown
-                    && Instant.now().isBefore(deadline)) {
-                var workspaceId = pass.next();
-                long share = free / left--;
+            var pass = List.copyOf(active);
+            for (int i = 0; i < pass.size() && free >= config.getMinItemBytes() && !jobs.serviceDown
+                    && Instant.now().isBefore(deadline); i++) {
+                long share = free / (pass.size() - i);
+                // This turn's chunk and the next turns', each sized for this share: the one a later turn gets when the
+                // turns before it take theirs. A workspace's queue and ready traces change only in its own turn.
+                for (int next = i; next < Math.min(pass.size(), i + config.getRenderConcurrency()); next++) {
+                    var nextId = pass.get(next);
+                    if (!rendering.containsKey(nextId)
+                            && ready.computeIfAbsent(nextId, key -> new ArrayDeque<>()).isEmpty()
+                            && !isThrottled(nextId)) {
+                        startRender(nextId, queues.get(nextId), share, tasksByName, jobs.turnsEnd)
+                                .ifPresent(chunk -> rendering.put(nextId, chunk));
+                    }
+                }
+                var workspaceId = pass.get(i);
                 Turn turn;
                 if (isThrottled(workspaceId)) {
                     turn = new Turn(0, true);
                 } else {
                     try {
-                        turn = turn(workspaceId, queues.get(workspaceId),
-                                ready.computeIfAbsent(workspaceId, key -> new ArrayDeque<>()), share, free,
-                                tasksByName, jobs);
+                        turn = turn(workspaceId, queues.get(workspaceId), ready.get(workspaceId),
+                                rendering.remove(workspaceId), share, free, tasksByName, jobs);
                     } catch (RuntimeException exception) {
                         log.error("ai-labels failed a submit turn, workspace '{}'", workspaceId, exception);
                         turn = new Turn(0, true);
@@ -748,11 +766,16 @@ public class AiLabelsTickService {
                 }
                 free -= turn.admitted();
                 if (turn.done()) {
-                    pass.remove();
+                    active.remove(workspaceId);
                 }
             }
         }
         jobs.sendAll();
+        // Chunks rendered ahead for turns that never came: their admissible traces are left for the next sweep, but they
+        // are built here so their failed and skipped statuses are recorded now, as a turn would. Waited for so the tick
+        // ends with its reads, after the sends that ran meanwhile.
+        rendering.values().forEach(chunk -> Optional.ofNullable(chunk.exceptionally(exception -> null).join())
+                .ifPresent(rendered -> jobs.failures.addAll(build(rendered, tasksByName).failures())));
         try {
             statusDAO.insert(jobs.failures).block();
         } catch (RuntimeException exception) {
@@ -765,24 +788,23 @@ public class AiLabelsTickService {
     }
 
     /**
-     * One workspace's turn: render a chunk if nothing rendered is waiting, then admit whole traces while they fit the
-     * share. The turn's first trace needs only to fit {@code free}, so a trace bigger than any share still goes out.
-     * Rendered traces that don't fit wait for the workspace's next turn; one that doesn't fit {@code free} ends the
-     * workspace for this tick.
+     * One workspace's turn: if nothing rendered is waiting, wait for the chunk rendered ahead for it (or render one),
+     * then admit whole traces while they fit the share. The turn's first trace needs only to fit {@code free}, so a
+     * trace bigger than any share still goes out. Rendered traces that don't fit wait for the workspace's next turn;
+     * one that doesn't fit {@code free} ends the workspace for this tick.
      */
-    private Turn turn(String workspaceId, Deque<Candidate> queue, Deque<Admissible> ready, long share, long free,
-            Map<String, AiLabelTask> tasksByName, Jobs jobs) {
+    private Turn turn(String workspaceId, Deque<Candidate> queue, Deque<Admissible> ready,
+            CompletableFuture<Rendered> rendered, long share, long free, Map<String, AiLabelTask> tasksByName,
+            Jobs jobs) {
         if (ready.isEmpty()) {
-            long traces = Math.max(1, (share + config.getMinItemBytes() - 1) / config.getMinItemBytes());
-            var chunk = new ArrayList<Candidate>();
-            while (chunk.size() < Math.min(config.getChunkTraces(), traces) && !queue.isEmpty()) {
-                chunk.add(queue.poll());
-            }
+            var chunk = Optional.ofNullable(rendered)
+                    .or(() -> startRender(workspaceId, queue, share, tasksByName, jobs.turnsEnd));
             if (chunk.isEmpty()) {
                 return new Turn(0, true);
             }
-            tracesRendered.add(chunk.size());
-            ready.addAll(renderChunk(workspaceId, chunk, tasksByName, jobs.failures, jobs.turnsEnd));
+            var done = build(chunk.get().join(), tasksByName);
+            jobs.failures.addAll(done.failures());
+            ready.addAll(done.admissible());
         }
         long admitted = 0;
         while (!ready.isEmpty()) {
@@ -808,19 +830,64 @@ public class AiLabelsTickService {
         return Math.max(item.bytes() + config.getPerCallBytes() * item.engineCalls(), config.getMinItemBytes());
     }
 
+    /** A rendered chunk's traces with items to admit, and the failed and skipped statuses of the others. */
+    private record Chunk(List<Admissible> admissible, List<AiLabelStatus> failures) {
+    }
+
     /**
-     * Renders a chunk and builds its items, in candidate order. A trace rendered for both kinds of task (with and
-     * without {@code {{history}}}) is admitted with all its items together. Traces that can't be labeled become
-     * failures, and traces with nothing to label skipped statuses, both in {@code failures}.
+     * Takes the chunk a turn with {@code share} renders off the queue, about as many traces as the share can take, and
+     * starts rendering it. Empty with the queue empty.
      */
-    private List<Admissible> renderChunk(String workspaceId, List<Candidate> chunk,
-            Map<String, AiLabelTask> tasksByName, List<AiLabelStatus> failures, Instant deadline) {
+    private Optional<CompletableFuture<Rendered>> startRender(String workspaceId, Deque<Candidate> queue, long share,
+            Map<String, AiLabelTask> tasksByName, Instant deadline) {
+        long traces = Math.max(1, (share + config.getMinItemBytes() - 1) / config.getMinItemBytes());
+        var chunk = new ArrayList<Candidate>();
+        while (chunk.size() < Math.min(config.getChunkTraces(), traces) && !queue.isEmpty()) {
+            chunk.add(queue.poll());
+        }
+        if (chunk.isEmpty()) {
+            return Optional.empty();
+        }
+        tracesRendered.add(chunk.size());
+        return Optional.of(renderChunk(workspaceId, chunk, tasksByName, deadline).toFuture());
+    }
+
+    /**
+     * A chunk as read, before its items are built: the render's outcomes, and the statuses of traces that failed it.
+     * Rendering is ClickHouse I/O and runs ahead of the turns; building is CPU and runs on the tick's own thread in
+     * {@link #build}, as it did before renders ran ahead, so a tick never fills the shared parallel scheduler.
+     */
+    private record Rendered(String workspaceId, List<Candidate> chunk, Map<UUID, Candidate> byTrace,
+            List<RenderOutcome> outcomes, List<AiLabelStatus> failures) {
+    }
+
+    /** Renders a chunk, in candidate order; traces that can't be rendered become failures in its {@code failures}. */
+    private Mono<Rendered> renderChunk(String workspaceId, List<Candidate> chunk, Map<String, AiLabelTask> tasksByName,
+            Instant deadline) {
         var byTrace = chunk.stream().collect(Collectors.toMap(Candidate::traceId, Function.identity()));
         var refs = chunk.stream()
                 .map(candidate -> new TraceRef(candidate.projectId(), candidate.traceId(), candidate.createdAt()))
                 .toList();
+        var failures = new ArrayList<AiLabelStatus>();
+        return Offload.blocking(() -> new Rendered(workspaceId, chunk, byTrace,
+                render(workspaceId, refs, failures, byTrace, tasksByName, deadline), failures));
+    }
+
+    /**
+     * Builds a rendered chunk's items. A trace rendered for both kinds of task (with and without {@code {{history}}})
+     * is admitted with all its items together, and traces with nothing to label get skipped statuses in its
+     * {@code failures}.
+     */
+    private Chunk build(Rendered rendered, Map<String, AiLabelTask> tasksByName) {
+        return new Chunk(admissible(rendered.workspaceId(), rendered.chunk(), rendered.byTrace(), rendered.outcomes(),
+                tasksByName, rendered.failures()), rendered.failures());
+    }
+
+    /** Builds the items of a chunk's rendered traces; the traces with none get their statuses in {@code failures}. */
+    private List<Admissible> admissible(String workspaceId, List<Candidate> chunk, Map<UUID, Candidate> byTrace,
+            List<RenderOutcome> outcomes, Map<String, AiLabelTask> tasksByName, List<AiLabelStatus> failures) {
         var itemsByTrace = new HashMap<UUID, List<AiLabelItem>>();
-        for (var outcome : render(workspaceId, refs, failures, byTrace, tasksByName, deadline)) {
+        for (var outcome : outcomes) {
             var candidate = byTrace.get(outcome.trace().traceId());
             // The trace is rendered for each kind of task the chunk misses; this outcome serves only its own kind.
             var missing = missingTasks(candidate, tasksByName).stream()
@@ -928,9 +995,10 @@ public class AiLabelsTickService {
         private final Instant turnsEnd;
         private final Instant deadline;
         private final Map<String, Map<JobKey, JobBuffer>> open = new LinkedHashMap<>();
-        private final List<AiLabelStatus> failures = new ArrayList<>();
-        // A submit failed with the service down: the tick tries no other job, and the next tick tries again.
-        private boolean serviceDown;
+        // Synchronized: rejected submits add to it from the parallel sends.
+        private final List<AiLabelStatus> failures = Collections.synchronizedList(new ArrayList<>());
+        // A submit failed with the service down: the tick starts no other one, and the next tick tries again.
+        private volatile boolean serviceDown;
 
         Jobs(Instant start, Instant turnsEnd, Instant deadline) {
             this.start = start;
@@ -961,6 +1029,7 @@ public class AiLabelsTickService {
                                 || buffer.requestBytes + bytes > config.getMaxJobBytes())) {
                     buffers.remove(entry.getKey());
                     if (!send(workspaceId, entry.getKey(), buffer)) {
+                        open.remove(workspaceId);
                         return false;
                     }
                     buffer = buffers.computeIfAbsent(entry.getKey(), key -> new JobBuffer());
@@ -984,21 +1053,30 @@ public class AiLabelsTickService {
                     .forEach(failures::add);
         }
 
+        /**
+         * Sends the open jobs, {@code loadConcurrency} workspaces at once. A workspace's jobs go one after another, so
+         * a 429 stops the rest of them, and once the service is down no send starts.
+         */
         void sendAll() {
-            for (var workspace : List.copyOf(open.entrySet())) {
-                for (var job : List.copyOf(workspace.getValue().entrySet())) {
-                    if (!send(workspace.getKey(), job.getKey(), job.getValue())) {
-                        break;
-                    }
-                }
-            }
+            Flux.fromIterable(List.copyOf(open.entrySet()))
+                    .flatMap(workspace -> Offload.blocking(() -> sendWorkspace(workspace)), config.getLoadConcurrency())
+                    .then()
+                    .block();
             open.clear();
         }
 
+        private void sendWorkspace(Map.Entry<String, Map<JobKey, JobBuffer>> workspace) {
+            for (var job : workspace.getValue().entrySet()) {
+                if (!send(workspace.getKey(), job.getKey(), job.getValue())) {
+                    return;
+                }
+            }
+        }
+
         /**
-         * False when the workspace is throttled, its other open jobs dropped, or when the service is down, every open
-         * job dropped. A job that fails otherwise is dropped alone. A dropped job's traces aren't in flight, so a later
-         * sweep finds them.
+         * False when the workspace is throttled, or when the service is down: the caller drops the workspace's other
+         * open jobs, and with the service down no other send starts. A job that fails otherwise is dropped alone. A
+         * dropped job's traces aren't in flight, so a later sweep finds them.
          */
         private boolean send(String workspaceId, JobKey jobKey, JobBuffer buffer) {
             if (serviceDown) {
@@ -1013,10 +1091,7 @@ public class AiLabelsTickService {
                 return true;
             }
             return switch (outcome) {
-                case THROTTLED -> {
-                    open.remove(workspaceId);
-                    yield false;
-                }
+                case THROTTLED -> false;
                 case SERVICE_DOWN -> {
                     serviceDown = true;
                     yield false;
@@ -1077,11 +1152,12 @@ public class AiLabelsTickService {
         var endpoint = Attributes.of(stringKey("endpoint"), jobKey.endpoint().getValue());
         jobsSubmitted.add(1, endpoint);
         itemsSubmitted.add(items.size(), endpoint);
-        inFlightBytes.addAndGet(buffer.cost);
-        lastJobs = Objects.requireNonNullElse(lastJobs, JobsObservation.NONE).plus(job.submittedAt());
+        inFlightBytes.update(0L, bytes -> bytes + buffer.cost);
+        lastJobs.update(JobsObservation.NONE, jobs -> jobs.plus(job.submittedAt()));
         return SubmitOutcome.ACCEPTED;
     }
 
+    /** Synchronized: the tick's sends accept jobs in parallel. */
     private static List<AiLabelJobItem> jobItems(String jobId, JobBuffer buffer) {
         return buffer.items.stream()
                 .flatMap(item -> item.jobItems(jobId, AiLabelRenderer.RENDERER_VERSION,
