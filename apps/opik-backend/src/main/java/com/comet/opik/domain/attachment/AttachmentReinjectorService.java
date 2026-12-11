@@ -4,6 +4,7 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
+import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -15,10 +16,10 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.io.IOUtils;
 import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,6 +46,7 @@ public class AttachmentReinjectorService {
 
     private final @NonNull ObjectMapper objectMapper;
     private final @NonNull AttachmentService attachmentService;
+    private final @NonNull @Config JacksonConfig jacksonConfig;
 
     /**
      * Reinjects attachments into a trace object.
@@ -164,6 +166,7 @@ public class AttachmentReinjectorService {
             List<AttachmentInfo> attachments, String workspaceId) {
         // Download all attachments asynchronously in parallel
         List<Mono<Tuple2<String, String>>> downloadMonos = references.stream()
+                .distinct()
                 .map(filename -> {
                     // Find matching attachment
                     AttachmentInfo attachInfo = attachments.stream()
@@ -174,6 +177,13 @@ public class AttachmentReinjectorService {
                     if (attachInfo == null) {
                         // Return reference as-is if attachment not found
                         log.warn("[Attachment not found] filename {} not found in attachments", filename);
+                        String wrappedRef = AttachmentUtils.wrapReference(filename);
+                        return Mono.just(Tuples.of(wrappedRef, wrappedRef));
+                    }
+
+                    if (!fitsInline(attachInfo.fileSize())) {
+                        log.warn("Attachment is larger than an inline attachment can be, keeping its reference: '{}'",
+                                filename);
                         String wrappedRef = AttachmentUtils.wrapReference(filename);
                         return Mono.just(Tuples.of(wrappedRef, wrappedRef));
                     }
@@ -216,9 +226,19 @@ public class AttachmentReinjectorService {
         }));
     }
 
+    // Only what ingestion accepts inline goes back inline: a base64 string of at most maxStringLength characters
+    private boolean fitsInline(long fileSize) {
+        return fileSize >= 0 && fileSize <= jacksonConfig.getMaxStringLength() / 4L * 3L;
+    }
+
+    // Reads no more than the recorded size, which fitsInline checked: a client-reported size can be wrong
     private byte[] downloadAttachmentBytes(AttachmentInfo attachInfo, String workspaceId) throws IOException {
-        try (InputStream inputStream = attachmentService.downloadAttachment(attachInfo, workspaceId)) {
-            return IOUtils.toByteArray(inputStream);
+        try (InputStream inputStream = attachmentService.downloadAttachmentInternal(attachInfo, workspaceId)) {
+            byte[] data = inputStream.readNBytes(Math.toIntExact(attachInfo.fileSize()));
+            if (inputStream.read() != -1) {
+                throw new IOException("Attachment is larger than its recorded size");
+            }
+            return data;
         }
     }
 }

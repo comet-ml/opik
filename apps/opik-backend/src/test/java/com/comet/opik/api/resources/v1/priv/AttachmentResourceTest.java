@@ -1,10 +1,13 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.Project;
+import com.comet.opik.api.Span;
+import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.CompleteMultipartUploadRequest;
 import com.comet.opik.api.attachment.DeleteAttachmentsRequest;
+import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.attachment.MultipartUploadPart;
 import com.comet.opik.api.attachment.StartMultipartUploadRequest;
 import com.comet.opik.api.attachment.StartMultipartUploadResponse;
@@ -17,14 +20,23 @@ import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
+import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.AttachmentResourceClient;
+import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.api.resources.utils.spans.SpanAssertions;
+import com.comet.opik.api.resources.utils.traces.TraceAssertions;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
+import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.uuid.Generators;
+import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.validation.ValidationErrorMessage;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +44,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -53,9 +66,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -112,12 +127,20 @@ class AttachmentResourceTest {
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
     private AttachmentResourceClient attachmentResourceClient;
     private ProjectService projectService;
+    private SpanResourceClient spanResourceClient;
+    private TraceResourceClient traceResourceClient;
+    private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
     public static final int MULTI_UPLOAD_CHUNK_SIZE = 6 * 1048576; //6M
+    // Over the inline limit of config-test.yml: jacksonConfig.maxStringLength 262144000 base64 characters
+    private static final long OVER_INLINE_LIMIT = 262144000L / 4 * 3 + 1;
 
     @BeforeAll
     void setUpAll(ClientSupport client, ProjectService projectService) throws SQLException {
 
+        String baseURI = TestUtils.getBaseUrl(client);
         this.attachmentResourceClient = new AttachmentResourceClient(client);
+        this.spanResourceClient = new SpanResourceClient(client, baseURI);
+        this.traceResourceClient = new TraceResourceClient(client, baseURI);
         this.projectService = projectService;
 
         ClientSupportUtils.config(client);
@@ -222,6 +245,145 @@ class AttachmentResourceTest {
         attachmentResourceClient.downloadAttachment(attachmentInfo.fileName(), attachmentInfo.containerId(),
                 attachmentInfo.mimeType(), attachmentInfo.entityType(), attachmentInfo.entityId(), apiKey,
                 workspaceName, 403);
+    }
+
+    @Test
+    @DisplayName("Span get and find reinject auto-stripped attachments from S3")
+    void spanGetAndFindReinjectAttachmentsFromS3() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        spanResourceClient.createSpan(span, apiKey, workspaceName);
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actualById = spanResourceClient.getById(span.id(), workspaceName, apiKey);
+            SpanAssertions.assertSpan(List.of(actualById), List.of(span), USER);
+        });
+        var actualPage = spanResourceClient.getByTraceIdAndProject(span.traceId(), span.projectName(),
+                workspaceName, apiKey);
+        SpanAssertions.assertSpan(actualPage.content(), List.of(span), USER);
+    }
+
+    @Test
+    @DisplayName("Trace get reinjects auto-stripped attachments from S3")
+    void traceGetReinjectsAttachmentsFromS3() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .threadId(null)
+                .comments(null)
+                .totalEstimatedCost(null)
+                .usage(null)
+                .build();
+        traceResourceClient.createTrace(trace, apiKey, workspaceName);
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actual = traceResourceClient.getById(trace.id(), workspaceName, apiKey);
+            TraceAssertions.assertTraces(List.of(actual), List.of(trace), USER);
+        });
+    }
+
+    @Test
+    @DisplayName("A reference to another span's attachment is not reinjected")
+    void referenceToAnotherSpansAttachmentIsNotReinjected() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+        var owner = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(
+                        AttachmentPayloadUtilsTest.createLargeJpegBase64())))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        spanResourceClient.createSpan(owner, apiKey, workspaceName);
+        var projectId = projectService.findByNames(workspaceId, List.of(owner.projectName())).getFirst().id();
+        var ownersFile = Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).until(
+                () -> attachmentResourceClient.attachmentList(projectId, EntityType.SPAN, owner.id(),
+                        UUID.randomUUID().toString(), apiKey, workspaceName, 200).content(),
+                content -> content.size() == 1).getFirst().fileName();
+
+        // Its own attachment is reinjected, the other span's reference stays
+        String ownImage = AttachmentPayloadUtilsTest.createLargeJpegBase64();
+        var other = owner.toBuilder()
+                .id(generator.generate())
+                .input(JsonUtils.readTree("{\"image\": \"%s\", \"stolen\": \"[%s]\"}".formatted(ownImage,
+                        ownersFile)))
+                .build();
+        spanResourceClient.createSpan(other, apiKey, workspaceName);
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actual = spanResourceClient.getById(other.id(), workspaceName, apiKey);
+            SpanAssertions.assertSpan(List.of(actual), List.of(other), USER);
+        });
+    }
+
+    Stream<Arguments> uploadedAttachmentIsReinjectedOnlyWithinTheInlineLimit() {
+        byte[] data = RandomUtils.secure().randomBytes(2048);
+        String reinjected = Base64.getEncoder().encodeToString(data);
+        return Stream.of(
+                arguments("recorded size matches", data, (long) data.length, reinjected),
+                arguments("recorded size over the inline limit", data, OVER_INLINE_LIMIT, null),
+                arguments("recorded size below the stored object", data, (long) data.length - 1, null));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("An uploaded attachment is reinjected only when its recorded size fits the inline limit and the object")
+    void uploadedAttachmentIsReinjectedOnlyWithinTheInlineLimit(String name, byte[] data, long recordedSize,
+            String expectedImage) {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        // Named like an auto-stripped attachment, so a payload reference resolves to it
+        String fileName = "input-attachment-1-%d.bin".formatted(System.currentTimeMillis());
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .input(JsonUtils.readTree("{\"image\": \"[%s]\"}".formatted(fileName)))
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        // Created first: creating a span deletes its earlier auto-stripped attachments
+        spanResourceClient.createSpan(span, apiKey, workspaceName);
+
+        var startUploadRequest = StartMultipartUploadRequest.builder()
+                .fileName(fileName)
+                .numOfFileParts(1)
+                .mimeType("application/octet-stream")
+                .projectName(span.projectName())
+                .entityType(EntityType.SPAN)
+                .entityId(span.id())
+                .path(UUID.randomUUID().toString())
+                .build();
+        var startUploadResponse = attachmentResourceClient.startMultiPartUpload(startUploadRequest, apiKey,
+                workspaceName, 200);
+        var eTags = uploadParts(startUploadResponse, data);
+        attachmentResourceClient.completeMultiPartUpload(prepareCompleteUploadRequest(startUploadRequest,
+                recordedSize, startUploadResponse.uploadId(), eTags), apiKey, workspaceName, 204);
+
+        var expected = expectedImage == null
+                ? span
+                : span.toBuilder().input(JsonUtils.readTree("{\"image\": \"%s\"}".formatted(expectedImage))).build();
+        var actual = spanResourceClient.getById(span.id(), workspaceName, apiKey);
+        SpanAssertions.assertSpan(List.of(actual), List.of(expected), USER);
     }
 
     Stream<Arguments> completeUploadWithInvalidParts() {
