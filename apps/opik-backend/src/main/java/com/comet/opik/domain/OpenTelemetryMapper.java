@@ -206,8 +206,15 @@ public class OpenTelemetryMapper {
             metadata.put("integration", integrationName);
         }
 
+        // The operation details events carry the same attributes as the span when content is captured on events.
+        // They come first, so the span's own attributes win.
+        var detailsAttributes = OpenTelemetryEventsMapper.operationDetailsAttributes(events);
+        var spanAndEventAttributes = detailsAttributes.isEmpty()
+                ? attributes
+                : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
+
         // Iterate over each attribute key-value pair
-        for (KeyValue attribute : attributes) {
+        for (KeyValue attribute : spanAndEventAttributes) {
             var key = attribute.getKey();
             var value = attribute.getValue();
 
@@ -332,7 +339,7 @@ public class OpenTelemetryMapper {
 
         // A well-known gen_ai.operation.name wins over the type inferred from the other attributes, then an MCP
         // tools/call, which instrumentations aren't required to mark as execute_tool
-        extractStringAttribute(attributes, GenAIMappingRules.OPERATION_NAME_ATTR)
+        extractStringAttribute(spanAndEventAttributes, GenAIMappingRules.OPERATION_NAME_ATTR)
                 .flatMap(GenAIMappingRules::spanTypeOf)
                 .or(() -> extractStringAttribute(attributes, McpMappingRules.METHOD_NAME_ATTR)
                         .flatMap(McpMappingRules::spanTypeOf))
@@ -421,25 +428,36 @@ public class OpenTelemetryMapper {
      * @param output the output node to populate
      */
     private static void extractToolOutputEvent(List<Span.Event> events, ObjectNode output) {
-        findLastEvent(events, TOOL_OUTPUT_EVENT_NAME)
+        findLastEvent(events, Set.of(TOOL_OUTPUT_EVENT_NAME))
                 .ifPresent(event -> event.getAttributesList().stream()
                         .filter(attribute -> TOOL_OUTPUT_CONTENT_KEYS.contains(attribute.getKey()))
                         .forEach(attribute -> extractToJsonColumn(output, attribute.getKey(), attribute.getValue())));
     }
 
     /**
-     * Finds the last span event with the given name; the last one wins when several exist.
+     * Finds the last span event with one of the given names; the last one wins when several exist.
      */
-    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, String name) {
+    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, Set<String> names) {
         if (CollectionUtils.isEmpty(events)) {
             return Optional.empty();
         }
         return events.stream()
-                .filter(event -> name.equals(event.getName()))
+                .filter(event -> names.contains(event.getName()))
                 .reduce((first, second) -> second);
     }
 
     private static final String EXCEPTION_EVENT_NAME = "exception";
+    /** The GenAI exception events, which carry the same attributes as the core {@code exception} event. */
+    private static final Set<String> EXCEPTION_EVENT_NAMES = Set.of(
+            EXCEPTION_EVENT_NAME,
+            "gen_ai.client.inference.exception",
+            "gen_ai.client.operation.exception",
+            "gen_ai.client.embeddings.exception",
+            "gen_ai.client.invoke_agent.exception",
+            "gen_ai.execute_tool.exception",
+            "gen_ai.client.fetch_response.exception",
+            "gen_ai.invoke_agent.exception");
+    private static final String ERROR_TYPE_ATTR = "error.type";
     private static final String EXCEPTION_TYPE_ATTR = "exception.type";
     private static final String EXCEPTION_MESSAGE_ATTR = "exception.message";
     private static final String EXCEPTION_STACKTRACE_ATTR = "exception.stacktrace";
@@ -450,24 +468,32 @@ public class OpenTelemetryMapper {
      * surface as errors instead of hiding the failure inside raw event metadata. Both signals are
      * OTel core conventions emitted by every instrumentation, not PydanticAI-specific:
      * <ul>
-     *     <li>An {@code exception} span event (from {@code Span.record_exception}) carrying
-     *     {@code exception.type} / {@code exception.message} / {@code exception.stacktrace}.</li>
+     *     <li>An {@code exception} span event (from {@code Span.record_exception}), or one of the GenAI exception
+     *     events such as {@code gen_ai.client.inference.exception}, carrying {@code exception.type} (or
+     *     {@code error.type}) / {@code exception.message} / {@code exception.stacktrace}.</li>
      *     <li>A span {@code STATUS_CODE_ERROR} status with an optional message.</li>
      * </ul>
-     * The exception event is richer, so it takes precedence; the last one wins when several exist.
+     * The exception event is richer, so it takes precedence. When several exist, the last one with a stacktrace
+     * wins, else the last one.
      *
      * @param otelSpan the OpenTelemetry span to inspect
      * @return the extracted error info, or empty when the span did not fail
      */
     static Optional<ErrorInfo> extractErrorInfo(Span otelSpan) {
-        var exceptionEvent = findLastEvent(otelSpan.getEventsList(), EXCEPTION_EVENT_NAME);
+        // A GenAI exception event often repeats the core one without its stacktrace, so the richer event wins
+        var withStacktrace = otelSpan.getEventsList().stream()
+                .filter(event -> StringUtils.isNotBlank(
+                        eventAttribute(event.getAttributesList(), EXCEPTION_STACKTRACE_ATTR)))
+                .toList();
+        var exceptionEvent = findLastEvent(withStacktrace, EXCEPTION_EVENT_NAMES)
+                .or(() -> findLastEvent(otelSpan.getEventsList(), EXCEPTION_EVENT_NAMES));
 
         if (exceptionEvent.isPresent()) {
             var attributes = exceptionEvent.get().getAttributesList();
             var message = eventAttribute(attributes, EXCEPTION_MESSAGE_ATTR);
             return Optional.of(ErrorInfo.builder()
-                    .exceptionType(StringUtils.firstNonBlank(
-                            eventAttribute(attributes, EXCEPTION_TYPE_ATTR), DEFAULT_EXCEPTION_TYPE))
+                    .exceptionType(StringUtils.firstNonBlank(eventAttribute(attributes, EXCEPTION_TYPE_ATTR),
+                            eventAttribute(attributes, ERROR_TYPE_ATTR), DEFAULT_EXCEPTION_TYPE))
                     .message(message)
                     .traceback(StringUtils.firstNonBlank(
                             eventAttribute(attributes, EXCEPTION_STACKTRACE_ATTR), message, DEFAULT_EXCEPTION_TYPE))

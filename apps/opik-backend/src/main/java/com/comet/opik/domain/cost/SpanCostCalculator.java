@@ -54,15 +54,28 @@ class SpanCostCalculator {
     private static BigDecimal bedrockCost(ModelPrice modelPrice, BedrockConverseNativeUsage usage) {
         int tierBasis = tierBasis(usage.toOpenAiLike().promptTokens());
         BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
+        BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
         BigDecimal fiveMinuteWritePrice = orInputPrice(
                 modelPrice.effectiveCacheCreationInputTokenPrice(tierBasis), inputPrice);
-        return cost(inputPrice, usage.inputTokens())
+        long audioInputTokens = partAtOwnRate(modelPrice.inputAudioTokenPrice(), usage.audioInputTokens(),
+                usage.inputTokens());
+        long imageInputTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(), usage.imageInputTokens(),
+                usage.inputTokens() - audioInputTokens);
+        long audioOutputTokens = partAtOwnRate(modelPrice.outputAudioTokenPrice(), usage.audioOutputTokens(),
+                usage.outputTokens());
+        return cost(inputPrice, usage.inputTokens() - audioInputTokens - imageInputTokens)
+                .add(cost(scaledToTier(modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        audioInputTokens))
+                .add(cost(scaledToTier(modelPrice.inputImageTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        imageInputTokens))
                 .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
                         usage.cacheReadInputTokens()))
                 .add(cost(fiveMinuteWritePrice, usage.cacheWriteInputTokens() - usage.cacheWrite1hInputTokens()))
                 .add(cost(oneHourWritePrice(modelPrice, tierBasis, fiveMinuteWritePrice),
                         usage.cacheWrite1hInputTokens()))
-                .add(cost(modelPrice.effectiveOutputPrice(tierBasis), usage.outputTokens()));
+                .add(cost(outputPrice, usage.outputTokens() - audioOutputTokens))
+                .add(cost(scaledToTier(modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        audioOutputTokens));
     }
 
     private static BigDecimal geminiCost(ModelPrice modelPrice, GeminiNativeUsage usage) {
@@ -70,11 +83,39 @@ class SpanCostCalculator {
         int tierBasis = tierBasis(promptTokens);
         BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
         BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
+        BigDecimal cacheReadPrice = modelPrice.effectiveCacheReadInputTokenPrice(tierBasis);
         long cachedTokens = Math.min(usage.cachedContentTokenCount(), promptTokens);
-        return cost(inputPrice, promptTokens - cachedTokens)
-                .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
-                        cachedTokens))
-                .add(cost(outputPrice, usage.candidatesTokenCount()))
+        // Without a modality cache-read rate, cached modality tokens bill at the cache-read rate, as LiteLLM does.
+        long cachedAudioTokens = partAtOwnRate(modelPrice.cacheReadInputAudioTokenPrice(),
+                usage.cachedAudioTokenCount(), cachedTokens);
+        long cachedImageTokens = partAtOwnRate(modelPrice.cacheReadInputImageTokenPrice(),
+                usage.cachedImageTokenCount(), cachedTokens - cachedAudioTokens);
+        long uncachedTokens = promptTokens - cachedTokens;
+        long audioPromptTokens = partAtOwnRate(modelPrice.inputAudioTokenPrice(),
+                uncached(usage.audioPromptTokenCount(), usage.cachedAudioTokenCount()), uncachedTokens);
+        long imagePromptTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(),
+                uncached(usage.imagePromptTokenCount(), usage.cachedImageTokenCount()),
+                uncachedTokens - audioPromptTokens);
+        long audioCandidatesTokens = partAtOwnRate(modelPrice.outputAudioTokenPrice(),
+                usage.audioCandidatesTokenCount(), usage.candidatesTokenCount());
+        long imageCandidatesTokens = partAtOwnRate(modelPrice.outputImageTokenPrice(),
+                usage.imageCandidatesTokenCount(), usage.candidatesTokenCount() - audioCandidatesTokens);
+        return cost(inputPrice, uncachedTokens - audioPromptTokens - imagePromptTokens)
+                .add(cost(scaledToTier(modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        audioPromptTokens))
+                .add(cost(scaledToTier(modelPrice.inputImageTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        imagePromptTokens))
+                .add(cost(orInputPrice(cacheReadPrice, inputPrice),
+                        cachedTokens - cachedAudioTokens - cachedImageTokens))
+                .add(cost(scaledToTier(modelPrice.cacheReadInputAudioTokenPrice(),
+                        modelPrice.cacheReadInputTokenPrice(), cacheReadPrice), cachedAudioTokens))
+                .add(cost(scaledToTier(modelPrice.cacheReadInputImageTokenPrice(),
+                        modelPrice.cacheReadInputTokenPrice(), cacheReadPrice), cachedImageTokens))
+                .add(cost(outputPrice, usage.candidatesTokenCount() - audioCandidatesTokens - imageCandidatesTokens))
+                .add(cost(scaledToTier(modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        audioCandidatesTokens))
+                .add(cost(scaledToTier(modelPrice.outputImageTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        imageCandidatesTokens))
                 .add(cost(orInputPrice(scaledToTier(modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(),
                         outputPrice), outputPrice), usage.thoughtsTokenCount()));
     }
@@ -84,17 +125,29 @@ class SpanCostCalculator {
         BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
         BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
 
-        // Audio and reasoning are subsets of the prompt and completion, split out only when they have a rate of their
-        // own; otherwise they bill as text.
-        long audioPromptTokens = isPositive(modelPrice.inputAudioTokenPrice()) ? usage.audioPromptTokens() : 0;
+        // Audio, image and reasoning are subsets of the prompt and completion, split out only when they have a rate of
+        // their own; otherwise they bill as text. The cached part of each modality comes out of the cache the same way.
+        BigDecimal cacheReadPrice = modelPrice.effectiveCacheReadInputTokenPrice(tierBasis);
+        // Without a modality cache-read rate, cached modality tokens bill at the cache-read rate, as LiteLLM does.
+        long cachedAudioTokens = partAtOwnRate(modelPrice.cacheReadInputAudioTokenPrice(), usage.cachedAudioTokens(),
+                usage.cachedTokens());
+        long cachedImageTokens = partAtOwnRate(modelPrice.cacheReadInputImageTokenPrice(), usage.cachedImageTokens(),
+                usage.cachedTokens() - cachedAudioTokens);
+        long uncachedTokens = usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens();
+        long audioPromptTokens = partAtOwnRate(modelPrice.inputAudioTokenPrice(),
+                uncached(usage.audioPromptTokens(), usage.cachedAudioTokens()), uncachedTokens);
+        long imagePromptTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(),
+                uncached(usage.imagePromptTokens(), usage.cachedImageTokens()), uncachedTokens - audioPromptTokens);
         // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
         long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                .orElse(usage.promptTokens() - usage.cachedTokens() - usage.cacheWriteTokens() - audioPromptTokens));
+                .orElse(uncachedTokens - audioPromptTokens - imagePromptTokens));
         long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
                 ? usage.audioCompletionTokens()
                 : 0;
+        long imageCompletionTokens = partAtOwnRate(modelPrice.outputImageTokenPrice(),
+                usage.imageCompletionTokens(), usage.completionTokens() - audioCompletionTokens);
         long textCompletionTokens = Math.max(0, Optional.ofNullable(usage.textCompletionTokens())
-                .orElse(usage.completionTokens() - audioCompletionTokens));
+                .orElse(usage.completionTokens() - audioCompletionTokens - imageCompletionTokens));
         long reasoningTokens = isPositive(modelPrice.outputReasoningTokenPrice())
                 ? Math.clamp(usage.reasoningTokens(), 0, textCompletionTokens)
                 : 0;
@@ -104,13 +157,21 @@ class SpanCostCalculator {
         return cost(inputPrice, textPromptTokens)
                 .add(cost(scaledToTier(modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
                         audioPromptTokens))
-                .add(cost(orInputPrice(modelPrice.effectiveCacheReadInputTokenPrice(tierBasis), inputPrice),
-                        usage.cachedTokens()))
+                .add(cost(scaledToTier(modelPrice.inputImageTokenPrice(), modelPrice.inputPrice(), inputPrice),
+                        imagePromptTokens))
+                .add(cost(orInputPrice(cacheReadPrice, inputPrice),
+                        usage.cachedTokens() - cachedAudioTokens - cachedImageTokens))
+                .add(cost(scaledToTier(modelPrice.cacheReadInputAudioTokenPrice(),
+                        modelPrice.cacheReadInputTokenPrice(), cacheReadPrice), cachedAudioTokens))
+                .add(cost(scaledToTier(modelPrice.cacheReadInputImageTokenPrice(),
+                        modelPrice.cacheReadInputTokenPrice(), cacheReadPrice), cachedImageTokens))
                 .add(cost(fiveMinuteWritePrice, usage.cacheWriteTokens() - usage.cacheWrite1hTokens()))
                 .add(cost(oneHourWritePrice(modelPrice, tierBasis, fiveMinuteWritePrice), usage.cacheWrite1hTokens()))
                 .add(cost(outputPrice, textCompletionTokens - reasoningTokens))
                 .add(cost(scaledToTier(modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
                         audioCompletionTokens))
+                .add(cost(scaledToTier(modelPrice.outputImageTokenPrice(), modelPrice.outputPrice(), outputPrice),
+                        imageCompletionTokens))
                 .add(cost(scaledToTier(modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
                         reasoningTokens));
     }
@@ -166,6 +227,16 @@ class SpanCostCalculator {
         return isPositive(baseTextRate) && tierTextRate.compareTo(baseTextRate) != 0
                 ? baseRate.multiply(tierTextRate).divide(baseTextRate, MathContext.DECIMAL64)
                 : baseRate;
+    }
+
+    // A modality's part of a bucket bills at the modality's rate only when it has one, and never beyond the bucket.
+    private static long partAtOwnRate(BigDecimal rate, long part, long bucket) {
+        return isPositive(rate) ? Math.clamp(part, 0, Math.max(0, bucket)) : 0;
+    }
+
+    // A modality's input count includes its cache reads, which bill as cache.
+    private static long uncached(long input, long cacheRead) {
+        return input - Math.clamp(cacheRead, 0, Math.max(0, input));
     }
 
     // A provider that publishes no cache rate bills its cached tokens as plain input.

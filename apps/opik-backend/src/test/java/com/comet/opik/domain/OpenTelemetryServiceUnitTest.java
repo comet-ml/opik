@@ -65,6 +65,8 @@ class OpenTelemetryServiceUnitTest {
     @Mock
     private ProjectService projectService;
     @Mock
+    private FeedbackScoreService feedbackScoreService;
+    @Mock
     private RedissonReactiveClient redisson;
     @Mock
     private RBucketReactive<Object> bucket;
@@ -88,7 +90,7 @@ class OpenTelemetryServiceUnitTest {
         var config = OpenTelemetryConfig.builder().ttl(io.dropwizard.util.Duration.minutes(5)).build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                redisson);
+                feedbackScoreService, redisson);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));

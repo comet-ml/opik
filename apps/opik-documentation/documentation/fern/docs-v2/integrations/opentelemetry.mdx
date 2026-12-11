@@ -154,13 +154,13 @@ smolagents, LiveKit and Langfuse.
 
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
-| Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Input | `gen_ai.prompt`, `gen_ai.prompt.variables`, `gen_ai.input.*` (except `gen_ai.input.messages_ref`), `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.memory.query.text` | `input.value` | `input`, `input.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*` (except `gen_ai.output.messages_ref` and `gen_ai.output.type`), `gen_ai.tool.call.result`, `gen_ai.retrieval.documents`, `gen_ai.memory.records` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source`, `openai.api.type`, `openai.response.system_fingerprint`, `aws.bedrock.guardrail.id`, `aws.bedrock.knowledge_base.id`, `azure.resource_provider.namespace`, the MCP `mcp.*` and A2A `a2a.*` attributes | | `opik.metadata.*`, `server.address`, `server.port`, `client.address`, `client.port`, `error.type`, `network.*`, `rpc.*`, `jsonrpc.*` |
+| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source`, `openai.api.type`, `openai.response.system_fingerprint`, `aws.bedrock.guardrail.id`, `aws.bedrock.knowledge_base.id`, `azure.resource_provider.namespace`, the MCP `mcp.*` and A2A `a2a.*` attributes | | `opik.metadata.*`, `server.address`, `server.port`, `client.address`, `client.port`, `error.type`, `network.*`, `rpc.*`, `jsonrpc.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -168,7 +168,14 @@ smolagents, LiveKit and Langfuse.
 Some other rules apply:
 
 - A more specific attribute has priority over a prefix. For example, `gen_ai.request.model` sets the model, and the
-  other `gen_ai.request.*` attributes go to the input.
+  other `gen_ai.request.*` attributes go to the metadata.
+- In the metadata, `gen_ai.request.*`, `gen_ai.response`, `gen_ai.response.*`, `gen_ai.retrieval.*`, `gen_ai.memory.*`,
+  `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.token.*`, the `*_ref` attributes and the other
+  exact `gen_ai.*` keys keep their full name as the key, for example `gen_ai.request.max_tokens`. `gen_ai.tool.*`,
+  `gen_ai.agent.*` and `gen_ai.cost.*` are stored without the prefix, for example `gen_ai.tool.name` as `name`.
+- A bare `gen_ai.response` attribute is stored whole in the metadata under `gen_ai.response`.
+- The `*_ref` attributes are URIs that point to content stored outside the span, so Opik stores them in the metadata
+  and keeps the input and output for the content itself.
 - `gen_ai.usage.cost` and `gen_ai.usage.cost.amount` set the span's estimated cost. `gen_ai.usage.cost.currency` and
   `gen_ai.usage.cost.source` are stored in metadata. Opik doesn't convert currencies: estimated cost is displayed and
   aggregated as USD, whatever currency is reported.
@@ -180,21 +187,53 @@ Some other rules apply:
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
 - A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
-  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
-  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type. Without a well-known
-  `gen_ai.operation.name`, an MCP span with `mcp.method.name` `tools/call` is a `tool` span.
+  `embeddings` and `realtime_inference` set the span type to `llm`, `execute_tool` sets it to `tool`, and
+  `invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`, `plan`, `retrieval`, `fetch_response`,
+  `user_speech`, `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`,
+  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type. Without a
+  well-known `gen_ai.operation.name`, an MCP span with `mcp.method.name` `tools/call` is a `tool` span.
 - The general attributes in the metadata row (`server.*`, `client.*`, `network.*`, `rpc.*`, `jsonrpc.*`,
   `error.type`) and the MCP and A2A attributes keep their full names as metadata keys, for example `network.transport`.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
-- Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
-  error of the span.
+- Opik adds the span events to the metadata of the span, under `opentelemetry.events`, except the
+  `gen_ai.client.inference.operation.details` event, which becomes the input and output of the span (see
+  [GenAI span events](#genai-span-events)). An `exception` event, a GenAI exception event, or a span status of `ERROR`,
+  becomes the error of the span.
 
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
   the key. If the input of your spans shows only attribute names from your framework, set `input.value` and
   `output.value` (or the GenAI attributes) on the spans that you want to read in Opik.
 </Note>
+
+### GenAI span events
+
+Opik reads the span events of the
+[GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-events/):
+
+| Event | Becomes |
+| --- | --- |
+| `gen_ai.evaluation.result` | A feedback score on the span. `gen_ai.evaluation.name` is the score name, `gen_ai.evaluation.score.value` its value, `gen_ai.evaluation.score.label` its category and `gen_ai.evaluation.explanation` its reason. |
+| `gen_ai.client.inference.operation.details` | The input, output and metadata of the span. Its attributes, such as `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` and `gen_ai.tool.definitions`, map like the span attributes in the table above. |
+| `gen_ai.client.inference.exception`, `gen_ai.client.operation.exception`, `gen_ai.client.embeddings.exception`, `gen_ai.client.invoke_agent.exception`, `gen_ai.execute_tool.exception`, `gen_ai.client.fetch_response.exception`, `gen_ai.invoke_agent.exception` | The error of the span, like an `exception` event: `exception.type` (or `error.type`), `exception.message` and `exception.stacktrace`. |
+
+- The `gen_ai.evaluation.*` attributes set on a span also become a feedback score on that span, and stay in its
+  metadata.
+- Evaluation events also stay in the span events, with their `gen_ai.response.id` and time.
+- A feedback score needs a name and a finite numeric value in the feedback score range. An evaluation with only a label,
+  or with a value that is not a number, makes no score.
+- A span keeps one feedback score per name: the last evaluation of a name wins. Sending the same batch again replaces
+  the scores rather than adding new ones. The scores have the source `sdk`. An evaluation event replaces the score from
+  the span evaluation attributes with the same name.
+- If Opik fails to store the feedback scores, the export fails even though the spans are stored. This is deliberate:
+  the exporter sends the batch again, which stores the same spans and scores again instead of losing the scores.
+- When both the span and an operation details event set the same attribute, the span attribute wins and the value of
+  the event is discarded.
+- When a span has several exception events, the last one with an `exception.stacktrace` becomes the error of the span,
+  or the last one if none has a stacktrace. Exception events also stay in the span events, so the others are not lost.
+- Other events, such as `gen_ai.client.realtime_session.started` and `gen_ai.client.realtime_session.ended`, stay in the
+  span events.
 
 ## Opik-specific span attributes
 

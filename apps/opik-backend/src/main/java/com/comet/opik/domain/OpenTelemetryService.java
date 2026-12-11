@@ -1,10 +1,13 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.FeedbackScore;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
@@ -76,6 +79,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull TraceService traceService;
     private final @NonNull SpanService spanService;
     private final @NonNull ProjectService projectService;
+    private final @NonNull FeedbackScoreService feedbackScoreService;
     private final @NonNull RedissonReactiveClient redisson;
     private final @NonNull OpenTelemetryConfig config;
     private final @NonNull JacksonConfig jacksonConfig;
@@ -86,12 +90,14 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull TraceService traceService,
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
+            @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull RedissonReactiveClient redisson) {
         this.config = config;
         this.jacksonConfig = jacksonConfig;
         this.traceService = traceService;
         this.spanService = spanService;
         this.projectService = projectService;
+        this.feedbackScoreService = feedbackScoreService;
         this.redisson = redisson;
     }
 
@@ -249,7 +255,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
             // get or create a mapping of otel trace id -> opik trace id
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
-                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project.name(), integrationName));
+                    .flatMap(traceMapper -> doStoreSpans(otelSpans, traceMapper, project, integrationName));
         });
     }
 
@@ -261,15 +267,16 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return "otelTraceId:" + workspaceId + ":" + projectId + ":" + otelId;
     }
 
-    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, String projectName,
+    private Mono<Long> doStoreSpans(List<Span> otelSpans, Map<String, UUID> traceIdMapper, Project project,
             String integrationName) {
+        var projectName = project.name();
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
         Set<UUID> overriddenTraceIds = new HashSet<>();
 
         // converts otel spans into opik spans, using the mapped opik trace id
-        var opikSpans = otelSpans.stream()
+        var mappedSpans = otelSpans.stream()
                 .map(otelSpan -> {
                     var otelTraceIdBase64 = base64OtelId(otelSpan.getTraceId());
 
@@ -278,11 +285,19 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     OpenTelemetryMapper.extractOpikTraceId(otelSpan)
                             .ifPresent(overriddenTraceIds::add);
 
-                    return OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName);
+                    var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, opikTraceId, integrationName).toBuilder()
+                            .projectName(projectName)
+                            .build();
+                    return Map.entry(otelSpan, opikSpan);
                 })
-                .map(opikSpan -> opikSpan.toBuilder()
-                        .projectName(projectName)
-                        .build())
+                .toList();
+        var opikSpans = mappedSpans.stream().map(Map.Entry::getValue).toList();
+
+        // The GenAI evaluations of a span become its feedback scores. A resent batch maps to the same span ids and
+        // score names, so it replaces the scores rather than adding to them.
+        var feedbackScores = mappedSpans.stream()
+                .flatMap(entry -> OpenTelemetryEventsMapper.extractFeedbackScores(entry.getKey()).stream()
+                        .map(score -> toSpanScore(entry.getValue(), score)))
                 .toList();
 
         // Some integrations (e.g. PydanticAI/Logfire) put cumulative usage tokens on parent/agent spans
@@ -362,7 +377,26 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             dedupedSpans.size());
 
                     return spanService.create(spanBatch);
-                }));
+                }))
+                // After the spans, not alongside them: the score events lead to span lookups (annotation queue
+                // routing). A failed score insert fails the export on purpose, so the exporter resends the batch,
+                // which stores the same spans and scores again rather than losing the scores.
+                .flatMap(storedSpans -> feedbackScores.isEmpty()
+                        ? Mono.just(storedSpans)
+                        : feedbackScoreService.scoreBatchOfProjectSpans(project.id(), feedbackScores)
+                                .thenReturn(storedSpans));
+    }
+
+    private static FeedbackScoreBatchItem toSpanScore(com.comet.opik.api.Span span, FeedbackScore score) {
+        return FeedbackScoreBatchItem.builder()
+                .id(span.id())
+                .projectName(span.projectName())
+                .name(score.name())
+                .value(score.value())
+                .categoryName(score.categoryName())
+                .reason(score.reason())
+                .source(score.source())
+                .build();
     }
 
     private Mono<Map<String, UUID>> otelToOpikTraceIdMapper(Map<ByteString, Long> otelTraceIds, UUID projectId,

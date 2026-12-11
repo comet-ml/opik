@@ -1,6 +1,7 @@
 package com.comet.opik.domain.mapping.otel;
 
 import com.comet.opik.domain.SpanType;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRule;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -24,22 +25,45 @@ public final class GenAIMappingRules {
 
     public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
 
-    // The well-known gen_ai.operation.name values. Agent, workflow and retrieval operations aren't model calls, even
-    // when they carry attributes that would type them llm (e.g. gen_ai.system_instructions on invoke_agent).
-    private static final Map<String, SpanType> SPAN_TYPE_BY_OPERATION = Map.of(
-            "chat", SpanType.llm,
-            "text_completion", SpanType.llm,
-            "generate_content", SpanType.llm,
-            "embeddings", SpanType.llm,
-            "execute_tool", SpanType.tool,
-            "invoke_agent", SpanType.general,
-            "create_agent", SpanType.general,
-            "invoke_workflow", SpanType.general,
-            "retrieval", SpanType.general);
+    // The well-known gen_ai.operation.name values. Agent, workflow, retrieval and memory operations aren't model calls,
+    // even when they carry attributes that would type them llm (e.g. gen_ai.system_instructions on invoke_agent).
+    // fetch_response reads back a stored response without running inference.
+    private static final Map<String, SpanType> SPAN_TYPE_BY_OPERATION = Map.ofEntries(
+            Map.entry("chat", SpanType.llm),
+            Map.entry("text_completion", SpanType.llm),
+            Map.entry("generate_content", SpanType.llm),
+            Map.entry("embeddings", SpanType.llm),
+            Map.entry("realtime_inference", SpanType.llm),
+            Map.entry("execute_tool", SpanType.tool),
+            Map.entry("invoke_agent", SpanType.general),
+            Map.entry("create_agent", SpanType.general),
+            Map.entry("invoke_workflow", SpanType.general),
+            Map.entry("invoke_runner", SpanType.general),
+            Map.entry("plan", SpanType.general),
+            Map.entry("retrieval", SpanType.general),
+            Map.entry("fetch_response", SpanType.general),
+            Map.entry("user_speech", SpanType.general),
+            Map.entry("search_memory", SpanType.general),
+            Map.entry("create_memory", SpanType.general),
+            Map.entry("update_memory", SpanType.general),
+            Map.entry("upsert_memory", SpanType.general),
+            Map.entry("delete_memory", SpanType.general),
+            Map.entry("create_memory_store", SpanType.general),
+            Map.entry("delete_memory_store", SpanType.general));
 
     private static final List<OpenTelemetryMappingRule> RULES = List.of(
+            // Exact keys: the legacy indexed gen_ai.prompt.<n>.* attributes keep falling to the input.
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.prompt").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.INPUT).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.prompt.variables").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.INPUT)
+                    .build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.prompt.name").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.prompt.version").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.completion").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.OUTPUT)
                     .build(),
@@ -53,10 +77,6 @@ public final class GenAIMappingRules {
                     .rule("gen_ai.request.model").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.MODEL)
                     .spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.request.temperature").source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA)
-                    .spanType(SpanType.llm).build(),
-            OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.response.id").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
@@ -65,9 +85,6 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule(TIME_TO_FIRST_CHUNK_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.TTFT)
                     .build(),
-            OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.response.finish_reasons").source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.system").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.PROVIDER)
                     .spanType(SpanType.llm).build(),
@@ -100,6 +117,17 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.usage.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.USAGE).spanType(SpanType.llm).build(),
+            // URIs of content stored elsewhere and the requested output type, not content: before the input/output
+            // prefixes.
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.input.messages_ref").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.output.messages_ref").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.output.type").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.input.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.INPUT).spanType(SpanType.llm).build(),
@@ -109,6 +137,9 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.system_instructions").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.INPUT).spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.system_instructions_ref").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.cost.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).spanType(SpanType.llm).build(),
@@ -124,29 +155,87 @@ public final class GenAIMappingRules {
                     .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT)
                     .spanType(SpanType.tool).build(),
             OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.tool.definitions_ref").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.tool.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.agent.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            // The query and the results of a retrieval or memory operation, before their metadata prefixes.
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.token.type").source(SOURCE)
+                    .rule("gen_ai.retrieval.query.text").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.INPUT).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.retrieval.documents").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.memory.query.text").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.INPUT).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.memory.records").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT).build(),
+            // Settings and identifiers, not content. Full keys: their suffixes overlap (e.g. service_tier on the
+            // request and the response, id on the agent and the main agent).
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.retrieval.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.memory.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.main_agent.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.transfer.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.skill.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.token.").isPrefix(true).keepKey(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.framework").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.request.").isPrefix(true).source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.INPUT).build(),
+                    .rule("gen_ai.request.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.response").isPrefix(true).source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT).build(),
+                    .rule("gen_ai.response").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule(OPERATION_NAME_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
+            // The evaluation attributes also make a feedback score, see OpenTelemetryEventsMapper
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_NAME_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_VALUE_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_LABEL_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_EXPLANATION_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)
-                    .outcome(OpenTelemetryMappingRule.Outcome.THREAD_ID).build());
+                    .outcome(OpenTelemetryMappingRule.Outcome.THREAD_ID).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.conversation.compacted").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.realtime_session.id").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.data_source.id").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.embeddings.dimension.count").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build());
 
     public static List<OpenTelemetryMappingRule> getRules() {
         return RULES;

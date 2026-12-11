@@ -51,6 +51,12 @@ public interface FeedbackScoreService {
     Mono<Void> scoreSpan(UUID spanId, FeedbackScore score);
 
     Mono<Void> scoreBatchOfSpans(List<FeedbackScoreBatchItem> scores);
+
+    /**
+     * Scores spans of one project that the caller already resolved in the request's workspace, so the project isn't
+     * looked up again by name. Runs no blocking call: only the ClickHouse inserts.
+     */
+    Mono<Void> scoreBatchOfProjectSpans(UUID projectId, List<FeedbackScoreBatchItem> scores);
     Mono<Void> scoreBatchOfTraces(List<FeedbackScoreBatchItem> scores);
 
     Mono<Void> deleteSpanScore(UUID id, DeleteFeedbackScore score);
@@ -153,6 +159,30 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
     }
 
     @Override
+    public Mono<Void> scoreBatchOfProjectSpans(@NonNull UUID projectId, @NonNull List<FeedbackScoreBatchItem> scores) {
+        if (scores.isEmpty()) {
+            return Mono.empty();
+        }
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            String userName = ctx.get(RequestContext.USER_NAME);
+            var projectScores = scores.stream()
+                    .map(score -> {
+                        idGenerator.validateIdNotInFuture(score.id(), EntityType.SPAN.getType());
+                        return score.toBuilder().projectId(projectId).build();
+                    })
+                    .toList();
+            Set<UUID> entityIds = projectScores.stream().map(FeedbackScoreBatchItem::id).collect(Collectors.toSet());
+
+            return getAuthor()
+                    .flatMap(author -> saveScores(EntityType.SPAN, projectScores, author))
+                    .doOnSuccess(__ -> eventBus.post(
+                            new FeedbackScoresCreated(entityIds, EntityType.SPAN, workspaceId, userName, projectId)))
+                    .then();
+        });
+    }
+
+    @Override
     public Mono<Void> scoreBatchOfTraces(@NonNull List<FeedbackScoreBatchItem> scores) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
@@ -215,25 +245,27 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
             EntityType entityType, List<ProjectDto<T>> projects) {
         return getAuthor()
                 .flatMap(author -> Flux.fromIterable(projects)
-                        .flatMap(projectDto -> {
-                            var partitioned = projectDto.scores().stream()
-                                    .collect(Collectors.partitioningBy(
-                                            s -> ASSERTION_RESULTS == s.scoreDestination()));
-
-                            var assertionScores = partitioned.get(true);
-                            var regularScores = partitioned.get(false);
-
-                            Mono<Long> insertRegular = CollectionUtils.isEmpty(regularScores)
-                                    ? Mono.just(0L)
-                                    : dao.scoreBatchOf(entityType, regularScores, author.orElse(null));
-
-                            Mono<Long> insertAssertions = CollectionUtils.isEmpty(assertionScores)
-                                    ? Mono.just(0L)
-                                    : assertionResultService.insertBatch(entityType, assertionScores);
-
-                            return Mono.zip(insertRegular, insertAssertions, Long::sum);
-                        })
+                        .flatMap(projectDto -> saveScores(entityType, projectDto.scores(), author))
                         .reduce(0L, Long::sum));
+    }
+
+    private Mono<Long> saveScores(EntityType entityType, List<? extends FeedbackScoreItem> scores,
+            Optional<String> author) {
+        var partitioned = scores.stream()
+                .collect(Collectors.partitioningBy(s -> ASSERTION_RESULTS == s.scoreDestination()));
+
+        var assertionScores = partitioned.get(true);
+        var regularScores = partitioned.get(false);
+
+        Mono<Long> insertRegular = CollectionUtils.isEmpty(regularScores)
+                ? Mono.just(0L)
+                : dao.scoreBatchOf(entityType, regularScores, author.orElse(null));
+
+        Mono<Long> insertAssertions = CollectionUtils.isEmpty(assertionScores)
+                ? Mono.just(0L)
+                : assertionResultService.insertBatch(entityType, assertionScores);
+
+        return Mono.zip(insertRegular, insertAssertions, Long::sum);
     }
 
     private <T extends FeedbackScoreItem> List<ProjectDto<T>> mergeProjectsAndScores(

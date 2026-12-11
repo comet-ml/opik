@@ -112,9 +112,9 @@ public class OpenTelemetryMappingUtils {
     /**
      * Computes the storage key for an attribute under a mapping rule.
      * <p>
-     * For exact-match rules the original key is returned unchanged. For prefix rules the
-     * prefix is stripped and any leading dot on the suffix is removed. The suffix may be
-     * empty, in which case the caller should typically merge the value into the enclosing object.
+     * For exact-match rules, and prefix rules that keep the key, the original key is returned unchanged. For other
+     * prefix rules the prefix is stripped and any leading dot on the suffix is removed. The suffix may be empty, in
+     * which case the caller should typically merge the value into the enclosing object.
      * If a prefix rule does not actually match the key (key shorter than the prefix, or the
      * stripped suffix does not start with a dot when the prefix lacks one), the original
      * key is returned unchanged.
