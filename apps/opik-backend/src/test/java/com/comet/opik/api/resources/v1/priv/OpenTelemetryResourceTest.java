@@ -2168,6 +2168,7 @@ class OpenTelemetryResourceTest {
                     genAiStringCase("gen_ai.token.modality", MappedField.METADATA),
                     genAiCase("gen_ai.conversation.compacted", AnyValue.newBuilder().setBoolValue(true).build(),
                             JsonUtils.getMapper().valueToTree(true), MappedField.METADATA),
+                    genAiDoubleCase("gen_ai.request.temperature"),
                     genAiIntCase("gen_ai.request.max_tokens"),
                     genAiIntCase("gen_ai.request.choice.count"),
                     genAiDoubleCase("gen_ai.request.top_p"),
@@ -2183,6 +2184,7 @@ class OpenTelemetryResourceTest {
                     genAiStringCase("gen_ai.request.previous_response.id", MappedField.METADATA),
                     genAiStringCase("gen_ai.request.stream_cursor", MappedField.METADATA),
                     genAiStringCase("gen_ai.request.service_tier", MappedField.METADATA),
+                    genAiStringCase("gen_ai.response", MappedField.METADATA),
                     genAiStringArrayCase("gen_ai.response.finish_reasons"),
                     genAiStringCase("gen_ai.response.status", MappedField.METADATA),
                     genAiStringCase("gen_ai.response.service_tier", MappedField.METADATA));
