@@ -8,6 +8,8 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.OllamaService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
 import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
@@ -62,6 +64,7 @@ public class OllamaResource {
                     @ApiResponse(responseCode = "502", description = "Connection test failed - Ollama instance unreachable", content = @Content(schema = @Schema(implementation = OllamaConnectionTestResponse.class))),
                     @ApiResponse(responseCode = "503", description = "Ollama provider is disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
             })
+    @RequiredPermissions(WorkspaceUserPermission.AI_PROVIDER_UPDATE)
     public Response testConnection(
             @NotNull @Valid OllamaInstanceBaseUrlRequest request) {
         if (!isOllamaEnabled()) {
@@ -99,6 +102,7 @@ public class OllamaResource {
                     @ApiResponse(responseCode = "500", description = "Failed to fetch models"),
                     @ApiResponse(responseCode = "503", description = "Ollama provider is disabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
             })
+    @RequiredPermissions(WorkspaceUserPermission.AI_PROVIDER_UPDATE)
     public Response listModels(
             @NotNull @Valid OllamaInstanceBaseUrlRequest request) {
         if (!isOllamaEnabled()) {

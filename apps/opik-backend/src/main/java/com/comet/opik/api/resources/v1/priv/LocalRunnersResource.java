@@ -21,6 +21,8 @@ import com.comet.opik.domain.EndpointJobService;
 import com.comet.opik.domain.RunnerService;
 import com.comet.opik.infrastructure.LocalRunnerConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.utils.Offload;
@@ -115,6 +117,7 @@ public class LocalRunnersResource {
     @Path("/{runnerId}")
     @Operation(operationId = "disconnectRunner", summary = "Disconnect local runner", description = "Disconnect a local runner, terminating its connection and failing any pending jobs", responses = {
             @ApiResponse(responseCode = "204", description = "No content")})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response disconnectRunner(@PathParam("runnerId") UUID runnerId) {
         // Emit only on a real disconnect; no-op calls (already reaped / not owned) would
         // pollute the clean-shutdown vs heartbeat-reaper comparison.
@@ -139,6 +142,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "400", description = "Bad request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response registerAgents(@PathParam("runnerId") UUID runnerId,
             @RequestBody(description = "Map of agent name to agent definition", content = @Content(schema = @Schema(implementation = Object.class))) @NotNull @Valid Map<String, LocalRunner.Agent> agents) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -153,6 +157,7 @@ public class LocalRunnersResource {
     @Operation(operationId = "patchChecklist", summary = "Patch runner checklist", description = "Partial update of the runner's checklist (deep merge)", responses = {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response patchChecklist(@PathParam("runnerId") UUID runnerId,
             @RequestBody(content = @Content(schema = @Schema(implementation = Object.class))) @NotNull JsonNode updates) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -168,6 +173,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "200", description = "Heartbeat response", content = @Content(schema = @Schema(implementation = LocalRunnerHeartbeatResponse.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "410", description = "Gone", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response heartbeat(@PathParam("runnerId") UUID runnerId,
             @RequestBody(content = @Content(schema = @Schema(implementation = LocalRunnerHeartbeatRequest.class))) LocalRunnerHeartbeatRequest body) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -184,6 +190,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "201", description = "Job created", headers = @Header(name = "Location", description = "URI of the job")),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Conflict", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response createJob(
             @RequestBody(content = @Content(schema = @Schema(implementation = CreateLocalRunnerJobRequest.class))) @NotNull @Valid CreateLocalRunnerJobRequest request,
             @Context UriInfo uriInfo) {
@@ -216,6 +223,7 @@ public class LocalRunnersResource {
     @Operation(operationId = "nextJob", summary = "Next local runner job", description = "Long-poll for the next pending local runner job", responses = {
             @ApiResponse(responseCode = "200", description = "Job available, or null if no pending jobs", content = @Content(schema = @Schema(nullable = true, allOf = LocalRunnerJob.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public void nextJob(@PathParam("runnerId") UUID runnerId,
             @Suspended AsyncResponse asyncResponse) {
         long pollTimeoutSeconds = runnerConfig.getNextJobPollTimeout().toSeconds();
@@ -276,6 +284,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "400", description = "Bad request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response appendLogs(@PathParam("jobId") UUID jobId,
             @RequestBody(content = @Content(array = @ArraySchema(schema = @Schema(implementation = LocalRunnerLogEntry.class)))) @NotNull @Valid List<@NotNull LocalRunnerLogEntry> entries) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -290,6 +299,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "400", description = "Bad request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response reportResult(@PathParam("jobId") UUID jobId,
             @RequestBody(content = @Content(schema = @Schema(implementation = LocalRunnerJobResultRequest.class))) @NotNull @Valid LocalRunnerJobResultRequest result) {
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -303,6 +313,7 @@ public class LocalRunnersResource {
     @Operation(operationId = "cancelJob", summary = "Cancel local runner job", description = "Cancel a pending or running local runner job", responses = {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response cancelJob(@PathParam("jobId") UUID jobId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
@@ -318,6 +329,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "404", description = "Runner not found or not connected", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Runner does not support bridge", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response createBridgeCommand(@PathParam("runnerId") UUID runnerId,
             @RequestBody(content = @Content(schema = @Schema(implementation = BridgeCommandSubmitRequest.class))) @NotNull @Valid BridgeCommandSubmitRequest request,
             @Context UriInfo uriInfo) {
@@ -337,6 +349,7 @@ public class LocalRunnersResource {
     @Operation(operationId = "nextBridgeCommands", summary = "Poll next bridge commands", description = "Long-poll for pending bridge commands (batch)", responses = {
             @ApiResponse(responseCode = "200", description = "Commands batch", content = @Content(schema = @Schema(implementation = BridgeCommandBatchResponse.class))),
             @ApiResponse(responseCode = "404", description = "Not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public void nextBridgeCommands(@PathParam("runnerId") UUID runnerId,
             @Valid BridgeCommandNextRequest request,
             @Suspended AsyncResponse asyncResponse) {
@@ -373,6 +386,7 @@ public class LocalRunnersResource {
             @ApiResponse(responseCode = "204", description = "Result accepted"),
             @ApiResponse(responseCode = "404", description = "Command not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "Already completed", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_PLAYGROUND_USE)
     public Response reportBridgeResult(@PathParam("runnerId") UUID runnerId,
             @PathParam("commandId") UUID commandId,
             @RequestBody(content = @Content(schema = @Schema(implementation = BridgeCommandResultRequest.class))) @NotNull @Valid BridgeCommandResultRequest request) {

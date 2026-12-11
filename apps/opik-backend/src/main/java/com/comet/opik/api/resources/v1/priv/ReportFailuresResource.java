@@ -5,6 +5,8 @@ import com.comet.opik.api.ReportFailure;
 import com.comet.opik.api.ReportFailureType;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.ReportFailureService;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -56,6 +58,7 @@ public class ReportFailuresResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = ReportFailure.class))) @NotNull @Valid ReportFailure failure,
             @Context UriInfo uriInfo) {
