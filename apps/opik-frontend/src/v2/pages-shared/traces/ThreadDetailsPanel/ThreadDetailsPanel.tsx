@@ -3,7 +3,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   Calendar,
   Clock,
-  Coins,
   Download,
   ArrowUpRight,
   Hash,
@@ -34,8 +33,8 @@ import { Trace } from "@/types/traces";
 import { Filter } from "@/types/filters";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
-import CostBreakdownHoverCard from "@/shared/CostBreakdown/CostBreakdownHoverCard";
+import StatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/StatChip";
+import CostStatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/CostStatChip";
 import { manageToolFilter } from "@/v2/pages-shared/traces/spanTypeFilter";
 import CopyEntityActions from "@/v2/pages-shared/traces/CopyEntityActions/CopyEntityActions";
 import useAppStore from "@/store/AppStore";
@@ -468,12 +467,12 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
   const renderHeader = () => {
     return (
       <div className="flex flex-col gap-2">
-        <div className="comet-body-s flex w-full flex-wrap items-center gap-3 pl-1 text-foreground">
+        <div className="comet-body-s flex w-full flex-wrap items-center gap-2 text-foreground">
           <TooltipWrapper content="Thread start time">
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Calendar className="size-3.5 shrink-0 text-muted-slate" />
               {thread?.start_time ? formatDate(thread?.start_time) : "NA"}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           <TooltipWrapper
             content={
@@ -482,7 +481,7 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                 : "Number of messages in the thread"
             }
           >
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Hash className="size-3.5 shrink-0 text-muted-slate" />
               {thread?.number_of_messages
                 ? `${Math.max(
@@ -491,39 +490,31 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                     0,
                   )} messages`
                 : "NA"}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           <TooltipWrapper content="Thread duration">
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Clock className="size-3.5 shrink-0 text-muted-slate" />
               {formatDuration(thread?.duration, false)}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           {!isUndefined(thread?.total_estimated_cost) && (
-            <CostBreakdownHoverCard
+            <CostStatChip
+              cost={thread?.total_estimated_cost}
               target={{
                 kind: "thread",
                 projectId,
                 threadId,
                 cost: thread?.total_estimated_cost,
               }}
-              tooltip={`Estimated cost ${formatCost(
-                thread?.total_estimated_cost,
-                { modifier: "full" },
-              )}`}
-            >
-              <div className="flex items-center gap-1">
-                <Coins className="size-3.5 shrink-0 text-muted-slate" />
-                {formatCost(thread?.total_estimated_cost)}
-              </div>
-            </CostBreakdownHoverCard>
+            />
           )}
           {Boolean(threadFeedbackScores.length) && (
             <FeedbackScoreHoverCard scores={threadFeedbackScores}>
-              <div className="flex items-center gap-1">
+              <StatChip>
                 <PenLine className="size-3.5 shrink-0 text-muted-slate" />
                 {threadFeedbackScores.length} scores
-              </div>
+              </StatChip>
             </FeedbackScoreHoverCard>
           )}
         </div>
