@@ -343,43 +343,20 @@ public class ModelPriceTable {
             return null;
         }
 
-        BigDecimal inputPrice = Optional.ofNullable(modelCost.inputCostPerToken()).map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputPrice = Optional.ofNullable(modelCost.outputCostPerToken()).map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheCreationInputTokenPrice = Optional.ofNullable(modelCost.cacheCreationInputTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheReadInputTokenPrice = Optional.ofNullable(modelCost.cacheReadInputTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal videoOutputPrice = Optional.ofNullable(modelCost.outputCostPerVideoPerSecond())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal audioInputCharacterPrice = Optional.ofNullable(modelCost.inputCostPerCharacter())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal inputAudioTokenPrice = Optional.ofNullable(modelCost.inputCostPerAudioToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputAudioTokenPrice = Optional.ofNullable(modelCost.outputCostPerAudioToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal inputImageTokenPrice = Optional.ofNullable(modelCost.inputCostPerImageToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputImageTokenPrice = Optional.ofNullable(modelCost.outputCostPerImageToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheReadInputAudioTokenPrice = Optional.ofNullable(modelCost.cacheReadInputAudioTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheReadInputImageTokenPrice = Optional.ofNullable(modelCost.cacheReadInputImageTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputReasoningTokenPrice = Optional.ofNullable(modelCost.outputCostPerReasoningToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
+        BigDecimal inputPrice = parsePrice(modelCost.inputCostPerToken());
+        BigDecimal outputPrice = parsePrice(modelCost.outputCostPerToken());
+        BigDecimal cacheCreationInputTokenPrice = parsePrice(modelCost.cacheCreationInputTokenCost());
+        BigDecimal cacheReadInputTokenPrice = parsePrice(modelCost.cacheReadInputTokenCost());
+        BigDecimal videoOutputPrice = parsePrice(modelCost.outputCostPerVideoPerSecond());
+        BigDecimal audioInputCharacterPrice = parsePrice(modelCost.inputCostPerCharacter());
+        BigDecimal inputAudioTokenPrice = parsePrice(modelCost.inputCostPerAudioToken());
+        BigDecimal outputAudioTokenPrice = parsePrice(modelCost.outputCostPerAudioToken());
+        BigDecimal inputImageTokenPrice = parsePrice(modelCost.inputCostPerImageToken());
+        BigDecimal outputImageTokenPrice = parsePrice(modelCost.outputCostPerImageToken());
+        BigDecimal cacheReadInputAudioTokenPrice = parsePrice(modelCost.cacheReadInputAudioTokenCost());
+        BigDecimal cacheReadInputImageTokenPrice = parsePrice(modelCost.cacheReadInputImageTokenCost());
+        BigDecimal outputReasoningTokenPrice = parsePrice(modelCost.outputCostPerReasoningToken());
+
         List<ModelPrice.PromptTier> promptTiers = promptTiers(modelCost.otherFields());
 
         ModelMode mode = ModelMode.fromValue(modelCost.mode());
@@ -392,10 +369,7 @@ public class ModelPriceTable {
                 .outputPrice(outputPrice)
                 .cacheCreationInputTokenPrice(cacheCreationInputTokenPrice)
                 .cacheReadInputTokenPrice(cacheReadInputTokenPrice)
-                .cacheCreationInputTokenPriceAbove1hr(
-                        Optional.ofNullable(modelCost.cacheCreationInputTokenCostAbove1hr())
-                                .map(BigDecimal::new)
-                                .orElse(BigDecimal.ZERO))
+                .cacheCreationInputTokenPriceAbove1hr(parsePrice(modelCost.cacheCreationInputTokenCostAbove1hr()))
                 .videoOutputPrice(videoOutputPrice)
                 .audioInputCharacterPrice(audioInputCharacterPrice)
                 .inputAudioTokenPrice(inputAudioTokenPrice)
@@ -408,6 +382,13 @@ public class ModelPriceTable {
                 .calculator(calculator)
                 .promptTiers(promptTiers)
                 .build();
+    }
+
+    /**
+     * Parses a price-file rate, which LiteLLM writes as a decimal string; an absent rate is zero.
+     */
+    private static BigDecimal parsePrice(String rate) {
+        return Optional.ofNullable(rate).map(BigDecimal::new).orElse(BigDecimal.ZERO);
     }
 
     /**
