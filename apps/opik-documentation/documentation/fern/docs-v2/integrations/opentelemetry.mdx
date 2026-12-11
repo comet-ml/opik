@@ -161,7 +161,7 @@ smolagents, LiveKit and Langfuse.
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
+| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source`, `openai.api.type`, `openai.response.system_fingerprint`, `aws.bedrock.guardrail.id`, `aws.bedrock.knowledge_base.id`, `azure.resource_provider.namespace`, the MCP `mcp.*` and A2A `a2a.*` attributes | | `opik.metadata.*`, `server.address`, `server.port`, `client.address`, `client.port`, `error.type`, `network.*`, `rpc.*`, `jsonrpc.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -191,7 +191,10 @@ Some other rules apply:
   `embeddings` and `realtime_inference` set the span type to `llm`, `execute_tool` sets it to `tool`, and
   `invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`, `plan`, `retrieval`, `fetch_response`,
   `user_speech`, `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`,
-  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type.
+  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type. Without a
+  well-known `gen_ai.operation.name`, an MCP span with `mcp.method.name` `tools/call` is a `tool` span.
+- The general attributes in the metadata row (`server.*`, `client.*`, `network.*`, `rpc.*`, `jsonrpc.*`,
+  `error.type`) and the MCP and A2A attributes keep their full names as metadata keys, for example `network.transport`.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span, under `opentelemetry.events`, except the

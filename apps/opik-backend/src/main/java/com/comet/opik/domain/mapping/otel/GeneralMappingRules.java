@@ -33,6 +33,28 @@ public final class GeneralMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule(SERVER_ADDRESS_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
+            // The general OTel conventions for the peers, the connection, the RPC and the failure of a call: they
+            // describe how a call was made, never its content, so they are metadata under their own names rather
+            // than input. The rpc.* and jsonrpc.* registries only hold the system, method, service, status, ids,
+            // headers and message counters of a call, so their prefixes are claimed whole, as is network.*.
+            OpenTelemetryMappingRule.builder()
+                    .rule("server.port").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("client.address").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("client.port").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("error.type").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("network.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("rpc.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("jsonrpc.").isPrefix(true).keepKey(true).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("output").isPrefix(true).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.OUTPUT)
                     .build(),

@@ -196,6 +196,20 @@ describe("prettifyMessage", () => {
     });
   });
 
+  it("previews the visible start of a cut transcription or compaction part like a cut text part", () => {
+    const transcriptionOutput = `{"messages":[{"role":"assistant","parts":[{"type":"blob","modality":"audio","content":"[audio_0]"},{"type":"transcription","content":"It is sunny in`;
+    const compactionOutput = `{"messages":[{"role":"assistant","parts":[{"type":"compaction","content":"The user asked about`;
+
+    expect(prettifyMessage(transcriptionOutput, { type: "output" })).toEqual({
+      message: "It is sunny in…",
+      prettified: true,
+    });
+    expect(prettifyMessage(compactionOutput, { type: "output" })).toEqual({
+      message: "The user asked about…",
+      prettified: true,
+    });
+  });
+
   it("prefers a complete text part over a cut one in a truncated GenAI message", () => {
     const input = `{"messages":[{"role":"user","parts":[{"type":"text","content":"First question"},{"type":"text","content":"Second, cut`;
 

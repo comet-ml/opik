@@ -49,10 +49,12 @@ public final class PriceLayers {
         this.origin = origin;
         this.organizationId = organizationId;
         this.listVersion = listVersion;
-        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'.
+        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'. Its provider
+        // is keyed the way span providers are looked up, so a row saved under a name since aliased still matches.
         this.rowsByKey = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
-                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()), row.provider()),
+                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()),
+                                ProviderRegistry.toLiteLlmName(row.provider())),
                         Function.identity(), (first, duplicate) -> first));
         this.fixedRowProvidersByName = rows.stream()
                 .filter(row -> row.kind() == CustomModelPrice.Kind.FIXED && !row.provider().isEmpty())

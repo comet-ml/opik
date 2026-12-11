@@ -2925,6 +2925,289 @@ class OpenTelemetryResourceTest {
                     .containsExactly(expectedSpan);
         }
 
+        Stream<Arguments> semconvProviderNameIsResolvedAndPriced() {
+            return Stream.of(
+                    arguments("moonshot_ai", "kimi-k2.5", "moonshot", new BigDecimal("6e-7"),
+                            new BigDecimal("3e-6")));
+        }
+
+        @ParameterizedTest(name = "gen_ai.provider.name {0} is stored as {2} and priced")
+        @MethodSource
+        @DisplayName("a semconv gen_ai.provider.name value is stored as the Opik provider it names and priced under it")
+        void semconvProviderNameIsResolvedAndPriced(String reportedProvider, String model, String expectedProvider,
+                BigDecimal inputPrice, BigDecimal outputPrice) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var inputTokens = RandomUtils.secure().randomInt(1_000, 5_000);
+            var outputTokens = RandomUtils.secure().randomInt(100, 1_000);
+            var otelSpan = topLevelSpan(List.of(
+                    attribute("gen_ai.provider.name", reportedProvider),
+                    attribute("gen_ai.request.model", model),
+                    intAttribute("gen_ai.usage.input_tokens", inputTokens),
+                    intAttribute("gen_ai.usage.output_tokens", outputTokens)));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
+                            "total_tokens", inputTokens + outputTokens))
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+            assertThat(actualSpans.getFirst().totalEstimatedCost())
+                    .isEqualByComparingTo(inputPrice.multiply(BigDecimal.valueOf(inputTokens))
+                            .add(outputPrice.multiply(BigDecimal.valueOf(outputTokens))));
+        }
+
+        Stream<Arguments> providerSpecificAttributesAreMetadata() {
+            return Stream.of(
+                    arguments("openai", "openai", Map.of(
+                            "openai.api.type", "responses",
+                            "openai.response.system_fingerprint", RandomStringUtils.secure().nextAlphanumeric(12))),
+                    arguments("aws.bedrock", "bedrock", Map.of(
+                            "aws.bedrock.guardrail.id", RandomStringUtils.secure().nextAlphanumeric(12),
+                            "aws.bedrock.knowledge_base.id", RandomStringUtils.secure().nextAlphanumeric(10))),
+                    arguments("azure.ai.inference", "azure.ai.inference", Map.of(
+                            "azure.resource_provider.namespace", "Microsoft.CognitiveServices")),
+                    arguments("ibm.watsonx.ai", "watsonx", Map.of()));
+        }
+
+        @ParameterizedTest(name = "{0} is stored as {1}, its attributes as metadata")
+        @MethodSource
+        @DisplayName("a semconv gen_ai.provider.name is stored as the Opik provider, provider-specific attributes as metadata")
+        void providerSpecificAttributesAreMetadata(String reportedProvider, String expectedProvider,
+                Map<String, String> providerAttributes) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var model = RandomStringUtils.secure().nextAlphanumeric(10);
+            var attributes = new ArrayList<>(List.of(
+                    attribute("gen_ai.provider.name", reportedProvider),
+                    attribute("gen_ai.request.model", model)));
+            providerAttributes.forEach((key, value) -> attributes.add(attribute(key, value)));
+            var otelSpan = topLevelSpan(attributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<>(providerAttributes);
+            metadata.put("provider", expectedProvider);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(SpanType.llm)
+                    .model(model)
+                    .provider(expectedProvider)
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        Stream<Arguments> mcpSpanAttributesAreMetadata() {
+            var toolName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var resourceUri = "file:///%s.txt".formatted(RandomStringUtils.secure().nextAlphanumeric(10));
+            var query = RandomStringUtils.secure().nextAlphanumeric(20);
+            var result = RandomStringUtils.secure().nextAlphanumeric(20);
+            return Stream.of(
+                    // Without gen_ai.operation.name, tools/call alone makes it a tool span.
+                    arguments("tools/call", List.of(
+                            attribute("gen_ai.tool.name", toolName),
+                            attribute("gen_ai.tool.call.arguments",
+                                    JsonUtils.writeValueAsString(Map.of("query", query))),
+                            attribute("gen_ai.tool.call.result", JsonUtils.writeValueAsString(Map.of("text", result)))),
+                            SpanType.tool,
+                            Map.of("name", toolName),
+                            Map.of("gen_ai.tool.call.arguments", Map.of("query", query)),
+                            Map.of("gen_ai.tool.call.result", Map.of("text", result))),
+                    arguments("resources/read", List.of(attribute("mcp.resource.uri", resourceUri)),
+                            SpanType.general, Map.of("mcp.resource.uri", resourceUri), Map.of(), Map.of()),
+                    arguments("tools/list", List.of(), SpanType.general, Map.of(), Map.of(), Map.of()),
+                    // Content capture off: tools/call alone types the span.
+                    arguments("tools/call", List.of(), SpanType.tool, Map.of(), Map.of(), Map.of()),
+                    // A well-known gen_ai.operation.name wins over tools/call.
+                    arguments("tools/call", List.of(attribute("gen_ai.operation.name", "chat")), SpanType.llm,
+                            Map.of("gen_ai.operation.name", "chat"), Map.of(), Map.of()),
+                    // So does an explicit opik.span_type.
+                    arguments("tools/call", List.of(attribute("opik.span_type", "general")), SpanType.general,
+                            Map.of(), Map.of(), Map.of()));
+        }
+
+        @ParameterizedTest(name = "MCP {0} {1} is {2}")
+        @MethodSource
+        @DisplayName("MCP and JSON-RPC span attributes are metadata, and an MCP tools/call span is a tool span")
+        void mcpSpanAttributesAreMetadata(String method, List<KeyValue> attributes, SpanType expectedType,
+                Map<String, Object> expectedMetadata, Map<String, Object> expectedInput,
+                Map<String, Object> expectedOutput) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var mcpAttributes = Map.of(
+                    "mcp.method.name", method,
+                    "mcp.session.id", RandomStringUtils.secure().nextAlphanumeric(16),
+                    "mcp.protocol.version", "2025-06-18",
+                    "jsonrpc.request.id", RandomStringUtils.secure().nextNumeric(4),
+                    "jsonrpc.protocol.version", "2.0",
+                    "rpc.status_code", "-32602");
+            var spanAttributes = new ArrayList<>(attributes);
+            mcpAttributes.forEach((key, value) -> spanAttributes.add(attribute(key, value)));
+            var otelSpan = topLevelSpan(spanAttributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<String, Object>(mcpAttributes);
+            metadata.putAll(expectedMetadata);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .type(expectedType)
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
+                    .output(expectedOutput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedOutput))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
+        @DisplayName("general peer, network, RPC and error attributes are metadata under their own names, not input")
+        void generalTransportAttributesAreMetadata() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var stringAttributes = Map.of(
+                    "server.address", "api.%s.com".formatted(RandomStringUtils.secure().nextAlphabetic(8)),
+                    "client.address", "10.0.%d.%d".formatted(RandomUtils.secure().randomInt(0, 256),
+                            RandomUtils.secure().randomInt(0, 256)),
+                    "network.transport", "tcp",
+                    "network.protocol.name", "http",
+                    "network.protocol.version", "1.1",
+                    "network.peer.address", "10.1.%d.%d".formatted(RandomUtils.secure().randomInt(0, 256),
+                            RandomUtils.secure().randomInt(0, 256)),
+                    "error.type", RandomStringUtils.secure().nextAlphabetic(10),
+                    "rpc.system.name", "jsonrpc",
+                    "rpc.method", RandomStringUtils.secure().nextAlphabetic(10),
+                    "jsonrpc.request.id", RandomStringUtils.secure().nextNumeric(4));
+            var intAttributes = Map.of(
+                    "server.port", RandomUtils.secure().randomInt(1, 65_536),
+                    "client.port", RandomUtils.secure().randomInt(1, 65_536),
+                    "network.peer.port", RandomUtils.secure().randomInt(1, 65_536));
+            var attributes = new ArrayList<KeyValue>();
+            stringAttributes.forEach((key, value) -> attributes.add(attribute(key, value)));
+            intAttributes.forEach((key, value) -> attributes.add(intAttribute(key, value)));
+            var otelSpan = topLevelSpan(attributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<String, Object>(stringAttributes);
+            metadata.putAll(intAttributes);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
+        @DisplayName("an explicit opik.metadata key wins over a transport attribute stored under the same key, whatever their order")
+        void explicitMetadataWinsOverTransportAttributeOfTheSameKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var explicitMethod = RandomStringUtils.secure().nextAlphabetic(10);
+            var explicitTransport = RandomStringUtils.secure().nextAlphabetic(6);
+            var rpcSystem = RandomStringUtils.secure().nextAlphabetic(8);
+            var otelSpan = topLevelSpan(List.of(
+                    attribute("opik.metadata.rpc.method", explicitMethod),
+                    attribute("rpc.method", RandomStringUtils.secure().nextAlphabetic(10)),
+                    attribute("rpc.system.name", rpcSystem),
+                    attribute("network.transport", RandomStringUtils.secure().nextAlphabetic(6)),
+                    attribute("opik.metadata.network.transport", explicitTransport)));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                            "rpc.method", explicitMethod,
+                            "rpc.system.name", rpcSystem,
+                            "network.transport", explicitTransport)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
+        @DisplayName("A2A span attributes are metadata, not input")
+        void a2aSpanAttributesAreMetadata() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var a2aAttributes = Map.of(
+                    "a2a.method.name", "SendMessage",
+                    "a2a.protocol.version", "1.0",
+                    "a2a.tenant", RandomStringUtils.secure().nextAlphanumeric(10),
+                    "a2a.message.id", UUID.randomUUID().toString(),
+                    "a2a.task.id", UUID.randomUUID().toString(),
+                    "a2a.task.state", "TASK_STATE_COMPLETED");
+            var referencedTaskIds = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+            var attributes = new ArrayList<KeyValue>();
+            a2aAttributes.forEach((key, value) -> attributes.add(attribute(key, value)));
+            attributes.add(KeyValue.newBuilder()
+                    .setKey("a2a.message.reference_task_ids")
+                    .setValue(AnyValue.newBuilder().setArrayValue(ArrayValue.newBuilder()
+                            .addAllValues(referencedTaskIds.stream()
+                                    .map(taskId -> AnyValue.newBuilder().setStringValue(taskId).build())
+                                    .toList())))
+                    .build());
+            var otelSpan = topLevelSpan(attributes);
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var metadata = new HashMap<String, Object>(a2aAttributes);
+            metadata.put("a2a.message.reference_task_ids", referencedTaskIds);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
         Stream<Arguments> genAiEvaluationBecomesSpanFeedbackScore() {
             var name = RandomStringUtils.secure().nextAlphanumeric(10);
             // At most 9 decimals, the precision feedback scores are stored with

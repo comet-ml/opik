@@ -8,6 +8,7 @@ import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.ProviderResolvers;
 import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
@@ -222,6 +224,10 @@ public class OpenTelemetryMapper {
                 ? attributes
                 : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
 
+        // An explicit opik.metadata.<key> wins over another attribute stored under the same metadata key, such as
+        // rpc.method, whichever comes first. Reserved keys keep their own precedence.
+        Set<String> explicitMetadataKeys = explicitMetadataKeys(spanAndEventAttributes);
+
         // Iterate over each attribute key-value pair
         for (KeyValue attribute : spanAndEventAttributes) {
             var key = attribute.getKey();
@@ -283,6 +289,10 @@ public class OpenTelemetryMapper {
                     };
 
                     String jsonKey = storageKey(rule, key);
+                    if (node == metadata && !key.startsWith(OPIK_METADATA_PREFIX)
+                            && explicitMetadataKeys.contains(jsonKey)) {
+                        break;
+                    }
                     // If the suffix is empty then try merging as a JSON object,
                     // otherwise nest under the stripped key or the rule key.
                     if (jsonKey.isEmpty() && value.getValueCase() == AnyValue.ValueCase.STRING_VALUE) {
@@ -346,9 +356,12 @@ public class OpenTelemetryMapper {
         model = resolved.model();
         provider = resolved.provider();
 
-        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes
+        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes, then an MCP
+        // tools/call, which instrumentations aren't required to mark as execute_tool
         extractStringAttribute(spanAndEventAttributes, GenAIMappingRules.OPERATION_NAME_ATTR)
                 .flatMap(GenAIMappingRules::spanTypeOf)
+                .or(() -> extractStringAttribute(attributes, McpMappingRules.METHOD_NAME_ATTR)
+                        .flatMap(McpMappingRules::spanTypeOf))
                 .ifPresent(spanBuilder::type);
 
         // An explicit opik.span_type wins over the type inferred from the other attributes
@@ -622,6 +635,15 @@ public class OpenTelemetryMapper {
                         .setValue(AnyValue.newBuilder().setStringValue(entry.getValue()))
                         .build());
         return Stream.concat(resource, scopeAttributes).toList();
+    }
+
+    private static Set<String> explicitMetadataKeys(List<KeyValue> attributes) {
+        return attributes.stream()
+                .map(KeyValue::getKey)
+                .filter(key -> key.startsWith(OPIK_METADATA_PREFIX))
+                .map(key -> key.substring(OPIK_METADATA_PREFIX.length()))
+                .filter(key -> !key.isEmpty() && !RESERVED_METADATA_KEYS.contains(key))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static boolean isCopiedResourceAttribute(String key) {
