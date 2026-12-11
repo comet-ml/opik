@@ -16,6 +16,8 @@ public class OpenTelemetryMappingRule {
     @NonNull String rule;
     /** true if the rule matches by prefix, false for exact match */
     boolean isPrefix;
+    /** true to store the attribute under its full key; by default a prefix rule strips the prefix */
+    boolean keepKey;
     /** integration name (e.g., "LiveKit", "GenAI", "Logfire") */
     @NonNull String source;
     /** how the attribute should be categorized */
