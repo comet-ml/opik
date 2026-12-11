@@ -27,7 +27,6 @@ class ModelPriceCustomRatesTest {
             .category(PricedFieldCategory.REQUEST)
             .unit(PricedFieldUnit.REQUEST)
             .ratePer(1000)
-            .partOf(UnitRatePartOf.NONE)
             .build();
 
     private static CustomRate rate(String key, String rate) {
@@ -174,18 +173,15 @@ class ModelPriceCustomRatesTest {
                 .unit("request")
                 .rate("10")
                 .ratePer(1000)
-                .partOf("none")
                 .amount(2_500)
                 .billed(2_500)
                 .cost("25")
-                .textCredit("0")
-                .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build());
     }
 
     @Test
-    void explanationListsBuiltInSlicesNextToCustomRatesSoTheLinesAddUp() {
+    void explanationListsBuiltInSlicesNextToCustomRates() {
         // Only audio input has a custom rate; audio output still bills at Opik's $80/1M.
         var layers = PriceLayers.of(ORGANIZATION_ID, 3,
                 List.of(fixed("gpt-4o-audio-preview-2024-12-17", null, rate("audio_input_tokens", "20"))), List.of());
@@ -202,13 +198,12 @@ class ModelPriceCustomRatesTest {
         assertThat(resolution.cost()).isEqualTo("0.032");
         assertThat(resolution.unitLines())
                 .extracting(CustomModelPriceUnitLine::fieldKey, CustomModelPriceUnitLine::source,
-                        CustomModelPriceUnitLine::billed, CustomModelPriceUnitLine::cost,
-                        CustomModelPriceUnitLine::textCredit)
+                        CustomModelPriceUnitLine::billed, CustomModelPriceUnitLine::cost)
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple("audio_input_tokens", CostSource.ORGANIZATION, 600L,
-                                "0.012", "0.0015"),
+                                "0.012"),
                         org.assertj.core.groups.Tuple.tuple("audio_output_tokens", CostSource.BUILT_IN, 200L,
-                                "0.016", "0.002"));
+                                "0.016"));
     }
 
     @Test

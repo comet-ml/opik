@@ -45,7 +45,6 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -215,14 +214,6 @@ class ModelPricesResourceCustomRatesTest {
         return rows.stream().map(JsonUtils::valueToTree).toList();
     }
 
-    // What the cost card adds up: the token lines at their rates, less the carved tokens' text credit, plus each line.
-    private static void assertReconciles(CustomModelPriceResolution resolution, BigDecimal tokenCost) {
-        BigDecimal lines = resolution.unitLines().stream()
-                .map(line -> new BigDecimal(line.cost()).subtract(new BigDecimal(line.textCredit())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        assertThat(tokenCost.add(lines)).isEqualByComparingTo(resolution.cost());
-    }
-
     @Test
     void savedFieldAndRateAreListedAndPriceASpan() {
         String model = randomModel();
@@ -257,12 +248,9 @@ class ModelPricesResourceCustomRatesTest {
                 .unit("request")
                 .rate("10")
                 .ratePer(1000)
-                .partOf("none")
                 .amount(2_500)
                 .billed(2_500)
                 .cost("25")
-                .textCredit("0")
-                .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build());
     }
@@ -417,7 +405,7 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
-    void audioInputRateIsExplainedAsATokenCarveOut() {
+    void audioInputRateIsExplained() {
         String model = randomModel();
         replace(List.of(fixedWithRate(model, "1", BuiltInPricedField.AUDIO_INPUT_TOKENS, "40")), null);
         var usage = Map.of("prompt_tokens", 10_000, "completion_tokens", 0, "prompt_tokens_details.audio_tokens",
@@ -433,16 +421,12 @@ class ModelPricesResourceCustomRatesTest {
                 .unit("token")
                 .rate("40")
                 .ratePer(1_000_000)
-                .partOf("input")
                 .amount(3_000)
                 .billed(3_000)
                 .cost("0.12")
-                .textCredit("0.003")
-                .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build();
         assertThat(resolution.unitLines()).containsExactly(audioLine);
-        assertReconciles(resolution, new BigDecimal("0.01"));
 
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
                 .request()
@@ -469,15 +453,11 @@ class ModelPricesResourceCustomRatesTest {
                 .unit("token")
                 .rate("10")
                 .ratePer(1_000_000)
-                .partOf("output")
                 .amount(1_000)
                 .billed(1_000)
                 .cost("0.01")
-                .textCredit("0.015")
-                .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build());
-        assertReconciles(resolution, new BigDecimal("0.765"));
     }
 
     @Test
@@ -493,15 +473,11 @@ class ModelPricesResourceCustomRatesTest {
                 .unit("second")
                 .rate("0.05")
                 .ratePer(1)
-                .partOf("none")
                 .amount(8)
                 .billed(8)
                 .cost("0.4")
-                .textCredit("0")
-                .capped(false)
                 .source(CostSource.ORGANIZATION)
                 .build());
-        assertReconciles(resolution, BigDecimal.ZERO);
     }
 
     @Test
@@ -511,7 +487,7 @@ class ModelPricesResourceCustomRatesTest {
         replace(List.of(row), List.of(webSearchesField()));
         var before = find();
 
-        var problems = refused(List.of(row), List.of(webSearchesField().put("rate_per", 1).put("part_of", "none")));
+        var problems = refused(List.of(row), List.of(webSearchesField().put("rate_per", 1)));
 
         assertThat(problems.errors()).singleElement().satisfies(problem -> {
             assertThat(problem.field()).isEqualTo("fields[0]");

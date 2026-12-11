@@ -10,8 +10,6 @@ import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
-import javax.annotation.Nullable;
-
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
@@ -188,7 +186,12 @@ class SpanCostCalculator {
                 .toList()) {
             long amount = originalCount(usage, rate.fieldKey());
             if (amount > 0) {
-                charges.add(UnitCharge.builder().rate(rate).amount(amount).cost(rateCost(rate, amount)).build());
+                charges.add(UnitCharge.builder()
+                        .rate(rate)
+                        .amount(amount)
+                        .billed(amount)
+                        .cost(rateCost(rate, amount))
+                        .build());
             }
         }
         return List.copyOf(charges);
@@ -197,9 +200,8 @@ class SpanCostCalculator {
     /**
      * The built-in slices the calculator billed at a rate of their own, each as the charge it already is inside the
      * calculator's cost, so a breakdown can show it like a unit rate: the ones a custom rate set, and the ones still at
-     * Opik's built-in rate. A token slice comes out of the text count it's part of, so its text credit is what it would
-     * have cost at the text rate; a count the provider reports as text only never held it. Video and speech show only
-     * when a custom rate set them, as their built-in rate is the whole price.
+     * Opik's built-in rate. Video and speech show only when a custom rate set them, as their built-in rate is the whole
+     * price.
      */
     public static List<UnitCharge> builtInSliceCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
         Set<String> keys = modelPrice.customBuiltInRates();
@@ -207,13 +209,13 @@ class SpanCostCalculator {
         if (modelPrice.calculator() == VIDEO_GENERATION_CALCULATOR
                 && keys.contains(BuiltInPricedField.VIDEO_DURATION_SECONDS)) {
             long seconds = originalCount(usage, VIDEO_DURATION_KEY);
-            sliceCharge(BuiltInPricedField.VIDEO_DURATION_SECONDS, UnitRatePartOf.NONE,
-                    modelPrice.videoOutputPrice(), seconds, seconds, null).ifPresent(charges::add);
+            sliceCharge(BuiltInPricedField.VIDEO_DURATION_SECONDS, modelPrice.videoOutputPrice(), seconds, seconds)
+                    .ifPresent(charges::add);
         }
         if (modelPrice.calculator() == AUDIO_SPEECH_CALCULATOR && keys.contains(BuiltInPricedField.INPUT_CHARACTERS)) {
             long characters = originalCount(usage, INPUT_CHARACTERS_KEY);
-            sliceCharge(BuiltInPricedField.INPUT_CHARACTERS, UnitRatePartOf.NONE,
-                    modelPrice.audioInputCharacterPrice(), characters, characters, null).ifPresent(charges::add);
+            sliceCharge(BuiltInPricedField.INPUT_CHARACTERS, modelPrice.audioInputCharacterPrice(), characters,
+                    characters).ifPresent(charges::add);
         }
         if (!modelPrice.billsTokens()) {
             return List.copyOf(charges);
@@ -224,31 +226,27 @@ class SpanCostCalculator {
                 BigDecimal inputPrice = modelPrice.effectiveInputPrice(tierBasis);
                 BigDecimal outputPrice = modelPrice.effectiveOutputPrice(tierBasis);
                 OpenAiBuckets buckets = OpenAiBuckets.of(modelPrice, openAi);
-                sliceCharge(BuiltInPricedField.AUDIO_INPUT_TOKENS, UnitRatePartOf.INPUT,
+                sliceCharge(BuiltInPricedField.AUDIO_INPUT_TOKENS,
                         sliceRate(modelPrice, BuiltInPricedField.AUDIO_INPUT_TOKENS,
                                 modelPrice.inputAudioTokenPrice(), modelPrice.inputPrice(), inputPrice),
-                        openAi.audioPromptTokens(), buckets.audioPromptTokens(),
-                        openAi.textPromptTokens() == null ? inputPrice : null).ifPresent(charges::add);
-                sliceCharge(BuiltInPricedField.AUDIO_OUTPUT_TOKENS, UnitRatePartOf.OUTPUT,
+                        openAi.audioPromptTokens(), buckets.audioPromptTokens()).ifPresent(charges::add);
+                sliceCharge(BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
                         sliceRate(modelPrice, BuiltInPricedField.AUDIO_OUTPUT_TOKENS,
                                 modelPrice.outputAudioTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        openAi.audioCompletionTokens(), buckets.audioCompletionTokens(),
-                        openAi.textCompletionTokens() == null ? outputPrice : null).ifPresent(charges::add);
-                // Reasoning is inside the text completion even when the provider reports that count.
-                sliceCharge(BuiltInPricedField.REASONING_TOKENS, UnitRatePartOf.OUTPUT,
+                        openAi.audioCompletionTokens(), buckets.audioCompletionTokens()).ifPresent(charges::add);
+                sliceCharge(BuiltInPricedField.REASONING_TOKENS,
                         sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
                                 modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                        openAi.reasoningTokens(), buckets.reasoningTokens(), outputPrice).ifPresent(charges::add);
+                        openAi.reasoningTokens(), buckets.reasoningTokens()).ifPresent(charges::add);
             }
             case GeminiNativeUsage gemini -> {
                 if (isPositive(modelPrice.outputReasoningTokenPrice())) {
                     BigDecimal outputPrice = modelPrice.effectiveOutputPrice(
                             tierBasis(gemini.toOpenAiLike().promptTokens()));
-                    sliceCharge(BuiltInPricedField.REASONING_TOKENS, UnitRatePartOf.OUTPUT,
+                    sliceCharge(BuiltInPricedField.REASONING_TOKENS,
                             sliceRate(modelPrice, BuiltInPricedField.REASONING_TOKENS,
                                     modelPrice.outputReasoningTokenPrice(), modelPrice.outputPrice(), outputPrice),
-                            gemini.thoughtsTokenCount(), gemini.thoughtsTokenCount(), outputPrice)
-                            .ifPresent(charges::add);
+                            gemini.thoughtsTokenCount(), gemini.thoughtsTokenCount()).ifPresent(charges::add);
                 }
             }
             // The other formats bill no audio or reasoning slice.
@@ -273,26 +271,20 @@ class SpanCostCalculator {
         });
     }
 
-    private static Optional<UnitCharge> sliceCharge(String key, UnitRatePartOf partOf, BigDecimal perUnit,
-            long amount, long billed, @Nullable BigDecimal textRate) {
+    private static Optional<UnitCharge> sliceCharge(String key, BigDecimal perUnit, long amount, long billed) {
         if (billed <= 0) {
             return Optional.empty();
         }
         long ratePer = ModelPriceField.builtIn(key).orElseThrow().ratePer();
-        long carved = textRate == null ? 0 : billed;
         return Optional.of(UnitCharge.builder()
                 .rate(UnitRate.builder()
                         .fieldKey(key)
                         .rate(perUnit.multiply(BigDecimal.valueOf(ratePer)))
                         .ratePer(ratePer)
-                        .partOf(partOf)
                         .build())
                 .amount(amount)
                 .billed(billed)
-                .carved(carved)
-                .capped(amount > billed)
                 .cost(cost(perUnit, billed))
-                .textCredit(textRate == null ? BigDecimal.ZERO : cost(textRate, carved))
                 .build());
     }
 

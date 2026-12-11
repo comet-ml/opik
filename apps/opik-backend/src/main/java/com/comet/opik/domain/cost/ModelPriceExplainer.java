@@ -84,8 +84,8 @@ class ModelPriceExplainer {
     }
 
     // Each line's cost is part of the cost above: a built-in slice's inside the calculator's cost, a unit rate's on
-    // top of it. Slices come first, as unit carve-outs take from what they leave. Slices still at Opik's rate show
-    // too once the row has custom rates, so the lines next to them add up.
+    // top of it. Slices still at Opik's rate show too once the row has custom rates, so the breakdown lists every slice
+    // billed apart from the text.
     private List<CustomModelPriceUnitLine> unitLinesOf(SpanUsage spanUsage, ModelPrice price, PriceLayers layers) {
         if (!price.hasUnitRates() && price.customBuiltInRates().isEmpty()) {
             return List.of();
@@ -116,12 +116,9 @@ class ModelPriceExplainer {
                 .unit(unit)
                 .rate(plain(rate.rate()))
                 .ratePer(rate.ratePer())
-                .partOf(rate.partOf().name().toLowerCase(Locale.ROOT))
                 .amount(charge.amount())
                 .billed(charge.billed())
                 .cost(plain(charge.cost()))
-                .textCredit(plain(charge.textCredit()))
-                .capped(charge.capped())
                 .source(source)
                 .build();
     }
