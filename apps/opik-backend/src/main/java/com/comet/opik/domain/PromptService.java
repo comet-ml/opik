@@ -165,7 +165,7 @@ class PromptServiceImpl implements PromptService {
         String workspaceName = requestContext.get().getWorkspaceName();
         String userName = requestContext.get().getUserName();
 
-        return Offload.blocking(() -> buildNewPrompt(promptRequest, workspaceId, userName))
+        return Offload.blocking(() -> resolveProjectAndBuildPrompt(promptRequest, workspaceId, userName))
                 .flatMap(newPrompt -> Offload.blocking(() -> saveNewPrompt(workspaceId, newPrompt))
                         .flatMap(createdPrompt -> createPromptVersionFromPromptRequest(createdPrompt, workspaceId,
                                 promptRequest)
@@ -180,7 +180,7 @@ class PromptServiceImpl implements PromptService {
                                 .build())));
     }
 
-    private Prompt buildNewPrompt(Prompt promptRequest, String workspaceId, String userName) {
+    private Prompt resolveProjectAndBuildPrompt(Prompt promptRequest, String workspaceId, String userName) {
         var builder = promptRequest.toBuilder()
                 .id(promptRequest.id() == null ? idGenerator.generateId() : promptRequest.id())
                 .createdBy(userName)
