@@ -132,6 +132,7 @@ Opik treats a span as a root span when one of these conditions is true:
 
 - The `parentSpanId` of the span is empty.
 - The `parentSpanId` of the span is equal to its `traceId`.
+- The `parentSpanId` of the span is equal to its own `spanId`.
 
 <Warning>
   Every trace must have one root span. If all the spans of a trace have a parent, Opik stores the spans but does not
@@ -291,6 +292,11 @@ Opik picks the project of each span in this order:
 6. The `Default Project`
 
 Opik ignores a value longer than 150 characters.
+
+When a trace already lives in one of the projects that the spans of the same OTel trace name in the export request, or
+in the project in the header, Opik stores the request's spans of that trace in that project too. When two spans of one
+request have the same trace id and span id but a different project, parent or Opik trace, Opik does not choose between
+them: their child spans take no project and no parent from them.
 
 <Warning>
   Set the project as a resource attribute, so that every span has it. Opik copies the project of an ancestor span only
