@@ -113,8 +113,7 @@ public final class UsageCases {
                         usage("input_tokens", 12000, "output_tokens", 500, "cache_write.input_tokens", 4000),
                         anthropic("otel_genai").inputTokens(8000).cacheCreation5mInputTokens(4000).outputTokens(500)
                                 .build()),
-                new UsageCase("Anthropic through the OTel GenAI standard with both cache write names, which keeps "
-                        + "reading cache_creation", "anthropic",
+                new UsageCase("Anthropic through the OTel GenAI standard with both cache write names", "anthropic",
                         usage("input_tokens", 12000, "output_tokens", 500, "cache_creation.input_tokens", 4000,
                                 "cache_write.input_tokens", 3000),
                         anthropic("otel_genai").inputTokens(8000).cacheCreation5mInputTokens(4000).outputTokens(500)
@@ -241,8 +240,7 @@ public final class UsageCases {
                         usage("gen_ai.usage.input_tokens", 12000, "gen_ai.usage.output_tokens", 500,
                                 "gen_ai.usage.cache_write.input_tokens", 4000),
                         openAi("responses").promptTokens(12000).cacheWriteTokens(4000).completionTokens(500).build()),
-                new UsageCase("OpenAI through OTel ingestion, which renames input_tokens to prompt_tokens, with the "
-                        + "cache_write name", "openai",
+                new UsageCase("OpenAI through OTel ingestion with prompt_tokens and the cache_write name", "openai",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "cache_write.input_tokens", 4000),
                         openAi("chat_completions").promptTokens(12000).cacheWriteTokens(4000).completionTokens(500)
