@@ -73,13 +73,13 @@ databaseAnalytics:
   #   - failover=3
   #   - custom_http_params=max_query_size=100000000
   #  Description: query parameters that will be added to the connection string
-  queryParameters: health_check_interval=2000&compress=1&auto_discovery=true&failover=3&custom_http_params=max_query_size=100000000,async_insert_busy_timeout_max_ms=60,async_insert_busy_timeout_min_ms=50,async_insert=1,wait_for_async_insert=1,async_insert_use_adaptive_busy_timeout=1,async_insert_deduplicate=1,use_skip_indexes_if_final=1,optimize_skip_unused_shards=1,do_not_merge_across_partitions_select_final=1,distributed_product_mode=local
-  #  Default: unset (the async_insert_busy_timeout_max_ms=60 carried by queryParameters above applies)
+  queryParameters: health_check_interval=2000&compress=1&auto_discovery=true&failover=3&custom_http_params=max_query_size=100000000,async_insert_busy_timeout_max_ms=5,async_insert_busy_timeout_min_ms=2,async_insert=1,wait_for_async_insert=1,async_insert_use_adaptive_busy_timeout=1,async_insert_deduplicate=1,use_skip_indexes_if_final=1,optimize_skip_unused_shards=1,do_not_merge_across_partitions_select_final=1,distributed_product_mode=local
+  #  Default: unset (the async_insert_busy_timeout_max_ms=5 carried by queryParameters above applies)
   #  Description: Optional override (ms) for async_insert_busy_timeout_max_ms. When set it is applied to the
   #   custom_http_params chain (overriding the value there, or added if absent); when unset the queryParameters value
   #   is left untouched. With async_insert_use_adaptive_busy_timeout=1 this is the ceiling of the adaptive buffer window.
   asyncInsertBusyTimeoutMaxMs: # Empty - inherits the queryParameters value above
-  #  Default: unset (the async_insert_busy_timeout_min_ms=50 carried by queryParameters above applies)
+  #  Default: unset (the async_insert_busy_timeout_min_ms=2 carried by queryParameters above applies)
   #  Description: Optional override (ms) for async_insert_busy_timeout_min_ms, the floor of the adaptive buffer window;
   #   same override semantics as asyncInsertBusyTimeoutMaxMs above.
   asyncInsertBusyTimeoutMinMs: # Empty - inherits the queryParameters value above
@@ -1521,7 +1521,7 @@ datasetVersioningMigration:
 # Dataset Versioning runtime configuration (OPIK-6674).
 # Tunes the application-side retry guard around INSERT...SELECT into dataset_item_versions.
 # Test backoffs tolerate the testcontainer's async-insert flush window
-# (async_insert_busy_timeout_max_ms=60) while keeping tests reasonably fast.
+# (async_insert_busy_timeout_max_ms=5) while keeping tests reasonably fast.
 datasetVersioning:
   zeroRowsRetry:
     maxAttempts: 3

@@ -9,9 +9,9 @@ import com.comet.opik.api.ExperimentStatus;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatchUpdate;
 import com.comet.opik.api.SpanUpdate;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -41,12 +41,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
@@ -64,6 +60,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -122,15 +119,7 @@ class SpansReadPathWeekBoundTest {
             LIMIT 1
             """;
 
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -142,15 +131,12 @@ class SpansReadPathWeekBoundTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -179,9 +165,6 @@ class SpansReadPathWeekBoundTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     @Test

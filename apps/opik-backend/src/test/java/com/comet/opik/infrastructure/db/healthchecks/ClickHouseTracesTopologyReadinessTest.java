@@ -1,9 +1,9 @@
 package com.comet.opik.infrastructure.db.healthchecks;
 
 import com.clickhouse.client.api.Client;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -19,7 +19,6 @@ import jakarta.ws.rs.core.GenericType;
 import lombok.Builder;
 import org.apache.hc.core5.http.HttpStatus;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -27,9 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -39,7 +35,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -59,9 +55,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * is asserted against the same live topology through a directly constructed probe, since the flag is read once at
  * startup and a second app would mean a second set of containers for one assertion.
  *
- * <p>Dedicated, non-reused ClickHouse and ZooKeeper containers are required because the wrap destructively renames the
- * live {@code traces} table; a reused container would corrupt other suites and reruns. Redis/MySQL are only read, so
- * the shared ones are fine.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), because the wrap destructively renames the live
+ * {@code traces} table. Redis is only read, so the shared one is fine.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -80,12 +75,7 @@ class ClickHouseTracesTopologyReadinessTest {
 
     private static final GenericType<List<HealthCheckResponse>> HEALTH_CHECK_LIST_GENERIC_TYPE = new GenericType<>() {
     };
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -93,14 +83,11 @@ class ClickHouseTracesTopologyReadinessTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        Startables.deepStart(redisContainer, mysqlContainer).join();
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .build());
@@ -118,17 +105,6 @@ class ClickHouseTracesTopologyReadinessTest {
         ClientSupportUtils.config(clientSupport);
         this.template = template;
         this.clickHouseClient = clickHouseClient;
-        // applyDistributedWrap's DDL spells the database out, because SQL must not be assembled with Java string
-        // operations and ClickHouse cannot bind an identifier inside a Distributed() engine argument. This keeps that
-        // literal honest if the shared test database name ever changes.
-        assertThat(DATABASE_NAME).as("the wrap DDL hard-codes the database name").isEqualTo("opik");
-    }
-
-    @AfterAll
-    void afterAll() {
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     /**
@@ -232,10 +208,6 @@ class ClickHouseTracesTopologyReadinessTest {
      * would fail outright — {@code CREATE TABLE traces_dist} on the second pass, and the {@code RENAME} would rotate a
      * wrapper on top of a wrapper — so the guard is what keeps this suite correct if the wrap ever becomes a regular
      * migration and the container arrives already cut over.
-     *
-     * <p>Both statements are literal text blocks: SQL is never assembled with Java string operations, and ClickHouse
-     * cannot bind an identifier inside a {@code Distributed()} engine argument, so the database name is spelled out
-     * and held to {@link #DATABASE_NAME} by the assertion in {@link #beforeAll} rather than interpolated in.
      */
     private void applyDistributedWrap() {
         if (isWrapped()) {
@@ -243,8 +215,8 @@ class ClickHouseTracesTopologyReadinessTest {
         }
         execute("""
                 CREATE TABLE traces_dist ON CLUSTER '{cluster}' AS traces
-                ENGINE = Distributed('{cluster}', 'opik', 'traces_local', sipHash64(project_id))
-                """);
+                ENGINE = Distributed('{cluster}', '%s', 'traces_local', sipHash64(project_id))
+                """.formatted(clickHouseContainer.database()));
         execute("""
                 RENAME TABLE
                     traces TO traces_local,
@@ -261,7 +233,7 @@ class ClickHouseTracesTopologyReadinessTest {
         return template.nonTransaction(connection -> {
             var statement = connection.createStatement(
                     "SELECT engine FROM system.tables WHERE database = :database AND name = 'traces'");
-            statement.bind("database", DATABASE_NAME);
+            statement.bind("database", clickHouseContainer.database());
             return Mono.from(statement.execute())
                     .flatMap(result -> Mono.from(result.map((row, metadata) -> row.get("engine", String.class))));
         }).block();

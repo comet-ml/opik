@@ -2,9 +2,9 @@ package com.comet.opik.db;
 
 import com.comet.opik.api.Span;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -32,9 +32,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -52,7 +49,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -60,8 +57,8 @@ import static org.awaitility.Awaitility.await;
 /**
  * {@code 000138_create_span_weeks_mv} across the cutover: the MV is created on {@code spans} while it is the live local
  * table, then the runbook's EXCHANGE and Distributed wrap run, and the MV must follow the name onto the wrapper, so spans
- * written through the API keep registering their weeks. Dedicated, non-reused containers, because the cutover swaps
- * the live table.
+ * written through the API keep registering their weeks. A ClickHouse database of its own ({@link ClonedDatabases}),
+ * because the cutover swaps the live table.
  */
 @DisplayName("Span weeks registration by the materialized view, across the cutover")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -84,10 +81,7 @@ class SpanWeeksMaterializedViewCutoverTest {
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
     @RegisterApp
     private final TestDropwizardAppExtension APP;
@@ -95,20 +89,18 @@ class SpanWeeksMaterializedViewCutoverTest {
     private final WireMockUtils.WireMockRuntime wireMock;
 
     {
-        Startables.deepStart(REDIS, MYSQL, clickHouse, zookeeper).join();
+        Startables.deepStart(REDIS, MYSQL).join();
 
         wireMock = WireMockUtils.startWireMock();
 
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse, DATABASE_NAME);
+        var databaseAnalyticsFactory = clickHouse.analyticsFactory();
 
-        MigrationUtils.runMysqlDbMigration(MYSQL);
-        MigrationUtils.runClickhouseDbMigration(clickHouse);
         applyCutover();
         assertCutOver();
 
         // The two flags match the post-cutover topology: sentinel columns, and mutations routed to spans_local.
         APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
-                .jdbcUrl(MYSQL.getJdbcUrl())
+                .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                 .databaseAnalyticsFactory(databaseAnalyticsFactory)
                 .runtimeInfo(wireMock.runtimeInfo())
                 .redisUrl(REDIS.getRedisURI())
@@ -136,9 +128,6 @@ class SpanWeeksMaterializedViewCutoverTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouse.stop();
-        zookeeper.stop();
-        network.close();
     }
 
     @Test
@@ -201,10 +190,10 @@ class SpanWeeksMaterializedViewCutoverTest {
     }
 
     private List<String> systemTables(String column, String table) throws SQLException {
-        try (var connection = clickHouse.createConnection("");
+        try (var connection = clickHouse.container().createConnection("");
                 var statement = connection.prepareStatement(
                         "SELECT %s FROM system.tables WHERE database = ? AND name = ?".formatted(column))) {
-            statement.setString(1, DATABASE_NAME);
+            statement.setString(1, clickHouse.database());
             statement.setString(2, table);
             try (var rows = statement.executeQuery()) {
                 var values = new ArrayList<String>();
@@ -217,20 +206,22 @@ class SpanWeeksMaterializedViewCutoverTest {
     }
 
     private void applyCutover() {
-        try (var connection = clickHouse.createConnection("");
+        try (var connection = clickHouse.container().createConnection("");
                 var statement = connection.createStatement()) {
             // Cutover step 3, as 000003_exchange_and_wrap.sql runs it.
             statement.execute("EXCHANGE TABLES %s.%s AND %s.%s ON CLUSTER '{cluster}'"
-                    .formatted(DATABASE_NAME, SPANS, DATABASE_NAME, SHADOW));
+                    .formatted(clickHouse.database(), SPANS, clickHouse.database(), SHADOW));
             statement.execute("RENAME TABLE %s.%s TO %s.%s ON CLUSTER '{cluster}'"
-                    .formatted(DATABASE_NAME, SHADOW, DATABASE_NAME, BACKUP));
+                    .formatted(clickHouse.database(), SHADOW, clickHouse.database(), BACKUP));
             statement.execute("""
                     CREATE TABLE %s.%s ON CLUSTER '{cluster}' AS %s.%s
                     ENGINE = Distributed('{cluster}', '%s', '%s', sipHash64(project_id))
-                    """.formatted(DATABASE_NAME, TEMP_WRAPPER, DATABASE_NAME, SPANS, DATABASE_NAME, SHARD));
+                    """.formatted(clickHouse.database(), TEMP_WRAPPER, clickHouse.database(), SPANS,
+                    clickHouse.database(), SHARD));
             statement.execute("RENAME TABLE %s.%s TO %s.%s, %s.%s TO %s.%s ON CLUSTER '{cluster}'"
-                    .formatted(DATABASE_NAME, SPANS, DATABASE_NAME, SHARD, DATABASE_NAME, TEMP_WRAPPER,
-                            DATABASE_NAME, SPANS));
+                    .formatted(clickHouse.database(), SPANS, clickHouse.database(), SHARD, clickHouse.database(),
+                            TEMP_WRAPPER,
+                            clickHouse.database(), SPANS));
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to apply the spans cutover", e);
         }

@@ -3,9 +3,9 @@ package com.comet.opik.api.resources.v1.priv;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceSearchStreamRequest;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -26,9 +26,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -38,7 +35,7 @@ import uk.co.jemos.podam.api.PodamFactory;
 import java.util.List;
 import java.util.UUID;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,16 +63,7 @@ class ReadTimeRedactionDisabledResourceTest {
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
 
-    /**
-     * Own network, and reuse switched off. The shared defaults hand back the same ZooKeeper as the sibling
-     * redaction test, and the replicated-table migration is not idempotent against ZooKeeper state another
-     * ClickHouse instance already wrote — which made the two classes fail intermittently when run together.
-     */
-    private final Network NETWORK = Network.newNetwork();
-    private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils
-            .newZookeeperContainer(false, NETWORK);
-    private final ClickHouseContainer CLICKHOUSE_CONTAINER = ClickHouseContainerUtils
-            .newClickHouseContainer(false, NETWORK, ZOOKEEPER_CONTAINER);
+    private final ClickHouseClone CLICKHOUSE_CONTAINER = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -83,19 +71,15 @@ class ReadTimeRedactionDisabledResourceTest {
     private final TestDropwizardAppExtension APP;
 
     {
-        Startables.deepStart(REDIS, CLICKHOUSE_CONTAINER, MYSQL, ZOOKEEPER_CONTAINER).join();
+        Startables.deepStart(REDIS, MYSQL).join();
 
         wireMock = WireMockUtils.startWireMock();
 
-        DatabaseAnalyticsFactory databaseAnalyticsFactory = ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(CLICKHOUSE_CONTAINER, DATABASE_NAME);
-
-        MigrationUtils.runMysqlDbMigration(MYSQL);
-        MigrationUtils.runClickhouseDbMigration(CLICKHOUSE_CONTAINER);
+        DatabaseAnalyticsFactory databaseAnalyticsFactory = CLICKHOUSE_CONTAINER.analyticsFactory();
 
         APP = newTestDropwizardAppExtension(
                 TestDropwizardAppExtensionUtils.AppContextConfig.builder()
-                        .jdbcUrl(MYSQL.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(MYSQL))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())

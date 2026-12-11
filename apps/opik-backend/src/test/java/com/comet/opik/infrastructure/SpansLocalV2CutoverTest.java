@@ -1,7 +1,7 @@
 package com.comet.opik.infrastructure;
 
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
@@ -11,7 +11,6 @@ import io.r2dbc.spi.Row;
 import io.r2dbc.spi.Statement;
 import lombok.Builder;
 import lombok.extern.slf4j.Slf4j;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
@@ -22,10 +21,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.stringtemplate.v4.ST;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -45,7 +40,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -116,8 +111,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
  * a post-swap delete being resurrected, and the four-count postcondition's classification on the destination's full
  * key.
  *
- * <p><b>Dedicated, non-reused containers</b> are required because the cutover ends in a destructive {@code EXCHANGE} +
- * {@code RENAME} of the live {@code spans} table, which must never touch a container shared with other suites.
+ * <p><b>A ClickHouse database of its own</b> ({@link ClonedDatabases}) is required because the cutover ends in a
+ * destructive {@code EXCHANGE} + {@code RENAME} of the live {@code spans} table, which must never touch a database
+ * shared with other suites.
  *
  * <p><b>Scope: this gate validates the cutover SQL logic, not the driver scripts.</b> The safety guards in the
  * runbook's bash drivers — {@code backfill.sh}'s per-window ordinary-cap derivation and headroom gate,
@@ -355,32 +351,13 @@ class SpansLocalV2CutoverTest {
             Map.entry("environment", "toString(environment)"));
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(zookeeperContainer, clickHouseContainer).join();
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
         template = TransactionTemplateAsync.create(
-                ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouseContainer, DATABASE_NAME).build());
-    }
-
-    /**
-     * Dedicated (non-reused) containers, so tear them down explicitly rather than relying only on the Ryuk reaper —
-     * keeps reruns and a shared JVM from accumulating stopped-but-lingering resources. {@code PER_CLASS} lets this be
-     * non-static.
-     */
-    @AfterAll
-    void stopContainers() {
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
+                clickHouseContainer.analyticsFactory().build());
     }
 
     /**
@@ -3105,7 +3082,7 @@ class SpansLocalV2CutoverTest {
         execute("""
                 CREATE TABLE spans_dist ON CLUSTER '{cluster}' AS spans
                 ENGINE = Distributed('{cluster}', '%s', 'spans_local', sipHash64(project_id))
-                """.formatted(DATABASE_NAME), _ -> {
+                """.formatted(clickHouseContainer.database()), _ -> {
         });
         execute("""
                 RENAME TABLE
@@ -3474,7 +3451,7 @@ class SpansLocalV2CutoverTest {
                       AND length(project_id) = 36
                       AND length(deleted_id) = 36
                 )
-                """.formatted(DATABASE_NAME, DATABASE_NAME),
+                """.formatted(clickHouseContainer.database(), clickHouseContainer.database()),
                 statement -> statement.bind("cutover_start", cutoverStart));
     }
 
@@ -3898,7 +3875,7 @@ class SpansLocalV2CutoverTest {
                 WHERE database = :db
                   AND has(dependencies_table, :view)
                 """)
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("view", view)
                 .execute())
                 .flatMap(result -> result.map((row, ignored) -> row.get("name", String.class))))
@@ -4108,7 +4085,7 @@ class SpansLocalV2CutoverTest {
                   AND %s
                 """.formatted(defaultKindPredicate);
         return template.stream(connection -> Flux.from(connection.createStatement(sql)
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> result.map((row, ignored) -> row.get("name", String.class))))
@@ -4122,7 +4099,7 @@ class SpansLocalV2CutoverTest {
     private String tableEngine(String table) {
         return template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT engine FROM system.tables WHERE database = :db AND name = :t")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> row.get("engine", String.class)))))
@@ -4224,7 +4201,7 @@ class SpansLocalV2CutoverTest {
     private String partitionKeyOf(String table) {
         return template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT partition_key FROM system.tables WHERE database = :db AND name = :t")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> row.get("partition_key", String.class)))))
@@ -4234,7 +4211,7 @@ class SpansLocalV2CutoverTest {
     private String columnType(String table, String column) {
         return template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT type FROM system.columns WHERE database = :db AND table = :t AND name = :c")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .bind("c", column)
                 .execute())
@@ -4245,7 +4222,7 @@ class SpansLocalV2CutoverTest {
     private boolean tableExists(String table) {
         return Boolean.TRUE.equals(template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT count() FROM system.tables WHERE database = :db AND name = :t")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> row.get(0, Long.class) > 0))))

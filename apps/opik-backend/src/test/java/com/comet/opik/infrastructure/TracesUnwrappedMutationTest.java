@@ -2,9 +2,9 @@ package com.comet.opik.infrastructure;
 
 import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.Trace;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -29,9 +29,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
@@ -46,7 +43,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -67,8 +64,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code distributedTracesRejectsDirectMutation} in the wrapped suite: it proves the deletes above really ran against
  * the unwrapped {@code traces} rather than accidentally against a shard.
  *
- * <p>Dedicated, non-reused containers, as in the wrapped suite: nothing here renames a table, but the suite asserts
- * the pre-cutover topology as a precondition, so it has to own that topology rather than inherit it.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), as in the wrapped suite: nothing here renames a
+ * table, but the suite asserts the pre-cutover topology as a precondition, so it has to own that topology rather than
+ * inherit it.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -87,15 +85,7 @@ class TracesUnwrappedMutationTest {
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
-    // Dedicated, non-reused ClickHouse + ZooKeeper on their own network, matching TracesDistributedWrapMutationTest.
-    // This suite asserts the pre-cutover topology as a *precondition*, so it must own the container rather than inherit
-    // whatever state a shared one is in: reuse is enabled in CI, and a container left wrapped would fail this suite for
-    // environmental reasons rather than real ones.
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -107,16 +97,13 @@ class TracesUnwrappedMutationTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                clickHouseContainer, DATABASE_NAME);
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
+        var databaseAnalyticsFactory = clickHouseContainer.analyticsFactory();
         // No custom config: tracesDistributedWrapEnabled stays at its default false, which is the whole point.
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
@@ -143,9 +130,6 @@ class TracesUnwrappedMutationTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     @Test
@@ -340,7 +324,7 @@ class TracesUnwrappedMutationTest {
                     SELECT engine FROM system.tables WHERE database = :database AND name = :table
                     SETTINGS log_comment = 'traces_unwrapped_mutation_test:engine_of'
                     """)
-                    .bind("database", DATABASE_NAME)
+                    .bind("database", clickHouseContainer.database())
                     .bind("table", table);
             return Mono.from(statement.execute())
                     .flatMap(result -> Mono.from(result.map((row, meta) -> row.get("engine", String.class))))

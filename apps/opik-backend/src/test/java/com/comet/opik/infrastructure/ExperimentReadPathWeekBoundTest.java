@@ -19,9 +19,9 @@ import com.comet.opik.api.filter.ExperimentsComparisonValidKnownField;
 import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.grouping.GroupBy;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -58,12 +58,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
@@ -86,6 +82,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.EXPERIMENT_ITEMS_IGNORED_FIELDS;
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.assertExperimentResultsIgnoringFields;
 import static org.apache.http.HttpStatus.SC_OK;
@@ -104,8 +101,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
  *
  * <p>The partitioned estate, where the bound is emitted and prunes, is {@link ExperimentTracesWeekBoundTest}'s.
  *
- * <p>A dedicated, non-reused ClickHouse carrying {@code clickhouse-fast-log-flush.xml}, so the statement reads can
- * poll {@code system.query_log} instead of forcing a server-wide flush that races the rows it is meant to reveal.
+ * <p>A ClickHouse database of its own ({@link ClonedDatabases}), on a server that flushes its system logs within a
+ * second, so the statement reads can poll {@code system.query_log} instead of forcing a server-wide flush that races
+ * the rows it is meant to reveal.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -134,16 +132,7 @@ class ExperimentReadPathWeekBoundTest {
             LIMIT 1
             """;
 
-    /** See the file itself for why the faster flush interval is opt-in rather than part of the shared config. */
-    private static final String FAST_LOG_FLUSH_CONFIG = "clickhouse-fast-log-flush.xml";
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -165,18 +154,14 @@ class ExperimentReadPathWeekBoundTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer).join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
-        template = TransactionTemplateAsync.create(ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME)
+        template = TransactionTemplateAsync.create(clickHouseContainer.analyticsFactory()
                 .build());
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
-                        .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                                clickHouseContainer, ClickHouseContainerUtils.DATABASE_NAME))
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
+                        .databaseAnalyticsFactory(clickHouseContainer.analyticsFactory())
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
                         // traceColumnsNonNullable is left at its default: this suite is the estate where it is off,
@@ -222,9 +207,6 @@ class ExperimentReadPathWeekBoundTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     /**

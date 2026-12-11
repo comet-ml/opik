@@ -2,9 +2,9 @@ package com.comet.opik.infrastructure;
 
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -34,12 +34,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -67,7 +63,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static com.comet.opik.api.resources.utils.AuthTestUtils.mockTargetWorkspace;
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.comet.opik.infrastructure.FilterUtils.ANALYTICS_DELETE_BATCH_SIZE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -101,8 +97,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Two internal touches: the EXCHANGE and the wrap have no public API, so they run in raw SQL; and ingestion rejects
  * a backdated or far-future {@code id} by design, so those rows are seeded raw and handed to
  * {@link SpanDAO#deleteByIds} directly. The live cascade is still exercised end to end, by
- * {@link #traceDeleteCascadePrunesAndItsDeletionBridgeRecordSurvives}. ClickHouse and ZooKeeper are dedicated and
- * non-reused because the setup destructively renames the live {@code spans} table.
+ * {@link #traceDeleteCascadePrunesAndItsDeletionBridgeRecordSurvives}. The ClickHouse database is its own
+ * ({@link ClonedDatabases}) because the setup destructively renames the live {@code spans} table.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -279,14 +275,7 @@ class SpansPartitionPruningMutationTest {
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
-    /** Redis and MySQL are only read, so the shared containers are fine; see the class Javadoc for the other two. */
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer)
-            .withCopyFileToContainer(MountableFile.forClasspathResource(FAST_LOG_FLUSH_CONFIG),
-                    "/etc/clickhouse-server/config.d/%s".formatted(FAST_LOG_FLUSH_CONFIG));
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
     private final RedisContainer redisContainer = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysqlContainer = MySQLContainerUtils.newMySQLContainer();
 
@@ -303,13 +292,9 @@ class SpansPartitionPruningMutationTest {
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(redisContainer, mysqlContainer, clickHouseContainer, zookeeperContainer)
-                .join();
+        Startables.deepStart(redisContainer, mysqlContainer).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysqlContainer);
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
-        template = TransactionTemplateAsync.create(ClickHouseContainerUtils
-                .newDatabaseAnalyticsFactory(clickHouseContainer, DATABASE_NAME)
+        template = TransactionTemplateAsync.create(clickHouseContainer.analyticsFactory()
                 .build());
         ensurePartitionedSuccessorUnderSpans();
         ensureDistributedWrap();
@@ -333,9 +318,8 @@ class SpansPartitionPruningMutationTest {
     private TestDropwizardAppExtension newApp() {
         return TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 AppContextConfig.builder()
-                        .jdbcUrl(mysqlContainer.getJdbcUrl())
-                        .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                                clickHouseContainer, DATABASE_NAME))
+                        .jdbcUrl(ClonedDatabases.newMySqlDatabase(mysqlContainer))
+                        .databaseAnalyticsFactory(clickHouseContainer.analyticsFactory())
                         .redisUrl(redisContainer.getRedisURI())
                         .runtimeInfo(wireMock.runtimeInfo())
                         .customConfigs(List.of(
@@ -363,9 +347,6 @@ class SpansPartitionPruningMutationTest {
     @AfterAll
     void afterAll() {
         wireMock.server().stop();
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
     }
 
     @Test
@@ -792,7 +773,7 @@ class SpansPartitionPruningMutationTest {
         if (engineFull.startsWith("Distributed")) {
             assertThat(engineFull)
                     .as("`spans` is already Distributed but not over this database's spans_local: %s", engineFull)
-                    .contains("'%s'".formatted(DATABASE_NAME))
+                    .contains("'%s'".formatted(clickHouseContainer.database()))
                     .contains("'spans_local'");
             return;
         }
@@ -801,7 +782,7 @@ class SpansPartitionPruningMutationTest {
         execute("DROP TABLE IF EXISTS spans_dist ON CLUSTER '{cluster}' SYNC", _ -> {
         });
         execute(TemplateUtils.newST(CREATE_DISTRIBUTED_WRAPPER)
-                .add("database", DATABASE_NAME)
+                .add("database", clickHouseContainer.database())
                 .render(), _ -> {
                 });
         execute("""

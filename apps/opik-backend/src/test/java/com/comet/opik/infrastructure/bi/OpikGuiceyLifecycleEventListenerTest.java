@@ -1,7 +1,7 @@
 package com.comet.opik.infrastructure.bi;
 
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -20,9 +20,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestClassOrder;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.module.lifecycle.GuiceyLifecycle;
@@ -32,7 +29,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static com.github.tomakehurst.wiremock.client.WireMock.exactly;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
@@ -55,19 +52,24 @@ class OpikGuiceyLifecycleEventListenerTest {
     the reason this is needed is to make sure that only the first test will notify the event.
     */
 
-    private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer(false);
+    private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer CLICK_HOUSE_CONTAINER = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, ZOOKEEPER_CONTAINER);
+    private final ClickHouseClone CLICK_HOUSE_CONTAINER = ClonedDatabases.newClickHouseDatabase(MIGRATED);
+    /** Both startups share one MySQL database: the second must see what the first reported. */
+    private String mysqlUrl;
 
     private static final Random RANDOM = new Random();
     private static final String VERSION = "%s.%s.%s".formatted(RANDOM.nextInt(10), RANDOM.nextInt(),
             RANDOM.nextInt(99));
 
     private static final String SUCCESS_RESPONSE = "{\"message\":\"Event added successfully\",\"success\":\"true\"}";
+
+    private String mysqlUrl() {
+        if (mysqlUrl == null) {
+            mysqlUrl = ClonedDatabases.newMySqlDatabase(MYSQL_CONTAINER);
+        }
+        return mysqlUrl;
+    }
 
     @Nested
     @Order(1)
@@ -83,15 +85,11 @@ class OpikGuiceyLifecycleEventListenerTest {
         private final String expectedAnonymousId = UUID.randomUUID().toString();
 
         {
-            Startables.deepStart(MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER, REDIS, ZOOKEEPER_CONTAINER).join();
+            Startables.deepStart(MYSQL_CONTAINER, REDIS).join();
 
             wireMock = WireMockUtils.startWireMock();
 
-            var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                    CLICK_HOUSE_CONTAINER, DATABASE_NAME);
-
-            MigrationUtils.runMysqlDbMigration(MYSQL_CONTAINER);
-            MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
+            var databaseAnalyticsFactory = CLICK_HOUSE_CONTAINER.analyticsFactory();
 
             wireMock.server().stubFor(
                     post(urlPathEqualTo("/v1/notify/event"))
@@ -104,7 +102,7 @@ class OpikGuiceyLifecycleEventListenerTest {
 
             APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                     AppContextConfig.builder()
-                            .jdbcUrl(MYSQL_CONTAINER.getJdbcUrl())
+                            .jdbcUrl(mysqlUrl())
                             .databaseAnalyticsFactory(databaseAnalyticsFactory)
                             .redisUrl(REDIS.getRedisURI())
                             .usageReportEnabled(true)
@@ -144,15 +142,11 @@ class OpikGuiceyLifecycleEventListenerTest {
         private final WireMockUtils.WireMockRuntime wireMock;
 
         {
-            Startables.deepStart(MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER, REDIS, ZOOKEEPER_CONTAINER).join();
+            Startables.deepStart(MYSQL_CONTAINER, REDIS).join();
 
             wireMock = WireMockUtils.startWireMock();
 
-            var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
-                    CLICK_HOUSE_CONTAINER, DATABASE_NAME);
-
-            MigrationUtils.runMysqlDbMigration(MYSQL_CONTAINER);
-            MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
+            var databaseAnalyticsFactory = CLICK_HOUSE_CONTAINER.analyticsFactory();
 
             wireMock.server().stubFor(
                     post(urlPathEqualTo("/v1/notify/event"))
@@ -160,7 +154,7 @@ class OpikGuiceyLifecycleEventListenerTest {
 
             APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                     AppContextConfig.builder()
-                            .jdbcUrl(MYSQL_CONTAINER.getJdbcUrl())
+                            .jdbcUrl(mysqlUrl())
                             .databaseAnalyticsFactory(databaseAnalyticsFactory)
                             .redisUrl(REDIS.getRedisURI())
                             .usageReportEnabled(true)
@@ -183,13 +177,5 @@ class OpikGuiceyLifecycleEventListenerTest {
         void tearDown() {
             wireMock.server().stop();
         }
-    }
-
-    @AfterAll
-    void tearDown() {
-        MYSQL_CONTAINER.stop();
-        CLICK_HOUSE_CONTAINER.stop();
-        ZOOKEEPER_CONTAINER.stop();
-        network.close();
     }
 }

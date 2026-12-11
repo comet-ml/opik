@@ -2,8 +2,8 @@ package com.comet.opik.domain.ailabels;
 
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.InstantToUUIDMapper;
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.SpanRow;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.ThreadTurnRow;
 import com.comet.opik.domain.ailabels.AiLabelRenderDAO.TraceRow;
@@ -12,17 +12,12 @@ import com.comet.opik.infrastructure.DatabaseAnalyticsDataModelConfig;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.utils.ClickHouseDateTimeFormat;
 import io.r2dbc.spi.Statement;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -41,7 +36,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -78,10 +73,7 @@ class AiLabelRendererClickHouseTest {
             .spanWeeksReadEnabled(true)
             .build();
 
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer(false, network);
-    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(false, network,
-            zookeeper);
+    private final ClickHouseClone clickHouse = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
     private final Random random = new Random(20261015);
     private final AiLabelRenderFixtures fixtures = new AiLabelRenderFixtures(20261015, true);
@@ -96,10 +88,8 @@ class AiLabelRendererClickHouseTest {
 
     @BeforeAll
     void setUp() {
-        Startables.deepStart(zookeeper, clickHouse).join();
-        MigrationUtils.runClickhouseDbMigration(clickHouse);
         template = TransactionTemplateAsync.create(
-                ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse, DATABASE_NAME).build());
+                clickHouse.analyticsFactory().build());
         config.setMaxFieldBytes(MAX_FIELD_BYTES);
         config.setMaxSpansPerTrace(MAX_SPANS);
         config.setRenderBudgetBytes(BUDGET);
@@ -110,12 +100,6 @@ class AiLabelRendererClickHouseTest {
         seed();
         // ai-labels runs only once traces are cut over, so they are from the start.
         cutOver("traces");
-    }
-
-    @AfterAll
-    void tearDown() {
-        clickHouse.stop();
-        zookeeper.stop();
     }
 
     @Test
@@ -515,7 +499,7 @@ class AiLabelRendererClickHouseTest {
         execute("""
                 CREATE TABLE %1$s_dist ON CLUSTER '{cluster}' AS %1$s
                 ENGINE = Distributed('{cluster}', '%2$s', '%1$s_local', sipHash64(project_id))
-                """.formatted(table, DATABASE_NAME), statement -> {
+                """.formatted(table, clickHouse.database()), statement -> {
         });
         execute("RENAME TABLE %1$s TO %1$s_local, %1$s_dist TO %1$s ON CLUSTER '{cluster}'".formatted(table),
                 statement -> {

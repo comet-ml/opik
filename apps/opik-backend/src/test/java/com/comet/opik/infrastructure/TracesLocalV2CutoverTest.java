@@ -1,7 +1,7 @@
 package com.comet.opik.infrastructure;
 
-import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ClonedDatabases;
+import com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseClone;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
@@ -11,14 +11,9 @@ import io.r2dbc.spi.Statement;
 import lombok.Builder;
 import lombok.extern.slf4j.Slf4j;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.testcontainers.clickhouse.ClickHouseContainer;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -39,7 +34,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.ClonedDatabases.ClickHouseSchema.MIGRATED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -114,8 +109,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * restores {@code NULL} on the rows the schema-state flag wrote into the still-Nullable original and lets the mutation
  * recompute their {@code duration}, without disturbing a negative duration the source data genuinely carries.
  *
- * <p><b>Dedicated, non-reused containers</b> are required because the cutover ends in a destructive {@code EXCHANGE} +
- * {@code RENAME} of the live {@code traces} table, which must never touch a container shared with other suites. Runs
+ * <p><b>A ClickHouse database of its own</b> ({@link ClonedDatabases}) is required because the cutover ends in a
+ * destructive {@code EXCHANGE} + {@code RENAME} of the live {@code traces} table, which must never touch a database
+ * shared with other suites. Runs
  * raw SQL over {@link TransactionTemplateAsync} with no Dropwizard app, mirroring {@link TracesLocalV2PartitioningTest}.
  *
  * <p><b>Why raw SQL and not the production DAOs.</b> The cutover orchestration this validates (backfill
@@ -162,8 +158,8 @@ class TracesLocalV2CutoverTest {
      * A fixed historical Monday the seeded rows are minted at week offsets from, so the backfill can slice the source
      * by whole {@code created_at} weeks deterministically. Far in the past and never {@code now}-derived, so nothing
      * drifts across a week boundary mid-run. It intentionally overlaps the anchor another suite
-     * ({@code TracesLocalV2PartitioningTest}) uses, which is safe: this suite runs on its own dedicated, non-reused
-     * containers (see the container fields below), so its data never shares a ClickHouse instance with any other suite.
+     * ({@code TracesLocalV2PartitioningTest}) uses, which is safe: this suite runs on a ClickHouse database of its own
+     * (see the clone field below), so its data never shares a database with any other suite.
      */
     private static final LocalDate ANCHOR_MONDAY = LocalDate.of(2025, 3, 3);
 
@@ -255,29 +251,13 @@ class TracesLocalV2CutoverTest {
             environment""";
 
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
-
-    private final Network network = Network.newNetwork();
-    private final GenericContainer<?> zookeeperContainer = ClickHouseContainerUtils.newZookeeperContainer(false,
-            network);
-    private final ClickHouseContainer clickHouseContainer = ClickHouseContainerUtils
-            .newClickHouseContainer(false, network, zookeeperContainer);
+    private final ClickHouseClone clickHouseContainer = ClonedDatabases.newClickHouseDatabase(MIGRATED);
 
     private final TransactionTemplateAsync template;
 
     {
-        Startables.deepStart(zookeeperContainer, clickHouseContainer).join();
-        MigrationUtils.runClickhouseDbMigration(clickHouseContainer);
         template = TransactionTemplateAsync.create(
-                ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouseContainer, DATABASE_NAME).build());
-    }
-
-    // Dedicated (non-reused) containers, so tear them down explicitly rather than relying only on the Ryuk reaper —
-    // keeps reruns and a shared JVM from accumulating stopped-but-lingering resources. PER_CLASS lets this be non-static.
-    @AfterAll
-    void stopContainers() {
-        clickHouseContainer.stop();
-        zookeeperContainer.stop();
-        network.close();
+                clickHouseContainer.analyticsFactory().build());
     }
 
     /**
@@ -2531,7 +2511,7 @@ class TracesLocalV2CutoverTest {
                   AND %s
                 """.formatted(defaultKindPredicate);
         return template.stream(connection -> Flux.from(connection.createStatement(sql)
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> result.map((row, ignored) -> row.get("name", String.class))))
@@ -2979,7 +2959,7 @@ class TracesLocalV2CutoverTest {
         execute("""
                 CREATE TABLE traces_dist ON CLUSTER '{cluster}' AS traces
                 ENGINE = Distributed('{cluster}', '%s', 'traces_local', sipHash64(project_id))
-                """.formatted(DATABASE_NAME), _ -> {
+                """.formatted(clickHouseContainer.database()), _ -> {
         });
         execute("""
                 RENAME TABLE
@@ -3092,7 +3072,7 @@ class TracesLocalV2CutoverTest {
     private String tableEngine(String table) {
         return template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT engine FROM system.tables WHERE database = :db AND name = :t")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> row.get("engine", String.class)))))
@@ -3103,7 +3083,7 @@ class TracesLocalV2CutoverTest {
     private String columnType(String table, String column) {
         return template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT type FROM system.columns WHERE database = :db AND table = :t AND name = :c")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .bind("c", column)
                 .execute())
@@ -3114,7 +3094,7 @@ class TracesLocalV2CutoverTest {
     private boolean tableExists(String table) {
         return Boolean.TRUE.equals(template.nonTransaction(connection -> Mono.from(connection.createStatement(
                 "SELECT count() FROM system.tables WHERE database = :db AND name = :t")
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("t", table)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> row.get(0, Long.class) > 0))))
@@ -3394,7 +3374,7 @@ class TracesLocalV2CutoverTest {
                       AND length(project_id) = 36
                       AND length(deleted_id) = 36
                 )
-                """.formatted(DATABASE_NAME, DATABASE_NAME);
+                """.formatted(clickHouseContainer.database(), clickHouseContainer.database());
         return template
                 .nonTransaction(connection -> Mono
                         .from(connection.createStatement(sql)
@@ -3617,7 +3597,7 @@ class TracesLocalV2CutoverTest {
                         WHERE (   (created_at      >= toDateTime64(:from, 6, 'UTC') AND created_at      < toDateTime64(:to, 6, 'UTC'))
                                OR (last_updated_at >= toDateTime64(:from, 6, 'UTC') AND last_updated_at < toDateTime64(:to, 6, 'UTC')))
                         """
-                        .formatted(DATABASE_NAME),
+                        .formatted(clickHouseContainer.database()),
                 windowFrom, windowTo);
     }
 
@@ -3639,7 +3619,7 @@ class TracesLocalV2CutoverTest {
                                OR (last_updated_at >= toDateTime64(:from, 6, 'UTC') AND last_updated_at < toDateTime64(:to, 6, 'UTC')))
                         SETTINGS session_timezone = 'America/New_York'
                         """
-                        .formatted(DATABASE_NAME),
+                        .formatted(clickHouseContainer.database()),
                 windowFrom, windowTo);
     }
 
@@ -3677,7 +3657,7 @@ class TracesLocalV2CutoverTest {
                   AND create_time >= parseDateTimeBestEffort(:since)
                   AND (command LIKE '%UPDATE end_time = NULL WHERE%' OR command LIKE '%UPDATE ttft = NULL WHERE%')
                 """)
-                .bind("db", DATABASE_NAME)
+                .bind("db", clickHouseContainer.database())
                 .bind("since", since)
                 .execute())
                 .flatMap(result -> Mono.from(result.map((row, ignored) -> new MutationShape(

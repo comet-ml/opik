@@ -42,6 +42,12 @@ public class MigrationUtils {
         }
     }
 
+    /** Migrates {@code databaseName}, the database the connection is on, which keeps its own changelog. */
+    public static void runMysqlDbMigration(java.sql.Connection connection, String databaseName) {
+        runDbMigration(MYSQL_CHANGELOG_FILE, Map.of("STATE_DB_DATABASE_NAME", databaseName),
+                new JdbcConnection(connection));
+    }
+
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
         try (var connection = container.createConnection("")) {
             DatabaseConnection dbConnection = new JdbcConnection(
