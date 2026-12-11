@@ -7,6 +7,7 @@ import pytest
 
 from opik.evaluation.metrics import score_result
 from opik.evaluation.models import base_model
+from opik.evaluation.models.litellm import litellm_chat_model
 from opik.evaluation.suite_evaluators import llm_judge
 from opik.message_processing.emulation import (
     local_emulator_message_processor,
@@ -54,9 +55,13 @@ def test_score__without_context__uses_one_shot_path():
         assert results[0].name == "x"
 
 
-def test_score__auto_strategy_with_context__routes_to_agentic_path():
+def test_score__auto_strategy_with_context__routes_to_agentic_path(monkeypatch):
     # The default judge model ran one-shot under `auto` when a per-model
-    # table decided; `auto` now reads the trace for every model.
+    # table decided; `auto` now reads the trace for every model. LiteLLM
+    # 1.101.0+ sends gpt-6 tool calls to the Responses API.
+    monkeypatch.setattr(
+        litellm_chat_model.importlib.metadata, "version", lambda _: "1.101.0"
+    )
     judge = llm_judge.LLMJudge(
         assertions=["x"],
         track=False,
@@ -86,6 +91,22 @@ def test_score__auto_strategy_model_without_tools__raises_a_clear_error():
     ):
         judge.score(input="i", output="o", trace_tool_context=_ctx())
     assert not agentic.called
+
+
+def test_score__model_without_tools_while_reasoning__scores_one_shot():
+    judge = llm_judge.LLMJudge(
+        assertions=["x"], track=False, scoring_tool_strategy="auto"
+    )
+    judge._model = mock.Mock(
+        supported_features=base_model.ModelFeatures(tools_with_reasoning=False)
+    )
+    with (
+        mock.patch.object(judge, "_score_agentic") as agentic,
+        mock.patch.object(judge, "_generate_and_parse", return_value=[]) as one_shot,
+    ):
+        judge.score(input="i", output="o", trace_tool_context=_ctx())
+    assert not agentic.called
+    assert one_shot.called
 
 
 def test_agentic_retry_policy__empty_llm_response__retries_then_propagates():

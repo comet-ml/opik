@@ -383,6 +383,12 @@ class LLMJudge(base.BaseSuiteEvaluator):
                     "LLMJudge: scoring strategy selected AGENTIC but no trace_tool_context "
                     "was provided; falling back to one-shot."
                 )
+            elif not self._model.supported_features.tools_with_reasoning:
+                LOGGER.debug(
+                    "LLMJudge: model %s can't call tools while it reasons; "
+                    "scoring one-shot.",
+                    self._model_name,
+                )
             else:
                 self._ensure_model_takes_tools()
                 results = self._score_agentic(trace_tool_context, assertions)

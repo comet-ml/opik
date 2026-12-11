@@ -64,6 +64,9 @@ class ConversationDict(TypedDict, total=False):
 class ModelFeatures:
     reasoning_effort: bool = True
     tools: bool = True
+    # False where the model rejects tool calls while it reasons, e.g. gpt-6 on a
+    # LiteLLM that sends them to Chat Completions.
+    tools_with_reasoning: bool = True
     response_format_with_tools: bool = True
     logprobs: bool = False
 
