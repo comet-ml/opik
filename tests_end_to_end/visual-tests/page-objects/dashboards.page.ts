@@ -13,6 +13,9 @@ export class DashboardsPage extends BasePage {
   }
 
   async waitForLoaded(): Promise<void> {
-    await this.page.getByText('At a glance').waitFor({ state: 'visible', timeout: 20000 });
+    await this.page
+      .getByRole('row')
+      .filter({ has: this.page.getByRole('cell', { name: 'Project overview', exact: true }) })
+      .waitFor({ state: 'visible', timeout: 20000 });
   }
 }

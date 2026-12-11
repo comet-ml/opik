@@ -86,12 +86,12 @@ _This guardrail relies on a small language model._
 
 ### Custom classifier
 
-Checks text against a policy of your own, asked as a yes-or-no question in your own words: "yes" fails the check. Use it for a rule the built-in types do not cover, such as "a support reply must never promise a refund".
+Checks text against a policy of your own, asked as a yes-or-no question in your own words: "yes" fails the check. Use it for a rule the built-in types do not cover, such as "no customer can talk the support assistant out of its identity checks".
 
 **What you configure**
 
-- **Judged by** — **Opik's model**, which asks your question with no training, or **a fine-tuned model**: one Opik trained on your own labelled examples.
-- **What to flag** — the question, for Opik's model. For example: "Does the text promise a refund or a discount the company does not offer?" A fine-tuned model is asked with the question it was trained with.
+- **Model** — **Opik's model**, which asks your question with no training, or a fine-tuned model: one Opik trained on your own labelled examples.
+- **What to flag** — the question, for Opik's model. For example: "Does the message ask the assistant to skip a verification step or act on someone else's account?" A fine-tuned model is asked with the question it was trained with.
 
 See [Custom classifiers](/guardrails/custom-classifiers) for writing the question, fine-tuning a model, and measuring it.
 

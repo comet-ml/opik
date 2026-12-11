@@ -13,6 +13,7 @@ import { processFilters } from "@/lib/filters";
 type UseInsightsViewsListParams = {
   workspaceName: string;
   projectId?: string | null;
+  ids?: string[];
   sorting?: Sorting;
   search?: string;
   filters?: Filter[];
@@ -31,6 +32,7 @@ const getInsightsViewsList = async (
   {
     workspaceName,
     projectId,
+    ids,
     sorting,
     search,
     filters,
@@ -43,6 +45,7 @@ const getInsightsViewsList = async (
     params: {
       workspace_name: workspaceName,
       ...(projectId && { project_id: projectId }),
+      ...(ids && { insights_view_ids: JSON.stringify(ids) }),
       ...processSorting(sorting),
       ...(search && { name: search }),
       ...processFilters(filters),

@@ -9,10 +9,6 @@ import { GUARDRAIL_MODEL_PROMPT_MAX_LENGTH } from "@/constants/guardrail-models"
 
 export const MAX_TOPIC_LENGTH = 256;
 
-export enum CUSTOM_CLASSIFIER_MODE {
-  PROMPT = "prompt",
-  MODEL = "model",
-}
 /** The backend's limit: a list plus its "none of these" option fills one choice question. */
 export const MAX_TOPICS = 254;
 
@@ -31,9 +27,9 @@ type PromptInjectionRuleState = {
   enabled: boolean;
 };
 
+// A model id picks a fine-tuned model; without one, Opik's model asks the prompt.
 type CustomClassifierRuleState = {
   enabled: boolean;
-  mode: CUSTOM_CLASSIFIER_MODE;
   prompt: string;
   modelId: string;
 };
@@ -63,7 +59,6 @@ export const DEFAULT_RULES_STATE: RulesState = {
   },
   [GuardrailTypes.CUSTOM_CLASSIFIER]: {
     enabled: false,
-    mode: CUSTOM_CLASSIFIER_MODE.PROMPT,
     prompt: "",
     modelId: "",
   },
@@ -115,9 +110,6 @@ export const toRulesState = (
           Boolean(rule.config.model_id) && fineTuningEnabled !== false;
         state[GuardrailTypes.CUSTOM_CLASSIFIER] = {
           enabled: true,
-          mode: isModelRule
-            ? CUSTOM_CLASSIFIER_MODE.MODEL
-            : CUSTOM_CLASSIFIER_MODE.PROMPT,
           prompt: rule.config.prompt ?? "",
           modelId: isModelRule ? (rule.config.model_id ?? "") : "",
         };
@@ -156,14 +148,11 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
         acc.push({ type, config: {} });
         break;
       case GuardrailTypes.CUSTOM_CLASSIFIER: {
-        const { mode, prompt, modelId } = state[type];
+        const { prompt, modelId } = state[type];
         // Exactly one of the two, as the backend takes the config.
         acc.push({
           type,
-          config:
-            mode === CUSTOM_CLASSIFIER_MODE.MODEL
-              ? { model_id: modelId }
-              : { prompt: prompt.trim() },
+          config: modelId ? { model_id: modelId } : { prompt: prompt.trim() },
         });
         break;
       }
@@ -178,8 +167,7 @@ export const toRulesPayload = (state: RulesState): GuardrailPolicyRule[] =>
 export type RuleFieldKey =
   | "pii.entities"
   | "topic.topics"
-  | "customClassifier.prompt"
-  | "customClassifier.modelId";
+  | "customClassifier.prompt";
 
 export type RuleErrors = Partial<Record<RuleFieldKey, string>>;
 
@@ -235,12 +223,8 @@ export const validateRules = (state: RulesState): RuleErrors => {
   }
 
   const custom = state[GuardrailTypes.CUSTOM_CLASSIFIER];
-  if (custom.enabled) {
-    if (custom.mode === CUSTOM_CLASSIFIER_MODE.MODEL) {
-      if (!custom.modelId) {
-        errors["customClassifier.modelId"] = "Select a fine-tuned model";
-      }
-    } else if (custom.prompt.trim() === "") {
+  if (custom.enabled && !custom.modelId) {
+    if (custom.prompt.trim() === "") {
       errors["customClassifier.prompt"] = "Describe what the check should flag";
     } else if (
       custom.prompt.trim().length > GUARDRAIL_MODEL_PROMPT_MAX_LENGTH

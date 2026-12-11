@@ -1,4 +1,4 @@
-export { test, expect } from './gemini-chat-stub.fixture';
+export { test, expect } from './project-leaderboard-experiments.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -496,8 +496,8 @@ export type {
 } from './emptied-source-versions.fixture';
 export type {
   ProjectOverviewTracesRef,
-  ProjectOverviewCopyFixtures,
-} from './project-overview-copy.fixture';
+  ProjectOverviewFixtures,
+} from './project-overview.fixture';
 export type {
   OpenRouterSpelling,
   OpenRouterCostSpanSeed,
@@ -721,10 +721,7 @@ export type {
   OtelTtftSpansFixtures,
 } from './otel-ttft-spans.fixture';
 export { TTFT_ATTR } from './otel-ttft-spans.fixture';
-export type {
-  PinnedOverviewProjectRef,
-  PinnedProjectOverviewFixtures,
-} from './pinned-project-overview.fixture';
+export type { PinnedProjectOverviewFixtures } from './pinned-project-overview.fixture';
 export type {
   BlankProviderCostSpanSeed,
   BlankProviderCostSpansRef,
@@ -758,3 +755,7 @@ export {
   GEMINI_CHAT_STREAM_CHUNKS,
   GEMINI_CHAT_STREAMED_REPLY,
 } from './gemini-chat-stub.fixture';
+export type {
+  ProjectLeaderboardExperimentsRef,
+  ProjectLeaderboardExperimentsFixtures,
+} from './project-leaderboard-experiments.fixture';
