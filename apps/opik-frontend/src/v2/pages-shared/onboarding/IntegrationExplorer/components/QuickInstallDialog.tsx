@@ -33,7 +33,7 @@ const QuickInstallDialog: React.FunctionComponent<QuickInstallDialogProps> = ({
           <DialogTitle>Quick install with AI assistants</DialogTitle>
         </DialogHeader>
 
-        <DialogAutoScrollBody className="border-0">
+        <DialogAutoScrollBody className="border-0 pt-1">
           <InstallWithAITab traceReceived={false} showTraceStep={false} />
 
           <Separator className="my-6" />

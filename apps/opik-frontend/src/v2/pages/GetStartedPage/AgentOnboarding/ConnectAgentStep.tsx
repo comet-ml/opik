@@ -7,9 +7,6 @@ import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/tabs";
 import Slack from "@/icons/slack.svg?react";
 import usePluginsStore from "@/store/PluginsStore";
-import { useUserApiKey } from "@/store/AppStore";
-import useSandboxConnectionStatus from "@/api/agent-sandbox/useSandboxConnectionStatus";
-import { RunnerConnectionStatus } from "@/types/agent-sandbox";
 import { OpikEvent } from "@/lib/analytics/tracking";
 import {
   useAgentOnboarding,
@@ -22,7 +19,6 @@ import {
 } from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import useAgentSetupProgress from "./useAgentSetupProgress";
 import AgentOnboardingCard from "./AgentOnboardingCard";
-import ConnectToOllieTab from "./ConnectToOllieTab";
 import InstallWithAITab from "@/v2/pages-shared/onboarding/InstallWithAITab";
 import ManualIntegrationList from "./ManualIntegrationList";
 import ManualIntegrationDetail from "./ManualIntegrationDetail";
@@ -36,20 +32,15 @@ const FIRST_TRACE_TRACKED_KEY = "agent-onboarding-first-trace-tracked";
 const ConnectAgentStep: React.FC = () => {
   const { goToStep, agentName } = useAgentOnboarding();
   const InviteDevButton = usePluginsStore((state) => state.InviteDevButton);
-  const apiKey = useUserApiKey();
   const demoDataEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.DEMO_DATA_ENABLED,
   );
 
-  // Variants: "control" = AI-assisted tab shows "Install with AI" (Opik skills prompt); "connect-to-ollie" = AI-assisted tab shows "Connect to Ollie"; "manual" = bypasses this modal entirely and renders the full integrations page (handled in NewQuickstart). Undefined falls back to "connect-to-ollie".
   const aiAssistedUsesOpikSkills =
     useOnboardingFlow() === OPIK_SKILLS_ONBOARDING_FLOW;
   const trackOnboardingEvent = useTrackOnboardingEvent();
-  const showOllieTab = !!apiKey && !aiAssistedUsesOpikSkills;
 
-  const [activeTab, setActiveTab] = useState(
-    showOllieTab ? "connect-to-ollie" : "install-with-ai",
-  );
+  const [activeTab, setActiveTab] = useState("install-with-ai");
 
   const [manualCategory, setManualCategory] = useState<string | null>(null);
   const [selectedIntegrationId, setSelectedIntegrationId] = useState<
@@ -57,28 +48,15 @@ const ConnectAgentStep: React.FC = () => {
   >(null);
 
   const [promptSent, setPromptSent] = useState(false);
-  const { projectId, firstTraceId, traceReceived, progress } =
-    useAgentSetupProgress({
-      agentName,
-      promptSent,
-      trackProgress: aiAssistedUsesOpikSkills,
-    });
+  const { firstTraceId, traceReceived, progress } = useAgentSetupProgress({
+    agentName,
+    promptSent,
+    trackProgress: aiAssistedUsesOpikSkills,
+  });
 
   const [trackedTraceId, setTrackedTraceId] = useLocalStorageState<
     string | null
   >(FIRST_TRACE_TRACKED_KEY, { defaultValue: null });
-
-  useEffect(() => {
-    setActiveTab((current) => {
-      if (showOllieTab && current === "install-with-ai") {
-        return "connect-to-ollie";
-      }
-      if (!showOllieTab && current === "connect-to-ollie") {
-        return "install-with-ai";
-      }
-      return current;
-    });
-  }, [showOllieTab]);
 
   useEffect(() => {
     if (firstTraceId && firstTraceId !== trackedTraceId) {
@@ -95,15 +73,6 @@ const ConnectAgentStep: React.FC = () => {
     setTrackedTraceId,
     trackOnboardingEvent,
   ]);
-
-  const { data: runner } = useSandboxConnectionStatus(
-    { projectId: projectId ?? "", runnerType: "connect" },
-    { enabled: !!projectId && activeTab === "connect-to-ollie" },
-  );
-  const connected = runner?.status === RunnerConnectionStatus.CONNECTED;
-
-  const isOllieTab = activeTab === "connect-to-ollie";
-  const primaryReady = isOllieTab ? connected : traceReceived;
 
   const handleViewTraces = () => {
     trackOnboardingEvent(OpikEvent.ONBOARDING_EXPLORE_CLICKED, {
@@ -132,32 +101,24 @@ const ConnectAgentStep: React.FC = () => {
 
   const tabs = useMemo(
     () => [
-      showOllieTab
-        ? {
-            value: "connect-to-ollie",
-            label: "AI-assisted setup",
-            content: <ConnectToOllieTab connected={connected} />,
-          }
-        : {
-            value: "install-with-ai",
-            label: "AI-assisted setup",
-            content: (
-              <InstallWithAITab
-                traceReceived={traceReceived}
-                agentName={agentName}
-                progress={aiAssistedUsesOpikSkills ? progress : undefined}
-                onPromptAction={() => setPromptSent(true)}
-              />
-            ),
-          },
+      {
+        value: "install-with-ai",
+        label: "AI-assisted setup",
+        content: (
+          <InstallWithAITab
+            traceReceived={traceReceived}
+            agentName={agentName}
+            progress={aiAssistedUsesOpikSkills ? progress : undefined}
+            onPromptAction={() => setPromptSent(true)}
+          />
+        ),
+      },
       {
         value: "manual-integration",
         label: "Manual setup",
         content: (
           <ManualIntegrationList
             onSelectIntegration={setSelectedIntegrationId}
-            showInstallWithAI={showOllieTab}
-            traceReceived={traceReceived}
             activeCategory={manualCategory}
             onCategoryChange={setManualCategory}
           />
@@ -165,8 +126,6 @@ const ConnectAgentStep: React.FC = () => {
       },
     ],
     [
-      showOllieTab,
-      connected,
       traceReceived,
       manualCategory,
       agentName,
@@ -264,7 +223,7 @@ const ConnectAgentStep: React.FC = () => {
             <ArrowLeft className="size-3.5" />
             Back
           </Button>
-          {primaryReady || !demoDataEnabled ? (
+          {traceReceived || !demoDataEnabled ? (
             <Button
               onClick={handleViewTraces}
               id="onboarding-step2-view-traces"
