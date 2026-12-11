@@ -13,15 +13,21 @@ import {
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import { Dashboard } from "@/types/dashboard";
-import useDashboardBatchDeleteMutation from "@/api/dashboards/useDashboardBatchDeleteMutation";
-import AddEditCloneDashboardDialog from "@/v2/pages-shared/dashboards/AddEditCloneDashboardDialog/AddEditCloneDashboardDialog";
+import DashboardDialog from "@/v2/pages-shared/dashboards/DashboardDialog/DashboardDialog";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import useDeleteDashboards from "@/v2/pages-shared/dashboards/hooks/useDeleteDashboards";
 
-export const DashboardRowActionsCell: React.FunctionComponent<
+export type DashboardRowActionsMeta = {
+  projectId?: string;
+};
+
+const DashboardRowActionsCell: React.FunctionComponent<
   CellContext<Dashboard, unknown>
 > = (context) => {
   const resetKeyRef = useRef(0);
   const dashboard = context.row.original;
+  const { projectId } = (context.column.columnDef.meta?.custom ??
+    {}) as DashboardRowActionsMeta;
 
   const {
     permissions: {
@@ -31,18 +37,17 @@ export const DashboardRowActionsCell: React.FunctionComponent<
     },
   } = usePermissions();
 
-  const { mutate: deleteDashboardMutate } = useDashboardBatchDeleteMutation();
+  const deleteDashboards = useDeleteDashboards(projectId);
 
   const [open, setOpen] = useState<boolean>(false);
   const [openEdit, setOpenEdit] = useState<boolean>(false);
   const [openClone, setOpenClone] = useState<boolean>(false);
   const [openConfirmDialog, setOpenConfirmDialog] = useState<boolean>(false);
 
-  const deleteDashboard = useCallback(() => {
-    deleteDashboardMutate({
-      ids: [dashboard.id],
-    });
-  }, [dashboard, deleteDashboardMutate]);
+  const deleteDashboard = useCallback(
+    () => deleteDashboards([dashboard.id]),
+    [dashboard.id, deleteDashboards],
+  );
 
   const handleEdit = useCallback(() => {
     setOpenEdit(true);
@@ -89,7 +94,7 @@ export const DashboardRowActionsCell: React.FunctionComponent<
           {canCreateDashboards && (
             <DropdownMenuItem onClick={handleClone}>
               <Copy className="mr-2 size-4" />
-              Clone
+              Duplicate
             </DropdownMenuItem>
           )}
           {(canEditDashboards || canCreateDashboards) &&
@@ -102,15 +107,17 @@ export const DashboardRowActionsCell: React.FunctionComponent<
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <AddEditCloneDashboardDialog
+      <DashboardDialog
         mode="edit"
+        projectId={projectId}
         key={`edit-${resetKeyRef.current}`}
         dashboard={dashboard}
         open={openEdit}
         setOpen={setOpenEdit}
       />
-      <AddEditCloneDashboardDialog
+      <DashboardDialog
         mode="clone"
+        projectId={projectId}
         key={`clone-${resetKeyRef.current}`}
         dashboard={dashboard}
         open={openClone}
@@ -129,3 +136,5 @@ export const DashboardRowActionsCell: React.FunctionComponent<
     </CellWrapper>
   );
 };
+
+export default DashboardRowActionsCell;

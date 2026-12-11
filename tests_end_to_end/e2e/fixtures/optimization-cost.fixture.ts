@@ -218,7 +218,7 @@ export const test = baseTest.extend<OptimizationCostFixtures>({
       );
       await safe(`dataset ${datasetName}`, () => backendClient.deleteDataset(dataset.id));
       await safe(`project ${emptyProjectName}`, () =>
-        backendClient.deleteProject(emptyProject.id),
+        backendClient.deleteProjectWithInsightsViews(emptyProject.id),
       );
     }
   },
