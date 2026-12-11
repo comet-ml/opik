@@ -6,6 +6,7 @@ import com.comet.opik.domain.attachment.FileService;
 import com.comet.opik.infrastructure.DatasetExportConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
@@ -175,8 +176,11 @@ class CsvDatasetExportProcessorImpl implements CsvDatasetExportProcessor {
 
                     // Stream items reactively and process in batches
                     return streamAllItems(datasetId, lastRetrievedId, itemBatchSize)
-                            .map(item -> convertItemToCsvRow(item, columnList))
                             .buffer(itemBatchSize)
+                            // Building the rows grows with the page
+                            .concatMap(items -> Offload.cpu(() -> items.stream()
+                                    .map(item -> convertItemToCsvRow(item, columnList))
+                                    .toList()))
                             .concatMap(rows -> {
                                 ByteArrayOutputStream currentBuffer = bufferRef.get();
                                 List<Mono<Void>> uploadMonos = new ArrayList<>();
