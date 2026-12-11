@@ -33,6 +33,14 @@ export const isGenAIPart = (
 ): part is GenAIPart & { type: string } =>
   isObject(part) && isString((part as GenAIPart).type);
 
+/** The part types whose `content` is text to show. */
+export const GENAI_TEXT_PART_TYPES: string[] = [
+  "text",
+  "reasoning",
+  "transcription",
+  "compaction",
+];
+
 export const isGenAITextPart = (
   part: unknown,
   types: string[] = ["text"],

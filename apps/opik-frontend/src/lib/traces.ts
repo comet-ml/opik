@@ -16,6 +16,7 @@ import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
 import { detectBase64MimeType, IMAGE_CHARS_REGEX } from "@/lib/images";
 import {
+  GENAI_TEXT_PART_TYPES,
   GenAIPart,
   getGenAILabelPreview,
   getGenAIPartsPreview,
@@ -682,7 +683,7 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
 };
 
 /**
- * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
+ * The visible start of a text-bearing part (text, reasoning, transcription, compaction) whose `content` string truncation cut off, followed
  * by an ellipsis, or the whole content when the cut came after its closing quote. An escape sequence
  * cut at the end is dropped so the rest still unescapes. With `assumeText`, a part whose `type` was
  * cut off (it comes after `content`) counts as text unless it carries a media modality or its content
@@ -694,7 +695,7 @@ const getCutTextPartPreview = (
 ): string | undefined => {
   const part = parsePartialGenAIPart(partString);
   const isText = isGenAIPart(part)
-    ? ["text", "reasoning"].includes(part.type)
+    ? GENAI_TEXT_PART_TYPES.includes(part.type)
     : assumeText && isUndefined(part.modality);
   if (!isText) {
     return undefined;
