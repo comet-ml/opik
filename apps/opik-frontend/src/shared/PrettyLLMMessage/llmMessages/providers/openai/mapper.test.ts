@@ -1065,14 +1065,40 @@ describe("mapOpenAIMessages", () => {
           { role: "system", parts: [{ type: "text", content: "Be brief" }] },
           { role: "user", parts: [{ type: "text", content: "Hi" }] },
         ],
-        "gen_ai.system_instructions": [{ type: "text", content: "Be brief" }],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Answer in French" },
+        ],
       };
 
       const result = mapOpenAIMessages(data, { fieldType: "input" });
 
-      expect(result.messages.map((message) => message.role)).toEqual([
-        "system",
-        "user",
+      expect(withoutComponents(result)).toEqual([
+        {
+          id: "input-0",
+          role: "system",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: {
+                children: "Be brief",
+                role: "system",
+                showMoreButton: true,
+              },
+            },
+          ],
+        },
+        {
+          id: "input-1",
+          role: "user",
+          label: undefined,
+          blocks: [
+            {
+              blockType: "text",
+              props: { children: "Hi", role: "user", showMoreButton: true },
+            },
+          ],
+        },
       ]);
     });
 
@@ -1109,13 +1135,18 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
-    it("should map transcription, video, server tool and undocumented parts", () => {
+    it("should map transcription, compaction, video, server tool and undocumented parts", () => {
       const data = {
         messages: [
           {
             role: "assistant",
             parts: [
               { type: "transcription", content: "It is sunny" },
+              {
+                type: "compaction",
+                id: "cmp_1",
+                content: "The user asked for the weather",
+              },
               {
                 type: "uri",
                 modality: "video",
@@ -1168,10 +1199,18 @@ describe("mapOpenAIMessages", () => {
               },
             },
             {
+              blockType: "text",
+              props: {
+                children: "The user asked for the weather",
+                role: "assistant",
+                showMoreButton: true,
+              },
+            },
+            {
               blockType: "video",
               props: {
                 videos: [
-                  { url: "https://example.com/clip.mp4", name: "video 2" },
+                  { url: "https://example.com/clip.mp4", name: "video 3" },
                 ],
               },
             },
@@ -1181,7 +1220,7 @@ describe("mapOpenAIMessages", () => {
                 videos: [
                   {
                     url: "data:video/mp4;base64,AAAAGGZ0eXBtcDQy",
-                    name: "video 3",
+                    name: "video 4",
                   },
                 ],
               },

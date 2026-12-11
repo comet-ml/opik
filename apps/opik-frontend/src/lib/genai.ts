@@ -23,7 +23,7 @@ export interface GenAIPart {
 }
 
 export interface GenAITextPart extends GenAIPart {
-  type: "text" | "reasoning" | "transcription";
+  type: "text" | "reasoning" | "transcription" | "compaction";
   content: string;
 }
 
@@ -74,11 +74,12 @@ const getGenAIPartLabel = (part: GenAIPart): string => {
   return `[${isString(part.modality) && !isEmpty(part.modality) ? part.modality : part.type}]`;
 };
 
-/** The last non-empty text part of GenAI parts, else the last non-empty reasoning part, else the last transcription. */
+/** The last non-empty text part of GenAI parts, else the last non-empty reasoning part, else the last transcription, else the last compaction summary. */
 export const getGenAITextPreview = (parts: unknown[]): string | undefined =>
   findLastNonEmptyContent(parts, "text") ??
   findLastNonEmptyContent(parts, "reasoning") ??
-  findLastNonEmptyContent(parts, "transcription");
+  findLastNonEmptyContent(parts, "transcription") ??
+  findLastNonEmptyContent(parts, "compaction");
 
 /** A label for the last typed part that isn't text or reasoning (`Tool call: <name>`, `[<modality>]`, `[<type>]`, the original type of an `_OTHER` part). */
 export const getGenAILabelPreview = (parts: unknown[]): string | undefined => {

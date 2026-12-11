@@ -11,6 +11,18 @@ describe("getGenAIPartsPreview", () => {
     ).toBe("It is sunny");
   });
 
+  it("previews a compaction when there is no text, reasoning or transcription part", () => {
+    expect(
+      getGenAIPartsPreview([
+        {
+          type: "compaction",
+          id: "cmp_1",
+          content: "Earlier turns, summarised",
+        },
+      ]),
+    ).toBe("Earlier turns, summarised");
+  });
+
   it("labels an undocumented part with its original type", () => {
     expect(
       getGenAIPartsPreview([

@@ -257,7 +257,7 @@ const formatJson = (value: unknown): string => {
 };
 
 /**
- * Maps GenAI semantic-convention parts to blocks, in order. Text and reasoning, as well as
+ * Maps GenAI semantic-convention parts to blocks, in order. Text, reasoning, transcription and compaction, as well as
  * Gemini-style untyped parts with a `text`, become text, tool calls and responses become code,
  * image and audio blobs or URIs become media. Any other part is shown as JSON, so that nothing the
  * agent sent is hidden.
@@ -270,7 +270,14 @@ const mapGenAIParts = (
   parts.forEach((part, index) => {
     if (!isObject(part)) return;
 
-    if (isGenAITextPart(part, ["text", "reasoning", "transcription"])) {
+    if (
+      isGenAITextPart(part, [
+        "text",
+        "reasoning",
+        "transcription",
+        "compaction",
+      ])
+    ) {
       blocks.push({
         blockType: "text",
         component: PrettyLLMMessage.TextBlock,
