@@ -88,10 +88,18 @@ jobs:
               with:
                 java-version: '25'
                 distribution: 'corretto'
-                cache: maven
 
-            # This job saves the Maven cache that the test jobs restore. Running one small test puts Surefire and its
-            # JUnit provider in that cache, so the test jobs do not all download them from Maven Central at once.
+            # The test jobs only restore this cache. Its key is not setup-java's, which other workflows save first
+            # with a few of the dependencies.
+            - name: Cache Maven repository
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                restore-keys: backend-tests-maven-
+
+            # Running one small test puts Surefire and its JUnit provider in the cache, so the test jobs do not all
+            # download them from Maven Central at once.
             - name: Compile
               run: mvn test-compile surefire:test -Dtest=FileNameUtilsTest -Dspotless.skip=true -Dresolve.skip=true
 
@@ -133,7 +141,13 @@ jobs:
               with:
                 java-version: '25'
                 distribution: 'corretto'
-                cache: maven
+
+            - name: Restore Maven repository
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                fail-on-cache-miss: true
 
             - name: Download classes
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
