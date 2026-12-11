@@ -664,10 +664,17 @@ def _apply_entrypoint(
 
 
 def _remove_tracking_kwargs(func: Callable, kwargs: Dict[str, Any]) -> None:
-    # With tracing disabled nothing else takes these keyword arguments out before
-    # the call; opik_args stays when the tracked function declares it.
+    # With tracing disabled nothing reads these keyword arguments, so they are
+    # dropped without parsing; opik_args stays when the tracked function declares it.
     arguments_helpers.extract_distributed_trace_headers(kwargs)
-    opik_args.extract_opik_args(kwargs, func)
+    if "opik_args" not in kwargs:
+        return
+    try:
+        declares_opik_args = "opik_args" in inspect.signature(func).parameters
+    except (ValueError, TypeError):
+        declares_opik_args = False
+    if not declares_opik_args:
+        kwargs.pop("opik_args", None)
 
 
 def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:

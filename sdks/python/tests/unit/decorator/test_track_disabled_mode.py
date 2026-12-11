@@ -75,6 +75,8 @@ def test_track_disabled_mode__update_current_span_and_trace_called__no_errors_ra
     "tracking_kwargs",
     [
         {"opik_args": {"trace": {"thread_id": "thread-1"}}},
+        {"opik_args": {"span": {"tags": "not-a-list"}}},
+        {"opik_args": {"trace": {"metadata": "not-a-dict"}}},
         {
             "opik_distributed_trace_headers": {
                 "opik_trace_id": "some-trace-id",
@@ -113,6 +115,52 @@ def test_track_disabled_mode__tracking_kwargs_passed__function_called_without_th
         assert asyncio.run(async_f(42, **tracking_kwargs)) == 42
         assert list(generator_f(42, **tracking_kwargs)) == [42]
         assert asyncio.run(consume_async_generator()) == [42]
+        tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 0
+    assert len(fake_backend.span_trees) == 0
+
+
+@pytest.mark.parametrize(
+    "opik_args_value",
+    [
+        {"trace": {"thread_id": "thread-1"}},
+        {"span": {"tags": "not-a-list"}},
+    ],
+)
+def test_track_disabled_mode__function_declares_opik_args__value_passed_unchanged__nothing_logged(
+    fake_backend, opik_args_value
+):
+    tracker_instance = tracker.OpikTrackDecorator()
+
+    with patch_environ({"OPIK_TRACK_DISABLE": "true"}):
+
+        @tracker_instance.track
+        def f(opik_args=None):
+            return opik_args
+
+        @tracker_instance.track
+        async def async_f(opik_args=None):
+            return opik_args
+
+        @tracker_instance.track
+        def generator_f(opik_args=None):
+            yield opik_args
+
+        @tracker_instance.track
+        async def async_generator_f(opik_args=None):
+            yield opik_args
+
+        async def consume_async_generator():
+            return [item async for item in async_generator_f(opik_args=opik_args_value)]
+
+        (generator_item,) = generator_f(opik_args=opik_args_value)
+        (async_generator_item,) = asyncio.run(consume_async_generator())
+
+        assert f(opik_args=opik_args_value) is opik_args_value
+        assert asyncio.run(async_f(opik_args=opik_args_value)) is opik_args_value
+        assert generator_item is opik_args_value
+        assert async_generator_item is opik_args_value
         tracker.flush_tracker()
 
     assert len(fake_backend.trace_trees) == 0
