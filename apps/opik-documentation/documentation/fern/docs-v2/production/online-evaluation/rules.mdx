@@ -75,7 +75,14 @@ Put the variable for the whole item in your prompt. The judge receives the item,
 | `{{span}}`    | Spans   | The full span                             |
 | `{{context}}` | Threads | The conversation, see [Threads](#threads) |
 
-A new judge starts with a choice: pick a [template](#templates), or click the **Prompt** tab to write your own. The templates already use the variable for the selected scope.
+A new judge starts with a choice: pick a [template](#templates), or click the **Instructions** tab to write your own. The templates already use the variable for the selected scope.
+
+A judge has two parts:
+
+- **Instructions**: what the judge checks and how it scores. They are the same for every trace, span or thread the evaluator scores.
+- **Data to judge**, the card below: the data of the item being scored, for example `TRACE:` followed by `{{trace}}`. It changes with every item, so keep instructions out of it. A blank judge starts with this card filled in for the selected scope.
+
+Opik sends the instructions as the system message and the data to judge as the user message. Keeping instructions out of the data matters behind LLM gateways that screen user messages for prompt injection, such as Amazon Bedrock Guardrails: they block instruction text sent as a user message.
 
 With a model that supports tool calling, the judge can inspect the item with these tools before it scores:
 
@@ -89,11 +96,11 @@ On a model without tool calling, the judge gets the truncated item in a single c
 
 This is the best fit for agents: the judge can check which tools ran, in which order, and what they returned, not only the final answer.
 
-You don't need to describe the output format. Opik adds the JSON format for your scores to the prompt when the evaluator runs.
+You don't need to describe the output format. Opik adds the JSON format for your scores when the evaluator runs: to the end of the instructions, or, if the judge has no instructions, to the end of the data to judge. With a model on a custom provider, the format always goes in the system message.
 
 ### Templates
 
-A new judge shows the templates as cards. To load another one later, click the **Templates** tab at the top of the prompt card, or click **Prompt** to go back to your prompt. Picking a template replaces the prompt and scores. On a new evaluator, it also sets the name, unless you already changed it. To undo it, press Ctrl+Z (Cmd+Z on Mac). Undo works across the whole panel, for your typing and for template and tab changes.
+A new judge shows the templates as cards. To load another one later, click the **Templates** tab at the top of the instructions card, or click **Instructions** to go back. Picking a template replaces the instructions, the data to judge and the scores. On a new evaluator, it also sets the name, unless you already changed it. To undo it, press Ctrl+Z (Cmd+Z on Mac). Undo works across the whole panel, for your typing and for template and tab changes.
 
 | Scope   | Templates                                                                       |
 | ------- | ------------------------------------------------------------------------------- |
@@ -122,7 +129,7 @@ Every score is stored as a feedback score with its name.
 
 ### Images, audio and video
 
-On trace and span scope, the buttons at the bottom of the prompt add an image, audio or video. Enter a URL or a variable, for example `{{input.image_url}}`. Image URLs and base64 encoded images are supported.
+On trace and span scope, the buttons at the bottom of **Data to judge** add an image, audio or video. Enter a URL or a variable, for example `{{input.image_url}}`. Image URLs and base64 encoded images are supported.
 
 For multimodal agents, `{{trace}}` is often simpler: the judge can fetch the trace's attachments with the `get_attachment` tool.
 
@@ -151,10 +158,10 @@ A decision model answers yes or no questions about a text and returns a probabil
 
 To create one, click **Evaluator** > **Decision model**, then pick a template or click the **Questions** tab to write your own. To load another template later, click the **Templates** tab at the top of the questions card. The templates are Task completion, Hallucination, Answer relevance, Moderation, Compliance risk and Support reply. Support reply asks three questions in one call: whether the reply solves the problem, whether its tone is polite, and whether it escalates.
 
-The form has two parts:
+The form has the same two parts as a judge:
 
-- **Questions**, in the left column. Each question is one Boolean score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Phrase each question so that "yes" is the outcome you score as true.
-- **Text to judge**, in the right column, with the model picker in its header. It appears once you pick a template or open the **Questions** tab. Put only the data here, using `{{` to insert fields, for example `{{input}}` and `{{output}}`. Instructions like "You are an impartial judge" only add noise.
+- **Questions**, with the model picker in the card's header. They are the same for every trace or span the evaluator scores. Each question is one Boolean score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Phrase each question so that "yes" is the outcome you score as true.
+- **Data to judge**, the card below. It appears once you pick a template or open the **Questions** tab. Put only the data of the item here, using `{{` to insert fields, for example `{{input}}` and `{{output}}`. Instructions like "You are an impartial judge" only add noise.
 
 Opik stores `1` when the probability is `0.5` or higher and `0` below it. The reason shows the probability, for example `Probability: 0.93`. All questions are answered in a single call, so extra questions barely change latency or cost.
 
@@ -295,7 +302,9 @@ Because they are regular feedback scores, they can also trigger [alerts](/produc
 
 Existing evaluators keep running unchanged. When you open one in the editor:
 
-- **Judges with several messages** show a notice: LLM-as-a-Judge now uses a single prompt, and the messages are combined into one prompt when you save. Media in a system message is removed, because it was never sent to the model.
+- **Judges with a single prompt** open with empty **Instructions** and their whole prompt in **Data to judge**. They keep sending it as one user message. If the judge runs behind a gateway that screens user messages, cut the instructions out of **Data to judge** and paste them into **Instructions**.
+- **Judges with a system message and a user message** open with the system message in **Instructions** and the user message in **Data to judge**.
+- **Judges with more messages** show a notice, and the messages are combined when you save: system messages into the instructions, the others into the data to judge. Media in a system message is removed, because it was never sent to the model.
 - **Variable mappings** appear inline as paths. A `{{question}}` variable mapped to `input.messages[0].content` shows as `{{input.messages[0].content}}`.
 - **Code evaluators with custom argument mappings** show a notice with a **Convert to standard parameters** button. It rewrites `score` to take the standard parameters and reads your fields from them. If the code can't be converted, update the `score` method by hand.
 - **Jev rules** open as decision model evaluators.
