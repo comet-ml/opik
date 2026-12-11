@@ -586,18 +586,27 @@ navigation:
               - page: Gateway
                 path: ./docs-v2/production/gateway-guardrails/gateway.mdx
                 slug: gateway
-              - page: Anonymizers
-                path: ./docs-v2/production/gateway-guardrails/anonymizers.mdx
-                slug: anonymizers
-              - page: Redact OpenTelemetry Data
-                path: ./docs-v2/production/gateway-guardrails/opentelemetry-redaction.mdx
-                slug: opentelemetry-redaction
           - section: Alerts
             slug: /alerts
             contents:
               - page: Alerts
                 path: ./docs-v2/production/alerts/alerts.mdx
                 slug: alerts
+          - section: PII data redaction
+            slug: /pii-redaction
+            contents:
+              - page: Overview
+                path: ./docs-v2/production/pii-redaction/overview.mdx
+                slug: overview
+              - page: SDK anonymizers
+                path: ./docs-v2/production/pii-redaction/sdk-anonymizers.mdx
+                slug: sdk-anonymizers
+              - page: OpenTelemetry Collector
+                path: ./docs-v2/production/pii-redaction/opentelemetry-collector.mdx
+                slug: opentelemetry-collector
+              - page: Data anonymization
+                path: ./docs-v2/production/pii-redaction/data-anonymization.mdx
+                slug: data-anonymization
       - section: Administration
         slug: /administration
         contents:
@@ -607,9 +616,6 @@ navigation:
           - page: Roles and Permissions
             path: ./docs-v2/administration/roles_and_permissions.mdx
             slug: roles_and_permissions
-          - page: Data Anonymization
-            path: ./docs-v2/administration/data_anonymization.mdx
-            slug: data_anonymization
           - section: Workspace Settings
             slug: /workspace-settings
             contents:
@@ -1911,7 +1917,7 @@ redirects:
     destination: "/docs/opik/production/alerts/alerts"
     permanent: true
   - source: "/docs/opik/v1/production/anonymizers"
-    destination: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
     permanent: true
   - source: "/docs/opik/v1/production/dashboards"
     destination: "/docs/opik/tracing/dashboards/dashboards"
@@ -2179,7 +2185,13 @@ redirects:
     destination: "/docs/opik/production/alerts/alerts"
     permanent: true
   - source: "/docs/opik/production/anonymizers"
-    destination: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
+    permanent: true
+  - source: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
+    permanent: true
+  - source: "/docs/opik/administration/data_anonymization"
+    destination: "/docs/opik/production/pii-redaction/data-anonymization"
     permanent: true
   - source: "/docs/opik/production/dashboards"
     destination: "/docs/opik/tracing/dashboards/dashboards"

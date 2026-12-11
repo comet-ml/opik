@@ -1,0 +1,40 @@
+---
+title: PII Data Redaction
+headline: PII Data Redaction | Opik Documentation
+og:title: PII Data Redaction - Opik
+og:description: Remove or mask emails, phone numbers, and other personal data in Opik trace data, in your application, in an OpenTelemetry Collector, or when the data is read.
+og:site_name: Opik Documentation
+subtitle: Choose how to keep personal data out of your traces
+---
+
+Traces often contain personal data, such as email addresses, phone numbers, and card numbers. Opik gives you three ways to protect this data. Each one runs at a different point between your application and the people who read the traces.
+
+## Compare the approaches
+
+|                              | [SDK anonymizers](/production/pii-redaction/sdk-anonymizers) | [OpenTelemetry Collector](/production/pii-redaction/opentelemetry-collector) | [Data anonymization](/production/pii-redaction/data-anonymization) |
+| ---------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Where it runs**            | In your Python application, before the SDK sends the data    | In a collector between your application and Opik                             | On the Opik server, when the data is read                          |
+| **Data that it covers**      | Traces and spans logged with the Opik Python SDK             | Spans sent with OpenTelemetry, from any language, framework, or AI gateway   | All the trace data in Opik                                         |
+| **Personal data in Opik**    | Never sent, cannot be recovered                              | Never sent, cannot be recovered                                              | Stored, and visible to users with permission                       |
+| **Who sees masked data**     | Every user                                                   | Every user                                                                   | Users whose role excludes **Original data view**                   |
+| **Configured by**            | Your developers, in code                                     | Your platform team, in the collector configuration                           | Your Comet account team, for each deployment                       |
+| **Availability**             | Python SDK, with any Opik deployment                         | Any Opik deployment                                                          | Opik Enterprise (preview)                                          |
+
+## Choose an approach
+
+- **Your application uses the Opik Python SDK:** use [SDK anonymizers](/production/pii-redaction/sdk-anonymizers). The data never leaves your application.
+- **Your traces arrive over OpenTelemetry**, for example from an AI gateway or from an application in another language: use an [OpenTelemetry Collector](/production/pii-redaction/opentelemetry-collector). The data never reaches Opik.
+- **Some users must see the original data and other users must not**, for example to let support engineers debug a customer issue while reviewers see masked data: use [data anonymization](/production/pii-redaction/data-anonymization).
+
+You can use more than one approach. For example, remove passwords and API keys before they leave your application, and mask email addresses only for reviewers.
+
+<Note>
+  The Opik TypeScript SDK does not have anonymizers. Remove personal data in your code before you log it, or use data
+  anonymization to mask it when it is read.
+</Note>
+
+## Things to know
+
+- **Rules match formats, not meaning.** All three approaches find values by their format, such as the shape of an email address. They do not reliably find names, street addresses, or other free-form personal data. To find these, call a PII detection library from an [SDK anonymizer](/production/pii-redaction/sdk-anonymizers#use-third-party-pii-libraries).
+- **Redaction before Opik cannot be undone.** SDK anonymizers and the OpenTelemetry Collector remove the original values for good. Test your rules on sample data before you use them in production.
+- **Data anonymization stores the original data.** It controls who can see the data. It does not keep the data out of Opik.

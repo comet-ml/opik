@@ -1,13 +1,13 @@
 ---
-title: Redact OpenTelemetry Data
-headline: Redact OpenTelemetry Data | Opik Documentation
+title: OpenTelemetry Collector
+headline: OpenTelemetry Collector Redaction | Opik Documentation
 og:title: Redact Sensitive Data in OpenTelemetry Traces - Opik
 og:description: Remove emails, phone numbers, and other personal data from OpenTelemetry spans with an OpenTelemetry Collector, before the spans reach Opik.
 og:site_name: Opik Documentation
 subtitle: Remove personal data from OpenTelemetry spans before Opik stores them
 ---
 
-Opik stores OpenTelemetry spans as it receives them. [SDK anonymizers](/production/gateway-guardrails/anonymizers) run in the Opik Python SDK, so they do not change the spans that an OpenTelemetry SDK, an AI gateway, or another service sends.
+Opik stores OpenTelemetry spans as it receives them. [SDK anonymizers](/production/pii-redaction/sdk-anonymizers) run in the Opik Python SDK, so they do not change the spans that an OpenTelemetry SDK, an AI gateway, or another service sends.
 
 To remove sensitive data from these spans, send them through an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/). The collector replaces each sensitive value with a token, such as `[EMAIL]`, and then sends the spans to Opik. The original values never reach Opik and cannot be recovered.
 
@@ -162,6 +162,7 @@ For all the functions that you can use, see the [transform processor](https://gi
 
 ## Next steps
 
-- Mask data for some users only, and keep the original data, with [Data Anonymization](/administration/data_anonymization).
-- Remove data in a Python application with [SDK anonymizers](/production/gateway-guardrails/anonymizers).
+- Compare the ways to protect personal data in [PII Data Redaction](/production/pii-redaction/overview).
+- Remove data in a Python application with [SDK anonymizers](/production/pii-redaction/sdk-anonymizers).
+- Mask data for some users only, and keep the original data, with [Data anonymization](/production/pii-redaction/data-anonymization).
 - Learn how Opik maps OpenTelemetry attributes in the [OpenTelemetry integration](/integrations/opentelemetry).
