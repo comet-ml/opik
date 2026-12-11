@@ -122,10 +122,32 @@ describe("OpikCallbackHandler", () => {
       handler = new OpikCallbackHandler({
         client: mockOpikClient,
         metadata,
-        tags: tags as [],
+        tags,
       });
 
       expect(handler).toBeInstanceOf(OpikCallbackHandler);
+    });
+
+    it("should pass configured tags to the root trace", async () => {
+      const tags = ["tag1", "tag2"];
+      handler = new OpikCallbackHandler({
+        client: mockOpikClient,
+        tags,
+      });
+
+      await handler.handleChainStart(
+        {
+          lc: 1 as const,
+          type: "not_implemented" as const,
+          id: ["langchain", "chains", "TestChain"],
+        },
+        { query: "q" },
+        "run-tags"
+      );
+
+      expect(mockOpikClient.trace).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ["tag1", "tag2"] })
+      );
     });
   });
 
