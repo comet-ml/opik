@@ -1,3 +1,4 @@
+import { OpikApiError } from "@/rest_api/errors/OpikApiError";
 import { logger } from "@/utils/logger";
 import { Opik } from "opik";
 import { MockInstance } from "vitest";
@@ -256,5 +257,54 @@ describe("Opik client batching", () => {
       updated: "yes",
     });
     expect(loggerErrorSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it.each([
+    ["a rejected update", new OpikApiError({ statusCode: 413 })],
+    ["one lost connection", new OpikApiError({ message: "fetch failed" })],
+    ["a payload that can't be serialized", new TypeError("BigInt")],
+  ])("should still send the other trace updates after %s", async (_, error) => {
+    const traces = [0, 1, 2].map((i) => client.trace({ name: `test-${i}` }));
+    await client.flush();
+
+    updateTracesSpy.mockRejectedValueOnce(error);
+    traces.forEach((trace, i) => trace.update({ output: { i } }).end());
+    await client.flush();
+
+    expect(updateTracesSpy.mock.calls.map(([id]) => id)).toEqual(
+      traces.map((trace) => trace.data.id)
+    );
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1);
+    expect(loggerErrorSpy.mock.calls[0]).toEqual([
+      expect.stringContaining(traces[0].data.id),
+      error,
+    ]);
+  });
+
+  it("should still send the other span updates after a rejected one", async () => {
+    const trace = client.trace({ name: "test" });
+    const spans = [0, 1, 2].map((i) => trace.span({ name: `span-${i}` }));
+    await client.flush();
+
+    updateSpansSpy.mockRejectedValueOnce(new OpikApiError({ statusCode: 409 }));
+    spans.forEach((span) => span.end());
+    await client.flush();
+
+    expect(updateSpansSpy.mock.calls.map(([id]) => id)).toEqual(
+      spans.map((span) => span.data.id)
+    );
+  });
+
+  it("should stop sending updates when the server is down", async () => {
+    const traces = Array.from({ length: 10 }, (_, i) =>
+      client.trace({ name: `test-${i}` })
+    );
+    await client.flush();
+
+    updateTracesSpy.mockRejectedValue(new OpikApiError({ statusCode: 503 }));
+    traces.forEach((trace) => trace.end());
+    await client.flush();
+
+    expect(updateTracesSpy).toHaveBeenCalledTimes(2);
   });
 });

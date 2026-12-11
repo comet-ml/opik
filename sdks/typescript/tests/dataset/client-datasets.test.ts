@@ -208,6 +208,21 @@ describe("Opik dataset operations", () => {
     expect(loggerErrorSpy).toHaveBeenCalled();
   });
 
+  it("should still create the next dataset when one already exists", async () => {
+    createDatasetSpy.mockRejectedValueOnce(
+      new OpikApiError({ statusCode: 409 })
+    );
+
+    await client.createDataset("existing-dataset");
+    await client.createDataset("new-dataset");
+    await client.flush();
+
+    expect(createDatasetSpy.mock.calls.map(([body]) => body.name)).toEqual([
+      "existing-dataset",
+      "new-dataset",
+    ]);
+  });
+
   it("should return an existing dataset if it exists", async () => {
     const mockDataset = {
       id: "dataset-123",
