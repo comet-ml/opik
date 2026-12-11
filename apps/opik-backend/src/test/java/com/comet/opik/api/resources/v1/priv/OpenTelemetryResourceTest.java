@@ -855,19 +855,26 @@ class OpenTelemetryResourceTest {
                     .add(sonnetCacheRead.multiply(BigDecimal.valueOf(cacheRead)))
                     .add(sonnetCacheWrite.multiply(BigDecimal.valueOf(cacheWrite)))
                     .add(sonnetOutput.multiply(BigDecimal.valueOf(output)));
+            var cacheCreationKey = "gen_ai.usage.cache_creation.input_tokens";
+            // The name the GenAI semantic conventions use since their v0.1.0 release.
+            var cacheWriteKey = "gen_ai.usage.cache_write.input_tokens";
             return Stream.of(
-                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", true,
-                            sonnetCost),
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", true, cacheCreationKey,
+                            "cache_creation.input_tokens", sonnetCost),
+                    arguments("anthropic", "claude-sonnet-4-5", "anthropic", true, cacheWriteKey,
+                            "cache_write.input_tokens", sonnetCost),
                     arguments("aws.bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock", true,
-                            sonnetCost),
+                            cacheCreationKey, "cache_creation.input_tokens", sonnetCost),
+                    arguments("aws.bedrock", "anthropic.claude-3-5-sonnet-20241022-v2:0", "bedrock", true,
+                            cacheWriteKey, "cache_write.input_tokens", sonnetCost),
                     // No cache-write or reasoning price: written tokens bill as input, reasoning as output.
-                    arguments("openai", "gpt-4o", "openai", true,
+                    arguments("openai", "gpt-4o", "openai", true, cacheCreationKey, "cache_creation.input_tokens",
                             (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2.5e-6")
                                     .multiply(BigDecimal.valueOf(input - cacheRead))
                                     .add(new BigDecimal("1.25e-6").multiply(BigDecimal.valueOf(cacheRead)))
                                     .add(new BigDecimal("1e-5").multiply(BigDecimal.valueOf(output)))),
                     // Reasoning has a price of its own, below the output one.
-                    arguments("perplexity", "perplexity/sonar-deep-research", "perplexity", false,
+                    arguments("perplexity", "perplexity/sonar-deep-research", "perplexity", false, null, null,
                             (CostFormula) (input, cacheRead, cacheWrite, output, reasoning) -> new BigDecimal("2e-6")
                                     .multiply(BigDecimal.valueOf(input))
                                     .add(new BigDecimal("8e-6").multiply(BigDecimal.valueOf(output - reasoning)))
@@ -879,11 +886,12 @@ class OpenTelemetryResourceTest {
             BigDecimal cost(int input, int cacheRead, int cacheWrite, int output, int reasoning);
         }
 
-        @ParameterizedTest(name = "{0} {1}")
+        @ParameterizedTest(name = "{0} {1} {4}")
         @MethodSource
         @DisplayName("semconv cache and reasoning tokens, counted inside the input and output tokens, are priced once")
         void semconvCacheAndReasoningTokensArePricedOnce(String reportedProvider, String model,
-                String expectedProvider, boolean withCache, CostFormula expectedCost) {
+                String expectedProvider, boolean withCache, String cacheWriteKey, String expectedCacheWriteKey,
+                CostFormula expectedCost) {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
             var projectName = "project-" + UUID.randomUUID();
@@ -904,9 +912,9 @@ class OpenTelemetryResourceTest {
                     "total_tokens", input + output, "reasoning.output_tokens", reasoning));
             if (withCache) {
                 attributes.add(intAttribute("gen_ai.usage.cache_read.input_tokens", cacheRead));
-                attributes.add(intAttribute("gen_ai.usage.cache_creation.input_tokens", cacheWrite));
+                attributes.add(intAttribute(cacheWriteKey, cacheWrite));
                 expectedUsage.put("cache_read.input_tokens", cacheRead);
-                expectedUsage.put("cache_creation.input_tokens", cacheWrite);
+                expectedUsage.put(expectedCacheWriteKey, cacheWrite);
             }
             var otelSpan = topLevelSpan(attributes);
             sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),

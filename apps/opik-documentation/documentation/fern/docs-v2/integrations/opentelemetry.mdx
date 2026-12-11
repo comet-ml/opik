@@ -174,8 +174,9 @@ Some other rules apply:
   aggregated as USD, whatever currency is reported.
 - Opik renames the `input_tokens` and `output_tokens` usage keys to `prompt_tokens` and `completion_tokens`. If the span
   has no `total_tokens`, Opik calculates it.
-- Opik prices `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` at the model's
-  cache rates, and `gen_ai.usage.reasoning.output_tokens` at its reasoning rate. As the semantic conventions define, these
+- Opik prices `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_write.input_tokens` (formerly
+  `gen_ai.usage.cache_creation.input_tokens`) at the model's cache rates, and `gen_ai.usage.reasoning.output_tokens` at
+  its reasoning rate. As the semantic conventions define, these
   tokens are counted inside `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, so Opik bills them only once.
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
