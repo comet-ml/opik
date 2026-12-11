@@ -5053,7 +5053,7 @@ class GetTracesByProjectResourceTest {
         @MethodSource
         @DisplayName("when paginating a result sorted by a field while excluding a field, then every page matches the expected sorted slice (OPIK-6747)")
         void getTracesByProject__whenPaginatingSortedAndExcludingField__thenEachPageMatchesExpectedSlice(
-                SortingField sorting, Comparator<Trace> comparator, Trace.TraceField excludeField) {
+                SortingField sorting, Comparator<Trace> comparator, List<Trace.TraceField> excludeFields) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5102,10 +5102,12 @@ class GetTracesByProjectResourceTest {
                     .map(t -> t.toBuilder().usage(aggregateSpansUsage(spansByTrace.get(t.id()))).build())
                     .toList();
 
-            // Full expected order: sorted by the field, with the excluded field nulled to match the response.
+            // Full expected order: sorted by the field, with the excluded fields nulled to match the response.
             var expected = createdTraces.stream()
                     .sorted(comparator)
-                    .map(t -> TraceAssertions.EXCLUDE_FUNCTIONS.get(excludeField).apply(t))
+                    .map(t -> excludeFields.stream()
+                            .map(TraceAssertions.EXCLUDE_FUNCTIONS::get)
+                            .reduce(t, (trace, exclude) -> exclude.apply(trace), (left, right) -> right))
                     .toList();
 
             // Walk every page (size < total) and assert the FULL page content equals the expected sorted slice.
@@ -5113,7 +5115,7 @@ class GetTracesByProjectResourceTest {
             int pages = (total + pageSize - 1) / pageSize;
             for (int p = 1; p <= pages; p++) {
                 var page = traceResourceClient.getTracesByPage(apiKey, workspaceName, projectName, List.of(sorting),
-                        List.of(excludeField), p, pageSize);
+                        excludeFields, p, pageSize);
                 var expectedSlice = expected.subList((p - 1) * pageSize, Math.min(p * pageSize, total));
                 TraceAssertions.assertPage(page, p, expectedSlice.size(), total);
                 TraceAssertions.assertTraces(page.content(), expectedSlice, USER);
@@ -5123,14 +5125,24 @@ class GetTracesByProjectResourceTest {
         private Stream<Arguments> getTracesByProject__whenPaginatingSortedAndExcludingField__thenEachPageMatchesExpectedSlice() {
             Comparator<Trace> byOutput = Comparator.comparing(trace -> trace.output().toString());
             Comparator<Trace> byName = Comparator.comparing(Trace::name);
+            Comparator<Trace> byCompletionTokens = Comparator
+                    .comparing(trace -> trace.usage().get("completion_tokens"));
 
             return Stream.of(
                     // Sort by a wide column while EXCLUDING that same column (the deferred-wide core case).
                     Arguments.of(SortingField.builder().field(SortableFields.OUTPUT).direction(Direction.ASC).build(),
-                            byOutput, Trace.TraceField.OUTPUT),
+                            byOutput, List.of(Trace.TraceField.OUTPUT)),
                     // Sort by a regular column while excluding a wide column.
                     Arguments.of(SortingField.builder().field(SortableFields.NAME).direction(Direction.DESC).build(),
-                            byName.reversed(), Trace.TraceField.OUTPUT));
+                            byName.reversed(), List.of(Trace.TraceField.OUTPUT)),
+                    // Sort by a usage key while excluding every span-derived field: the sort still needs the span
+                    // aggregate.
+                    Arguments.of(
+                            SortingField.builder().field("usage.completion_tokens").direction(Direction.DESC).build(),
+                            byCompletionTokens.reversed(),
+                            List.of(Trace.TraceField.USAGE, Trace.TraceField.TOTAL_ESTIMATED_COST,
+                                    Trace.TraceField.SPAN_COUNT, Trace.TraceField.LLM_SPAN_COUNT,
+                                    Trace.TraceField.HAS_TOOL_SPANS, Trace.TraceField.PROVIDERS)));
         }
 
         @Test
