@@ -200,7 +200,7 @@ class JsonEachRowBulkInsertTest {
     }
 
     @Test
-    @DisplayName("rows are mapped only when the client writes the body, which stays open for the client to close")
+    @DisplayName("rows are mapped before the insert and written only when the client writes the body, which stays open for the client to close")
     void writesRowsIntoTheBodyWithoutClosingIt() throws Exception {
         var client = clientReturning(1L);
         var writerCaptor = ArgumentCaptor.forClass(DataStreamWriter.class);
@@ -214,8 +214,8 @@ class JsonEachRowBulkInsertTest {
                 })
                 .block();
 
-        // No batch is built up front: the mock client never asked for the body.
-        assertThat(mapped).hasValue(0);
+        // Mapped off the client's thread, before the insert; the mock client never asked for the body
+        assertThat(mapped).hasValue(1);
 
         verify(client).insert(eq("feedback_scores"), writerCaptor.capture(), eq(ClickHouseFormat.JSONEachRow),
                 any(InsertSettings.class));
