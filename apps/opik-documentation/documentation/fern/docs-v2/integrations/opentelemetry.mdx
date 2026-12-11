@@ -184,14 +184,38 @@ Some other rules apply:
   `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
-- Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
-  error of the span.
+- Opik adds the span events to the metadata of the span, under `opentelemetry.events`, except the GenAI events that it
+  turns into Opik data (see [GenAI span events](#genai-span-events)). An `exception` event, a GenAI exception event, or a
+  span status of `ERROR`, becomes the error of the span.
 
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
   the key. If the input of your spans shows only attribute names from your framework, set `input.value` and
   `output.value` (or the GenAI attributes) on the spans that you want to read in Opik.
 </Note>
+
+### GenAI span events
+
+Opik reads the span events of the
+[GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-events/):
+
+| Event | Becomes |
+| --- | --- |
+| `gen_ai.evaluation.result` | A feedback score on the span. `gen_ai.evaluation.name` is the score name, `gen_ai.evaluation.score.value` its value, `gen_ai.evaluation.score.label` its category and `gen_ai.evaluation.explanation` its reason. |
+| `gen_ai.client.inference.operation.details` | The input, output and metadata of the span. Its attributes, such as `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` and `gen_ai.tool.definitions`, map like the span attributes in the table above. |
+| `gen_ai.client.inference.exception`, `gen_ai.client.operation.exception`, `gen_ai.client.embeddings.exception`, `gen_ai.client.invoke_agent.exception`, `gen_ai.execute_tool.exception`, `gen_ai.client.fetch_response.exception`, `gen_ai.invoke_agent.exception` | The error of the span, like an `exception` event: `exception.type` (or `error.type`), `exception.message` and `exception.stacktrace`. |
+
+- The `gen_ai.evaluation.*` attributes set on a span also become a feedback score on that span, and stay in its
+  metadata.
+- A feedback score needs a name and a numeric value. An evaluation with only a label, or a value that is not a number,
+  stays in the span events.
+- A span keeps one feedback score per name: the last evaluation of a name wins. Sending the same batch again replaces
+  the scores rather than adding new ones. The scores have the source `sdk`.
+- When both the span and an operation details event set the same attribute, the span attribute wins.
+- When a span has several exception events, the last one becomes the error of the span. Exception events also stay in
+  the span events, so earlier exceptions are not lost.
+- Other events, such as `gen_ai.client.realtime_session.started` and `gen_ai.client.realtime_session.ended`, stay in the
+  span events.
 
 ## Opik-specific span attributes
 

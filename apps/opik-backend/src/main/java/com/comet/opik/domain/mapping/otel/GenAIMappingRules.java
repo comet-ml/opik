@@ -1,6 +1,7 @@
 package com.comet.opik.domain.mapping.otel;
 
 import com.comet.opik.domain.SpanType;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRule;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -144,6 +145,19 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule(OPERATION_NAME_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
+            // The evaluation attributes also make a feedback score, see OpenTelemetryEventsMapper
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_NAME_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_VALUE_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_LABEL_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OpenTelemetryEventsMapper.EVALUATION_EXPLANATION_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.THREAD_ID).build());

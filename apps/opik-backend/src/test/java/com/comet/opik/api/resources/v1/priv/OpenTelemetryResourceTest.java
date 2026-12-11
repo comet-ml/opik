@@ -1,6 +1,9 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.ErrorInfo;
+import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.ReactServiceErrorResponse;
+import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
@@ -2096,6 +2099,322 @@ class OpenTelemetryResourceTest {
             assertThat(actualSpans)
                     .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
                     .containsExactly(expectedSpan);
+        }
+
+        Stream<Arguments> genAiEvaluationBecomesSpanFeedbackScore() {
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            // At most 9 decimals, the precision feedback scores are stored with
+            var value = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+            var label = RandomStringUtils.secure().nextAlphanumeric(10);
+            var explanation = RandomStringUtils.secure().nextAlphanumeric(30);
+            var evaluation = List.of(
+                    attribute("gen_ai.evaluation.name", name),
+                    doubleAttribute("gen_ai.evaluation.score.value", value),
+                    attribute("gen_ai.evaluation.score.label", label),
+                    attribute("gen_ai.evaluation.explanation", explanation));
+            var evaluationEvent = event("gen_ai.evaluation.result", Stream.concat(evaluation.stream(),
+                    Stream.of(attribute("gen_ai.response.id", RandomStringUtils.secure().nextAlphanumeric(16))))
+                    .toList());
+            var expectedScore = FeedbackScore.builder()
+                    .name(name)
+                    .value(BigDecimal.valueOf(value))
+                    .categoryName(label)
+                    .reason(explanation)
+                    .source(ScoreSource.SDK)
+                    .build();
+            var valueOnly = RandomUtils.secure().randomInt(1, 100);
+            return Stream.of(
+                    arguments("gen_ai.evaluation.result event", List.of(),
+                            List.of(evaluationEvent), null, expectedScore),
+                    arguments("gen_ai.evaluation.* span attributes", evaluation, List.of(),
+                            JsonUtils.getMapper().valueToTree(Map.of(
+                                    "gen_ai.evaluation.name", name,
+                                    "gen_ai.evaluation.score.value", value,
+                                    "gen_ai.evaluation.score.label", label,
+                                    "gen_ai.evaluation.explanation", explanation)),
+                            expectedScore),
+                    arguments("an integer value without label or explanation", List.of(),
+                            List.of(event("gen_ai.evaluation.result", List.of(
+                                    attribute("gen_ai.evaluation.name", name),
+                                    KeyValue.newBuilder().setKey("gen_ai.evaluation.score.value")
+                                            .setValue(AnyValue.newBuilder().setIntValue(valueOnly)).build()))),
+                            null,
+                            FeedbackScore.builder()
+                                    .name(name)
+                                    .value(BigDecimal.valueOf(valueOnly))
+                                    .source(ScoreSource.SDK)
+                                    .build()));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("a GenAI evaluation, as an event or as span attributes, becomes a feedback score on the span")
+        void genAiEvaluationBecomesSpanFeedbackScore(String description, List<KeyValue> attributes,
+                List<Span.Event> events, JsonNode expectedMetadata, FeedbackScore expectedScore) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelSpan = topLevelSpan(attributes).toBuilder().addAllEvents(events).build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .metadata(expectedMetadata)
+                    .feedbackScores(List.of(expectedScore))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
+        @DisplayName("a resent GenAI evaluation keeps one feedback score, the last evaluation of a name wins")
+        void resentGenAiEvaluationKeepsOneFeedbackScore() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            var firstValue = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+            var lastValue = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+            var otelSpan = topLevelSpan(List.of()).toBuilder()
+                    .addEvents(event("gen_ai.evaluation.result", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            doubleAttribute("gen_ai.evaluation.score.value", firstValue))))
+                    .addEvents(event("gen_ai.evaluation.result", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            doubleAttribute("gen_ai.evaluation.score.value", lastValue))))
+                    .build();
+            var beforeExport = Instant.now();
+            var payload = exportRequest(List.of(otelSpan)).toByteArray();
+            sendBatch(Entity.entity(payload, "application/x-protobuf"), "application/x-protobuf", projectName,
+                    workspaceName, okApikey, HttpStatus.SC_OK, null);
+            sendBatch(Entity.entity(payload, "application/x-protobuf"), "application/x-protobuf", projectName,
+                    workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .feedbackScores(List.of(FeedbackScore.builder()
+                            .name(name)
+                            .value(BigDecimal.valueOf(lastValue))
+                            .source(ScoreSource.SDK)
+                            .build()))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        Stream<Arguments> genAiEvaluationWithoutScoreIsKeptRaw() {
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            var label = RandomStringUtils.secure().nextAlphanumeric(10);
+            return Stream.of(
+                    arguments("a label without a value", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            attribute("gen_ai.evaluation.score.label", label))),
+                    arguments("a value without a name", List.of(
+                            doubleAttribute("gen_ai.evaluation.score.value", RandomUtils.secure().randomDouble(0, 1)))),
+                    arguments("a value that is not a number", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            attribute("gen_ai.evaluation.score.value", label))),
+                    arguments("a value out of the feedback score range", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            doubleAttribute("gen_ai.evaluation.score.value", 1e12))));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        @DisplayName("a GenAI evaluation event that can't be a feedback score stays in the raw span events")
+        void genAiEvaluationWithoutScoreIsKeptRaw(String description, List<KeyValue> attributes) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var evaluation = event("gen_ai.evaluation.result", attributes);
+            var otelSpan = topLevelSpan(List.of()).toBuilder().addEvents(evaluation).build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .metadata(rawEventsMetadata(List.of(evaluation)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
+        @DisplayName("a gen_ai.client.inference.operation.details event maps into the input and output like the span attributes, which win")
+        void genAiOperationDetailsEventMapsToInputAndOutput() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var inputText = RandomStringUtils.secure().nextAlphanumeric(20);
+            var outputText = RandomStringUtils.secure().nextAlphanumeric(20);
+            var instructions = RandomStringUtils.secure().nextAlphanumeric(20);
+            var toolName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var spanModel = RandomStringUtils.secure().nextAlphanumeric(10);
+            var eventModel = RandomStringUtils.secure().nextAlphanumeric(10);
+            var inputMessages = List.of(Map.of("role", "user", "parts",
+                    List.of(Map.of("type", "text", "content", inputText))));
+            var outputMessages = List.of(Map.of("role", "assistant", "finish_reason", "stop", "parts",
+                    List.of(Map.of("type", "text", "content", outputText))));
+            var toolDefinitions = List.of(Map.of("type", "function", "name", toolName));
+
+            var otelSpan = topLevelSpan(List.of(attribute("gen_ai.request.model", spanModel))).toBuilder()
+                    .addEvents(event("gen_ai.client.inference.operation.details", List.of(
+                            attribute("gen_ai.operation.name", "chat"),
+                            attribute("gen_ai.request.model", eventModel),
+                            attribute("gen_ai.input.messages", JsonUtils.writeValueAsString(inputMessages)),
+                            attribute("gen_ai.output.messages", JsonUtils.writeValueAsString(outputMessages)),
+                            attribute("gen_ai.system_instructions", instructions),
+                            attribute("gen_ai.tool.definitions", JsonUtils.writeValueAsString(toolDefinitions)))))
+                    .build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .type(SpanType.llm)
+                    .model(spanModel)
+                    .input(JsonUtils.getMapper().valueToTree(Map.of(
+                            "messages", inputMessages,
+                            "gen_ai.system_instructions", instructions)))
+                    .output(JsonUtils.getMapper().valueToTree(Map.of("messages", outputMessages)))
+                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                            "gen_ai.operation.name", "chat",
+                            "definitions", toolDefinitions)))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"gen_ai.client.inference.exception", "gen_ai.client.operation.exception",
+                "gen_ai.client.embeddings.exception", "gen_ai.client.invoke_agent.exception",
+                "gen_ai.execute_tool.exception", "gen_ai.client.fetch_response.exception",
+                "gen_ai.invoke_agent.exception"})
+        @DisplayName("a GenAI exception event sets the span error info, the last exception event wins")
+        void genAiExceptionEventSetsErrorInfo(String eventName) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var exceptionType = RandomStringUtils.secure().nextAlphanumeric(10);
+            var message = RandomStringUtils.secure().nextAlphanumeric(20);
+            var stacktrace = RandomStringUtils.secure().nextAlphanumeric(50);
+            var events = List.of(
+                    event("exception", List.of(
+                            attribute("exception.type", RandomStringUtils.secure().nextAlphanumeric(10)),
+                            attribute("exception.message", RandomStringUtils.secure().nextAlphanumeric(20)))),
+                    event(eventName, List.of(
+                            attribute("exception.type", exceptionType),
+                            attribute("exception.message", message),
+                            attribute("exception.stacktrace", stacktrace))));
+            var otelSpan = topLevelSpan(List.of()).toBuilder().addAllEvents(events).build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .metadata(rawEventsMetadata(events))
+                    .errorInfo(ErrorInfo.builder()
+                            .exceptionType(exceptionType)
+                            .message(message)
+                            .traceback(stacktrace)
+                            .build())
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        @Test
+        @DisplayName("a GenAI exception event without exception.type takes its type from error.type")
+        void genAiExceptionEventTakesTypeFromErrorType() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var errorType = RandomStringUtils.secure().nextAlphanumeric(10);
+            var message = RandomStringUtils.secure().nextAlphanumeric(20);
+            var events = List.of(event("gen_ai.client.inference.exception", List.of(
+                    attribute("error.type", errorType),
+                    attribute("exception.message", message))));
+            var otelSpan = topLevelSpan(List.of()).toBuilder().addAllEvents(events).build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
+                    .metadata(rawEventsMetadata(events))
+                    .errorInfo(ErrorInfo.builder()
+                            .exceptionType(errorType)
+                            .message(message)
+                            .traceback(message)
+                            .build())
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+        }
+
+        private com.comet.opik.api.Span.SpanBuilder withAssertionTimes(com.comet.opik.api.Span span,
+                Instant beforeExport) {
+            return span.toBuilder()
+                    .createdAt(beforeExport)
+                    .lastUpdatedAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(span.startTime(),
+                            span.endTime()));
+        }
+
+        private Span.Event event(String name, List<KeyValue> attributes) {
+            return Span.Event.newBuilder()
+                    .setName(name)
+                    .setTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAllAttributes(attributes)
+                    .build();
+        }
+
+        private KeyValue doubleAttribute(String key, double value) {
+            return KeyValue.newBuilder()
+                    .setKey(key)
+                    .setValue(AnyValue.newBuilder().setDoubleValue(value))
+                    .build();
+        }
+
+        /**
+         * The span metadata holding the given events as stored raw: name, time and string attributes.
+         */
+        private JsonNode rawEventsMetadata(List<Span.Event> events) {
+            var rawEvents = events.stream()
+                    .map(event -> {
+                        var attributes = new HashMap<String, Object>();
+                        event.getAttributesList().forEach(attribute -> attributes.put(attribute.getKey(),
+                                attribute.getValue().hasDoubleValue()
+                                        ? attribute.getValue().getDoubleValue()
+                                        : attribute.getValue().getStringValue()));
+                        return Map.of("name", event.getName(), "time_unix_nano", event.getTimeUnixNano(),
+                                "attributes", attributes);
+                    })
+                    .toList();
+            return JsonUtils.getMapper().valueToTree(Map.of("opentelemetry.events", rawEvents));
         }
 
         private Span topLevelSpan(List<KeyValue> attributes) {
