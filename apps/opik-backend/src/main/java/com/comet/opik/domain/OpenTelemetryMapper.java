@@ -58,11 +58,13 @@ public class OpenTelemetryMapper {
      * for the trace can be predictable, but using the same reference timestamp.
      *
      * @param otelSpan        an OpenTelemetry Span
+     * @param opikIds         the span's Opik id attributes, see {@link #extractOpikIdAttributes}
      * @param opikTraceId     the Opik UUID to be used for this span
      * @param integrationName the detected (if any) integration name
      * @return a converted Opik Span
      */
-    public static com.comet.opik.api.Span toOpikSpan(Span otelSpan, UUID opikTraceId, String integrationName) {
+    public static com.comet.opik.api.Span toOpikSpan(@NonNull Span otelSpan, @NonNull OpikIdAttributes opikIds,
+            UUID opikTraceId, String integrationName) {
         var traceTimestamp = extractTimestampFromUUIDv7(opikTraceId);
 
         var startTimeMs = Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis();
@@ -74,23 +76,20 @@ public class OpenTelemetryMapper {
         // When present, these connect the span to an existing OPIK trace/span as-is (no ID conversion).
         // opik.span_id is typically set by the SDK's OpikSpanProcessor, which mints a UUIDv7 per span and
         // chains it via opik.parent_span_id so descendants of an attached subtree stay properly linked.
-        var opikSpanIdOverride = extractOpikSpanId(otelSpan);
-        var opikTraceIdOverride = extractOpikTraceId(otelSpan);
-        var opikParentSpanIdOverride = extractOpikParentSpanId(otelSpan);
-
-        var opikSpanId = opikSpanIdOverride
-                .orElseGet(() -> convertOtelIdToUUIDv7(otelSpanId.toByteArray(), traceTimestamp));
+        var opikSpanId = opikIds.spanId() != null
+                ? opikIds.spanId()
+                : convertOtelIdToUUIDv7(otelSpanId.toByteArray(), traceTimestamp);
 
         UUID effectiveTraceId;
         UUID opikParentSpanId;
 
-        if (opikTraceIdOverride.isPresent()) {
-            effectiveTraceId = opikTraceIdOverride.get();
+        if (opikIds.traceId() != null) {
+            effectiveTraceId = opikIds.traceId();
             // When opik.trace_id is set, use opik.parent_span_id if available, otherwise null
             // (span connects directly to the trace as a root span)
-            opikParentSpanId = opikParentSpanIdOverride.orElse(null);
+            opikParentSpanId = opikIds.parentSpanId();
         } else {
-            if (opikParentSpanIdOverride.isPresent()) {
+            if (opikIds.parentSpanId() != null) {
                 log.warn("Span '{}' has '{}' without '{}', ignoring parent span ID override",
                         otelSpan.getName(), GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR,
                         GeneralMappingRules.OPIK_TRACE_ID_ATTR);
@@ -551,46 +550,6 @@ public class OpenTelemetryMapper {
         return RetentionUtils.extractInstant(uuid).toEpochMilli();
     }
 
-    /**
-     * Extracts the opik.trace_id attribute from an OTEL span, if present.
-     * This attribute allows connecting an OTEL span to an existing OPIK trace.
-     *
-     * @param otelSpan the OTEL span to extract from
-     * @return the OPIK trace UUID if the attribute is present and valid
-     */
-    public static Optional<UUID> extractOpikTraceId(Span otelSpan) {
-        return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_TRACE_ID_ATTR)
-                .flatMap(OpenTelemetryMapper::parseUUIDv7);
-    }
-
-    /**
-     * Extracts the opik.parent_span_id attribute from an OTEL span, if present.
-     * This attribute allows connecting an OTEL span to an existing OPIK span as its parent.
-     * Only meaningful when opik.trace_id is also present.
-     *
-     * @param otelSpan the OTEL span to extract from
-     * @return the OPIK parent span UUID if the attribute is present and valid
-     */
-    public static Optional<UUID> extractOpikParentSpanId(Span otelSpan) {
-        return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR)
-                .flatMap(OpenTelemetryMapper::parseUUIDv7);
-    }
-
-    /**
-     * Extracts the opik.span_id attribute from an OTEL span, if present.
-     * When set, the value is used verbatim as the Opik span id, bypassing the SHA-256
-     * conversion of the OTEL span id. The SDK's OpikSpanProcessor mints this per span
-     * and threads it as opik.parent_span_id on each child, so descendants of an attached
-     * OTEL subtree stay linked across batch boundaries without relying on Redis.
-     *
-     * @param otelSpan the OTEL span to extract from
-     * @return the OPIK span UUID if the attribute is present and valid
-     */
-    public static Optional<UUID> extractOpikSpanId(Span otelSpan) {
-        return extractStringAttribute(otelSpan, GeneralMappingRules.OPIK_SPAN_ID_ATTR)
-                .flatMap(OpenTelemetryMapper::parseUUIDv7);
-    }
-
     public static Optional<String> extractOpikProjectName(List<KeyValue> attributes) {
         return extractStringAttribute(attributes, GeneralMappingRules.OPIK_PROJECT_NAME_ATTR);
     }
@@ -709,31 +668,56 @@ public class OpenTelemetryMapper {
         return Optional.empty();
     }
 
-    private static final List<String> OPIK_ID_ATTRS = List.of(
-            GeneralMappingRules.OPIK_TRACE_ID_ATTR,
-            GeneralMappingRules.OPIK_SPAN_ID_ATTR,
-            GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR);
-
     /**
-     * Whether the span sets {@code opik.trace_id}, {@code opik.span_id} or {@code opik.parent_span_id} to a value
-     * that is not a UUIDv7. Opik ignores such a value, so the caller reports it once for the whole batch rather than
-     * once per span.
+     * The span's {@code opik.trace_id}, {@code opik.span_id} and {@code opik.parent_span_id}, read in one pass over its
+     * attributes; for each, the first non-blank value counts. {@link OpikIdAttributes#NONE} when it sets none of them.
+     * Opik ignores a value that is not a UUIDv7 and flags it, so the caller reports it once for the whole batch.
      */
-    public static boolean hasInvalidOpikIdOverride(@NonNull Span otelSpan) {
-        for (var attributeName : OPIK_ID_ATTRS) {
-            if (extractStringAttribute(otelSpan, attributeName).filter(value -> parseUUIDv7(value).isEmpty())
-                    .isPresent()) {
-                return true;
+    public static OpikIdAttributes extractOpikIdAttributes(@NonNull Span otelSpan) {
+        String traceId = null;
+        String spanId = null;
+        String parentSpanId = null;
+        for (var attribute : otelSpan.getAttributesList()) {
+            var key = attribute.getKey();
+            if (!key.startsWith(OPIK_PREFIX)) {
+                continue;
+            }
+            var value = attribute.getValue().getStringValue();
+            if (StringUtils.isBlank(value)) {
+                continue;
+            }
+            if (traceId == null && GeneralMappingRules.OPIK_TRACE_ID_ATTR.equals(key)) {
+                traceId = value;
+            } else if (spanId == null && GeneralMappingRules.OPIK_SPAN_ID_ATTR.equals(key)) {
+                spanId = value;
+            } else if (parentSpanId == null && GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR.equals(key)) {
+                parentSpanId = value;
             }
         }
-        return false;
+        if (traceId == null && spanId == null && parentSpanId == null) {
+            return OpikIdAttributes.NONE;
+        }
+        var parsedTraceId = parseUUIDv7(traceId);
+        var parsedSpanId = parseUUIDv7(spanId);
+        var parsedParentSpanId = parseUUIDv7(parentSpanId);
+        return OpikIdAttributes.builder()
+                .traceId(parsedTraceId)
+                .spanId(parsedSpanId)
+                .parentSpanId(parsedParentSpanId)
+                .invalid((traceId != null && parsedTraceId == null) || (spanId != null && parsedSpanId == null)
+                        || (parentSpanId != null && parsedParentSpanId == null))
+                .build();
     }
 
-    private static Optional<UUID> parseUUIDv7(String value) {
+    private static UUID parseUUIDv7(String value) {
+        if (value == null) {
+            return null;
+        }
         try {
-            return Optional.of(UUID.fromString(value)).filter(uuid -> uuid.version() == 7);
+            var uuid = UUID.fromString(value);
+            return uuid.version() == 7 ? uuid : null;
         } catch (IllegalArgumentException e) {
-            return Optional.empty();
+            return null;
         }
     }
 }

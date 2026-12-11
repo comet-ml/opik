@@ -175,7 +175,10 @@ class OpenTelemetryServiceUnitTest {
         var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                 Duration.ofNanos(startNanos).toMillis());
         var expectedSpans = Stream.concat(
-                Stream.of(OpenTelemetryMapper.toOpikSpan(smallResourceSpan, opikTraceId, null).toBuilder()
+                Stream.of(OpenTelemetryMapper
+                        .toOpikSpan(smallResourceSpan, OpenTelemetryMapper.extractOpikIdAttributes(smallResourceSpan),
+                                opikTraceId, null)
+                        .toBuilder()
                         .projectName(projectName)
                         .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
                         .build()),
@@ -185,7 +188,10 @@ class OpenTelemetryServiceUnitTest {
                             if (largeResourceSpan == largeResourceRoot) {
                                 expectedMetadata.put("route", route);
                             }
-                            return OpenTelemetryMapper.toOpikSpan(largeResourceSpan, opikTraceId, null)
+                            return OpenTelemetryMapper
+                                    .toOpikSpan(largeResourceSpan,
+                                            OpenTelemetryMapper.extractOpikIdAttributes(largeResourceSpan), opikTraceId,
+                                            null)
                                     .toBuilder()
                                     .projectName(projectName)
                                     .input(null)
@@ -222,10 +228,14 @@ class OpenTelemetryServiceUnitTest {
         // Both spans join the existing trace, so the OTel trace needs no Opik trace id of its own in Redis
         var localTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                 Duration.ofNanos(startNanos).toMillis());
-        var expectedRequest = OpenTelemetryMapper.toOpikSpan(request, localTraceId, null).toBuilder()
+        var expectedRequest = OpenTelemetryMapper
+                .toOpikSpan(request, OpenTelemetryMapper.extractOpikIdAttributes(request), localTraceId, null)
+                .toBuilder()
                 .projectName(projectName)
                 .build();
-        var expectedUpstream = OpenTelemetryMapper.toOpikSpan(upstream, localTraceId, null).toBuilder()
+        var expectedUpstream = OpenTelemetryMapper
+                .toOpikSpan(upstream, OpenTelemetryMapper.extractOpikIdAttributes(upstream), localTraceId, null)
+                .toBuilder()
                 .projectName(projectName)
                 .traceId(existingTraceId)
                 .parentSpanId(expectedRequest.id())
