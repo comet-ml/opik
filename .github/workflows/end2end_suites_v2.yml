@@ -28,6 +28,10 @@ on:
           - t1
           - t2
           - t3
+      suite_ref:
+        description: 'comet-automation-tests ref to take the e2e suite from'
+        required: false
+        default: 'master'
       ALLURE_JOB_RUN_ID:
         description: ALLURE_JOB_RUN_ID service parameter. Leave blank.
       ALLURE_USERNAME:
@@ -86,7 +90,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: comet-ml/comet-automation-tests
-          ref: master
+          ref: ${{ inputs.suite_ref || 'master' }}
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
           sparse-checkout: tests_end_to_end
