@@ -72,6 +72,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +84,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -168,6 +170,7 @@ class AiLabelsTickTest {
     // tick took it. The gap runs from the tick's end, with room for the lock's own latency.
     private static final Duration SWEEP_INTERVAL = Duration.ofMillis(200);
     private static final Duration TICK_GAP = Duration.ofMillis(500);
+    private static final Instant LONG_AGO = Instant.parse("2020-01-01T00:00:00Z");
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     // Not reused: the poller, the budget and the opt-in read whole tables, and the traces cutover is destructive.
@@ -432,6 +435,71 @@ class AiLabelsTickTest {
 
         assertThat(submits(DECIDE_PATH, workspaceId)).hasSize(1);
         assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("a new version deployed with applies_from ahead: labels and in-flight jobs keep v1, unlabeled traces "
+            + "get the new prompt, and once applies_from passes only newer traces need it")
+    void newVersionRollout() {
+        var workspaceId = enabledWorkspace();
+        var projectId = UUID.randomUUID();
+        var v1Service = tickService(template, statusDAO, summaryRegistry(appliesFrom(LONG_AGO).andThen(yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 1")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)", "history: []\n")
+                .replace("Current trace (JSON):", "Current trace, v1 (JSON):"))::apply), sweepService);
+        UnaryOperator<String> v2Yaml = yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 2")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)",
+                        "history:\n  - {version: 1, applies_from: 2020-01-01T00:00:00Z}\n");
+
+        var labeled = trace(workspaceId, projectId, 0);
+        tick(v1Service);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(labeled))));
+        tick(v1Service);
+        var inFlight = trace(workspaceId, projectId, 0);
+        tick(v1Service);
+        var unlabeled = trace(workspaceId, projectId, 0);
+
+        // Deploy: v2 applies from an hour ahead, and v1's job for inFlight is still running.
+        var deployed = tickService(template, statusDAO,
+                summaryRegistry(v2Yaml.andThen(appliesFrom(Instant.now().plus(Duration.ofHours(1))))::apply),
+                sweepService);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(inFlight))));
+        tick(deployed);
+
+        var submitted = submits(GENERATE_PATH, workspaceId);
+        assertThat(submitted).hasSize(3);
+        assertThat(submitted.subList(0, 2)).allSatisfy(body -> assertThat(items(body)).singleElement()
+                .satisfies(item -> assertThat(item.path("messages").get(1).path("content").asText())
+                        .contains("Current trace, v1 (JSON):")));
+        assertThat(itemIds(submitted.getLast())).containsExactly(unlabeled + ":" + GENERATE_TASK);
+        assertThat(items(submitted.getLast()).getFirst().path("messages").get(1).path("content").asText())
+                .contains("Current trace (JSON):").doesNotContain("Current trace, v1");
+        assertThat(inFlight(workspaceId)).filteredOn(item -> item.traceId().equals(unlabeled)).singleElement()
+                .extracting(AiLabelJobItem::taskVersion).isEqualTo(2);
+
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(unlabeled))));
+        tick(deployed);
+
+        assertThat(statuses(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::status, AiLabelStatus::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, AiLabelStatus.Status.DONE, 1),
+                        tuple(inFlight, AiLabelStatus.Status.DONE, 1),
+                        tuple(unlabeled, AiLabelStatus.Status.DONE, 2));
+        assertThat(labels(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabel::traceId, AiLabel::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, 1), tuple(inFlight, 1), tuple(unlabeled, 2));
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(3);
+
+        // applies_from passes: the bound is inclusive, so at the newest trace's own created_at only that trace requires
+        // v2, and the earlier ones still don't.
+        var newer = trace(workspaceId, projectId, 0);
+        var passed = tickService(template, statusDAO,
+                summaryRegistry(v2Yaml.andThen(appliesFrom(createdAt(newer)))::apply), sweepService);
+        tick(passed);
+
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(4).last()
+                .satisfies(body -> assertThat(itemIds(body)).containsExactly(newer + ":" + GENERATE_TASK));
     }
 
     @Test
@@ -1467,12 +1535,16 @@ class AiLabelsTickTest {
     // --- Fixtures ---
 
     private static Path writeTasks(Map<String, String> decideTasks) {
+        return writeTasks(appliesFrom(LONG_AGO), decideTasks);
+    }
+
+    /** The bundled trace_summary, its YAML changed by {@code summaryEdit}, beside {@code decideTasks}. */
+    private static Path writeTasks(UnaryOperator<String> summaryEdit, Map<String, String> decideTasks) {
         try (var bundled = AiLabelsTickTest.class.getClassLoader()
                 .getResourceAsStream(AiLabelTaskLoader.CLASSPATH_DIRECTORY + "/trace_summary.yaml")) {
-            var summary = new String(bundled.readAllBytes(), StandardCharsets.UTF_8)
-                    .replaceFirst("(?m)^applies_from: .*$", "applies_from: 2020-01-01T00:00:00Z");
             var directory = Files.createTempDirectory("ai-labels-tasks");
-            Files.writeString(directory.resolve("trace_summary.yaml"), summary);
+            Files.writeString(directory.resolve("trace_summary.yaml"),
+                    summaryEdit.apply(new String(bundled.readAllBytes(), StandardCharsets.UTF_8)));
             for (var task : decideTasks.entrySet()) {
                 Files.writeString(directory.resolve(task.getKey() + ".yaml"), task.getValue());
             }
@@ -1480,6 +1552,18 @@ class AiLabelsTickTest {
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
+    }
+
+    /** A registry of the bundled trace_summary alone, its YAML changed by {@code edit}. */
+    private static AiLabelTaskRegistry summaryRegistry(UnaryOperator<String> edit) {
+        var config = new AiLabelsConfig();
+        config.setEnabled(true);
+        config.setTasksDir(writeTasks(edit, Map.of()).toString());
+        return new AiLabelTaskRegistry(config);
+    }
+
+    private static UnaryOperator<String> appliesFrom(Instant instant) {
+        return yaml -> yaml.replaceFirst("(?m)^applies_from: .*$", "applies_from: %s".formatted(instant));
     }
 
     private String enabledWorkspace() {
@@ -1840,6 +1924,11 @@ class AiLabelsTickTest {
 
     private List<AiLabel> labels(String workspaceId, List<UUID> traceIds) {
         return labelsDAO.findLatestByTraceIds(workspaceId, Set.copyOf(traceIds)).collectList().block();
+    }
+
+    private Instant createdAt(UUID traceId) {
+        return Instant.EPOCH.plus(count("SELECT toUnixTimestamp64Micro(created_at) FROM %s.%s WHERE id = '%s'"
+                .formatted(DATABASE_NAME, PostCutoverTraces.SHARD, traceId)), ChronoUnit.MICROS);
     }
 
     /** Physical rows, before any dedup: a reload writes its labels again. */
