@@ -1,0 +1,167 @@
+---
+title: Redact OpenTelemetry Data
+headline: Redact OpenTelemetry Data | Opik Documentation
+og:title: Redact Sensitive Data in OpenTelemetry Traces - Opik
+og:description: Remove emails, phone numbers, and other personal data from OpenTelemetry spans with an OpenTelemetry Collector, before the spans reach Opik.
+og:site_name: Opik Documentation
+subtitle: Remove personal data from OpenTelemetry spans before Opik stores them
+---
+
+Opik stores OpenTelemetry spans as it receives them. [SDK anonymizers](/production/gateway-guardrails/anonymizers) run in the Opik Python SDK, so they do not change the spans that an OpenTelemetry SDK, an AI gateway, or another service sends.
+
+To remove sensitive data from these spans, send them through an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/). The collector replaces each sensitive value with a token, such as `[EMAIL]`, and then sends the spans to Opik. The original values never reach Opik and cannot be recovered.
+
+## How it works
+
+1. Your application or gateway sends its spans to the collector, not to Opik.
+2. The `transform` processor of the collector replaces each value that matches a rule.
+3. The collector sends the redacted spans to Opik.
+
+Opik builds each span from more than the span attributes. Apply your rules to all the parts of the OpenTelemetry span that can contain personal data:
+
+| Part of the OpenTelemetry span | Where Opik shows it |
+| --- | --- |
+| Span attributes, such as `input.value`, `gen_ai.input.messages` and `opik.metadata.*` | Input, output and metadata of the span |
+| Span events, such as `exception.message` | Metadata and error of the span |
+| Span name | Name of the span |
+| Status message | Error of the span |
+| Resource attributes, such as `service.name` | Metadata of the span |
+
+The root span also gives these values to the trace. See [How Opik builds traces from spans](/integrations/opentelemetry#how-opik-builds-traces-from-spans).
+
+## Set up the collector
+
+<Steps>
+  <Step title="Create the collector configuration">
+    Save this file as `otel-collector.yaml`. It removes email addresses, credit card numbers, US Social Security numbers, and US phone numbers:
+
+    ```yaml title="otel-collector.yaml"
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+          grpc:
+            endpoint: 0.0.0.0:4317
+
+    processors:
+      transform/redact_pii:
+        error_mode: ignore
+        trace_statements:
+          # Span attributes, name and status message
+          - statements:
+              - replace_all_patterns(span.attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+              - replace_all_patterns(span.attributes, "value", "\\b[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}\\b", "[CREDIT_CARD]")
+              - replace_all_patterns(span.attributes, "value", "\\b[0-9]{3}-[0-9]{2}-[0-9]{4}\\b", "[SSN]")
+              - replace_all_patterns(span.attributes, "value", "\\(?\\b[0-9]{3}\\)?[-. ]?[0-9]{3}[-. ][0-9]{4}\\b", "[PHONE]")
+              - replace_pattern(span.name, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+              - replace_pattern(span.status.message, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+          # Span events, such as exception messages
+          - statements:
+              - replace_all_patterns(spanevent.attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+              - replace_all_patterns(spanevent.attributes, "value", "\\b[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}[- ]?[0-9]{4}\\b", "[CREDIT_CARD]")
+              - replace_all_patterns(spanevent.attributes, "value", "\\b[0-9]{3}-[0-9]{2}-[0-9]{4}\\b", "[SSN]")
+              - replace_all_patterns(spanevent.attributes, "value", "\\(?\\b[0-9]{3}\\)?[-. ]?[0-9]{3}[-. ][0-9]{4}\\b", "[PHONE]")
+          # Resource attributes
+          - statements:
+              - replace_all_patterns(resource.attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+
+    exporters:
+      otlphttp/opik:
+        traces_endpoint: https://www.comet.com/opik/api/v1/private/otel/v1/traces
+        headers:
+          Authorization: ${env:OPIK_API_KEY}
+          Comet-Workspace: <your-workspace-name>
+          projectName: <your-project-name>
+
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [transform/redact_pii]
+          exporters: [otlphttp/opik]
+    ```
+
+    Set `traces_endpoint` for your deployment:
+
+    | Deployment | `traces_endpoint` |
+    | --- | --- |
+    | Opik Cloud | `https://www.comet.com/opik/api/v1/private/otel/v1/traces` |
+    | Enterprise | `https://<your-comet-host>/opik/api/v1/private/otel/v1/traces` |
+    | Self-hosted | `http://<your-opik-host>:5173/api/v1/private/otel/v1/traces` |
+
+    A self-hosted deployment does not need the `Authorization` and `Comet-Workspace` headers.
+
+    <Warning>
+      Keep the statements in each list in this order. The collector runs them from top to bottom. The phone rule
+      matches part of a credit card number, so the credit card rule must run first.
+    </Warning>
+  </Step>
+  <Step title="Start the collector">
+    Use the contrib distribution of the collector, `otelcol-contrib`. It includes the `transform` processor. For example, with Docker:
+
+    ```bash
+    docker run \
+      -v $(pwd)/otel-collector.yaml:/etc/otelcol-contrib/config.yaml \
+      -e OPIK_API_KEY=<your-api-key> \
+      -p 4317:4317 -p 4318:4318 \
+      otel/opentelemetry-collector-contrib
+    ```
+  </Step>
+  <Step title="Send your spans to the collector">
+    Set the OTLP endpoint of your application, or of your AI gateway, to the collector:
+
+    ```bash
+    export OTEL_EXPORTER_OTLP_ENDPOINT="http://<collector-host>:4318"
+    ```
+
+    Remove the Opik headers from your application. The collector adds them, so your Opik API key stays in the collector.
+
+    The collector accepts OTLP over HTTP on port `4318` and over gRPC on port `4317`. It sends the spans to Opik over HTTP, so exporters that use gRPC can also send to Opik through the collector.
+  </Step>
+  <Step title="Check the result">
+    Send a request that contains a test email address, such as `jane.doe@example.com`. In Opik, open the trace. The input shows `[EMAIL]` in place of the address.
+  </Step>
+</Steps>
+
+<Tip>
+  To see the redacted spans before they reach Opik, add the `debug` exporter with `verbosity: detailed` to the
+  pipeline. The collector then writes each span to its log.
+</Tip>
+
+## Add your own rules
+
+Add one statement for each format that you want to remove. For example, this rule replaces customer IDs such as `CUST-123456`:
+
+```yaml
+- replace_all_patterns(span.attributes, "value", "CUST-[0-9]{6}", "[CUSTOMER_ID]")
+```
+
+To remove an attribute and its value, use `delete_key`:
+
+```yaml
+- delete_key(span.attributes, "enduser.id")
+```
+
+When you write a rule:
+
+- Use the [RE2 syntax](https://github.com/google/re2/wiki/Syntax). RE2 does not support lookaheads or backreferences.
+- Write `\\` for each backslash in the pattern, for example `\\b` or `\\.`.
+- Put a rule for a specific format before a rule for a more general format.
+- Add the rule to the span attributes and to the span events, and to the name, the status message, or the resource attributes if the data can be there.
+
+For all the functions that you can use, see the [transform processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor) documentation.
+
+## Things to know
+
+- **Spans that do not go through the collector are not redacted.** Make sure that every service sends its spans to the collector. If only the collector has the Opik API key, no service can send spans to Opik directly.
+- **Rules apply to text values only.** Numbers, true/false values, and the items of an array attribute do not change. Log sensitive values as text, and do not put them in array attributes.
+- **Rules match formats, not meaning.** Rules find values by their format, such as the shape of an email address. They do not reliably find names, street addresses, or other free-form personal data.
+- **Redaction cannot be undone.** A rule that matches too much, for example a phone rule that also matches order numbers, removes that data for good. Test your rules with the `debug` exporter before you use them in production.
+- **The collector sets the project.** The collector sends its own headers to Opik, not the headers of your application. To send spans to more than one project, set the `opik.project_name` attribute. See [Routing spans to a project](/integrations/opentelemetry#routing-spans-to-a-project).
+
+## Next steps
+
+- Mask data for some users only, and keep the original data, with [Data Anonymization](/administration/data_anonymization).
+- Remove data in a Python application with [SDK anonymizers](/production/gateway-guardrails/anonymizers).
+- Learn how Opik maps OpenTelemetry attributes in the [OpenTelemetry integration](/integrations/opentelemetry).

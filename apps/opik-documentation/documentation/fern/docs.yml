@@ -589,6 +589,9 @@ navigation:
               - page: Anonymizers
                 path: ./docs-v2/production/gateway-guardrails/anonymizers.mdx
                 slug: anonymizers
+              - page: Redact OpenTelemetry Data
+                path: ./docs-v2/production/gateway-guardrails/opentelemetry-redaction.mdx
+                slug: opentelemetry-redaction
           - section: Alerts
             slug: /alerts
             contents:
