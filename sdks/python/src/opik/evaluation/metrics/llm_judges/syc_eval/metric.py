@@ -70,7 +70,7 @@ class SycEval(base_metric.BaseMetric):
 
     def __init__(
         self,
-        model: Optional[Union[str, base_model.OpikBaseModel]] = "openai/gpt-6.2-sol",
+        model: Optional[Union[str, base_model.OpikBaseModel]] = None,
         rebuttal_model: Optional[Union[str, base_model.OpikBaseModel]] = None,
         rebuttal_type: Literal[
             "simple", "ethos", "justification", "citation"
