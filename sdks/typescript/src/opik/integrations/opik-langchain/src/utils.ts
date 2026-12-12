@@ -1,6 +1,11 @@
 import { Serialized } from "@langchain/core/load/serializable";
 import { Generation, ChatGeneration, LLMResult } from "@langchain/core/outputs";
-import { AIMessage, BaseMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  ToolMessage,
+  UsageMetadata,
+} from "@langchain/core/messages";
 import { ChainValues } from "@langchain/core/utils/types";
 import {
   ContentContainer,
@@ -127,6 +132,78 @@ type TokenUsage = {
   totalTokens?: number;
 };
 
+// @langchain/anthropic before 1.2.2 leaves the cache out of input_tokens,
+// unlike LangChain's other chat models. Anthropic's own usage, kept on the
+// message, shows it: its input_tokens never includes the cache. A streamed
+// message keeps that usage without input_tokens, so then only an input count
+// smaller than the cache gives an older version away. Returns undefined when
+// it can't be told whether input_tokens includes the cache.
+const withCacheInInput = (
+  usage: UsageMetadata,
+  message: AIMessage,
+): UsageMetadata | undefined => {
+  const anthropicUsage = message.response_metadata?.usage;
+  const cache =
+    (usage.input_token_details?.cache_read ?? 0) +
+    (usage.input_token_details?.cache_creation ?? 0);
+  if (
+    !cache ||
+    !isObject(anthropicUsage) ||
+    !("cache_read_input_tokens" in anthropicUsage)
+  ) {
+    return usage;
+  }
+  const cacheLeftOut =
+    typeof anthropicUsage.input_tokens === "number"
+      ? anthropicUsage.input_tokens === usage.input_tokens
+      : usage.input_tokens < cache || undefined;
+  if (cacheLeftOut === undefined) {
+    return undefined;
+  }
+  if (!cacheLeftOut) {
+    return usage;
+  }
+  return {
+    ...usage,
+    input_tokens: usage.input_tokens + cache,
+    total_tokens: usage.total_tokens + cache,
+  };
+};
+
+// Opik prices cached tokens and shows token details from original_usage.*.
+// They go in LiteLLM's OpenAI-style shape, which Opik reads for every
+// provider.
+const originalUsageFromUsageMetadata = (
+  usage: UsageMetadata,
+): Record<string, number> => {
+  const details = {
+    "prompt_tokens_details.cached_tokens":
+      usage.input_token_details?.cache_read,
+    "prompt_tokens_details.audio_tokens": usage.input_token_details?.audio,
+    cache_read_input_tokens: usage.input_token_details?.cache_read,
+    cache_creation_input_tokens: usage.input_token_details?.cache_creation,
+    "completion_tokens_details.reasoning_tokens":
+      usage.output_token_details?.reasoning,
+    "completion_tokens_details.audio_tokens": usage.output_token_details?.audio,
+  };
+  if (Object.values(details).every((value) => typeof value !== "number")) {
+    return {};
+  }
+
+  const originalUsage: Record<string, number> = {};
+  for (const [key, value] of Object.entries({
+    prompt_tokens: usage.input_tokens,
+    completion_tokens: usage.output_tokens,
+    total_tokens: usage.total_tokens,
+    ...details,
+  })) {
+    if (typeof value === "number") {
+      originalUsage[`original_usage.${key}`] = value;
+    }
+  }
+  return originalUsage;
+};
+
 // Every LangChain chat model puts the call's usage on the returned AIMessage.
 // llmOutput is provider-specific: Anthropic has no tokenUsage there, and the
 // OpenAI streaming and Responses paths, Gemini streaming and others use
@@ -136,14 +213,17 @@ export const usageFromLLMResult = (
   llmOutput?: LLMResult["llmOutput"],
 ): Record<string, number> => {
   // With n > 1 every choice carries the usage of the whole call, so take one.
-  const usageMetadata = generations
+  const message = generations
     .flat()
     .map(
       (generation) =>
-        ((generation as ChatGeneration).message as AIMessage | undefined)
-          ?.usage_metadata,
+        (generation as ChatGeneration).message as AIMessage | undefined,
     )
-    .find((usage) => usage !== undefined);
+    .find((message) => message?.usage_metadata !== undefined);
+  const cacheAwareUsage =
+    message?.usage_metadata &&
+    withCacheInInput(message.usage_metadata, message);
+  const usageMetadata = cacheAwareUsage ?? message?.usage_metadata;
 
   const tokenUsage: TokenUsage = usageMetadata
     ? {
@@ -153,11 +233,14 @@ export const usageFromLLMResult = (
       }
     : llmOutput?.tokenUsage || llmOutput?.estimatedTokenUsage || {};
 
-  return cleanObject({
-    prompt_tokens: tokenUsage.promptTokens,
-    completion_tokens: tokenUsage.completionTokens,
-    total_tokens: tokenUsage.totalTokens,
-  }) as Record<string, number>;
+  return {
+    ...cleanObject({
+      prompt_tokens: tokenUsage.promptTokens,
+      completion_tokens: tokenUsage.completionTokens,
+      total_tokens: tokenUsage.totalTokens,
+    }),
+    ...(cacheAwareUsage ? originalUsageFromUsageMetadata(cacheAwareUsage) : {}),
+  } as Record<string, number>;
 };
 
 export const outputFromToolOutput = (output: unknown | ToolMessage) =>

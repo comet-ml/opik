@@ -288,6 +288,143 @@ describe("Utils", () => {
       expect(usageFromLLMResult(generations)).toEqual(expected);
     });
 
+    it("should keep cached, audio and reasoning tokens as original usage", () => {
+      // What ChatOpenAI returns for a call with a cached prompt.
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: 2006,
+                output_tokens: 300,
+                total_tokens: 2306,
+                input_token_details: { audio: 0, cache_read: 1920 },
+                output_token_details: { audio: 0, reasoning: 256 },
+              },
+            }),
+          },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: 2006,
+        completion_tokens: 300,
+        total_tokens: 2306,
+        "original_usage.prompt_tokens": 2006,
+        "original_usage.completion_tokens": 300,
+        "original_usage.total_tokens": 2306,
+        "original_usage.prompt_tokens_details.cached_tokens": 1920,
+        "original_usage.cache_read_input_tokens": 1920,
+        "original_usage.prompt_tokens_details.audio_tokens": 0,
+        "original_usage.completion_tokens_details.reasoning_tokens": 256,
+        "original_usage.completion_tokens_details.audio_tokens": 0,
+      });
+    });
+
+    // What ChatAnthropic returns: LangChain's usage, and Anthropic's own, whose
+    // input_tokens never includes the cache.
+    const anthropicGenerations = (inputTokens: number) => [
+      [
+        {
+          text: "Hi",
+          message: new AIMessage({
+            content: "Hi",
+            usage_metadata: {
+              input_tokens: inputTokens,
+              output_tokens: 20,
+              total_tokens: inputTokens + 20,
+              input_token_details: { cache_creation: 2000, cache_read: 1000 },
+            },
+            response_metadata: {
+              usage: {
+                input_tokens: 5000,
+                cache_creation_input_tokens: 2000,
+                cache_read_input_tokens: 1000,
+                output_tokens: 20,
+              },
+            },
+          }),
+        },
+      ],
+    ];
+    const anthropicExpected = {
+      prompt_tokens: 8000,
+      completion_tokens: 20,
+      total_tokens: 8020,
+      "original_usage.prompt_tokens": 8000,
+      "original_usage.completion_tokens": 20,
+      "original_usage.total_tokens": 8020,
+      "original_usage.prompt_tokens_details.cached_tokens": 1000,
+      "original_usage.cache_read_input_tokens": 1000,
+      "original_usage.cache_creation_input_tokens": 2000,
+    };
+
+    it("should keep cache writes as original usage", () => {
+      // @langchain/anthropic 1.2.2 and later count the cache in input_tokens.
+      expect(usageFromLLMResult(anthropicGenerations(8000))).toEqual(
+        anthropicExpected,
+      );
+    });
+
+    it("should count the cache in the prompt for older ChatAnthropic versions", () => {
+      // Earlier versions leave it out, here with more new input than cache.
+      expect(usageFromLLMResult(anthropicGenerations(5000))).toEqual(
+        anthropicExpected,
+      );
+    });
+
+    // What a streamed ChatAnthropic call returns: Anthropic's own usage loses
+    // input_tokens, so LangChain's input count can't be checked against it.
+    const streamedAnthropicGenerations = (inputTokens: number) => [
+      [
+        {
+          text: "Hi",
+          message: new AIMessage({
+            content: "Hi",
+            usage_metadata: {
+              input_tokens: inputTokens,
+              output_tokens: 20,
+              total_tokens: inputTokens + 20,
+              input_token_details: { cache_creation: 0, cache_read: 3000 },
+            },
+            response_metadata: {
+              usage: {
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 3000,
+              },
+            },
+          }),
+        },
+      ],
+    ];
+
+    it("should not send cache details for a streamed ChatAnthropic call it can't place", () => {
+      // 5,000 tokens could be new input alone (before 1.2.2) or include the
+      // cache (1.2.2 and later), so only the totals are logged.
+      expect(usageFromLLMResult(streamedAnthropicGenerations(5000))).toEqual({
+        prompt_tokens: 5000,
+        completion_tokens: 20,
+        total_tokens: 5020,
+      });
+    });
+
+    it("should count the cache in the prompt for a streamed ChatAnthropic call with less input than cache", () => {
+      // Only versions before 1.2.2 can report less input than cache.
+      expect(usageFromLLMResult(streamedAnthropicGenerations(50))).toEqual({
+        prompt_tokens: 3050,
+        completion_tokens: 20,
+        total_tokens: 3070,
+        "original_usage.prompt_tokens": 3050,
+        "original_usage.completion_tokens": 20,
+        "original_usage.total_tokens": 3070,
+        "original_usage.prompt_tokens_details.cached_tokens": 3000,
+        "original_usage.cache_read_input_tokens": 3000,
+        "original_usage.cache_creation_input_tokens": 0,
+      });
+    });
+
     it("should read tokenUsage from llmOutput", () => {
       expect(
         usageFromLLMResult([[{ text: "Hi" }]], {
