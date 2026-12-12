@@ -2030,6 +2030,27 @@ class ProjectMetricsResourceTest {
         }
 
         @ParameterizedTest
+        @MethodSource
+        void whenWindowEndsInsideABucket_thenBucketReturned(TimeInterval interval, long millisIntoBucket) {
+            // setup
+            mockTargetWorkspace();
+            var projectId = projectResourceClient.createProject(RandomStringUtils.secure().nextAlphabetic(10),
+                    API_KEY, WORKSPACE_NAME);
+
+            Instant marker = getIntervalStart(interval);
+            Instant windowEnd = subtract(marker, TIME_BUCKET_1, interval).plusMillis(millisIntoBucket);
+
+            // SUT
+            getAndAssertUntil(projectId, interval, marker, windowEnd, TIME_BUCKET_1, Map.of());
+        }
+
+        Stream<Arguments> whenWindowEndsInsideABucket_thenBucketReturned() {
+            return Arrays.stream(TimeInterval.values())
+                    .filter(interval -> interval != TimeInterval.TOTAL)
+                    .flatMap(interval -> Stream.of(1L, 999L).map(millis -> Arguments.of(interval, millis)));
+        }
+
+        @ParameterizedTest
         @EnumSource(value = TimeInterval.class, names = "TOTAL", mode = EnumSource.Mode.EXCLUDE)
         @DisplayName("a thread whose traces all carry the epoch sentinel is counted where its trace ids were minted, not its row")
         void whenAllTracesCarryTheEpochSentinel_thenCountedWhereItsTraceIdsWereMinted(TimeInterval interval) {
@@ -2273,15 +2294,22 @@ class ProjectMetricsResourceTest {
 
         private void getAndAssertUntilMinus1(UUID projectId, TimeInterval interval, Instant marker,
                 Map<Integer, Long> countsByBucketsBack) {
+            getAndAssertUntil(projectId, interval, marker, subtract(marker, TIME_BUCKET_1, interval),
+                    TIME_BUCKET_1 + 1, countsByBucketsBack);
+        }
+
+        private void getAndAssertUntil(UUID projectId, TimeInterval interval, Instant marker, Instant windowEnd,
+                int lastBucketBack, Map<Integer, Long> countsByBucketsBack) {
             var request = ProjectMetricRequest.builder()
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(subtract(marker, TIME_BUCKET_1, interval))
+                    .intervalEnd(windowEnd)
                     .build();
 
             List<DataPoint<Long>> zeroFilled = IntStream
-                    .iterate(TIME_BUCKET_4, bucketsBack -> bucketsBack > TIME_BUCKET_1, bucketsBack -> bucketsBack - 1)
+                    .iterate(TIME_BUCKET_4, bucketsBack -> bucketsBack >= lastBucketBack,
+                            bucketsBack -> bucketsBack - 1)
                     .mapToObj(bucketsBack -> DataPoint.<Long>builder()
                             .time(subtract(marker, bucketsBack, interval))
                             .value(countsByBucketsBack.getOrDefault(bucketsBack, 0L))

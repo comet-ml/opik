@@ -556,7 +556,7 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
             } else {
                 var fillTo = fillTo(request.intervalEnd() != null);
                 stTemplate.add("step", intervalToSql(interval))
-                        .add("fill_to", fillTo)
+                        .add("fill_to", fillFrameEnd(request.intervalEnd() != null))
                         .add("bucket", pinBucket(
                                 "toStartOfInterval(least(span_time, %s), %s)".formatted(fillTo,
                                         intervalToSql(interval))))
@@ -616,12 +616,6 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
         });
     }
 
-    /**
-     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
-     * {@code fill_from} and the {@code TO} clause share one width; ClickHouse rejects a {@code WITH FILL} whose
-     * three disagree (code 475). See {@code ProjectMetricsDAO.pinBucket} for why every interval needs it, and for
-     * what it does <em>not</em> fix.
-     */
     /** See {@code ProjectMetricsDAO#fillTo}. */
     private String fillTo(boolean hasEnd) {
         return hasEnd
@@ -629,6 +623,19 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
                 : "toDateTime64(now64(0, 'UTC'), 0, 'UTC')";
     }
 
+    /** See {@code ProjectMetricsDAO#fillFrameEnd}. */
+    private String fillFrameEnd(boolean hasEnd) {
+        return hasEnd
+                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)) + toIntervalMillisecond(999), 0, 'UTC')"
+                : "toDateTime64(now64(3, 'UTC') + toIntervalMillisecond(999), 0, 'UTC')";
+    }
+
+    /**
+     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
+     * {@code fill_from} and the {@code TO} clause share one width; ClickHouse rejects a {@code WITH FILL} whose
+     * three disagree (code 475). See {@code ProjectMetricsDAO.pinBucket} for why every interval needs it, and for
+     * what it does <em>not</em> fix.
+     */
     private String pinBucket(String stmt) {
         return "toDateTime64(%s, 0, 'UTC')".formatted(stmt);
     }
