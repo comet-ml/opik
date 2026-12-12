@@ -606,10 +606,12 @@ paths:
             \ than the vectors backfill window"
         "409":
           description: "The workspace is not opted in at stage build or later, or\
-            \ topics are off, the window is too small, a run is in flight, the project\
-            \ has a list, or its vectors backfill has not drained"
+            \ topics are off, the window is too small or too large to count, a run\
+            \ is in flight, the project has a list, or its vectors backfill has not\
+            \ drained"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/topics/projects/{projectId}/night:
     post:
       tags:
@@ -651,9 +653,11 @@ paths:
         "409":
           description: "The workspace is not opted in at stage nightly or later, or\
             \ topics are off, the night would skip the project (reason no_list, deleted,\
-            \ already_saved or small, named in the message), or a run is in flight"
+            \ already_saved or small, named in the message), the window is too large\
+            \ to count, or a run is in flight"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/usage/projects:
     post:
       tags:
@@ -2828,6 +2832,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: dashboard_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter dashboards by a JSON array of ids, at most 100. An\
+            \ empty array returns no dashboards; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -2843,6 +2853,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Dashboards
@@ -5146,8 +5162,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5491,8 +5507,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5998,6 +6014,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: insights_view_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter insights views by a JSON array of ids, at most 100.\
+            \ An empty array returns no insights views; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -6013,6 +6035,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Insights Views
@@ -6120,6 +6148,46 @@ paths:
       responses:
         "204":
           description: No content
+  /v1/private/insights-views/pinned:
+    get:
+      tags:
+      - Insights Views
+      summary: Find pinned insights views
+      description: Find the requested insights views of a project and the project's
+        default insights views. The first call for a project creates its default insights
+        views
+      operationId: findPinnedInsightsViews
+      parameters:
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: insights_view_ids
+        in: query
+        schema:
+          type: string
+          description: "JSON array of insights view ids, at most 100"
+      responses:
+        "200":
+          description: Pinned and default insights views
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PinnedInsightsViews"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/private/insights-views/{insightsViewId}/widgets/{widgetId}/query:
     post:
       tags:
@@ -7192,6 +7260,30 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "503":
           description: Custom model prices are disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/catalog:
+    get:
+      tags:
+      - Model Prices
+      summary: Find the model price catalog
+      description: "Every model the organization can price with: its rows by model\
+        \ and provider, then the built-in prices no row replaces, by provider and\
+        \ model, each with its type and the rates a new span pays. Only the built-in\
+        \ prices, at version 0, when the workspace has no organization"
+      operationId: findModelPriceCatalog
+      responses:
+        "200":
+          description: Model price catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceCatalog"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
           content:
             application/json:
               schema:
@@ -16383,6 +16475,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16438,6 +16533,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16502,6 +16600,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -21648,6 +21749,25 @@ components:
         \ decision service, asked in up to two calls of 32: each PII class and each\
         \ topic list is one question, prompt injection and a custom classifier are\
         \ one each"
+    PinnedInsightsView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    PinnedInsightsViews:
+      type: object
+      properties:
+        pinned:
+          type: array
+          items:
+            $ref: "#/components/schemas/PinnedInsightsView"
+        defaults:
+          type: array
+          items:
+            $ref: "#/components/schemas/PinnedInsightsView"
     EffortParam:
       type: object
       properties:
@@ -22733,6 +22853,81 @@ components:
           readOnly: true
       description: "One of the organization's price rows, in the shape the replace\
         \ endpoint accepts back"
+    CustomModelPriceCatalog:
+      type: object
+      properties:
+        version:
+          type: integer
+          description: "The list's version, as the list returns it; send it back as\
+            \ expected_version"
+          format: int64
+        entries:
+          type: array
+          description: "The organization's rows by model and provider, then the built-in\
+            \ prices, by provider and model, less those a row of the same model and\
+            \ provider replaces"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceCatalogEntry"
+    CustomModelPriceCatalogEntry:
+      type: object
+      properties:
+        model:
+          type: string
+          description: "The row's model as saved, or the built-in price's model as\
+            \ its price file spells it"
+        provider:
+          type: string
+          description: Empty means any provider
+        type:
+          type: string
+          enum:
+          - default
+          - override
+          - custom
+          - alias
+        mode:
+          type: string
+          description: "The built-in price's mode, such as chat or embedding; null\
+            \ without a built-in price"
+        built_in:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        prices:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        alias_prices:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        row:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        priced_by:
+          $ref: "#/components/schemas/CustomModelPriceRowRef"
+      description: "A model the organization can price with: one of its rows, or a\
+        \ built-in price no row of the same model and provider replaces"
+    CustomModelPriceRates:
+      type: object
+      properties:
+        input_price:
+          type: string
+          example: "2.5"
+        output_price:
+          type: string
+          example: "10"
+        cache_read_price:
+          type: string
+          description: Cached input tokens read
+        cache_write_price:
+          type: string
+          description: Input tokens written to the cache
+      description: "Rates in USD per 1M tokens, in the format price rows use; null\
+        \ when not set"
+    CustomModelPriceRowRef:
+      type: object
+      properties:
+        model:
+          type: string
+        provider:
+          type: string
+          description: Empty means any provider
+      description: "For a default, the organization's row under another name or provider\
+        \ that prices its spans now; null otherwise"
     CustomModelPriceHistoryEntry:
       type: object
       properties:

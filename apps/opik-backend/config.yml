@@ -585,9 +585,9 @@ authentication:
   requestRetryMaxBackoff: ${AUTH_REQUEST_RETRY_MAX_BACKOFF:-1s}
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. After this time, requests still get the old
-  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
-  #   picks up the new one shortly after this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, one request asks Comet again
+  #   while the others still get the old answer at once, so a workspace moved to another organization picks up the
+  #   new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: ${AUTH_ORGANIZATION_CACHE_TTL:-10m}
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -599,8 +599,14 @@ authentication:
   #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
   #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
   #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   If the request asking Comet for a workspace's organization never finishes, another may ask after this time.
   #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: ${AUTH_ORGANIZATION_CACHE_RETRY_AFTER_FAILURE:-30s}
+  # Default: 50ms
+  # Description: While one request asks Comet for a workspace's organization and nothing is cached yet, how often the
+  #   other requests of that workspace check Redis for its answer. Shorter answers them sooner but reads Redis more.
+  #   Between 10ms and 1s.
+  organizationLookupPollInterval: ${AUTH_ORGANIZATION_LOOKUP_POLL_INTERVAL:-50ms}
 
 # Liveness health check for the shared outbound HTTP client (see shared_http_client under healthChecks)
 sharedHttpClientHealthCheck:
@@ -724,6 +730,18 @@ jacksonConfig:
   #   rejected with 413 before the body is read. Requests without a Content-Length (e.g. chunked)
   #   fall through and are bounded by maxDocumentLength during parsing.
   maxRequestSizeBytes: ${JACKSON_MAX_REQUEST_SIZE_BYTES:-536870912}
+
+# Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
+# after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
+offload:
+  # Default: server.maxThreads, resolved at startup since only the server factory knows it
+  # Minimum: server.maxThreads (startup fails below it). Maximum: 100000
+  # Description: Most virtual threads running request work at once; further tasks queue
+  virtualThreadsCap: ${OFFLOAD_VIRTUAL_THREADS_CAP:-}
+  # Default: 100000 (Reactor's boundedElastic default)
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected. Between 1 and
+  #   1000000
+  virtualThreadsQueueSize: ${OFFLOAD_VIRTUAL_THREADS_QUEUE_SIZE:-100000}
 
 # Configuration for batch operations
 batchOperations:
@@ -922,9 +940,10 @@ rateLimit:
       errorMessage: "You have exceeded the rate limit for dashboard widget queries in this workspace. Please try again later."
     analyticsQueries:
       # Default: 120
-      # Description: how many queries the public analytics-queries endpoint (API keys and the Opik MCP server) allows
-      #   per workspace in the specified time bucket. Separate from dashboardWidgetQueries, so programmatic callers
-      #   cannot use up the budget of dashboard and insights view viewers.
+      # Description: how many runs and saves the public analytics-queries and dashboard-saved-queries endpoints (API
+      #   keys and the Opik MCP server) allow per workspace in the specified time bucket, together: both query
+      #   ClickHouse as the EXTENDED user. Separate from dashboardWidgetQueries, so programmatic callers cannot use up
+      #   the budget of dashboard and insights view viewers.
       limit: ${RATE_LIMIT_ANALYTICS_QUERIES_PER_WORKSPACE_LIMIT:-120}
       # Default: 60
       # Description: Time bucket size in seconds
@@ -934,7 +953,7 @@ rateLimit:
       # Description: User facing bucket name
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
-      errorMessage: "You have exceeded the rate limit for analytics queries in this workspace. Please try again later."
+      errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -2457,6 +2476,10 @@ webhook:
     # Default: 3m
     # Description: Time-to-live for debouncing buckets in Redis
     bucketTtl: ${WEBHOOK_DEBOUNCING_BUCKET_TTL:-3m}
+    # Default: 5s
+    # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
+    # and windowSize plus this interval plus alertJobTimeout must be less than bucketTtl
+    alertJobInterval: ${WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL:-5s}
     # Default: 4s
     # Description: Timeout for alert job execution
     alertJobTimeout: ${WEBHOOK_DEBOUNCING_ALERT_JOB_TIMEOUT:-4s}
@@ -2792,7 +2815,8 @@ aiLabels:
   #  Description: The most traces one submit turn renders
   chunkTraces: ${AI_LABELS_CHUNK_TRACES:-1000}
   #  Default: 4
-  #  Description: Finished jobs whose results are read in parallel
+  #  Description: Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then
+  #  the jobs its submit turns filled, sent in parallel (one workspace's jobs one after another)
   loadConcurrency: ${AI_LABELS_LOAD_CONCURRENCY:-4}
   #  Default: 200000
   #  Description: A tick stops starting job loads once it holds this many label and status rows
@@ -2813,6 +2837,10 @@ aiLabels:
   #  Default: 4
   #  Description: Traces rendered in parallel by a submit turn
   renderThreads: ${AI_LABELS_RENDER_THREADS:-4}
+  #  Default: 4
+  #  Description: Submit turns whose chunks render at once, the current turn's and the next ones'. Bounds the tick's
+  #  concurrent render reads on ClickHouse, and the chunks rendered but not admitted when the turns stop
+  renderConcurrency: ${AI_LABELS_RENDER_CONCURRENCY:-4}
   #  Default: 200
   #  Description: A trace's spans are read in start order up to this many; 200 keeps every span of 99.8% of traces
   maxSpansPerTrace: ${AI_LABELS_MAX_SPANS_PER_TRACE:-200}
@@ -3053,10 +3081,6 @@ topics:
       #  Description: Rows per block of the run's reads: the window count's in-flight per-trace arrays and the window
       #  and page reads' vector column grow with it. From 1024 to 1048576
       maxBlockSize: ${TOPICS_RUN_READ_MAX_BLOCK_SIZE:-1024}
-      #  Default: 1d
-      #  Description: The topic counts read the window in slices of this much trace creation time, one query each, so
-      #  a query's memory follows the slice and not the window. From 1h to 7d
-      countSlice: ${TOPICS_RUN_READ_COUNT_SLICE:-1d}
   discovery:
     #  Default: 72h
     #  Description: A project's discovery run waits for its vectors backfill to drain. Past this long since the backfill

@@ -57,11 +57,19 @@ public final class TopicsRunsTestSupport {
             """;
     private static final String WORKSPACES_RUNS_IN_FLIGHT = """
             SELECT COUNT(*) FROM topic_projects
-            WHERE workspace_id IN (<workspaceIds>) AND run_status IN (<inFlight>)
+            WHERE workspace_id IN (<workspaceIds>)
+            AND (run_status IN (<inFlight>)
+                OR (run_mode IN (<listModes>) AND run_status = :saved AND list_run_id = run_id
+                    AND labels_complete = FALSE AND run_finished_at > :savedAfter))
             """;
     /** The statuses of a run in flight, as {@link TopicProject.RunStatus#inFlight()} defines them. */
     private static final List<String> IN_FLIGHT = Arrays.stream(TopicProject.RunStatus.values())
             .filter(TopicProject.RunStatus::inFlight).map(TopicProject.RunStatus::getValue).toList();
+    /** The modes of a run whose save queues its list's labelling run. */
+    private static final List<String> LIST_MODES = List.of(TopicProject.RunMode.DISCOVERY.getValue(),
+            TopicProject.RunMode.UPDATE.getValue());
+    /** Past this since its save, a saved list's labelling run is not coming: the fixtures save lists in the past. */
+    private static final Duration LABELS_QUEUE_BOUND = Duration.ofSeconds(10);
 
     private final OpikConfiguration opikConfig;
     private final TransactionTemplate template;
@@ -109,7 +117,8 @@ public final class TopicsRunsTestSupport {
     /**
      * What a test leaves for the next one: waits until no run of the workspaces it opted in is in flight, then takes
      * them out of topics.enabledWorkspaces. A saved discovery run or nightly update queues its labelling run only after
-     * its {@code trace_topics} insert, which follows the save, so none must be in flight for a second.
+     * its {@code trace_topics} insert, which follows the save, so a list saved by its run in the last seconds with its
+     * labels not complete counts as in flight until that labelling run is queued.
      */
     public void releaseAll() {
         var released = List.copyOf(optedIn);
@@ -118,11 +127,14 @@ public final class TopicsRunsTestSupport {
             return;
         }
         try {
-            Awaitility.await().atMost(WAIT).during(Duration.ofSeconds(1)).pollInterval(Duration.ofMillis(100))
+            Awaitility.await().atMost(WAIT).pollInterval(Duration.ofMillis(100))
                     .until(() -> template.inTransaction(READ_ONLY, handle -> handle
                             .createQuery(WORKSPACES_RUNS_IN_FLIGHT)
                             .bindList("workspaceIds", released)
                             .bindList("inFlight", IN_FLIGHT)
+                            .bindList("listModes", LIST_MODES)
+                            .bind("saved", TopicProject.RunStatus.SAVED.getValue())
+                            .bind("savedAfter", Instant.now().minus(LABELS_QUEUE_BOUND))
                             .mapTo(Integer.class)
                             .one()) == 0);
         } finally {
@@ -283,6 +295,33 @@ public final class TopicsRunsTestSupport {
             assertThat(response.getStatus()).isEqualTo(202);
             return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
         }
+    }
+
+    /** Queues the project's nightly update for tomorrow's night through the night endpoint; its run id. */
+    public UUID runNight(String workspaceId, UUID projectId) {
+        try (var response = night(workspaceId, projectId, tomorrow().toString())) {
+            assertThat(response.getStatus()).isEqualTo(202);
+            return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
+        }
+    }
+
+    /** The night endpoint's call for the project's nightly update of {@code night}. */
+    public Response night(String workspaceId, UUID projectId, String night) {
+        return client.target("%s/v1/internal/topics/projects/%s/night".formatted(baseUrl, projectId))
+                .queryParam("workspace_id", workspaceId)
+                .queryParam("night", night)
+                .request(MediaType.APPLICATION_JSON_TYPE)
+                .post(Entity.json(""));
+    }
+
+    /** Waits until the list's labelling run saved with the labels complete: no run of the project is in flight. */
+    public void awaitLabelsSaved(UUID projectId) {
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(data.topicProject(projectId))
+                .satisfies(project -> {
+                    assertThat(project.labelsComplete()).isTrue();
+                    assertThat(project.runMode()).isEqualTo(TopicProject.RunMode.LABELS);
+                    assertThat(project.runStatus()).isEqualTo(TopicProject.RunStatus.SAVED);
+                }));
     }
 
     /** Creates a project as a user does, through the projects API, and returns its id. */

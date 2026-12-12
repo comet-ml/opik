@@ -55,6 +55,7 @@ type UseGuardrailPolicyFormParams = {
   takenNames?: string[];
   open: boolean;
   setOpen: (open: boolean) => void;
+  fineTuningEnabled?: boolean;
 };
 
 const useGuardrailPolicyForm = ({
@@ -63,6 +64,7 @@ const useGuardrailPolicyForm = ({
   takenNames,
   open,
   setOpen,
+  fineTuningEnabled,
 }: UseGuardrailPolicyFormParams) => {
   const { toast } = useToast();
   const isEdit = mode === "edit";
@@ -76,7 +78,7 @@ const useGuardrailPolicyForm = ({
 
   const form = useForm<GuardrailPolicyFormValues>({
     resolver: zodResolver(GuardrailPolicyFormSchema),
-    defaultValues: toFormValues(policy, initialName),
+    defaultValues: toFormValues(policy, initialName, fineTuningEnabled),
   });
 
   const { mutateAsync: createPolicy } = useGuardrailPolicyCreateMutation();
@@ -92,12 +94,18 @@ const useGuardrailPolicyForm = ({
   initialNameRef.current = initialName;
 
   // Re-seed from the policy every time the panel opens: the same panel instance is reused for
-  // whichever row the user opens next.
+  // whichever row the user opens next. Again once the toggles answer, before anyone has typed.
   useEffect(() => {
     if (!open) return;
 
-    form.reset(toFormValues(latestPolicyRef.current, initialNameRef.current));
-  }, [open, policy?.id, form]);
+    form.reset(
+      toFormValues(
+        latestPolicyRef.current,
+        initialNameRef.current,
+        fineTuningEnabled,
+      ),
+    );
+  }, [open, policy?.id, fineTuningEnabled, form]);
 
   // After a submit attempt, a rule change re-validates all the rules: the form re-validates only the
   // changed field, which would leave a message about the rules as a whole (none switched on, topics

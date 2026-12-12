@@ -14,6 +14,7 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
+import com.comet.opik.domain.topics.TopicsTestClock;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -28,12 +29,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.stubbing.StubMapping;
+import com.google.common.collect.Iterables;
+import com.google.common.collect.Sets;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jobs.GuiceJobManager;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.data.DoublePointData;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.metrics.data.MetricDataType;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
@@ -46,6 +53,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.invocation.InvocationOnMock;
+import org.mockito.stubbing.Answer;
 import org.quartz.JobKey;
 import org.quartz.SchedulerException;
 import org.quartz.SimpleTrigger;
@@ -72,6 +81,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +93,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -168,6 +179,7 @@ class AiLabelsTickTest {
     // tick took it. The gap runs from the tick's end, with room for the lock's own latency.
     private static final Duration SWEEP_INTERVAL = Duration.ofMillis(200);
     private static final Duration TICK_GAP = Duration.ofMillis(500);
+    private static final Instant LONG_AGO = Instant.parse("2020-01-01T00:00:00Z");
 
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     // Not reused: the poller, the budget and the opt-in read whole tables, and the traces cutover is destructive.
@@ -240,6 +252,8 @@ class AiLabelsTickTest {
     private long defaultMaxJobBytes;
     private io.dropwizard.util.Duration defaultTickBudget;
     private io.dropwizard.util.Duration defaultReadTimeout;
+    private int defaultRenderConcurrency;
+    private int defaultLoadConcurrency;
     // What the status call reports for each job: absent is running, and a lost job is left out.
     private final Map<String, String> jobStatuses = new ConcurrentHashMap<>();
     private final Set<String> lostJobs = ConcurrentHashMap.newKeySet();
@@ -275,6 +289,8 @@ class AiLabelsTickTest {
         this.defaultPerCallBytes = config().getPerCallBytes();
         this.defaultTickBudget = config().getTickBudget();
         this.defaultReadTimeout = opikConfig.getInference().getReadTimeout();
+        this.defaultRenderConcurrency = config().getRenderConcurrency();
+        this.defaultLoadConcurrency = config().getLoadConcurrency();
 
         // The job fires once at startup: wait for that tick to release the leader lock, so it can't race the tests.
         lockService.bestEffortLock(new LockService.Lock("ai_labels:leader"), Mono.just(true), Mono.empty(),
@@ -314,6 +330,8 @@ class AiLabelsTickTest {
         config().setMaxJobBytes(defaultMaxJobBytes);
         config().setTickBudget(defaultTickBudget);
         opikConfig.getInference().setReadTimeout(defaultReadTimeout);
+        config().setRenderConcurrency(defaultRenderConcurrency);
+        config().setLoadConcurrency(defaultLoadConcurrency);
         config().getSweep().setBuckets(1);
     }
 
@@ -432,6 +450,71 @@ class AiLabelsTickTest {
 
         assertThat(submits(DECIDE_PATH, workspaceId)).hasSize(1);
         assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("a new version deployed with applies_from ahead: labels and in-flight jobs keep v1, unlabeled traces "
+            + "get the new prompt, and once applies_from passes only newer traces need it")
+    void newVersionRollout() {
+        var workspaceId = enabledWorkspace();
+        var projectId = UUID.randomUUID();
+        var v1Service = tickService(template, statusDAO, summaryRegistry(appliesFrom(LONG_AGO).andThen(yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 1")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)", "history: []\n")
+                .replace("Current trace (JSON):", "Current trace, v1 (JSON):"))::apply), sweepService);
+        UnaryOperator<String> v2Yaml = yaml -> yaml
+                .replaceFirst("(?m)^version: .*$", "version: 2")
+                .replaceFirst("(?ms)^history:.*?(?=^prompt:)",
+                        "history:\n  - {version: 1, applies_from: 2020-01-01T00:00:00Z}\n");
+
+        var labeled = trace(workspaceId, projectId, 0);
+        tick(v1Service);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(labeled))));
+        tick(v1Service);
+        var inFlight = trace(workspaceId, projectId, 0);
+        tick(v1Service);
+        var unlabeled = trace(workspaceId, projectId, 0);
+
+        // Deploy: v2 applies from an hour ahead, and v1's job for inFlight is still running.
+        var deployed = tickService(template, statusDAO,
+                summaryRegistry(v2Yaml.andThen(appliesFrom(Instant.now().plus(Duration.ofHours(1))))::apply),
+                sweepService);
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(inFlight))));
+        tick(deployed);
+
+        var submitted = submits(GENERATE_PATH, workspaceId);
+        assertThat(submitted).hasSize(3);
+        assertThat(submitted.subList(0, 2)).allSatisfy(body -> assertThat(items(body)).singleElement()
+                .satisfies(item -> assertThat(item.path("messages").get(1).path("content").asText())
+                        .contains("Current trace, v1 (JSON):")));
+        assertThat(itemIds(submitted.getLast())).containsExactly(unlabeled + ":" + GENERATE_TASK);
+        assertThat(items(submitted.getLast()).getFirst().path("messages").get(1).path("content").asText())
+                .contains("Current trace (JSON):").doesNotContain("Current trace, v1");
+        assertThat(inFlight(workspaceId)).filteredOn(item -> item.traceId().equals(unlabeled)).singleElement()
+                .extracting(AiLabelJobItem::taskVersion).isEqualTo(2);
+
+        completeJob(jobs(workspaceId).getLast(), List.of(List.of(generateResult(unlabeled))));
+        tick(deployed);
+
+        assertThat(statuses(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabelStatus::traceId, AiLabelStatus::status, AiLabelStatus::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, AiLabelStatus.Status.DONE, 1),
+                        tuple(inFlight, AiLabelStatus.Status.DONE, 1),
+                        tuple(unlabeled, AiLabelStatus.Status.DONE, 2));
+        assertThat(labels(workspaceId, List.of(labeled, inFlight, unlabeled)))
+                .extracting(AiLabel::traceId, AiLabel::taskVersion)
+                .containsExactlyInAnyOrder(tuple(labeled, 1), tuple(inFlight, 1), tuple(unlabeled, 2));
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(3);
+
+        // applies_from passes: the bound is inclusive, so at the newest trace's own created_at only that trace requires
+        // v2, and the earlier ones still don't.
+        var newer = trace(workspaceId, projectId, 0);
+        var passed = tickService(template, statusDAO,
+                summaryRegistry(v2Yaml.andThen(appliesFrom(createdAt(newer)))::apply), sweepService);
+        tick(passed);
+
+        assertThat(submits(GENERATE_PATH, workspaceId)).hasSize(4).last()
+                .satisfies(body -> assertThat(itemIds(body)).containsExactly(newer + ":" + GENERATE_TASK));
     }
 
     @Test
@@ -555,6 +638,108 @@ class AiLabelsTickTest {
         // Turns render about what fits their share: one job per job key, however many turns.
         assertThat(submits(DECIDE_PATH, big)).hasSize(1);
         assertThat(submits(GENERATE_PATH, big)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("concurrency: the turns' chunks render renderConcurrency at a time, not one workspace after another")
+    void turnsRenderConcurrently() {
+        int renderConcurrency = 3;
+        config().setRenderConcurrency(renderConcurrency);
+        var renderDelay = Duration.ofSeconds(1);
+        var workspaces = IntStream.range(0, 6).mapToObj(i -> enabledWorkspace()).toList();
+        var traces = workspaces.stream()
+                .collect(
+                        Collectors.toMap(Function.identity(), workspaceId -> trace(workspaceId, UUID.randomUUID(), 0)));
+        var rendering = new AtomicInteger();
+        var maxRendering = new AtomicInteger();
+        var slowRenderer = spy(renderer);
+        doAnswer(invocation -> Flux.defer(() -> {
+            maxRendering.accumulateAndGet(rendering.incrementAndGet(), Math::max);
+            return Mono.delay(renderDelay).thenMany(Flux.defer(() -> (Flux<?>) callRealMethod(invocation)));
+        }).doOnTerminate(rendering::decrementAndGet))
+                .when(slowRenderer).render(anyString(), anyList(), anyCollection());
+        var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
+                sweepService, registry,
+                slowRenderer, itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
+
+        tick(service);
+        var took = Duration.between(lastTick, Instant.now());
+
+        // One at a time, the 6 renders alone take 6 s; 3 at a time, about 2.
+        assertThat(took).isLessThan(renderDelay.multipliedBy(4));
+        assertThat(maxRendering).hasValue(renderConcurrency);
+        assertThat(workspaces).allSatisfy(workspaceId -> assertThat(inFlight(workspaceId))
+                .extracting(AiLabelJobItem::traceId).containsOnly(traces.get(workspaceId)).hasSize(2));
+    }
+
+    @Test
+    @DisplayName("concurrency: a chunk rendered ahead for a turn that never comes still records its skipped statuses")
+    void abandonedChunkRecordsItsStatuses() {
+        var withContent = IntStream.range(0, 4).mapToObj(i -> enabledWorkspace()).toList();
+        var projectId = UUID.randomUUID();
+        var traceIds = withContent.stream().map(workspaceId -> trace(workspaceId, projectId, 1)).toList();
+        var emptyWorkspace = enabledWorkspace();
+        var empty = trace(emptyWorkspace, projectId, "", "{}", "{}");
+        config().setRenderConcurrency(withContent.size() + 1);
+        // Room for one trace: after the first admits, free is under minItemBytes and the turns stop, whichever came
+        // first. Every workspace's chunk is rendered ahead, so the empty trace's skip is in an abandoned one unless
+        // its turn came first.
+        long cost = traceCost(withContent.getFirst(), projectId, traceIds.getFirst()).values().stream()
+                .mapToLong(Long::longValue).sum();
+        config().setBudgetBytes(cost + config().getMinItemBytes() - 1);
+
+        tick();
+
+        assertThat(statuses(emptyWorkspace, List.of(empty)))
+                .extracting(AiLabelStatus::task, AiLabelStatus::status, AiLabelStatus::errorCode)
+                .containsExactlyInAnyOrder(
+                        tuple(DECIDE_TASK, AiLabelStatus.Status.SKIPPED, "empty"),
+                        tuple(GENERATE_TASK, AiLabelStatus.Status.SKIPPED, "empty"));
+    }
+
+    @Test
+    @DisplayName("concurrency: jobs are sent loadConcurrency workspaces at a time, each workspace's one after another")
+    void jobsSendConcurrently() {
+        int loadConcurrency = 3;
+        config().setLoadConcurrency(loadConcurrency);
+        var submitDelay = Duration.ofSeconds(1);
+        stubSubmit(DECIDE_PATH, submitDelay);
+        stubSubmit(GENERATE_PATH, submitDelay);
+        var workspaces = IntStream.range(0, 6).mapToObj(i -> enabledWorkspace()).toList();
+        workspaces.forEach(workspaceId -> trace(workspaceId, UUID.randomUUID(), 0));
+        var maxSending = new AtomicInteger();
+        var service = tickService(countingSubmits(new AtomicInteger(), maxSending));
+
+        tick(service);
+        var took = Duration.between(lastTick, Instant.now());
+
+        // One at a time, the 12 jobs take 12 s; 3 workspaces at a time, each sending its 2 jobs in turn, about 4.
+        assertThat(took).isLessThan(submitDelay.multipliedBy(8));
+        assertThat(maxSending).hasValue(loadConcurrency);
+        assertThat(workspaces).allSatisfy(workspaceId -> assertThat(jobs(workspaceId))
+                .extracting(JobRow::endpoint).containsExactlyInAnyOrder("decide", "generate"));
+    }
+
+    @Test
+    @DisplayName("concurrency: once a send finds the service down, no other send starts")
+    void serviceDownStopsTheParallelSends() {
+        int loadConcurrency = 2;
+        config().setLoadConcurrency(loadConcurrency);
+        var workspaces = IntStream.range(0, 5).mapToObj(i -> enabledWorkspace()).toList();
+        workspaces.forEach(workspaceId -> trace(workspaceId, UUID.randomUUID(), 0));
+        List.of(DECIDE_PATH, GENERATE_PATH).forEach(path -> wireMock.server().stubFor(post(urlEqualTo(path))
+                .willReturn(error(503, "overloaded"))));
+        var sends = new AtomicInteger();
+        var service = tickService(countingSubmits(sends, new AtomicInteger()));
+
+        tick(service);
+
+        // The first loadConcurrency workspaces' first jobs, in flight together, each with the client's two retries.
+        assertThat(sends).hasValue(loadConcurrency);
+        assertThat(workspaces).allSatisfy(workspaceId -> assertThat(jobs(workspaceId)).isEmpty());
+        assertThat(workspaces.stream().mapToInt(workspaceId -> submits(DECIDE_PATH, workspaceId).size()
+                + submits(GENERATE_PATH, workspaceId).size()).sum())
+                .isEqualTo(loadConcurrency * 3);
     }
 
     @Test
@@ -749,6 +934,97 @@ class AiLabelsTickTest {
         }
     }
 
+    @Test
+    @DisplayName("a pod that stops ticking stops reporting its tick's gauges, so the oldest open job's age can't grow")
+    void gaugesStopWhenThePodStopsTicking() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            trace(workspaceId, ID_GENERATOR.generateId(), 0);
+            var clock = new TopicsTestClock(Instant.now());
+            var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
+                    sweepService, registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO,
+                    topicVectorsDAO, traceTopicsDAO, clock);
+            var tickedAt = clock.instant();
+            var window = config().getTickInterval().toJavaDuration().multipliedBy(2);
+            var configGauges = Set.of("ai_labels.budget.limit", "ai_labels.tick.interval_seconds",
+                    "ai_labels.tick.budget_seconds");
+            var snapshotGauges = Set.of("ai_labels.budget.in_flight", "ai_labels.tick.workspaces",
+                    "ai_labels.sweep.candidates", "ai_labels.sweep.buckets_reached", "ai_labels.jobs.open",
+                    "ai_labels.jobs.oldest_open_seconds");
+
+            tick(service);
+            // The pod loses the leader lock: it ticks no more while its clock runs on.
+            clock.set(tickedAt.plus(window));
+            var actualFresh = reportedGauges(reader);
+            clock.set(tickedAt.plus(window).plusMillis(1));
+            var actualStale = reportedGauges(reader);
+
+            assertThat(actualFresh.keySet())
+                    .containsExactlyInAnyOrderElementsOf(Sets.union(configGauges, snapshotGauges));
+            assertThat(actualFresh.get("ai_labels.jobs.open")).isEqualTo(2);
+            assertThat(actualFresh.get("ai_labels.tick.workspaces")).isEqualTo(1);
+            assertThat(actualStale.keySet()).containsExactlyInAnyOrderElementsOf(configGauges);
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    @Test
+    @DisplayName("a leader whose full budget skips the sweep keeps reporting the latest sweep's gauges")
+    void sweepGaugesStayWhileTheBudgetIsFull() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var projectId = UUID.randomUUID();
+            var first = trace(workspaceId, projectId, 1);
+            long cost = traceCost(workspaceId, projectId, first).values().stream().mapToLong(Long::longValue).sum();
+            // Room for the one trace: once it's in flight, every later tick skips the sweep.
+            config().setBudgetBytes(cost);
+            var clock = new TopicsTestClock(Instant.now());
+            var service = new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService,
+                    sweepService, registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO,
+                    topicVectorsDAO, traceTopicsDAO, clock);
+            var sweptAt = clock.instant();
+            var tickInterval = config().getTickInterval().toJavaDuration();
+            var sweepInterval = config().getSweepInterval().toJavaDuration();
+            var window = (tickInterval.compareTo(sweepInterval) >= 0 ? tickInterval : sweepInterval).multipliedBy(2);
+
+            tick(service);
+            clock.set(sweptAt.plus(window));
+            tick(service);
+            // Past the window of the sweep itself, within that of the tick that skipped the next one.
+            clock.set(sweptAt.plus(window).plus(window));
+            var actual = reportedGauges(reader);
+
+            assertThat(actual).containsEntry("ai_labels.sweep.candidates", 1.0)
+                    .containsEntry("ai_labels.tick.workspaces", 1.0)
+                    .containsKey("ai_labels.sweep.buckets_reached");
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    /** Every gauge that reported a point, by name, with its single point's value. */
+    private static Map<String, Double> reportedGauges(InMemoryMetricReader reader) {
+        return reader.collectAllMetrics().stream()
+                .filter(metric -> metric.getType() == MetricDataType.LONG_GAUGE
+                        || metric.getType() == MetricDataType.DOUBLE_GAUGE)
+                .filter(metric -> !metric.getData().getPoints().isEmpty())
+                .collect(Collectors.toMap(MetricData::getName, metric -> {
+                    var point = Iterables.getOnlyElement(metric.getData().getPoints());
+                    return point instanceof LongPointData longPoint
+                            ? (double) longPoint.getValue()
+                            : ((DoublePointData) point).getValue();
+                }));
+    }
+
     @Nested
     @DisplayName("failures")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -880,7 +1156,7 @@ class AiLabelsTickTest {
                             .traceId(traceId)
                             .traceCreatedAt(Instant.now().minusSeconds(60))
                             .taskVersion(registry.get(task).version())
-                            .rendererVersion(AiLabelRenderer.RENDERER_VERSION - 1)
+                            .rendererVersion(AiLabelSweepDAO.RENDER_OVER_BUDGET_FIXED_IN - 1)
                             .status(AiLabelStatus.Status.FAILED)
                             .retryable(false)
                             .attempt(1)
@@ -1433,6 +1709,33 @@ class AiLabelsTickTest {
                 itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
     }
 
+    private AiLabelsTickService tickService(InferenceClient client) {
+        return new AiLabelsTickService(config(), opikConfig.getInference(), template, client, lockService, sweepService,
+                registry, renderer, itemBuilder, resultMapper, statusDAO, labelsDAO, topicVectorsDAO, traceTopicsDAO);
+    }
+
+    /** The client, counting the submits it starts and the most of them in flight at once. */
+    private InferenceClient countingSubmits(AtomicInteger started, AtomicInteger maxInFlight) {
+        var inFlight = new AtomicInteger();
+        var counting = spy(client);
+        Answer<Mono<?>> counted = invocation -> Mono.defer(() -> {
+            started.incrementAndGet();
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            return (Mono<?>) callRealMethod(invocation);
+        }).doOnTerminate(inFlight::decrementAndGet);
+        doAnswer(counted).when(counting).submitDecide(any(), any());
+        doAnswer(counted).when(counting).submitGenerate(any(), any());
+        return counting;
+    }
+
+    private static Object callRealMethod(InvocationOnMock invocation) {
+        try {
+            return invocation.callRealMethod();
+        } catch (Throwable exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
     private static AiLabelSweepDAO countingSweeps(AiLabelSweepDAO sweepDAO, AtomicInteger sweeps) {
         var counting = spy(sweepDAO);
         doAnswer(invocation -> {
@@ -1467,12 +1770,16 @@ class AiLabelsTickTest {
     // --- Fixtures ---
 
     private static Path writeTasks(Map<String, String> decideTasks) {
+        return writeTasks(appliesFrom(LONG_AGO), decideTasks);
+    }
+
+    /** The bundled trace_summary, its YAML changed by {@code summaryEdit}, beside {@code decideTasks}. */
+    private static Path writeTasks(UnaryOperator<String> summaryEdit, Map<String, String> decideTasks) {
         try (var bundled = AiLabelsTickTest.class.getClassLoader()
                 .getResourceAsStream(AiLabelTaskLoader.CLASSPATH_DIRECTORY + "/trace_summary.yaml")) {
-            var summary = new String(bundled.readAllBytes(), StandardCharsets.UTF_8)
-                    .replaceFirst("(?m)^applies_from: .*$", "applies_from: 2020-01-01T00:00:00Z");
             var directory = Files.createTempDirectory("ai-labels-tasks");
-            Files.writeString(directory.resolve("trace_summary.yaml"), summary);
+            Files.writeString(directory.resolve("trace_summary.yaml"),
+                    summaryEdit.apply(new String(bundled.readAllBytes(), StandardCharsets.UTF_8)));
             for (var task : decideTasks.entrySet()) {
                 Files.writeString(directory.resolve(task.getKey() + ".yaml"), task.getValue());
             }
@@ -1480,6 +1787,18 @@ class AiLabelsTickTest {
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
         }
+    }
+
+    /** A registry of the bundled trace_summary alone, its YAML changed by {@code edit}. */
+    private static AiLabelTaskRegistry summaryRegistry(UnaryOperator<String> edit) {
+        var config = new AiLabelsConfig();
+        config.setEnabled(true);
+        config.setTasksDir(writeTasks(edit, Map.of()).toString());
+        return new AiLabelTaskRegistry(config);
+    }
+
+    private static UnaryOperator<String> appliesFrom(Instant instant) {
+        return yaml -> yaml.replaceFirst("(?m)^applies_from: .*$", "applies_from: %s".formatted(instant));
     }
 
     private String enabledWorkspace() {
@@ -1586,7 +1905,12 @@ class AiLabelsTickTest {
     // --- opik-inference stubs ---
 
     private void stubSubmit(String path) {
+        stubSubmit(path, Duration.ZERO);
+    }
+
+    private void stubSubmit(String path, Duration delay) {
         wireMock.server().stubFor(post(urlEqualTo(path)).willReturn(aResponse()
+                .withFixedDelay((int) delay.toMillis())
                 .withStatus(202)
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"job_id\":\"job-{{randomValue type='UUID'}}\",\"items\":1}")
@@ -1840,6 +2164,11 @@ class AiLabelsTickTest {
 
     private List<AiLabel> labels(String workspaceId, List<UUID> traceIds) {
         return labelsDAO.findLatestByTraceIds(workspaceId, Set.copyOf(traceIds)).collectList().block();
+    }
+
+    private Instant createdAt(UUID traceId) {
+        return Instant.EPOCH.plus(count("SELECT toUnixTimestamp64Micro(created_at) FROM %s.%s WHERE id = '%s'"
+                .formatted(DATABASE_NAME, PostCutoverTraces.SHARD, traceId)), ChronoUnit.MICROS);
     }
 
     /** Physical rows, before any dedup: a reload writes its labels again. */

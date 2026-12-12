@@ -15,8 +15,8 @@ import java.util.stream.StreamSupport;
 /**
  * Reads the Ollie chart widgets out of a stored dashboard config, which is otherwise opaque to the backend: widgets sit
  * in {@code sections[].widgets[]}, and an {@code ollie_chart} references the query it runs at {@code config.query.id},
- * a {@link com.comet.opik.api.DashboardSavedQuery} that only Ollie can create. The config never carries the
- * SQL itself.
+ * a {@link com.comet.opik.api.DashboardSavedQuery} saved by Ollie or by a member. The config never carries the SQL
+ * itself, and every run re-checks the query.
  */
 @UtilityClass
 class OllieChartWidgets {

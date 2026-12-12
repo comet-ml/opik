@@ -25,6 +25,7 @@ import {
   resolveThinkingLevel,
 } from "@/lib/modelUtils";
 import { ModelConfigParam } from "@/v2/pages-shared/llm/PromptModelSettings/modelConfigParams";
+import GeminiExtraBodyParameters from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/GeminiExtraBodyParameters";
 
 interface geminiModelConfigsProps {
   configs: LLMGeminiConfigsType;
@@ -157,6 +158,13 @@ const GeminiModelConfigs = ({
           tooltip={
             <PromptModelConfigsTooltipContent text="Maximum number of requests that can run simultaneously. Set to 1 for sequential execution, higher values for parallel processing" />
           }
+        />
+      )}
+
+      {visible.customParameters && (
+        <GeminiExtraBodyParameters
+          customParameters={configs.custom_parameters}
+          onChange={onChange}
         />
       )}
     </div>

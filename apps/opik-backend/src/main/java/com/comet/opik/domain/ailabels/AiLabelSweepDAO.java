@@ -1,5 +1,6 @@
 package com.comet.opik.domain.ailabels;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.Result;
@@ -68,9 +69,11 @@ class AiLabelSweepDAO {
 
     // The latest version of each trace in the horizon; created_at is the only time filter and its minmax index does the
     // narrowing. Open traces carry the epoch end_time, not NULL.
+    // Only traces a user logged are eligible (sdk, or unknown from before sources), as Logs and Topics count them. The
+    // rest are the app's own calls, such as online evaluation judges, and their summaries restate our prompts.
     private static final String CANDIDATE_CTES = """
             WITH latest_traces AS (
-                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted
+                SELECT workspace_id, project_id, id, created_at, end_time, last_updated_at, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
@@ -81,6 +84,7 @@ class AiLabelSweepDAO {
                 SELECT workspace_id, project_id, id, created_at
                 FROM latest_traces
                 WHERE is_deleted = 0
+                AND source IN :logging_sources
                 AND end_time > toDateTime64(0, 6)
                 AND last_updated_at \\< now64(6) - toIntervalSecond(:quiet_seconds)
             ),
@@ -158,14 +162,14 @@ class AiLabelSweepDAO {
     private static final String NEVER_ENDED = """
             SELECT count() AS never_ended
             FROM (
-                SELECT end_time, is_deleted
+                SELECT end_time, is_deleted, source
                 FROM traces
                 WHERE workspace_id IN :workspace_ids
                 AND created_at >= now64(6) - toIntervalSecond(:horizon_seconds)
                 ORDER BY workspace_id, project_id, id, last_updated_at DESC
                 LIMIT 1 BY workspace_id, project_id, id
             )
-            WHERE is_deleted = 0 AND end_time = toDateTime64(0, 6)
+            WHERE is_deleted = 0 AND source IN :logging_sources AND end_time = toDateTime64(0, 6)
             """ + SETTINGS;
 
     private final @NonNull ConnectionFactory connectionFactory;
@@ -205,6 +209,7 @@ class AiLabelSweepDAO {
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> connection.createStatement(template)
                         .bind("workspace_ids", workspaceIds.toArray(String[]::new))
+                        .bind("logging_sources", Source.loggingSourceDbValues())
                         .bind("horizon_seconds", config.getHorizon().toSeconds())
                         .execute())
                 .flatMap(result -> result.map((row, metadata) -> row.get("never_ended", Long.class)))
@@ -223,6 +228,7 @@ class AiLabelSweepDAO {
                     var statement = connection.createStatement(template)
                             .bind("workspace_ids", workspaceIds.toArray(String[]::new))
                             .bind("task_names", tasks.stream().map(SweepTask::name).toArray(String[]::new))
+                            .bind("logging_sources", Source.loggingSourceDbValues())
                             .bind("horizon_seconds", config.getHorizon().toSeconds())
                             .bind("quiet_seconds", config.getQuietPeriod().toSeconds())
                             .bind("max_attempts", config.getRetry().getMaxAttempts())

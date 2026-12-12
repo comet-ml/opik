@@ -466,6 +466,12 @@ repos:
         language: system
         files: ^\.github/scripts/(test-)?close-superseded-bot-prs\.sh$
         pass_filenames: false
+      - id: discover-backend-tests-tests
+        name: 🧪 backend test split tests
+        entry: .github/scripts/test-discover-backend-tests.sh
+        language: system
+        files: ^\.github/scripts/(test-)?discover-backend-tests\.sh$
+        pass_filenames: false
       - id: workflow-artifact-secret-scan
         name: 🔒 artifact secret scan — github workflows
         entry: python scripts/check_workflow_artifact_secrets.py

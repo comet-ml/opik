@@ -60,8 +60,13 @@ public class OpenTelemetryResourceClient {
 
     /** Reads a {@code google.rpc.Status} error body. */
     public static Status parseStatus(Response response) {
+        return parseStatus(response.readEntity(byte[].class));
+    }
+
+    /** Reads a {@code google.rpc.Status} error body from its bytes. */
+    public static Status parseStatus(byte[] body) {
         try {
-            return Status.parseFrom(response.readEntity(byte[].class));
+            return Status.parseFrom(body);
         } catch (InvalidProtocolBufferException exception) {
             throw new IllegalStateException(exception);
         }

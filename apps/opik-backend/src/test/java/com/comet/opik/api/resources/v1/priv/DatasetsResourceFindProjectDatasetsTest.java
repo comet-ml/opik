@@ -8,6 +8,7 @@ import com.comet.opik.api.filter.DatasetFilter;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.TestContainersSetup;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
@@ -321,11 +322,9 @@ class DatasetsResourceFindProjectDatasetsTest {
 
     static Stream<Arguments> sortingFieldsProvider() {
         Comparator<Dataset> idComparator = Comparator.comparing(Dataset::id);
-        Comparator<Dataset> nameComparator = Comparator.comparing(Dataset::name, String.CASE_INSENSITIVE_ORDER);
-        Comparator<Dataset> descriptionComparator = Comparator.comparing(Dataset::description,
-                String.CASE_INSENSITIVE_ORDER);
-        Comparator<Dataset> tagsComparator = Comparator.comparing(d -> d.tags().toString(),
-                String.CASE_INSENSITIVE_ORDER);
+        Comparator<Dataset> nameComparator = Comparator.comparing(Dataset::name, MySQLTextOrder.TEXT);
+        Comparator<Dataset> descriptionComparator = Comparator.comparing(Dataset::description, MySQLTextOrder.TEXT);
+        Comparator<Dataset> tagsComparator = Comparator.comparing(Dataset::tags, MySQLTextOrder.TAGS);
         Comparator<Dataset> createdAtComparator = Comparator.comparing(Dataset::createdAt);
         Comparator<Dataset> createdByComparator = Comparator.comparing(Dataset::createdBy,
                 String.CASE_INSENSITIVE_ORDER);
