@@ -6,6 +6,37 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# String fields the backend matches exactly (FieldType.STRING_EXACT); every other
+# string and dictionary field is compared ignoring case. Enum fields (e.g.
+# environment) are also matched exactly.
+_CASE_SENSITIVE_STRING_FIELDS = frozenset({"id", "thread_id", "experiment_id"})
+
+
+def _parse_filter_datetime(value: str) -> datetime:
+    if value.endswith("Z"):
+        value = value.removesuffix("Z") + "+00:00"
+    # Like the backend, a timestamp without an offset is treated as UTC.
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _match_list(items: Any, operator: str, value: str) -> bool:
+    """Match a list field (e.g. tags) the way the backend does.
+
+    A missing list counts as empty, like the backend's non-nullable array column.
+    """
+    elements = [str(item) for item in items] if isinstance(items, list) else []
+    if operator == "=":
+        return value in elements
+    if operator == "!=":
+        return value not in elements
+    if operator in ("contains", "not_contains"):
+        found = any(value.lower() in element.lower() for element in elements)
+        return found if operator == "contains" else not found
+    # Not reached: OpikQueryLanguage rejects any other operator on a list field,
+    # and matches_trace_filter keeps the trace when parsing fails.
+    return False
+
 
 def _compare_values(a: Any, operator: str, b: Any) -> bool:
     """Compare two values using the given operator."""
@@ -98,7 +129,7 @@ def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
                 return False
             continue
 
-        if field_value is None:
+        if field_value is None and field_type != "list":
             return False
 
         if field_type == "date_time":
@@ -110,8 +141,8 @@ def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
                         else field_value.replace(tzinfo=timezone.utc)
                     )
                 else:
-                    fv = datetime.fromisoformat(str(field_value).replace("Z", "+00:00"))
-                fv_cmp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    fv = _parse_filter_datetime(str(field_value))
+                fv_cmp = _parse_filter_datetime(value)
                 result = _compare_values(fv, operator, fv_cmp)
             except Exception:
                 result = False
@@ -122,8 +153,13 @@ def matches_trace_filter(trace_dict: dict, filter_string: str) -> bool:
                 )
             except Exception:
                 result = False
+        elif field_type == "list":
+            result = _match_list(field_value, operator, value)
         else:
             fv_str = str(field_value)
+            if field_type != "enum" and field not in _CASE_SENSITIVE_STRING_FIELDS:
+                fv_str = fv_str.lower()
+                value = value.lower()
             if operator == "contains":
                 result = value in fv_str
             elif operator == "not_contains":
