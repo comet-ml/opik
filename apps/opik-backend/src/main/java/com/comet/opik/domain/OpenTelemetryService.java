@@ -506,15 +506,20 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     .onErrorResume(RedisException.class,
                             error -> onRedisError("lookup", otelTraceIdRedisKey, error).then(freshOpikTraceId));
 
+            // Two batches of a new trace can both miss the lookup (exporters send a trace's spans in several batches,
+            // and collectors forward them in parallel). Only the first store may win: the other batch takes the
+            // stored id, or the trace splits in two and the losing batch's spans land in a trace with no root.
             return cachedOpikTraceId.switchIfEmpty(Mono.defer(() -> freshOpikTraceId.flatMap(opikTraceId -> {
                 log.debug(
                         "Creating the OTel to Opik trace id mapping in Redis, otelTraceIdRedisKey '{}', opikTraceId '{}'",
                         otelTraceIdRedisKey, opikTraceId);
-                return redisson.getBucket(otelTraceIdRedisKey)
-                        .set(opikTraceId, ttl)
+                var bucket = redisson.getBucket(otelTraceIdRedisKey);
+                return bucket.setIfAbsent(opikTraceId, ttl)
+                        .flatMap(stored -> stored
+                                ? Mono.<Object>just(opikTraceId)
+                                : bucket.getAndExpire(ttl).defaultIfEmpty(opikTraceId))
                         .onErrorResume(RedisException.class,
-                                error -> onRedisError("store", otelTraceIdRedisKey, error))
-                        .thenReturn(opikTraceId);
+                                error -> onRedisError("store", otelTraceIdRedisKey, error).thenReturn(opikTraceId));
             }))).map(opikTraceId -> Map.entry(otelTraceIdBase64, opikTraceId));
         }).collectMap(Map.Entry::getKey, entry -> UUID.fromString((String) entry.getValue()));
     }
