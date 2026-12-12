@@ -1,6 +1,11 @@
 import { Serialized } from "@langchain/core/load/serializable";
 import { Generation, ChatGeneration, LLMResult } from "@langchain/core/outputs";
-import { AIMessage, BaseMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  ToolMessage,
+  UsageMetadata,
+} from "@langchain/core/messages";
 import { ChainValues } from "@langchain/core/utils/types";
 import {
   ContentContainer,
@@ -127,6 +132,41 @@ type TokenUsage = {
   totalTokens?: number;
 };
 
+// Opik prices cached tokens and shows token details from original_usage.*.
+// They go in LiteLLM's OpenAI-style shape, which Opik reads for every
+// provider. Whether input_tokens includes the cache depends on the LangChain
+// provider package and its version; Opik works that out from the numbers.
+const originalUsageFromUsageMetadata = (
+  usage: UsageMetadata,
+): Record<string, number> => {
+  const details = {
+    "prompt_tokens_details.cached_tokens":
+      usage.input_token_details?.cache_read,
+    "prompt_tokens_details.audio_tokens": usage.input_token_details?.audio,
+    cache_read_input_tokens: usage.input_token_details?.cache_read,
+    cache_creation_input_tokens: usage.input_token_details?.cache_creation,
+    "completion_tokens_details.reasoning_tokens":
+      usage.output_token_details?.reasoning,
+    "completion_tokens_details.audio_tokens": usage.output_token_details?.audio,
+  };
+  if (Object.values(details).every((value) => typeof value !== "number")) {
+    return {};
+  }
+
+  const originalUsage: Record<string, number> = {};
+  for (const [key, value] of Object.entries({
+    prompt_tokens: usage.input_tokens,
+    completion_tokens: usage.output_tokens,
+    total_tokens: usage.total_tokens,
+    ...details,
+  })) {
+    if (typeof value === "number") {
+      originalUsage[`original_usage.${key}`] = value;
+    }
+  }
+  return originalUsage;
+};
+
 // Every LangChain chat model puts the call's usage on the returned AIMessage.
 // llmOutput is provider-specific: Anthropic has no tokenUsage there, and the
 // OpenAI streaming and Responses paths, Gemini streaming and others use
@@ -153,11 +193,14 @@ export const usageFromLLMResult = (
       }
     : llmOutput?.tokenUsage || llmOutput?.estimatedTokenUsage || {};
 
-  return cleanObject({
-    prompt_tokens: tokenUsage.promptTokens,
-    completion_tokens: tokenUsage.completionTokens,
-    total_tokens: tokenUsage.totalTokens,
-  }) as Record<string, number>;
+  return {
+    ...cleanObject({
+      prompt_tokens: tokenUsage.promptTokens,
+      completion_tokens: tokenUsage.completionTokens,
+      total_tokens: tokenUsage.totalTokens,
+    }),
+    ...(usageMetadata ? originalUsageFromUsageMetadata(usageMetadata) : {}),
+  } as Record<string, number>;
 };
 
 export const outputFromToolOutput = (output: unknown | ToolMessage) =>

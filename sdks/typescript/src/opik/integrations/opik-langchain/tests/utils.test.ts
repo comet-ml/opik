@@ -288,6 +288,76 @@ describe("Utils", () => {
       expect(usageFromLLMResult(generations)).toEqual(expected);
     });
 
+    it("should keep cached, audio and reasoning tokens as original usage", () => {
+      // What ChatOpenAI returns for a call with a cached prompt.
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: 2006,
+                output_tokens: 300,
+                total_tokens: 2306,
+                input_token_details: { audio: 0, cache_read: 1920 },
+                output_token_details: { audio: 0, reasoning: 256 },
+              },
+            }),
+          },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: 2006,
+        completion_tokens: 300,
+        total_tokens: 2306,
+        "original_usage.prompt_tokens": 2006,
+        "original_usage.completion_tokens": 300,
+        "original_usage.total_tokens": 2306,
+        "original_usage.prompt_tokens_details.cached_tokens": 1920,
+        "original_usage.cache_read_input_tokens": 1920,
+        "original_usage.prompt_tokens_details.audio_tokens": 0,
+        "original_usage.completion_tokens_details.reasoning_tokens": 256,
+        "original_usage.completion_tokens_details.audio_tokens": 0,
+      });
+    });
+
+    it("should keep cache writes as original usage", () => {
+      // What ChatAnthropic returns for a call that reads and writes the cache.
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: 12050,
+                output_tokens: 20,
+                total_tokens: 12070,
+                input_token_details: {
+                  cache_creation: 2000,
+                  cache_read: 10000,
+                },
+              },
+            }),
+          },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: 12050,
+        completion_tokens: 20,
+        total_tokens: 12070,
+        "original_usage.prompt_tokens": 12050,
+        "original_usage.completion_tokens": 20,
+        "original_usage.total_tokens": 12070,
+        "original_usage.prompt_tokens_details.cached_tokens": 10000,
+        "original_usage.cache_read_input_tokens": 10000,
+        "original_usage.cache_creation_input_tokens": 2000,
+      });
+    });
+
     it("should read tokenUsage from llmOutput", () => {
       expect(
         usageFromLLMResult([[{ text: "Hi" }]], {
