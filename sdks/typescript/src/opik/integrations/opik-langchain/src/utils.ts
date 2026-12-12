@@ -132,10 +132,37 @@ type TokenUsage = {
   totalTokens?: number;
 };
 
+// @langchain/anthropic before 1.2.2 leaves the cache out of input_tokens,
+// unlike LangChain's other chat models. Anthropic's own usage, which the
+// message keeps unless it was streamed, shows it: its input_tokens never
+// includes the cache. For a streamed message Opik works it out from the
+// numbers.
+const withCacheInInput = (
+  usage: UsageMetadata,
+  message: AIMessage,
+): UsageMetadata => {
+  const anthropicUsage = message.response_metadata?.usage;
+  const cache =
+    (usage.input_token_details?.cache_read ?? 0) +
+    (usage.input_token_details?.cache_creation ?? 0);
+  if (
+    !cache ||
+    !isObject(anthropicUsage) ||
+    !("cache_read_input_tokens" in anthropicUsage) ||
+    anthropicUsage.input_tokens !== usage.input_tokens
+  ) {
+    return usage;
+  }
+  return {
+    ...usage,
+    input_tokens: usage.input_tokens + cache,
+    total_tokens: usage.total_tokens + cache,
+  };
+};
+
 // Opik prices cached tokens and shows token details from original_usage.*.
 // They go in LiteLLM's OpenAI-style shape, which Opik reads for every
-// provider. Whether input_tokens includes the cache depends on the LangChain
-// provider package and its version; Opik works that out from the numbers.
+// provider.
 const originalUsageFromUsageMetadata = (
   usage: UsageMetadata,
 ): Record<string, number> => {
@@ -176,14 +203,16 @@ export const usageFromLLMResult = (
   llmOutput?: LLMResult["llmOutput"],
 ): Record<string, number> => {
   // With n > 1 every choice carries the usage of the whole call, so take one.
-  const usageMetadata = generations
+  const message = generations
     .flat()
     .map(
       (generation) =>
-        ((generation as ChatGeneration).message as AIMessage | undefined)
-          ?.usage_metadata,
+        (generation as ChatGeneration).message as AIMessage | undefined,
     )
-    .find((usage) => usage !== undefined);
+    .find((message) => message?.usage_metadata !== undefined);
+  const usageMetadata =
+    message?.usage_metadata &&
+    withCacheInInput(message.usage_metadata, message);
 
   const tokenUsage: TokenUsage = usageMetadata
     ? {
