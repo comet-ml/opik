@@ -25,6 +25,7 @@ import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.input.BoundedInputStream;
+import org.apache.commons.lang3.StringUtils;
 import org.glassfish.jersey.client.ClientProperties;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -75,6 +76,10 @@ import java.util.function.Function;
  * {@code Content-Length} says so, otherwise when the read reaches the cap. A success body is parsed as it is read, so
  * the raw bytes are never held next to the parsed value.
  * <p>
+ * Every call sends the token in {@code inference.tokenFile} when it is set, see {@link InferenceTokenFile}, otherwise
+ * {@code inference.credential}. A call with the file's token answered 401 is sent once more with the file read again,
+ * and never with the credential.
+ * <p>
  * Constructed whether or not ai-labels is enabled: the url and credential are only required when a call is made.
  */
 @Slf4j
@@ -93,6 +98,7 @@ public class InferenceClient {
     private static final String TRAINING_RUNS_STATUS_PATH = "v1/training/runs/status";
     private static final String TRAINING_RUN_CANCEL_PATH_TEMPLATE = "v1/training/runs/{run_id}/cancel";
     private static final String TRAINING_RUN_ADAPTER_PATH_TEMPLATE = "v1/training/runs/{run_id}/adapter";
+    private static final String NOT_CONFIGURED = "inference.url and inference.credential or a readable inference.tokenFile must be set to call opik-inference";
 
     /**
      * A relaxed guard checks no address or scheme: opik-inference is an internal service. It is set on every request
@@ -108,6 +114,7 @@ public class InferenceClient {
     private final @NonNull AiLabelsConfig aiLabels;
     private final @NonNull Pool decidePool;
     private final @NonNull Pool generatePool;
+    private final InferenceTokenFile tokenFile;
 
     @Inject
     public InferenceClient(@NonNull Client client, @NonNull @Config("inference") InferenceConfig config,
@@ -117,6 +124,10 @@ public class InferenceClient {
         this.aiLabels = aiLabels;
         this.decidePool = Pool.of(config.getMaxConcurrentDecides(), "opik-inference-decide");
         this.generatePool = Pool.of(config.getMaxConcurrentGenerates(), "opik-inference-generate");
+        this.tokenFile = StringUtils.isNotBlank(config.getTokenFile())
+                ? new InferenceTokenFile(config.getTokenFile(), config.getTokenFileRefreshInterval().toJavaDuration(),
+                        config.getCredential())
+                : null;
     }
 
     public Mono<BatchSubmitResponse> submitDecide(@NonNull BatchDecideRequest request, @NonNull Instant deadline) {
@@ -398,21 +409,34 @@ public class InferenceClient {
 
     private <T> Mono<T> attempt(Call<T> call) {
         var retry = config.getRetry();
-        return Mono.defer(() -> {
-            var left = Duration.between(Instant.now(), call.deadline());
-            // Under 1 ms is out of time: Jersey's timeouts are whole milliseconds, so the attempt would outlast it.
-            return left.toMillis() >= 1 ? send(call, left) : Mono.<T>error(InferenceException.outOfTime());
-        }).retryWhen(RetryUtils.untilDeadline(retry.getMaxRetries(), retry.getBaseBackoff().toJavaDuration(),
-                call.deadline(),
-                failure -> failure instanceof InferenceException exception && isRetried(call, exception),
-                failure -> failure instanceof InferenceException exception ? exception.getRetryAfter() : null,
-                (failure, attempt) -> {
-                    var exception = (InferenceException) failure;
-                    // DEBUG: a retry that recovers is routine, and the caller logs a call that fails for good.
-                    log.debug(
-                            "Retrying opik-inference call, method '{}', path '{}', code '{}', status '{}', attempt '{}'",
-                            call.method(), call.path(), exception.getCode(), exception.getHttpStatus(), attempt);
-                }));
+        return bearerToken().flatMap(token -> sendInTime(call, token))
+                // Kubernetes may have rotated the token since the last read: one more try with the file read now.
+                .onErrorResume(failure -> tokenFile != null && failure instanceof InferenceException exception
+                        && exception.isUnauthorized(), failure -> {
+                            log.warn(
+                                    "opik-inference token refused, retrying once with the token file re-read, method '{}', path '{}'",
+                                    call.method(), call.path());
+                            return tokenFile.reread().flatMap(token -> sendInTime(call, token))
+                                    .switchIfEmpty(Mono.error(failure));
+                        })
+                .retryWhen(RetryUtils.untilDeadline(retry.getMaxRetries(), retry.getBaseBackoff().toJavaDuration(),
+                        call.deadline(),
+                        failure -> failure instanceof InferenceException exception && isRetried(call, exception),
+                        failure -> failure instanceof InferenceException exception ? exception.getRetryAfter() : null,
+                        (failure, attempt) -> {
+                            var exception = (InferenceException) failure;
+                            // DEBUG: a retry that recovers is routine, and the caller logs a call that fails for good.
+                            log.debug(
+                                    "Retrying opik-inference call, method '{}', path '{}', code '{}', status '{}', attempt '{}'",
+                                    call.method(), call.path(), exception.getCode(), exception.getHttpStatus(),
+                                    attempt);
+                        }));
+    }
+
+    private <T> Mono<T> sendInTime(Call<T> call, String token) {
+        var left = Duration.between(Instant.now(), call.deadline());
+        // Under 1 ms is out of time: Jersey's timeouts are whole milliseconds, so the attempt would outlast it.
+        return left.toMillis() >= 1 ? send(call, left, token) : Mono.error(InferenceException.outOfTime());
     }
 
     /** A failure the call may retry: the service marked it so, and no fail-fast rule of the call matches it. */
@@ -423,9 +447,15 @@ public class InferenceClient {
                 && !(call.failFastOnDeadlineExceeded() && exception.isDeadlineExceeded());
     }
 
-    private <T> Mono<T> send(Call<T> call, Duration left) {
-        Preconditions.checkState(config.isConfigured(),
-                "inference.url and inference.credential must be set to call opik-inference");
+    /** The token file's token when it is set, otherwise the credential; fails when there is neither. */
+    private Mono<String> bearerToken() {
+        return Mono.defer(() -> {
+            Preconditions.checkState(config.isConfigured(), NOT_CONFIGURED);
+            return tokenFile != null ? tokenFile.current() : Mono.just(config.getCredential());
+        }).switchIfEmpty(Mono.error(() -> new IllegalStateException(NOT_CONFIGURED)));
+    }
+
+    private <T> Mono<T> send(Call<T> call, Duration left, String token) {
         var pool = call.pool();
         if (pool != null && !pool.permits().tryAcquire()) {
             return Mono.error(InferenceException.clientBusy());
@@ -443,7 +473,7 @@ public class InferenceClient {
             });
             var builder = call.target().apply(client.target(config.getUrl()))
                     .request(MediaType.APPLICATION_JSON_TYPE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + config.getCredential())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     // opik-inference never redirects, and following one would send the credential where it points.
                     .property(ClientProperties.FOLLOW_REDIRECTS, false)
                     // A body over the cap could otherwise keep the read going as long as the service sends it.
