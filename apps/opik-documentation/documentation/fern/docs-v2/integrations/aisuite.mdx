@@ -98,7 +98,7 @@ client = track_aisuite(ai.Client(), project_name="aisuite-integration-demo")
 @track
 def generate_story(prompt):
     res = client.chat.completions.create(
-        model="openai:gpt-3.5-turbo", messages=[{"role": "user", "content": prompt}]
+        model="openai:gpt-5.6-terra", messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
 
@@ -106,7 +106,7 @@ def generate_story(prompt):
 def generate_topic():
     prompt = "Generate a topic for a story about Opik."
     res = client.chat.completions.create(
-        model="openai:gpt-3.5-turbo", messages=[{"role": "user", "content": prompt}]
+        model="openai:gpt-5.6-terra", messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
 
