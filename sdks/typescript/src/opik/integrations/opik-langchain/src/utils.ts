@@ -133,14 +133,15 @@ type TokenUsage = {
 };
 
 // @langchain/anthropic before 1.2.2 leaves the cache out of input_tokens,
-// unlike LangChain's other chat models. Anthropic's own usage, which the
-// message keeps unless it was streamed, shows it: its input_tokens never
-// includes the cache. For a streamed message Opik works it out from the
-// numbers.
+// unlike LangChain's other chat models. Anthropic's own usage, kept on the
+// message, shows it: its input_tokens never includes the cache. A streamed
+// message keeps that usage without input_tokens, so then only an input count
+// smaller than the cache gives an older version away. Returns undefined when
+// it can't be told whether input_tokens includes the cache.
 const withCacheInInput = (
   usage: UsageMetadata,
   message: AIMessage,
-): UsageMetadata => {
+): UsageMetadata | undefined => {
   const anthropicUsage = message.response_metadata?.usage;
   const cache =
     (usage.input_token_details?.cache_read ?? 0) +
@@ -148,9 +149,18 @@ const withCacheInInput = (
   if (
     !cache ||
     !isObject(anthropicUsage) ||
-    !("cache_read_input_tokens" in anthropicUsage) ||
-    anthropicUsage.input_tokens !== usage.input_tokens
+    !("cache_read_input_tokens" in anthropicUsage)
   ) {
+    return usage;
+  }
+  const cacheLeftOut =
+    typeof anthropicUsage.input_tokens === "number"
+      ? anthropicUsage.input_tokens === usage.input_tokens
+      : usage.input_tokens < cache || undefined;
+  if (cacheLeftOut === undefined) {
+    return undefined;
+  }
+  if (!cacheLeftOut) {
     return usage;
   }
   return {
@@ -210,9 +220,10 @@ export const usageFromLLMResult = (
         (generation as ChatGeneration).message as AIMessage | undefined,
     )
     .find((message) => message?.usage_metadata !== undefined);
-  const usageMetadata =
+  const cacheAwareUsage =
     message?.usage_metadata &&
     withCacheInInput(message.usage_metadata, message);
+  const usageMetadata = cacheAwareUsage ?? message?.usage_metadata;
 
   const tokenUsage: TokenUsage = usageMetadata
     ? {
@@ -228,7 +239,7 @@ export const usageFromLLMResult = (
       completion_tokens: tokenUsage.completionTokens,
       total_tokens: tokenUsage.totalTokens,
     }),
-    ...(usageMetadata ? originalUsageFromUsageMetadata(usageMetadata) : {}),
+    ...(cacheAwareUsage ? originalUsageFromUsageMetadata(cacheAwareUsage) : {}),
   } as Record<string, number>;
 };
 

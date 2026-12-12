@@ -375,6 +375,56 @@ describe("Utils", () => {
       );
     });
 
+    // What a streamed ChatAnthropic call returns: Anthropic's own usage loses
+    // input_tokens, so LangChain's input count can't be checked against it.
+    const streamedAnthropicGenerations = (inputTokens: number) => [
+      [
+        {
+          text: "Hi",
+          message: new AIMessage({
+            content: "Hi",
+            usage_metadata: {
+              input_tokens: inputTokens,
+              output_tokens: 20,
+              total_tokens: inputTokens + 20,
+              input_token_details: { cache_creation: 0, cache_read: 3000 },
+            },
+            response_metadata: {
+              usage: {
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 3000,
+              },
+            },
+          }),
+        },
+      ],
+    ];
+
+    it("should not send cache details for a streamed ChatAnthropic call it can't place", () => {
+      // 5,000 tokens could be new input alone (before 1.2.2) or include the
+      // cache (1.2.2 and later), so only the totals are logged.
+      expect(usageFromLLMResult(streamedAnthropicGenerations(5000))).toEqual({
+        prompt_tokens: 5000,
+        completion_tokens: 20,
+        total_tokens: 5020,
+      });
+    });
+
+    it("should count the cache in the prompt for a streamed ChatAnthropic call with less input than cache", () => {
+      // Only versions before 1.2.2 can report less input than cache.
+      expect(usageFromLLMResult(streamedAnthropicGenerations(50))).toEqual({
+        prompt_tokens: 3050,
+        completion_tokens: 20,
+        total_tokens: 3070,
+        "original_usage.prompt_tokens": 3050,
+        "original_usage.completion_tokens": 20,
+        "original_usage.total_tokens": 3070,
+        "original_usage.prompt_tokens_details.cached_tokens": 3000,
+        "original_usage.cache_read_input_tokens": 3000,
+        "original_usage.cache_creation_input_tokens": 0,
+      });
+    });
+
     it("should read tokenUsage from llmOutput", () => {
       expect(
         usageFromLLMResult([[{ text: "Hi" }]], {
