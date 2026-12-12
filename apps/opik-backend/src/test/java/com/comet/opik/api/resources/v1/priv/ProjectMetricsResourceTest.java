@@ -402,7 +402,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class,
                     Map.of(ProjectMetricsDAO.NAME_TRACES, expected.getFirst()),
                     Map.of(ProjectMetricsDAO.NAME_TRACES, expected.get(1)),
@@ -445,7 +445,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(getFilter.apply(traces.getFirst())))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class,
                     singletonMap(ProjectMetricsDAO.NAME_TRACES, expectedValues.get(expectedIndexes.get(0))),
@@ -485,7 +485,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(TraceFilter.builder()
                             .field(TraceField.METADATA)
                             .operator(EQUAL)
@@ -598,7 +598,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class, emptyTraces,
                     emptyTraces, emptyTraces);
         }
@@ -652,7 +652,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, BigDecimal.class, scoresMinus3, scoresMinus1, scores);
         }
 
@@ -727,7 +727,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(filter))
                     .build(), marker, names, BigDecimal.class, expectedValues.get(expectedIndexes.get(0)),
                     expectedValues.get(expectedIndexes.get(1)), expectedValues.get(expectedIndexes.get(2)));
@@ -756,7 +756,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(""), BigDecimal.class, empty, empty, empty);
         }
 
@@ -834,7 +834,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, BigDecimal.class, scoresMinus3, scoresMinus1, scores);
         }
 
@@ -916,7 +916,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(filter))
                     .build(), marker, allEmpty ? List.of("") : names, BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -947,7 +947,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(""), BigDecimal.class, empty, empty, empty);
         }
 
@@ -1037,7 +1037,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, Long.class, usageMinus3, usageMinus1, usage);
         }
 
@@ -1122,7 +1122,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(getFilter.apply(traceForFilter)))
                     .build(), marker, names, Long.class, expectedValues.get(expectedIndexes.get(0)),
                     expectedValues.get(expectedIndexes.get(1)),
@@ -1187,6 +1187,7 @@ class ProjectMetricsResourceTest {
 
             List<Span> spans = traces.stream()
                     .map(trace -> factory.manufacturePojo(Span.class).toBuilder()
+                            .id(idGenerator.generateId(trace.startTime()))
                             .projectName(projectName)
                             .traceId(trace.id())
                             .usage(usageNames == null
@@ -1225,7 +1226,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(""), Long.class, empty, empty, empty);
         }
     }
@@ -1259,7 +1260,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_COST), BigDecimal.class, costMinus3, costMinus1,
                     costCurrent);
         }
@@ -1341,7 +1342,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(getFilter.apply(traceForFilter)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_COST), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -1372,7 +1373,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_COST), BigDecimal.class, empty, empty, empty);
         }
 
@@ -1398,6 +1399,7 @@ class ProjectMetricsResourceTest {
 
             List<Span> spans = traces.stream()
                     .map(trace -> factory.manufacturePojo(Span.class).toBuilder()
+                            .id(idGenerator.generateId(trace.startTime()))
                             .projectName(projectName)
                             .traceId(trace.id())
                             .totalEstimatedCost(BigDecimal.valueOf(Math.abs(RANDOM.nextInt(10000))))
@@ -1453,7 +1455,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .build(),
                     marker,
                     List.of(ProjectMetricsDAO.NAME_TRACE_DURATION_P50, ProjectMetricsDAO.NAME_TRACE_DURATION_P90,
@@ -1536,7 +1538,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .traceFilters(List.of(getFilter.apply(traceForFilter.getFirst())))
                             .build(),
                     marker,
@@ -1576,7 +1578,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .build(),
                     marker,
                     List.of(ProjectMetricsDAO.NAME_TRACE_DURATION_P50, ProjectMetricsDAO.NAME_TRACE_DURATION_P90,
@@ -1651,7 +1653,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.GUARDRAILS_FAILED_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_GUARDRAILS_FAILED_COUNT), Long.class,
                     guardrailsMinus3, guardrailsMinus1, guardrails);
         }
@@ -1702,7 +1704,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.GUARDRAILS_FAILED_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(filter))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_GUARDRAILS_FAILED_COUNT), Long.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -1798,7 +1800,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.GUARDRAILS_FAILED_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_GUARDRAILS_FAILED_COUNT), Long.class, empty, empty,
                     empty);
         }
@@ -1847,7 +1849,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     minus3, minus1, current);
         }
@@ -1951,7 +1953,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(getFilter.apply(updatedThread)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -2051,7 +2053,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     minus3, null, null);
         }
@@ -2073,7 +2075,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build();
 
             // SUT
@@ -2119,7 +2121,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(queueFilter))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     oneThread, oneThread, null);
@@ -2174,7 +2176,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class, empty, empty, empty);
         }
 
@@ -2201,7 +2203,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     null, minus1, null);
         }
@@ -2229,7 +2231,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     null, Map.of(ProjectMetricsDAO.NAME_THREADS, 3L), null);
         }
@@ -2467,7 +2469,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker,
                     List.of(ProjectMetricsDAO.NAME_THREAD_DURATION_P50, ProjectMetricsDAO.NAME_THREAD_DURATION_P90,
                             ProjectMetricsDAO.NAME_THREAD_DURATION_P99),
@@ -2543,7 +2545,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(getFilter.apply(updatedThread)))
                     .build(), marker,
                     List.of(ProjectMetricsDAO.NAME_THREAD_DURATION_P50, ProjectMetricsDAO.NAME_THREAD_DURATION_P90,
@@ -2655,7 +2657,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker,
                     List.of(ProjectMetricsDAO.NAME_THREAD_DURATION_P50, ProjectMetricsDAO.NAME_THREAD_DURATION_P90,
                             ProjectMetricsDAO.NAME_THREAD_DURATION_P99),
@@ -2811,10 +2813,16 @@ class ProjectMetricsResourceTest {
 
     private static Instant getIntervalStart(TimeInterval interval) {
         if (interval == TimeInterval.WEEKLY) {
-            return findLastMonday(LocalDate.now()).atStartOfDay(ZoneId.of("UTC")).toInstant();
+            return findLastMonday(LocalDate.now(ZoneId.of("UTC"))).atStartOfDay(ZoneId.of("UTC")).toInstant();
         }
 
         return Instant.now().truncatedTo(interval == TimeInterval.HOURLY ? ChronoUnit.HOURS : ChronoUnit.DAYS);
+    }
+
+    // The request ends with the marker's bucket, not at the time of the call: a second reading of the clock can fall in
+    // the next bucket, or so early in the marker's bucket that the data the test created there comes after the end.
+    private static Instant getIntervalEnd(Instant marker, TimeInterval interval) {
+        return subtract(marker, -1, interval).minusMillis(1);
     }
 
     private static LocalDate findLastMonday(LocalDate today) {
@@ -3265,7 +3273,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of("spans"), Integer.class,
                     Map.of("spans", expected.getFirst()),
                     Map.of("spans", expected.get(1)),
@@ -3314,7 +3322,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(getFilter.apply(spans.getFirst())))
                     .build(), marker, List.of("spans"), Integer.class,
                     singletonMap("spans", expectedValues.get(expectedIndexes.get(0))),
@@ -3352,7 +3360,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(SpanFilter.builder()
                             .field(SpanField.TRACE)
                             .operator(operator)
@@ -3406,7 +3414,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of("spans"), Integer.class, emptySpans, emptySpans, emptySpans);
         }
 
@@ -3448,7 +3456,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COUNT)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of("spans"), Integer.class,
                     Map.of("spans", expected.getFirst()),
                     Map.of("spans", expected.get(1)),
@@ -3513,7 +3521,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.SPAN_DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .build(),
                     marker,
                     List.of(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P50,
@@ -3603,7 +3611,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.SPAN_DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .spanFilters(List.of(getFilter.apply(spans.getFirst())))
                             .build(),
                     marker,
@@ -3644,7 +3652,7 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.SPAN_DURATION)
                             .interval(interval)
                             .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                            .intervalEnd(Instant.now())
+                            .intervalEnd(getIntervalEnd(marker, interval))
                             .build(),
                     marker,
                     List.of(ProjectMetricsDAO.SPAN_DURATION_PREFIX + "." + ProjectMetricsDAO.P50,
@@ -3739,7 +3747,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, Long.class, usageMinus3, usageMinus1, usage);
         }
 
@@ -3778,7 +3786,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, Long.class, usageMinus3, usageMinus1, usage);
         }
 
@@ -3832,7 +3840,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(getFilter.apply(spans.getFirst())))
                     .build(), marker, names, Long.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -3954,7 +3962,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_TOKEN_USAGE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(""), Long.class, empty, empty, empty);
         }
     }
@@ -3983,7 +3991,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, names, BigDecimal.class, scoresMinus3, scoresMinus1, scores);
         }
 
@@ -4059,7 +4067,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(filter))
                     .build(), marker, expectedNames, BigDecimal.class,
                     expectedIndexes.get(0) == 0
@@ -4100,7 +4108,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_FEEDBACK_SCORES)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(""), BigDecimal.class, empty, empty, empty);
         }
 
@@ -4205,7 +4213,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACE_AVERAGE_DURATION), BigDecimal.class,
                     avgMinus3, avgMinus1, avgCurrent);
         }
@@ -4277,7 +4285,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(getFilter.apply(traceForFilter.getFirst())))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACE_AVERAGE_DURATION), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -4346,7 +4354,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_ERROR_RATE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACE_ERROR_RATE), BigDecimal.class,
                     rateMinus3, rateMinus1, rateCurrent);
         }
@@ -4395,7 +4403,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.TRACE_ERROR_RATE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .traceFilters(List.of(getFilter.apply(traceForFilter)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACE_ERROR_RATE), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -4470,7 +4478,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_AVERAGE_DURATION), BigDecimal.class,
                     avgMinus3, avgMinus1, avgCurrent);
         }
@@ -4525,7 +4533,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(getFilter.apply(spans.getFirst())))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_AVERAGE_DURATION), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -4595,7 +4603,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_COST), BigDecimal.class,
                     costMinus3, costMinus1, costCurrent);
         }
@@ -4647,7 +4655,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(getFilter.apply(spanForFilter)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_COST), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -4711,7 +4719,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_ERROR_RATE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_ERROR_RATE), BigDecimal.class,
                     rateMinus3, rateMinus1, rateCurrent);
         }
@@ -4767,7 +4775,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.SPAN_ERROR_RATE)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .spanFilters(List.of(getFilter.apply(spanForFilter)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_SPAN_ERROR_RATE), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -4834,7 +4842,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION), BigDecimal.class,
                     avgMinus3, avgMinus1, avgCurrent);
         }
@@ -4882,7 +4890,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION), BigDecimal.class,
                     expected, null, null);
         }
@@ -4906,7 +4914,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION), BigDecimal.class,
                     empty, empty, empty);
         }
@@ -4971,7 +4979,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COUNT)
                     .interval(interval)
                     .intervalStart(windowStart)
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREADS), Long.class,
                     Map.of(ProjectMetricsDAO.NAME_THREADS, 1L), null, null);
 
@@ -4979,7 +4987,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(windowStart)
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION), BigDecimal.class,
                     Map.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION, BigDecimal.valueOf(durationMs).setScale(9)),
                     null, null);
@@ -5037,7 +5045,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_AVERAGE_DURATION)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(getFilter.apply(updatedThread)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_AVERAGE_DURATION), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -5136,7 +5144,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_COST), BigDecimal.class,
                     costMinus3, costMinus1, costCurrent);
         }
@@ -5191,7 +5199,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .threadFilters(List.of(getFilter.apply(updatedThread)))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_COST), BigDecimal.class,
                     expectedValues.get(expectedIndexes.get(0)),
@@ -5219,7 +5227,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build();
 
             var sdkTracesCost = Map.of(ProjectMetricsDAO.NAME_THREAD_COST,
@@ -5267,6 +5275,7 @@ class ProjectMetricsResourceTest {
 
                     BigDecimal spanCost = BigDecimal.valueOf(Math.abs(RANDOM.nextInt(10000)));
                     Span span = factory.manufacturePojo(Span.class).toBuilder()
+                            .id(idGenerator.generateId(traceStart))
                             .projectName(projectName)
                             .traceId(trace.id())
                             .startTime(traceStart)
@@ -5309,7 +5318,7 @@ class ProjectMetricsResourceTest {
                     .metricType(MetricType.THREAD_COST)
                     .interval(interval)
                     .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
-                    .intervalEnd(Instant.now())
+                    .intervalEnd(getIntervalEnd(marker, interval))
                     .build(), marker, List.of(ProjectMetricsDAO.NAME_THREAD_COST), BigDecimal.class,
                     null, costMinus1, null);
         }
@@ -5337,6 +5346,7 @@ class ProjectMetricsResourceTest {
 
                     BigDecimal spanCost = BigDecimal.valueOf(Math.abs(RANDOM.nextInt(10000)));
                     allSpans.add(factory.manufacturePojo(Span.class).toBuilder()
+                            .id(idGenerator.generateId(ranAt.plusMillis(offset)))
                             .projectName(projectName)
                             .traceId(trace.id())
                             .startTime(ranAt.plusMillis(offset))
