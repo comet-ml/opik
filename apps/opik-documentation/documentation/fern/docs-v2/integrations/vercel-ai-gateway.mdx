@@ -90,7 +90,7 @@ client = track_openai(client, project_name="vercel-ai-gateway-demo")
 
 # Make a chat completion request
 response = client.chat.completions.create(
-    model="gpt-3.5-turbo",
+    model="gpt-5.6-terra",
     messages=[
         {"role": "system", "content": "You are a knowledgeable AI assistant."},
         {"role": "user", "content": "What is the largest city in France?"}
@@ -123,7 +123,7 @@ client = track_openai(client)
 @track
 def generate_response(prompt: str):
     response = client.chat.completions.create(
-        model="gpt-3.5-turbo",
+        model="gpt-5.6-terra",
         messages=[
             {"role": "system", "content": "You are a knowledgeable AI assistant."},
             {"role": "user", "content": prompt}

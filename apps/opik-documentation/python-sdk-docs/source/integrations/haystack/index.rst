@@ -24,7 +24,7 @@ Opik integrates with Haystack to allow you to log your Haystack pipeline runs to
 
     # Continue building the pipeline
     pipe.add_component("prompt_builder", ChatPromptBuilder())
-    pipe.add_component("llm", OpenAIChatGenerator(model="gpt-3.5-turbo"))
+    pipe.add_component("llm", OpenAIChatGenerator(model="gpt-5.6-terra"))
 
     pipe.connect("prompt_builder.prompt", "llm.messages")
 

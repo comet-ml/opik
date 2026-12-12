@@ -103,7 +103,7 @@ Evaluations are run using the `evaluate` function, this function takes a dataset
    @track()
    def your_llm_application(input: str) -> str:
       response = openai_client.chat.completions.create(
-         model="gpt-3.5-turbo",
+         model="gpt-5.6-terra",
          messages=[{"role": "user", "content": input}],
       )
 
