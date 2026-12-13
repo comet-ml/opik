@@ -391,6 +391,7 @@ public class ModelPriceTable {
                 .outputReasoningTokenPrice(outputReasoningTokenPrice)
                 .calculator(calculator)
                 .promptTiers(promptTiers)
+                .unitRates(List.of())
                 .build();
     }
 

@@ -11,6 +11,9 @@ import lombok.experimental.UtilityClass;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
 
@@ -143,6 +146,36 @@ class SpanCostCalculator {
             return BigDecimal.ZERO;
         }
         return cost(videoPrice, durationSeconds);
+    }
+
+    // A rate bills on top of the calculator's cost, even for tokens the prompt or completion already counts: unlike the
+    // built-in audio and reasoning slices, nothing is taken out of the text.
+    public static List<UnitCharge> unitCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+        var charges = new ArrayList<UnitCharge>();
+        for (UnitRate rate : modelPrice.unitRates().stream()
+                .sorted(Comparator.comparing(UnitRate::fieldKey))
+                .toList()) {
+            long amount = originalCount(usage, rate.fieldKey());
+            if (amount > 0) {
+                charges.add(UnitCharge.builder().rate(rate).amount(amount).cost(rateCost(rate, amount)).build());
+            }
+        }
+        return List.copyOf(charges);
+    }
+
+    public static BigDecimal unitRatesCost(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+        return unitCharges(modelPrice, usage).stream()
+                .map(UnitCharge::cost)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    // The division is the only inexact step (a rate per 60 seconds), so it is done last and rounded to 34 digits rather
+    // than throwing, which would price the whole span at 0.
+    private static BigDecimal rateCost(UnitRate rate, long amount) {
+        BigDecimal total = rate.rate().multiply(BigDecimal.valueOf(amount));
+        return rate.ratePer() == 1
+                ? total
+                : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
     private static long originalCount(SpanUsage usage, String name) {
