@@ -94,6 +94,16 @@ class DecisionScoringServiceTest {
     }
 
     @Test
+    void appliesGeminiDecision1ContextLimit() {
+        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
+                DecisionModels.JEV_MAX_CONTEXT_TOKENS + 1)).isFalse();
+        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
+                DecisionModels.GEMINI_DECISION_1_MAX_CONTEXT_TOKENS)).isFalse();
+        assertThat(DecisionScoringService.exceedsContext("google/gemini-decision-1",
+                DecisionModels.GEMINI_DECISION_1_MAX_CONTEXT_TOKENS + 1)).isTrue();
+    }
+
+    @Test
     void estimateTokensRejectsANonPositiveRatio() {
         var request = service.buildRequest("m", List.of(UserMessage.from("hi")), List.of(score("q", "?")));
 
@@ -175,7 +185,7 @@ class DecisionScoringServiceTest {
     }
 
     @ParameterizedTest(name = "{0} → {1}")
-    @CsvSource({"~typesafe/jev-latest, OPEN_ROUTER", "gpt-6-luna, OPEN_AI"})
+    @CsvSource({"~typesafe/jev-latest, OPEN_ROUTER", "google/gemini-decision-1, OPEN_ROUTER", "gpt-6-luna, OPEN_AI"})
     void decideCallsTheClientOfTheModelsProvider(String model, LlmProvider provider) {
         var openRouterClient = client(OpenRouterDecisionsClient.class, LlmProvider.OPEN_ROUTER);
         var openAiClient = client(OpenAiDecisionsClient.class, LlmProvider.OPEN_AI);

@@ -21,6 +21,7 @@ import java.util.stream.Stream;
  */
 @RequiredArgsConstructor
 public enum OpenRouterDecisionModel {
+    GEMINI_DECISION_1("google/gemini-decision-1", Set.of(OpenRouterRegion.GLOBAL)),
     // OpenRouter lists no endpoints for Jev on eu.openrouter.ai or us.openrouter.ai
     // (GET /api/v1/models/typesafe/jev-1.13/endpoints, checked November 2026), only on openrouter.ai.
     TYPESAFE_JEV_LATEST("~typesafe/jev-latest", Set.of(OpenRouterRegion.GLOBAL)),
@@ -52,10 +53,16 @@ public enum OpenRouterDecisionModel {
                 .findFirst();
     }
 
-    public static ProviderRequestRefusedException.Reason refusalIn(@NonNull OpenRouterRegion region) {
+    public static ProviderRequestRefusedException.Reason refusalIn(@NonNull String model,
+            @NonNull OpenRouterRegion region) {
+        boolean gemini = GEMINI_DECISION_1.value.equals(model);
         return switch (region) {
-            case EU -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU;
-            case US -> ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US;
+            case EU -> gemini
+                    ? ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU
+                    : ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU;
+            case US -> gemini
+                    ? ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US
+                    : ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US;
             case GLOBAL, UNKNOWN -> throw new IllegalArgumentException(
                     "Decision models are only refused in a regional OpenRouter, region '%s'".formatted(region));
         };

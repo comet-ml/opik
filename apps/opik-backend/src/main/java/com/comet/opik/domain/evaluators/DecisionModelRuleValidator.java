@@ -125,7 +125,7 @@ public class DecisionModelRuleValidator {
                 .findFirst()
                 .ifPresent(unavailable -> {
                     throw new BadRequestException(
-                            OpenRouterDecisionModel.refusalIn(unavailable.region()).getMessage());
+                            OpenRouterDecisionModel.refusalIn(unavailable.model(), unavailable.region()).getMessage());
                 });
     }
 
