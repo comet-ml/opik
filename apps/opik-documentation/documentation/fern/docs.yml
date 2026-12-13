@@ -162,6 +162,9 @@ navigation:
           - page: Diagnostics
             path: ./docs-v2/observability/diagnostics.mdx
             slug: diagnostics
+          - page: Topics
+            path: ./docs-v2/observability/topics.mdx
+            slug: topics
           - section: Advanced
             slug: /advanced
             contents:
@@ -565,6 +568,9 @@ navigation:
           - page: Rules
             path: ./docs-v2/guardrails/guardrails.mdx
             slug: guardrails
+          - page: Custom classifiers
+            path: ./docs-v2/guardrails/custom-classifiers.mdx
+            slug: custom-classifiers
       - section: Production
         slug: /production
         contents:
@@ -580,15 +586,27 @@ navigation:
               - page: Gateway
                 path: ./docs-v2/production/gateway-guardrails/gateway.mdx
                 slug: gateway
-              - page: Anonymizers
-                path: ./docs-v2/production/gateway-guardrails/anonymizers.mdx
-                slug: anonymizers
           - section: Alerts
             slug: /alerts
             contents:
               - page: Alerts
                 path: ./docs-v2/production/alerts/alerts.mdx
                 slug: alerts
+          - section: PII data redaction
+            slug: /pii-redaction
+            contents:
+              - page: Overview
+                path: ./docs-v2/production/pii-redaction/overview.mdx
+                slug: overview
+              - page: SDK anonymizers
+                path: ./docs-v2/production/pii-redaction/sdk-anonymizers.mdx
+                slug: sdk-anonymizers
+              - page: OpenTelemetry Collector
+                path: ./docs-v2/production/pii-redaction/opentelemetry-collector.mdx
+                slug: opentelemetry-collector
+              - page: Data anonymization
+                path: ./docs-v2/production/pii-redaction/data-anonymization.mdx
+                slug: data-anonymization
       - section: Administration
         slug: /administration
         contents:
@@ -598,9 +616,6 @@ navigation:
           - page: Roles and Permissions
             path: ./docs-v2/administration/roles_and_permissions.mdx
             slug: roles_and_permissions
-          - page: Data Anonymization
-            path: ./docs-v2/administration/data_anonymization.mdx
-            slug: data_anonymization
           - section: Workspace Settings
             slug: /workspace-settings
             contents:
@@ -1070,6 +1085,18 @@ navigation:
           - page: Unused skills
             path: ./docs-v2/cost_intelligence/savings/unused-skills.mdx
             slug: unused-skills
+      - section: Features
+        skip-slug: true
+        contents:
+          - page: Sessions
+            path: ./docs-v2/cost_intelligence/sessions.mdx
+            slug: sessions
+          - page: Tickets
+            path: ./docs-v2/cost_intelligence/tickets.mdx
+            slug: tickets
+          - page: AI fluency
+            path: ./docs-v2/cost_intelligence/ai-fluency.mdx
+            slug: ai-fluency
       - page: Query spend with MCP
         path: ./docs-v2/cost_intelligence/mcp-server.mdx
         slug: mcp-server
@@ -1902,7 +1929,7 @@ redirects:
     destination: "/docs/opik/production/alerts/alerts"
     permanent: true
   - source: "/docs/opik/v1/production/anonymizers"
-    destination: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
     permanent: true
   - source: "/docs/opik/v1/production/dashboards"
     destination: "/docs/opik/tracing/dashboards/dashboards"
@@ -2170,7 +2197,13 @@ redirects:
     destination: "/docs/opik/production/alerts/alerts"
     permanent: true
   - source: "/docs/opik/production/anonymizers"
-    destination: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
+    permanent: true
+  - source: "/docs/opik/production/gateway-guardrails/anonymizers"
+    destination: "/docs/opik/production/pii-redaction/sdk-anonymizers"
+    permanent: true
+  - source: "/docs/opik/administration/data_anonymization"
+    destination: "/docs/opik/production/pii-redaction/data-anonymization"
     permanent: true
   - source: "/docs/opik/production/dashboards"
     destination: "/docs/opik/tracing/dashboards/dashboards"
@@ -2182,7 +2215,7 @@ redirects:
     destination: "/docs/opik/guardrails/guardrails"
     permanent: true
   - source: "/docs/opik/guardrails/custom-guardrails"
-    destination: "/docs/opik/guardrails/guardrails"
+    destination: "/docs/opik/guardrails/custom-classifiers"
     permanent: true
   - source: "/docs/opik/guardrails/prompt-injection-model"
     destination: "/docs/opik/guardrails/guardrails"

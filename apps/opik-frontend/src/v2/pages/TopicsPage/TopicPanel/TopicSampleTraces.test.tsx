@@ -67,8 +67,12 @@ describe("TopicSampleTraces", () => {
   });
 
   it("opens the logs panel locked to the topic, with the sample's filter and the past 30 days", () => {
-    // Left over from the last open.
-    window.history.replaceState({}, "", "/topics?tls_search=key&tls_page=3");
+    // Left over from the last open, including a range picked in the panel.
+    window.history.replaceState(
+      {},
+      "",
+      "/topics?tls_search=key&tls_page=3&tls_time_range=past7days",
+    );
     renderSample();
     fireEvent.click(
       screen.getByRole("button", { name: "View all 1,200 logs" }),

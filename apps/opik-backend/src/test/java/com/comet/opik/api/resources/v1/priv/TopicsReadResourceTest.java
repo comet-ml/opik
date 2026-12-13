@@ -8,7 +8,7 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
-import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.PostCutoverTraces.TraceRow;
@@ -34,6 +34,7 @@ import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
 import com.comet.opik.domain.topics.TopicsMetricsReader;
 import com.comet.opik.domain.topics.TopicsTestClock;
+import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -70,7 +71,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -135,11 +135,9 @@ class TopicsReadResourceTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, clickHouse, mysql, zookeeper).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysql);
         // topics.enabled needs ai-labels, which reads only the cut-over traces table.
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
                 .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
@@ -160,6 +158,10 @@ class TopicsReadResourceTest {
                 }))
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.server().baseUrl()),
@@ -183,6 +185,7 @@ class TopicsReadResourceTest {
     private TraceTopicsDAO traceTopicsDAO;
     private TopicVectorsDAO vectorsDAO;
     private OpikConfiguration opikConfig;
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private ConnectionFactory connectionFactory;
     private CacheManager cacheManager;
 
@@ -217,6 +220,7 @@ class TopicsReadResourceTest {
 
     @AfterEach
     void tearDown() {
+        overrides.restoreAll();
         opikConfig.getTopics().setEnabled(true);
     }
 
@@ -390,15 +394,14 @@ class TopicsReadResourceTest {
         var caller = topics.caller();
         var ready = readyProject(caller);
         var read = opikConfig.getTopics().getRead();
-        var maxRowsToRead = read.getMaxRowsToRead();
-        read.setMaxRowsToRead(1);
+        overrides.set(read::getMaxRowsToRead, read::setMaxRowsToRead, 1L);
         try (var response = topics.request(caller, ready.projectId()).get()) {
             assertTooLarge(response);
-        } finally {
-            read.setMaxRowsToRead(maxRowsToRead);
         }
         assertThat(durationStatuses()).containsExactly("too_large");
 
+        // The limit back: the read is not served from the cache.
+        overrides.restoreAll();
         assertThat(topics.get(caller, ready.projectId())).isEqualTo(readyBody(ready.savedAt(), 3, today(), Map.of(),
                 stats(ready.topic(), 1, 3, false, Map.of(today(), 3L))));
     }
@@ -411,13 +414,10 @@ class TopicsReadResourceTest {
         topics.optIn(caller.workspaceId());
         vectorsDAO.insert(List.of(vector(caller.workspaceId(), projectId, today()))).block();
         var read = opikConfig.getTopics().getRead();
-        var maxMemoryUsage = read.getMaxMemoryUsage();
-        read.setMaxMemoryUsage(1);
+        overrides.set(read::getMaxMemoryUsage, read::setMaxMemoryUsage, 1L);
 
         try (var response = topics.request(caller, projectId).get()) {
             assertTooLarge(response);
-        } finally {
-            read.setMaxMemoryUsage(maxMemoryUsage);
         }
     }
 
@@ -427,14 +427,11 @@ class TopicsReadResourceTest {
         var caller = topics.caller();
         var ready = readyProject(caller);
         var read = opikConfig.getTopics().getRead();
-        var budget = read.getBudget();
-        read.setBudget(Duration.milliseconds(1));
+        overrides.set(read::getBudget, read::setBudget, Duration.milliseconds(1));
 
         try (var response = topics.request(caller, ready.projectId()).get()) {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(response.getHeaderString(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
-        } finally {
-            read.setBudget(budget);
         }
         assertThat(durationStatuses()).containsExactly("error");
     }

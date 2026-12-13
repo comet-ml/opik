@@ -17,6 +17,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Entity;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -24,6 +25,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -52,6 +56,8 @@ class SpanOrganizationPricesTest {
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = ProjectService.DEFAULT_WORKSPACE_NAME;
     private static final String CUSTOM_PROVIDER = "ollama:local";
+    // A real model, so the built-in price has a cache read rate the free row has to override.
+    private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -83,6 +89,8 @@ class SpanOrganizationPricesTest {
     private final String freeModel = randomModelName();
     private final String customProviderModel = "custom-llm/local/" + randomModelName();
     private final String selfHostedModel = "meta-llama/" + randomModelName();
+    private final String cachedModel = randomModelName();
+    private final String anyProviderAlias = randomModelName();
 
     private SpanResourceClient spanResourceClient;
 
@@ -101,7 +109,17 @@ class SpanOrganizationPricesTest {
                 fixedPrice(pricedModel, "openai", "1.00", "10.00"),
                 fixedPrice(customProviderModel, CUSTOM_PROVIDER, "0.50", "1.50"),
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
-                fixedPrice(freeModel, "openai", "0", "0"));
+                fixedPrice(freeModel, "openai", "0", "0"),
+                fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"),
+                fixedPrice("openrouter/openai/gpt-4o-mini", "openrouter", "0.50", "2.00"),
+                fixedPrice(cachedModel, "", "10000", "20000")
+                        .put("cache_read_price", "30000")
+                        .put("cache_write_price", "40000"),
+                JsonUtils.createObjectNode()
+                        .put("model", anyProviderAlias)
+                        .put("provider", "")
+                        .put("kind", "alias")
+                        .set("alias_of", JsonUtils.createObjectNode().put("model", "gpt-4o")));
         try (var response = client.target(pricesUrl).request()
                 .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
             assertThat(response.getStatus()).isEqualTo(200);
@@ -237,6 +255,16 @@ class SpanOrganizationPricesTest {
     }
 
     @Test
+    void freeRowAlsoMakesCachedTokensFree() {
+        var span = span(FREE_BUILT_IN_MODEL, "openai", Map.of("prompt_tokens", 1_000_000,
+                "prompt_tokens_details.cached_tokens", 500_000, "completion_tokens", 100_000));
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "0");
+    }
+
+    @Test
     void updateThatAddsUsageIsPricedWithTheOrganizationsRow() {
         var span = span(pricedModel, "openai", null);
         spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
@@ -278,5 +306,37 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(span.id(), "0.30");
+    }
+
+    @Test
+    void gatewaySpanIsPricedByTheRowPickedFromTheBuiltInListUnderTheGatewaysName() {
+        var span = span("openai/gpt-4o-mini", "openrouter.ai", ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "2.50");
+    }
+
+    @Test
+    void spanWithoutAProviderBillsItsCacheAtTheRowsCacheRates() {
+        var span = span(cachedModel, null, Map.of("prompt_tokens", 1000, "completion_tokens", 100,
+                "cache_read_input_tokens", 200, "cache_creation_input_tokens", 300));
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        // 500 input at 10000, 200 cache reads at 30000, 300 cache writes at 40000 and 100 output at 20000, per 1M
+        assertCost(span.id(), "25");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {CUSTOM_PROVIDER, "openai"})
+    void spanOfAnAnyProviderAliasIsPricedLikeItsTargetWhateverItsProvider(String provider) {
+        var span = span(anyProviderAlias, provider, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        // gpt-4o's built-in 2.50 input and 10.00 output per 1M, under openai, the only provider filing that name
+        assertCost(span.id(), "12.5");
     }
 }

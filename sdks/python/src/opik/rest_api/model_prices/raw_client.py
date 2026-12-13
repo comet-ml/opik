@@ -13,6 +13,7 @@ from ..errors.forbidden_error import ForbiddenError
 from ..errors.service_unavailable_error import ServiceUnavailableError
 from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
+from ..types.custom_model_price_catalog import CustomModelPriceCatalog
 from ..types.custom_model_price_history_page import CustomModelPriceHistoryPage
 from ..types.custom_model_price_list import CustomModelPriceList
 from ..types.custom_model_price_replace_result import CustomModelPriceReplaceResult
@@ -173,6 +174,53 @@ class RawModelPricesClient:
                         ),
                     ),
                 )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[CustomModelPriceCatalog]:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[CustomModelPriceCatalog]
+            Model price catalog
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "v1/private/model-prices/catalog",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CustomModelPriceCatalog,
+                    parse_obj_as(
+                        type_=CustomModelPriceCatalog,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
             if _response.status_code == 503:
                 raise ServiceUnavailableError(
                     headers=dict(_response.headers),
@@ -467,6 +515,53 @@ class AsyncRawModelPricesClient:
                         ),
                     ),
                 )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[CustomModelPriceCatalog]:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[CustomModelPriceCatalog]
+            Model price catalog
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "v1/private/model-prices/catalog",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    CustomModelPriceCatalog,
+                    parse_obj_as(
+                        type_=CustomModelPriceCatalog,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
             if _response.status_code == 503:
                 raise ServiceUnavailableError(
                     headers=dict(_response.headers),

@@ -70,16 +70,16 @@ class ModelPriceExplainer {
 
     // Rates at the tier the usage's prompt size picks, so a long prompt's lines add up to its cost.
     private List<CustomModelPriceLine> linesOf(ModelPriceResolver.PriceMatch match, int tierBasis) {
-        CustomModelPrice decidingRow = fixedRowOf(match);
+        CustomModelPrice decidingRow = match.fixedRow();
         ModelPrice price = match.price();
         return List.of(
                 line("input", price.effectiveInputPrice(tierBasis), decidingRow, CustomModelPrice::inputPerMillion),
                 line("output", price.effectiveOutputPrice(tierBasis), decidingRow,
                         CustomModelPrice::outputPerMillion),
                 line("cache_read", price.effectiveCacheReadInputTokenPrice(tierBasis), decidingRow,
-                        CustomModelPrice::cacheReadPerMillion),
+                        ModelPriceMerger::cacheReadPerMillion),
                 line("cache_write", price.effectiveCacheCreationInputTokenPrice(tierBasis), decidingRow,
-                        CustomModelPrice::cacheWritePerMillion));
+                        ModelPriceMerger::cacheWritePerMillion));
     }
 
     // Only rates billed on top of the token cost get a line, so the cost is always the token cost plus the lines. A
@@ -113,11 +113,6 @@ class ModelPriceExplainer {
 
     private String plain(BigDecimal value) {
         return value.stripTrailingZeros().toPlainString();
-    }
-
-    private @Nullable CustomModelPrice fixedRowOf(ModelPriceResolver.PriceMatch match) {
-        CustomModelPrice row = match.customRow();
-        return row != null && row.kind() == CustomModelPrice.Kind.FIXED ? row : match.targetRow();
     }
 
     private CustomModelPriceLine line(String name, BigDecimal perToken, @Nullable CustomModelPrice row,

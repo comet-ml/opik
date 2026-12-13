@@ -96,4 +96,56 @@ class ModelPriceDiffTest {
 
         assertThat(diff.deleted()).containsExactly(first, second);
     }
+
+    @Test
+    void ofARowRetypedWithAPrefixUpdatesTheStoredRow() {
+        var row = stored(randomName(), "1.00");
+        var retyped = randomName() + "/" + row.price().modelName();
+
+        var diff = ModelPriceDiff.of(List.of(row), List.of(requested(retyped, "1.00")));
+
+        assertThat(diff).isEqualTo(ModelPriceDiff.builder()
+                .created(List.of())
+                .updated(List.of(ModelPriceChange.builder()
+                        .before(row)
+                        .after(requested(retyped, "1.00"))
+                        .build()))
+                .deleted(List.of())
+                .unchanged(List.of())
+                .build());
+    }
+
+    @Test
+    void ofARowRetypedInAnotherCaseUpdatesTheStoredRow() {
+        var row = stored("model-" + randomName(), "1.00");
+        var retyped = row.price().modelName().toUpperCase(Locale.ROOT);
+
+        var diff = ModelPriceDiff.of(List.of(row), List.of(requested(retyped, "1.00")));
+
+        assertThat(diff).isEqualTo(ModelPriceDiff.builder()
+                .created(List.of())
+                .updated(List.of(ModelPriceChange.builder()
+                        .before(row)
+                        .after(requested(retyped, "1.00"))
+                        .build()))
+                .deleted(List.of())
+                .unchanged(List.of())
+                .build());
+    }
+
+    @Test
+    void ofTwoStoredRowsWithOneLookupKeyKeepsTheOneSpelledAsRequested() {
+        var name = randomName();
+        var spelledAsRequested = stored(name, "1.00");
+        var withPrefix = stored(randomName() + "/" + name, "2.00");
+
+        var diff = ModelPriceDiff.of(List.of(withPrefix, spelledAsRequested), List.of(requested(name, "1.00")));
+
+        assertThat(diff).isEqualTo(ModelPriceDiff.builder()
+                .created(List.of())
+                .updated(List.of())
+                .deleted(List.of(withPrefix))
+                .unchanged(List.of(spelledAsRequested))
+                .build());
+    }
 }

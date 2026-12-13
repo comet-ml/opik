@@ -2,6 +2,7 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.Dashboard;
 import com.comet.opik.api.DashboardUpdate;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.infrastructure.db.DashboardScopeMapper;
 import com.comet.opik.infrastructure.db.DashboardTypeMapper;
 import com.comet.opik.infrastructure.db.JsonNodeArgumentFactory;
@@ -43,6 +44,14 @@ public interface DashboardDAO {
     void save(@BindMethods("dashboard") Dashboard dashboard, @Bind("workspaceId") String workspaceId);
 
     @SqlUpdate("""
+            INSERT IGNORE INTO dashboard_seeds(workspace_id, project_id, seed_key, dashboard_id, created_by)
+            VALUES (:workspaceId, :projectId, :seedKey, :dashboardId, :createdBy)
+            """)
+    int saveSeed(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
+            @Bind("seedKey") String seedKey, @Bind("dashboardId") UUID dashboardId,
+            @Bind("createdBy") String createdBy);
+
+    @SqlUpdate("""
             UPDATE dashboards SET
                 name = COALESCE(:dashboard.name, name),
                 description = COALESCE(:dashboard.description, description),
@@ -59,6 +68,30 @@ public interface DashboardDAO {
             @BindMethods("dashboard") DashboardUpdate dashboard,
             @Bind("lastUpdatedBy") String lastUpdatedBy,
             @Define("scope") @Bind("scope") String scope);
+
+    @SqlQuery("""
+            SELECT seed_key FROM dashboard_seeds WHERE workspace_id = :workspaceId AND project_id = :projectId
+            """)
+    Set<String> findSeedKeys(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId);
+
+    @SqlQuery("""
+            SELECT d.id, d.name FROM dashboards d
+            JOIN dashboard_seeds s ON s.dashboard_id = d.id AND s.workspace_id = d.workspace_id
+            WHERE s.workspace_id = :workspaceId AND s.project_id = :projectId
+            ORDER BY s.created_at, d.id
+            """)
+    @RegisterConstructorMapper(PinnedInsightsViews.View.class)
+    List<PinnedInsightsViews.View> findSeeded(@Bind("workspaceId") String workspaceId,
+            @Bind("projectId") UUID projectId);
+
+    @SqlQuery("""
+            SELECT id, name FROM dashboards
+            WHERE workspace_id = :workspaceId AND scope = :scope AND id IN (<ids>)
+            AND (project_id = :projectId OR project_id IS NULL)
+            """)
+    @RegisterConstructorMapper(PinnedInsightsViews.View.class)
+    List<PinnedInsightsViews.View> findProjectViewsByIds(@Bind("workspaceId") String workspaceId,
+            @Bind("projectId") UUID projectId, @Bind("scope") String scope, @BindList("ids") Set<UUID> ids);
 
     @SqlQuery("""
             SELECT * FROM dashboards WHERE id = :id AND workspace_id = :workspaceId
@@ -101,6 +134,7 @@ public interface DashboardDAO {
             "<endif>" +
             "<endif>" +
             "<if(scope)> AND scope = :scope <endif>" +
+            "<if(ids)> AND id IN (<ids>) <endif>" +
             "<if(filters)> AND <filters> <endif>")
     @UseStringTemplateEngine
     @AllowUnusedBindings
@@ -109,6 +143,7 @@ public interface DashboardDAO {
             @Define("project_id") @Bind("projectId") UUID projectId,
             @Define("insights_scope") boolean insightsScope,
             @Define("scope") @Bind("scope") String scope,
+            @Define("ids") @BindList(onEmpty = BindList.EmptyHandling.NULL_VALUE, value = "ids") Collection<UUID> ids,
             @Define("filters") String filters,
             @BindMap Map<String, Object> filterMapping);
 
@@ -134,6 +169,7 @@ public interface DashboardDAO {
             "<endif>" +
             "<endif>" +
             "<if(scope)> AND scope = :scope <endif>" +
+            "<if(ids)> AND id IN (<ids>) <endif>" +
             "<if(filters)> AND <filters> <endif> " +
             "ORDER BY <if(sort_fields)> <sort_fields>, <endif> id DESC " +
             "LIMIT :limit OFFSET :offset")
@@ -144,6 +180,7 @@ public interface DashboardDAO {
             @Define("project_id") @Bind("projectId") UUID projectId,
             @Define("insights_scope") boolean insightsScope,
             @Define("scope") @Bind("scope") String scope,
+            @Define("ids") @BindList(onEmpty = BindList.EmptyHandling.NULL_VALUE, value = "ids") Collection<UUID> ids,
             @Define("filters") String filters,
             @BindMap Map<String, Object> filterMapping,
             @Define("sort_fields") String sortingFields,
@@ -154,7 +191,7 @@ public interface DashboardDAO {
      * Loads the full row bodies for a page of ids, without an {@code ORDER BY}.
      * <p>
      * The caller re-orders the result by the id list from
-     * {@link #findPageIdsSorted(String, String, UUID, String, String, Map, String, int, int)}, so the
+     * {@link #findPageIdsSorted}, so the
      * JSON {@code config} column never passes through a sort. Callers must skip this call when
      * {@code ids} is empty, as {@code IN ()} is invalid SQL.
      */

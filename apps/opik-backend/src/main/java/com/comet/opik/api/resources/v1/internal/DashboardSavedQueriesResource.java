@@ -36,16 +36,19 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.util.UUID;
 
 /**
- * Queries Ollie pinned to a chart, which {@code ollie_chart} dashboard widgets reference by id. Internal so that only
- * Ollie can create one: the browser can place, move and remove a widget, but not set the SQL it runs. Gated like
- * Custom Charts free-form SQL, on {@code ollieEnabled} and {@code customCharts.enabled}.
+ * Ollie's save of a query pinned to a chart, which {@code ollie_chart} dashboard widgets and view inputs reference by
+ * id. When Custom
+ * Charts' public endpoints are on, members save the same queries through
+ * {@link com.comet.opik.api.resources.v1.priv.DashboardSavedQueriesPublicResource}, so who
+ * authored a query is not a safety boundary: every widget run re-checks it under the viewer's own permissions. Gated
+ * like Custom Charts free-form SQL, on {@code ollieEnabled} and {@code customCharts.enabled}.
  */
 @Path("/v1/internal/dashboard-saved-queries")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @Timed
 @Slf4j
-@Tag(name = "Dashboard saved queries", description = "Internal endpoints for the queries Ollie chart widgets run")
+@Tag(name = "System dashboard saved queries", description = "Internal endpoints for the queries Ollie chart and view widgets run")
 public class DashboardSavedQueriesResource {
 
     private final DashboardSavedQueryService dashboardSavedQueryService;
@@ -65,11 +68,14 @@ public class DashboardSavedQueriesResource {
     }
 
     @POST
-    @Operation(operationId = "createDashboardSavedQuery", summary = "Save a chart query", description = "Saves the query of an Ollie chart so a dashboard widget can reference it by id.", responses = {
+    @Operation(operationId = "createDashboardSavedQuery", summary = "Save a chart query", description = "Saves the query of an Ollie chart so a dashboard widget can reference it by id. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it.", responses = {
             @ApiResponse(responseCode = "201", description = "Created", headers = {
                     @Header(name = "Location", required = true, example = "${basePath}/v1/internal/dashboard-saved-queries/{id}", schema = @Schema(implementation = String.class))}, content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "501", description = "Ollie or Custom Charts is not enabled for this workspace")})
+            @ApiResponse(responseCode = "429", description = "Too many queries running in ClickHouse; retry after the Retry-After delay", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "501", description = "Ollie or Custom Charts is not enabled for this workspace"),
+            @ApiResponse(responseCode = "503", description = "The query could not be checked", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RateLimited
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = DashboardSavedQuery.class))) @NotNull @Valid DashboardSavedQuery query,

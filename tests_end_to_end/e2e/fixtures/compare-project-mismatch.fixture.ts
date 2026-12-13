@@ -234,7 +234,7 @@ export const test = baseTest.extend<CompareProjectMismatchFixtures>({
           );
         }
         await safe(`project ${namedOnlyProjectName}`, () =>
-          backendClient.deleteProject(namedOnly.id),
+          backendClient.deleteProjectWithInsightsViews(namedOnly.id),
         );
       }
     }

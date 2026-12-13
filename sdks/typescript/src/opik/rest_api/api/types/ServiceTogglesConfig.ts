@@ -7,7 +7,7 @@ export interface ServiceTogglesConfig {
     spanUserDefinedMetricPythonEnabled: boolean;
     guardrailsEnabled: boolean;
     guardrailsValidationsEnabled: boolean;
-    guardrailsTrainingEnabled: boolean;
+    guardrailsFineTuningEnabled: boolean;
     opikAiEnabled: boolean;
     alertsEnabled: boolean;
     welcomeWizardEnabled: boolean;

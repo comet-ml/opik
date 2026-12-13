@@ -5,6 +5,7 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -16,10 +17,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.io.IOUtils;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.Base64;
 import java.util.List;
@@ -55,13 +56,13 @@ public class AttachmentReinjectorService {
             return Mono.just(trace);
         }
 
-        // Quick check: scan for attachment references before querying DB
-        boolean hasRefs = AttachmentUtils.hasAttachmentReferences(objectMapper, trace.input(), trace.output(),
-                trace.metadata());
-        if (!hasRefs) {
-            return Mono.just(trace);
-        }
+        // Quick check: scan for attachment references before querying DB; the scan grows with the payload
+        return Offload.cpu(() -> AttachmentUtils.hasAttachmentReferences(objectMapper, trace.input(), trace.output(),
+                trace.metadata()))
+                .flatMap(hasRefs -> hasRefs ? reinject(trace) : Mono.just(trace));
+    }
 
+    private Mono<Trace> reinject(Trace trace) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
             UUID entityId = trace.id();
@@ -101,13 +102,13 @@ public class AttachmentReinjectorService {
             return Mono.just(span);
         }
 
-        // Quick check: scan for attachment references before querying DB
-        boolean hasRefs = AttachmentUtils.hasAttachmentReferences(objectMapper, span.input(), span.output(),
-                span.metadata());
-        if (!hasRefs) {
-            return Mono.just(span);
-        }
+        // Quick check: scan for attachment references before querying DB; the scan grows with the payload
+        return Offload.cpu(() -> AttachmentUtils.hasAttachmentReferences(objectMapper, span.input(), span.output(),
+                span.metadata()))
+                .flatMap(hasRefs -> hasRefs ? reinject(span) : Mono.just(span));
+    }
 
+    private Mono<Span> reinject(Span span) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
             UUID entityId = span.id();
@@ -150,17 +151,17 @@ public class AttachmentReinjectorService {
             return Mono.just(objectMapper.getNodeFactory().nullNode());
         }
 
-        // Convert JsonNode to string
-        String jsonString = node.toString();
+        return Offload.cpu(() -> {
+            String jsonString = node.toString();
+            return Tuples.of(jsonString, AttachmentUtils.extractAttachmentReferences(jsonString));
+        })
+                .flatMap(found -> found.getT2().isEmpty()
+                        ? Mono.just(node)
+                        : replaceReferences(node, found.getT1(), found.getT2(), attachments, workspaceId));
+    }
 
-        // Extract all attachment references using AttachmentUtils
-        List<String> references = AttachmentUtils.extractAttachmentReferences(jsonString);
-
-        // If no references found, return original node
-        if (references.isEmpty()) {
-            return Mono.just(node);
-        }
-
+    private Mono<JsonNode> replaceReferences(JsonNode node, String jsonString, List<String> references,
+            List<AttachmentInfo> attachments, String workspaceId) {
         // Download all attachments asynchronously in parallel
         List<Mono<Tuple2<String, String>>> downloadMonos = references.stream()
                 .map(filename -> {
@@ -178,14 +179,9 @@ public class AttachmentReinjectorService {
                     }
 
                     // Async download and conversion to base64
-                    return Mono.fromCallable(() -> attachmentService.downloadAttachment(attachInfo, workspaceId))
-                            .subscribeOn(Schedulers.boundedElastic())
-                            .flatMap(this::readAllBytesAsync)
-                            .map(data -> {
-                                String base64 = Base64.getEncoder().encodeToString(data);
-                                String wrappedRef = AttachmentUtils.wrapReference(filename);
-                                return Tuples.of(wrappedRef, base64);
-                            })
+                    return Offload.blocking(() -> downloadAttachmentBytes(attachInfo, workspaceId))
+                            .flatMap(data -> Offload.cpu(() -> Tuples.of(AttachmentUtils.wrapReference(filename),
+                                    Base64.getEncoder().encodeToString(data))))
                             .onErrorResume(e -> {
                                 log.error("Failed to download attachment: {}", filename, e);
                                 // Return reference as-is if download fails
@@ -195,8 +191,8 @@ public class AttachmentReinjectorService {
                 })
                 .collect(Collectors.toList());
 
-        // Wait for all downloads to complete and replace references
-        return Mono.zip(downloadMonos, results -> {
+        // Wait for all downloads to complete, then replace references off the download threads
+        return Mono.zip(downloadMonos, results -> results).flatMap(results -> Offload.cpu(() -> {
             String modifiedJson = jsonString;
 
             for (Object result : results) {
@@ -217,15 +213,12 @@ public class AttachmentReinjectorService {
                 log.error("Failed to parse modified JSON, returning original", e);
                 return node;
             }
-        });
+        }));
     }
 
-    /**
-     * Asynchronously read all bytes from an InputStream.
-     * Offloads the blocking I/O operation to the boundedElastic scheduler.
-     */
-    private Mono<byte[]> readAllBytesAsync(InputStream inputStream) {
-        return Mono.fromCallable(() -> IOUtils.toByteArray(inputStream))
-                .subscribeOn(Schedulers.boundedElastic());
+    private byte[] downloadAttachmentBytes(AttachmentInfo attachInfo, String workspaceId) throws IOException {
+        try (InputStream inputStream = attachmentService.downloadAttachment(attachInfo, workspaceId)) {
+            return IOUtils.toByteArray(inputStream);
+        }
     }
 }

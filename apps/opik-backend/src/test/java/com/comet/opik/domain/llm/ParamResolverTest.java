@@ -378,6 +378,17 @@ class ParamResolverTest {
                 .isEqualTo(resolution(judge("claude-sonnet-5", null, null), TEMPERATURE_REFUSED));
     }
 
+    // A Gemini model whose catalog refuses temperature hides the slider; a custom temperature is the way to set it
+    @Test
+    void keepsACustomTemperatureWhereTheCatalogRefusesTheTypedOne() {
+        var request = request("gemini-3.5-flash", 0.7, null, Map.of("temperature", 1.5));
+
+        var resolution = resolverWithOpenAiParams(OPENAI_REASONING).resolve(request, null);
+
+        assertThat(resolution).isEqualTo(resolution(
+                request("gemini-3.5-flash", null, null, Map.of("temperature", 1.5)), TEMPERATURE_REFUSED));
+    }
+
     @Test
     void dropsTheSettingsTheOpenAiCatalogParamsRefuseAndKeepsTheRest() {
         var request = ChatCompletionRequest.builder()

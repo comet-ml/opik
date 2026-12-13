@@ -1,4 +1,9 @@
-import { CatalogType, canonicalPrice, isDecimal } from "@/lib/model-prices";
+import {
+  CatalogType,
+  canonicalPrice,
+  isCatalogType,
+  isDecimal,
+} from "@/lib/model-prices";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -21,11 +26,11 @@ export const formatPrice = (perMillion?: string) => {
   return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
 };
 
-// The rate as given, so a "tokens × rate" line multiplies out by hand.
-export const formatExactPrice = (perMillion: string) => {
-  const rate = canonicalPrice(perMillion);
-  if (!isDecimal(rate)) return formatPrice(perMillion) ?? "$0";
-  const [integer, fraction] = rate.split(".");
+// A custom rate as the organization entered it, since formatPrice rounds and amount × rate should multiply out by hand.
+export const formatExactPrice = (rate: string) => {
+  const canonical = canonicalPrice(rate);
+  if (!isDecimal(canonical)) return formatPrice(rate) ?? "$0";
+  const [integer, fraction] = canonical.split(".");
   return `$${Number(integer).toLocaleString("en-US")}${
     fraction ? `.${fraction}` : ""
   }`;
@@ -37,3 +42,11 @@ export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
   custom: "green",
   alias: "blue",
 };
+
+export const formatShare = (share: number) => {
+  if (!Number.isFinite(share) || share <= 0) return "";
+  return share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
+};
+
+export const typeTagVariantOf = (type: string): TagProps["variant"] =>
+  isCatalogType(type) ? TYPE_TAG_VARIANT[type] : TYPE_TAG_VARIANT.default;

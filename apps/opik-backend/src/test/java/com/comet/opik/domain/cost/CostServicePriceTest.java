@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -69,7 +70,20 @@ class CostServicePriceTest {
     }
 
     private static Stream<Arguments> organizationPrices() {
+        String local = "custom-llm/local/" + customName();
+        String aliasName = "team/aliases/" + customName();
         return Stream.of(
+                // 1000*1e-6 + 500*2e-6
+                Arguments.of("name with two slashes matches its own spans", local, "ollama:local",
+                        usage(1000, 0, 500), layers(fixed(local, "ollama:local", "1.00", "2.00")), "0.002"),
+                Arguments.of("alias whose name and target have two slashes", aliasName, "ollama:local",
+                        usage(1000, 0, 500), layers(alias(aliasName, "ollama:local", local, "ollama:local"),
+                                fixed(local, "ollama:local", "1.00", "2.00")),
+                        "0.002"),
+                // 1M*1e-6 + 100k*1e-5
+                Arguments.of("row typed with a vendor prefix and capitals", "gpt-5-mini", "openai",
+                        usage(1_000_000, 0, 100_000), layers(fixed("OpenAI/GPT-5-Mini", "openai", "1.00", "10.00")),
+                        "2.00"),
                 // 1M*1e-6 + 100k*1e-5. Trying one spelling at a time across both lists hits the built-in dated row and
                 // gives 1M*2.5e-7 + 100k*2e-6 = 0.45.
                 Arguments.of("dated name reaches the organization's base-name row", "gpt-5-mini-2025-08-07",
@@ -118,6 +132,24 @@ class CostServicePriceTest {
 
         assertThat(priced.cost()).isEqualByComparingTo("0.00125");
         assertThat(priced.source()).isEqualTo(CostSource.BUILT_IN);
+    }
+
+    private static Stream<Arguments> spansOutsideARowWithTwoSlashes() {
+        String modelName = customName();
+        return Stream.of(
+                Arguments.of("another first segment and the same last one", "some-other/" + modelName, modelName),
+                Arguments.of("the name after the first slash, sent as the whole name", "fine-tune/" + modelName,
+                        modelName));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("spansOutsideARowWithTwoSlashes")
+    void priceOfARowWithTwoSlashesSkipsSpansWithAnotherNameAfterTheirFirstSlash(String description,
+            String spanModel, String modelName) {
+        var priced = CostService.price(spanModel, "vllm", usage(1000, 0, 500), null,
+                layers(fixed("my-org/fine-tune/" + modelName, "vllm", "1.00", "2.00")));
+
+        assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
 
     private static void assertPriced(PricedCost actual, PricedCost expected) {
@@ -175,13 +207,28 @@ class CostServicePriceTest {
         assertPriced(priced, new PricedCost(builtIn.cost(), CostSource.ORGANIZATION));
     }
 
-    @Test
-    void priceOfAnAnyProviderAliasIsNothingUnderAProviderWithoutTheTarget() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"anthropic", "llm-gateway.example.com"})
+    void priceOfAnAnyProviderAliasUsesTheTargetsOnlyProviderUnderAProviderWithoutTheTarget(String spanProvider) {
         String aliasName = customName();
+        var openai = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null, PriceLayers.BUILT_IN_ONLY);
 
-        var priced = CostService.price(aliasName, "anthropic", usage(1000, 0, 500), null,
+        var priced = CostService.price(aliasName, spanProvider, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
                         CustomModelPrice.SPAN_PROVIDER)));
+
+        assertPriced(priced, new PricedCost(openai.cost(), CostSource.ORGANIZATION));
+    }
+
+    @Test
+    void priceOfAnAnyProviderAliasIsNothingWhenSeveralProvidersPriceTheTarget() {
+        String aliasName = customName();
+        String target = customName();
+
+        var priced = CostService.price(aliasName, null, usage(1000, 0, 500), null,
+                layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, target, CustomModelPrice.SPAN_PROVIDER),
+                        fixed(target, "vllm", "1.00", "2.00"), fixed(target, "ollama:local", "3.00", "4.00")));
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
@@ -289,5 +336,43 @@ class CostServicePriceTest {
 
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.NONE);
+    }
+
+    private static Stream<Arguments> cacheUsageWithoutAProvider() {
+        return Stream.of(
+                Arguments.of("OpenAI cached tokens", null,
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 400,
+                                "completion_tokens", 100),
+                        "20"),
+                Arguments.of("Anthropic-style cache read and write", null,
+                        Map.of("prompt_tokens", 1000, "cache_read_input_tokens", 200,
+                                "cache_creation_input_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("OpenRouter's cache read and write in the prompt details", "",
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 200,
+                                "prompt_tokens_details.cache_write_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("no cache", null, Map.of("prompt_tokens", 1000, "completion_tokens", 100), "12"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cacheUsageWithoutAProvider")
+    void priceOfASpanWithoutAProviderBillsItsCacheAtTheRowsCacheRates(String description, String provider,
+            Map<String, Integer> usage, String expectedCost) {
+        String model = customName();
+        var row = CustomModelPrice.builder()
+                .modelName(model)
+                .provider(CustomModelPrice.ANY_PROVIDER)
+                .kind(CustomModelPrice.Kind.FIXED)
+                .inputPerMillion(new BigDecimal("10000"))
+                .outputPerMillion(new BigDecimal("20000"))
+                .cacheReadPerMillion(new BigDecimal("30000"))
+                .cacheWritePerMillion(new BigDecimal("40000"))
+                .build();
+
+        var priced = CostService.price(model, provider, usage, null, layers(row));
+
+        assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
+        assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
     }
 }

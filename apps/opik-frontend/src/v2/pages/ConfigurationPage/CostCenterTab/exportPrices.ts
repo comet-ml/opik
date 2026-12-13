@@ -1,13 +1,16 @@
 import mapValues from "lodash/mapValues";
 import {
   ANY_PROVIDER_LABEL,
-  CATALOG_TYPE_LABELS,
+  catalogTypeLabel,
   CatalogEntry,
   PRICE_FIELDS,
+  PRICE_FILE_COLUMNS,
   PriceField,
   canonicalPrice,
   describeAliasTarget,
+  describePricedBy,
   escapeCsvFormula,
+  priceColumnOf,
 } from "@/lib/model-prices";
 
 // An organization row writes only the rates it sets itself. Writing the
@@ -28,18 +31,23 @@ export const toExportRows = (entries: CatalogEntry[]) =>
   entries.map((entry) => {
     const isAlias = entry.row?.kind === "alias";
     const prices = exportedPrices(entry);
-    const row: Record<string, string> = {
+    const cells: Record<string, string> = {
       model: entry.model,
       provider: entry.provider || ANY_PROVIDER_LABEL,
-      type: CATALOG_TYPE_LABELS[entry.type],
+      type: catalogTypeLabel(entry.type),
       priced_like: isAlias && entry.row ? describeAliasTarget(entry.row) : "",
+      note:
+        entry.row?.note?.trim() ??
+        (entry.pricedBy ? describePricedBy(entry.pricedBy) : ""),
+      last_updated_at: entry.lastUpdatedAt ?? "",
     };
     PRICE_FIELDS.forEach((field) => {
-      row[`${field}_per_1m`] = prices?.[field] ?? "";
+      cells[priceColumnOf(field)] = prices?.[field] ?? "";
     });
-    row.note = entry.row?.note?.trim() ?? "";
-    row.last_updated_at = entry.lastUpdatedAt ?? "";
-    return row;
+    // The upload refuses a column it doesn't know, so the export writes exactly the columns the upload reads.
+    return Object.fromEntries(
+      PRICE_FILE_COLUMNS.map((column) => [column, cells[column] ?? ""]),
+    );
   });
 
 export const toCsvExportRows = (entries: CatalogEntry[]) =>

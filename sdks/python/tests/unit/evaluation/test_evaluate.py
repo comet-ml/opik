@@ -1760,6 +1760,45 @@ def test_evaluate_prompt_happyflow(
         assert_equal(expected_trace, actual_trace)
 
 
+def test_evaluate_prompt__model_not_provided__default_model_used(fake_backend):
+    DEFAULT_MODEL_NAME = "the-default-model"
+
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                question="Hello, world!",
+                reference="Hello, world!",
+            ),
+        ]
+    )
+
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+    mock_models_factory_get, _ = create_mock_model(model_name=DEFAULT_MODEL_NAME)
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment,
+        mock_get_experiment_url_by_id,
+        mock_models_factory_get,
+    ):
+        result = evaluation.evaluate_prompt(
+            dataset=mock_dataset,
+            messages=[{"role": "user", "content": "LLM response: {{question}}"}],
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+        )
+
+    # None lets the factory resolve the model configured as `default_llm`.
+    mock_models_factory_get.assert_called_once_with(model_name=None)
+
+    forwarded_config = mock_create_experiment.call_args.kwargs["experiment_config"]
+    assert forwarded_config["model"] == DEFAULT_MODEL_NAME
+
+    assert len(result.test_results) == 1
+    assert result.test_results[0].score_results[0].value == 1.0
+
+
 def test_evaluate__aggregated_metric__happy_flow(
     fake_backend,
 ):
@@ -2817,6 +2856,96 @@ def test_evaluate__with_experiment_scores_empty_results(fake_backend):
 
     # Verify experiment scores are empty when no test results
     assert len(result.experiment_scores) == 0
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), None])
+def test_evaluate__experiment_score_value_not_finite__score_marked_failed_and_not_logged(
+    fake_backend, capsys, invalid_value
+):
+    # A per-item score that isn't a finite number is marked failed by the engine;
+    # an experiment-level score must be too. Otherwise a NaN was uploaded (and the
+    # backend rejects it) and a None crashed the console report, in both cases
+    # after every item had already been evaluated.
+    mock_dataset = mock.MagicMock(
+        spec=[
+            "__internal_api__stream_items_as_dataclasses__",
+            "id",
+            "name",
+            "dataset_items_count",
+            "get_version_info",
+            "get_execution_policy",
+            "project_name",
+            "get_evaluators",
+        ]
+    )
+    mock_dataset.name = "test-dataset"
+    mock_dataset.get_version_info.return_value = None
+    mock_dataset.project_name = None
+    mock_dataset.get_execution_policy.return_value = {
+        "runs_per_item": 1,
+        "pass_threshold": 1,
+    }
+    mock_dataset.get_evaluators.return_value = []
+    mock_dataset.dataset_items_count = None
+    mock_dataset.id = "dataset-id"
+    mock_dataset.__internal_api__stream_items_as_dataclasses__.return_value = iter(
+        [
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                input={"message": "say hello"},
+                reference="hello",
+            ),
+        ]
+    )
+
+    def say_task(dataset_item: Dict[str, Any]):
+        return {"output": "hello"}
+
+    mock_rest_client = mock.Mock()
+    mock_update_experiment = mock.Mock()
+    mock_rest_client.experiments.update_experiment = mock_update_experiment
+
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="test-experiment",
+        dataset_name="test-dataset",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+
+    mock_create_experiment = mock.Mock()
+    mock_create_experiment.return_value = real_experiment
+
+    mock_get_experiment_url_by_id = mock.Mock()
+    mock_get_experiment_url_by_id.return_value = "any_url"
+
+    def compute_invalid_score(test_results: List) -> score_result.ScoreResult:
+        return score_result.ScoreResult(name="invalid_score", value=invalid_value)
+
+    with mock.patch.object(
+        opik_client.Opik, "create_experiment", mock_create_experiment
+    ):
+        with mock.patch.object(
+            url_helpers, "get_experiment_url_by_id", mock_get_experiment_url_by_id
+        ):
+            result = evaluation.evaluate(
+                dataset=mock_dataset,
+                task=say_task,
+                experiment_name="test-experiment",
+                scoring_metrics=[metrics.Equals()],
+                task_threads=1,
+                experiment_scoring_functions=[compute_invalid_score],
+            )
+
+    [experiment_score] = result.experiment_scores
+    assert experiment_score.name == "invalid_score"
+    assert experiment_score.scoring_failed is True
+    assert experiment_score.value == 0.0
+    assert experiment_score.metadata["original_value"] == repr(invalid_value)
+    assert "invalid_score: failed" in capsys.readouterr().out
+
+    mock_update_experiment.assert_not_called()
 
 
 def test_evaluate_on_dict_items__happyflow(fake_backend):

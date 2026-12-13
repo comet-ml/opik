@@ -82,17 +82,15 @@ describe("SpanCostBreakdown", () => {
     render(<SpanCostBreakdown span={span} />);
 
     expect(screen.getByText("$0.0000114")).toBeTruthy();
-    expect(screen.getByText("Prices used when this span ran")).toBeTruthy();
+    expect(
+      screen.getByText("Prices used when this span ran. Still current."),
+    ).toBeTruthy();
     expect(screen.getByText("Override")).toBeTruthy();
-    expect(screen.getByText("· Still current")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
     expect(screen.getByText("$0.0000006")).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
 
-    fireEvent.click(screen.getByText("Calculation details"));
-
-    expect(screen.getByText("prompt_tokens")).toBeTruthy();
-    expect(screen.getByText("90 × $0.12 ÷ 1M = $0.0000108")).toBeTruthy();
+    expect(screen.queryByText("Calculation details")).toBeNull();
     expect(resolve).toHaveBeenCalledWith({
       model: "gpt-4.1-mini",
       provider: "openai",
@@ -108,8 +106,8 @@ describe("SpanCostBreakdown", () => {
     });
     render(<SpanCostBreakdown span={span} />);
 
-    expect(screen.queryByText("· Still current")).toBeNull();
-    expect(screen.queryByText("Calculation details")).toBeNull();
+    expect(screen.queryByText(/Still current/)).toBeNull();
+    expect(screen.queryByText("Rate/1M tok")).toBeNull();
   });
 
   it("shows a rate with enough decimals to check the cost by hand", () => {
@@ -149,8 +147,6 @@ describe("SpanCostBreakdown", () => {
     );
 
     expect(screen.getByText("$3.375")).toBeTruthy();
-    fireEvent.click(screen.getByText("Calculation details"));
-    expect(screen.getByText("200 × $3.375 ÷ 1M = $0.000675")).toBeTruthy();
   });
 
   it("bills a free row's cached tokens at $0, not at the input rate", () => {
@@ -185,12 +181,12 @@ describe("SpanCostBreakdown", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("Calculation details"));
-    expect(screen.getByText("400 × $0 ÷ 1M = $0.00")).toBeTruthy();
+    expect(screen.getByText("400")).toBeTruthy();
+    expect(screen.queryByText("*")).toBeNull();
     expect(screen.queryByText(/No cache price/)).toBeNull();
   });
 
-  it("multiplies out a rate with more than 4 decimals in the calculation", () => {
+  it("shows a rate with more than 4 decimals rounded to 4", () => {
     resolve.mockReturnValue({
       data: {
         ...OVERRIDE,
@@ -216,10 +212,6 @@ describe("SpanCostBreakdown", () => {
     );
 
     expect(screen.getByText("$0.6406")).toBeTruthy();
-    fireEvent.click(screen.getByText("Calculation details"));
-    expect(
-      screen.getByText("1,000 × $0.640586 ÷ 1M = $0.000640586"),
-    ).toBeTruthy();
   });
 
   it("says when prices changed since the span ran", () => {
@@ -234,7 +226,9 @@ describe("SpanCostBreakdown", () => {
       />,
     );
 
-    expect(screen.getByText("Today's prices")).toBeTruthy();
+    expect(
+      screen.getByText("Today's prices. Changed since it ran."),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         "Prices changed since this span ran (price list v4 → v6). The rates below are today's: this span would cost $0.0000114 now.",
@@ -265,7 +259,7 @@ describe("SpanCostBreakdown", () => {
     expect(
       screen.getByText("Cost sent by your app; Opik didn't estimate it."),
     ).toBeTruthy();
-    expect(screen.queryByText("Calculation details")).toBeNull();
+    expect(screen.queryByText("Rate/1M tok")).toBeNull();
   });
 });
 
@@ -298,7 +292,9 @@ describe("ThreadCostBreakdown", () => {
     renderThread(0.00002);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("· Changed since it ran")).toBeTruthy();
+    expect(
+      screen.getByText("Today's prices. Changed since it ran."),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         "Prices changed since this span ran (price list v4 → v6). The rates below are today's: this span would cost $0.0000114 now.",
@@ -313,8 +309,9 @@ describe("ThreadCostBreakdown", () => {
     renderThread(0.0000114);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("Prices used when this span ran")).toBeTruthy();
-    expect(screen.getByText("· Still current")).toBeTruthy();
+    expect(
+      screen.getByText("Prices used when this span ran. Still current."),
+    ).toBeTruthy();
   });
 
   it("counts the changed spans of a model with several", () => {
@@ -328,7 +325,9 @@ describe("ThreadCostBreakdown", () => {
     renderThread(0.0000428);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("· Changed since they ran")).toBeTruthy();
+    expect(
+      screen.getByText("Today's prices. Changed since they ran."),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         "Prices changed since 1 of these 3 spans ran (price list v4 → v6). The rates below are today's: these spans would cost $0.0000342 now.",
@@ -407,7 +406,9 @@ describe("ThreadCostBreakdown", () => {
 
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("Prices used when these spans ran")).toBeTruthy();
+    expect(
+      screen.getByText("Prices used when these spans ran. Still current."),
+    ).toBeTruthy();
     expect(screen.getByText("$0.0000216")).toBeTruthy();
   });
 });
@@ -453,12 +454,6 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("2 seconds")).toBeTruthy();
     expect(screen.getByText("$0.1 / second")).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
-
-    fireEvent.click(screen.getByText("Calculation details"));
-
-    expect(screen.getByText("90 × $0.12 ÷ 1M = $0.0000108")).toBeTruthy();
-    expect(screen.getByText("3 × $10 ÷ 1,000 = $0.03")).toBeTruthy();
-    expect(screen.getByText("2 × $0.1 = $0.20")).toBeTruthy();
   });
 
   it("keeps audio tokens in the token lines and adds a custom rate on top", () => {
@@ -531,7 +526,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(
       screen.getByText("No price applies to this model today."),
     ).toBeTruthy();
-    expect(screen.queryByText("Calculation details")).toBeNull();
+    expect(screen.queryByText("Rate/1M tok")).toBeNull();
   });
 
   it("shows a model priced only by custom rates without empty token lines", () => {
@@ -552,7 +547,7 @@ describe("custom rates in the cost breakdown", () => {
 
     expect(screen.getByText("Priced on its own")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
-    expect(screen.queryByText("Rate / 1M tok")).toBeNull();
+    expect(screen.queryByText("Rate/1M tok")).toBeNull();
     expect(
       screen.queryByText("No price applies to this model today."),
     ).toBeNull();

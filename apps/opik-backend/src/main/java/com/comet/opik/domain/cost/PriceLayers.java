@@ -9,6 +9,7 @@ import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -43,18 +44,26 @@ public final class PriceLayers {
     private final long listVersion;
     private final Map<RowKey, CustomModelPrice> rowsByKey;
     private final Map<String, ModelPriceField> fieldsByKey;
+    private final Map<String, Set<String>> fixedRowProvidersByName;
 
     private PriceLayers(Origin origin, @Nullable String organizationId, long listVersion,
             List<CustomModelPrice> rows, List<ModelPriceField> fields) {
         this.origin = origin;
         this.organizationId = organizationId;
         this.listVersion = listVersion;
+        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'.
         this.rowsByKey = rows.stream()
-                .collect(Collectors.toUnmodifiableMap(row -> RowKey.of(row.modelName(), row.provider()),
+                .collect(Collectors.toUnmodifiableMap(
+                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()), row.provider()),
                         Function.identity(), (first, duplicate) -> first));
         this.fieldsByKey = fields.stream()
                 .collect(Collectors.toUnmodifiableMap(ModelPriceField::fieldKey, Function.identity(),
                         (first, duplicate) -> first));
+        this.fixedRowProvidersByName = rows.stream()
+                .filter(row -> row.kind() == CustomModelPrice.Kind.FIXED && !row.provider().isEmpty())
+                .collect(Collectors.groupingBy(row -> nameKey(row.modelName()),
+                        Collectors.mapping(row -> row.provider().toLowerCase(Locale.ROOT),
+                                Collectors.toUnmodifiableSet())));
     }
 
     public static PriceLayers of(@NonNull String organizationId, long listVersion,
@@ -78,6 +87,15 @@ public final class PriceLayers {
 
     @Nullable CustomModelPrice find(@NonNull String modelName, @NonNull String provider) {
         return rowsByKey.get(RowKey.of(modelName, provider));
+    }
+
+    /** The providers, in lower case, of the fixed rows named {@code modelName} as typed, ignoring case. */
+    Set<String> fixedRowProvidersNamed(@NonNull String modelName) {
+        return fixedRowProvidersByName.getOrDefault(nameKey(modelName), Set.of());
+    }
+
+    private static String nameKey(String modelName) {
+        return modelName.trim().toLowerCase(Locale.ROOT);
     }
 
     private record RowKey(String modelName, String provider) {

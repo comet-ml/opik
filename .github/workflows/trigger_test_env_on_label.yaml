@@ -121,12 +121,23 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # comet-ci App token for the cross-repo dispatch; GITHUB_TOKEN can't reach comet-deployment.
+      - name: Mint comet-ci App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: comet-deployment
+          permission-contents: write
+
       - name: Trigger deployment with base version
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           VERSION_NAME: ${{ needs.start.outputs.version }}
         with:
-          github-token: ${{ secrets.DEPLOYMENT_TRIGGER_TOKEN }}
+          github-token: ${{ steps.app-token.outputs.token }}
           script: |
             const response = await github.rest.repos.createDispatchEvent({
               owner: 'comet-ml',
@@ -171,12 +182,23 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # comet-ci App token for the cross-repo dispatch; GITHUB_TOKEN can't reach comet-deployment.
+      - name: Mint comet-ci App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: comet-deployment
+          permission-contents: write
+
       - name: Trigger deployment with new version
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           VERSION_NAME: ${{ needs.build-apps.outputs.version }}
         with:
-          github-token: ${{ secrets.DEPLOYMENT_TRIGGER_TOKEN }}
+          github-token: ${{ steps.app-token.outputs.token }}
           script: |
             const response = await github.rest.repos.createDispatchEvent({
               owner: 'comet-ml',
