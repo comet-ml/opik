@@ -66,6 +66,10 @@ export const OpikEvent = {
   DASHBOARD_VIEW_WIDGET_VERSION_CHANGED:
     "opik_dashboard_view_widget_version_changed",
   DASHBOARD_OPENED: "opik_dashboard_opened",
+  DASHBOARD_CREATED: "opik_dashboard_created",
+  DASHBOARD_WIDGET_ADDED: "opik_dashboard_widget_added",
+  DASHBOARD_PINNED: "opik_dashboard_pinned",
+  DASHBOARD_UNPINNED: "opik_dashboard_unpinned",
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",

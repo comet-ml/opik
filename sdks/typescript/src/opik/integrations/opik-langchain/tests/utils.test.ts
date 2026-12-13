@@ -7,11 +7,29 @@ import {
   inputFromChainValues,
   extractCallArgs,
   usageFromLLMResult,
+  getMessageContent,
 } from "../src/utils";
 import { Serialized } from "@langchain/core/load/serializable";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
 
 describe("Utils", () => {
+  describe("getMessageContent", () => {
+    it("should log tool messages with the tool role, name and tool_call_id", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+        name: "get_weather",
+      });
+
+      const result = getMessageContent(message);
+
+      expect(result.role).toBe("tool");
+      expect(result.name).toBe("get_weather");
+      expect(result.tool_call_id).toBe("call_1");
+      expect(result.content).toBe("42");
+    });
+  });
+
   describe("cleanObject", () => {
     it("should remove undefined and null values", () => {
       const input = {

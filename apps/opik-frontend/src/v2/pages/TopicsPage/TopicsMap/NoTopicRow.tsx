@@ -32,7 +32,7 @@ const NoTopicRow: React.FC<NoTopicRowProps> = ({
     topicCount === 1 ? "the topic" : `any of the ${topicCount} topics`;
 
   return (
-    <div className="flex h-7 items-center justify-between gap-2 rounded border border-dashed border-border bg-soft-background px-2">
+    <div className="flex min-h-7 items-center justify-between gap-2 rounded border border-dashed border-border bg-soft-background px-2">
       <p className="comet-body-xs min-w-0 truncate text-muted-slate">
         <span>{isSingle ? "There is " : "There are "}</span>
         <span className="text-foreground">
@@ -49,7 +49,7 @@ const NoTopicRow: React.FC<NoTopicRowProps> = ({
             topic_id: NO_TOPIC_ID,
           })
         }
-        className="h-4 shrink-0"
+        className="shrink-0"
       >
         View logs
       </TopicsLogsLink>

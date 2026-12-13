@@ -21,10 +21,12 @@ You can create new versions from the Opik UI or from code using the SDK.
 
     1. Navigate to the **Prompt Library** for your project
     2. Open the prompt you want to edit
-    3. Click **Edit** and update the template
-    4. Click **Create new version**
+    3. Click **Edit** and update the template or the metadata
+    4. Optionally, describe the change in **Version notes**
+    5. Click **Create new version**
 
-    The new version is available immediately.
+    The new version is available immediately. Its version notes show with the version on the
+    prompt page, so you can see later why each version was made.
   </Tab>
   <Tab title="Python SDK">
     Call `create_prompt` (or `create_chat_prompt`) again with the same `name` and the updated
@@ -50,7 +52,7 @@ You can create new versions from the Opik UI or from code using the SDK.
     )
     ```
 
-    If the template is identical to the latest version, no new version is created.
+    If the template, metadata and type all match the latest version, no new version is created and the SDK returns the latest one.
   </Tab>
   <Tab title="TypeScript SDK">
     Call `createPrompt` (or `createChatPrompt`) again with the same `name` and the updated
@@ -76,7 +78,7 @@ You can create new versions from the Opik UI or from code using the SDK.
     });
     ```
 
-    If the template is identical to the latest version, no new version is created.
+    If the template, metadata and type all match the latest version, no new version is created and the SDK returns the latest one.
   </Tab>
 </Tabs>
 
@@ -122,10 +124,53 @@ Pass the `version` parameter to fetch a specific version, or omit it to fetch th
   ```
 </CodeBlocks>
 
+## Listing version history
+
+To list every version of a prompt, use `get_prompt_history` (or `get_chat_prompt_history` for chat
+prompts) in Python, or `getVersions` on a fetched prompt in TypeScript:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  import opik
+
+  client = opik.Opik()
+
+  versions = client.get_prompt_history(name="system_prompt", project_name="my-agent")
+
+  for version in versions:
+      print(version.version, version.change_description)
+  ```
+
+  ```ts title="TypeScript" wordWrap
+  import { Opik } from "opik";
+
+  const client = new Opik();
+
+  const prompt = await client.getPrompt({
+    name: "system_prompt",
+    projectName: "my-agent",
+  });
+
+  const versions = (await prompt?.getVersions()) ?? [];
+
+  for (const version of versions) {
+    console.log(version.version, version.changeDescription);
+  }
+  ```
+</CodeBlocks>
+
+Both accept a `search` text that matches the template and the change description. In Python, you can
+also pass a `filter_string` to narrow the list, for example
+`filter_string='created_at >= "2026-01-01T00:00:00Z"'` or `filter_string='metadata.owner = "support-team"'`.
+
 ## Comparing versions
 
-You can compare any two versions side-by-side in the Opik UI to see exactly what changed. This is
-useful for reviewing changes before pointing your agent at a new version.
+You can compare any two versions side-by-side in the Opik UI to see exactly what changed in the
+template and the metadata. This is useful for reviewing changes before pointing your agent at a
+new version.
+
+1. Open the prompt and select a version in **Version history**.
+2. Click **Diff**, and under **Compare against** pick the version to compare it with.
 
 <Frame>
   <img src="/img/v2/prompt-library/prompt-versions.png" alt="Version comparison view showing a diff of prompt changes between two versions" />

@@ -170,7 +170,7 @@ export class OpikCallbackHandler
         name,
         input,
         tags: this.options.tags,
-        metadata,
+        metadata: { ...metadata, ...this.options.metadata },
         threadId: this.options.metadata?.threadId as string | undefined,
       });
 

@@ -1071,7 +1071,9 @@ def evaluate_prompt(
 
         messages: A list of prompt messages to evaluate.
 
-        model: The name of the model to use for evaluation. Defaults to "gpt-3.5-turbo".
+        model: The name of the model to use for evaluation, or an OpikBaseModel
+            instance. If omitted, uses the central default model (override with
+            `OPIK_DEFAULT_LLM`).
 
         scoring_metrics: List of metrics to calculate during evaluation.
             The LLM input and output will be passed as arguments to each metric `score(...)` method.
@@ -1142,7 +1144,7 @@ def evaluate_prompt(
     experiment_scoring_functions = (
         [] if experiment_scoring_functions is None else experiment_scoring_functions
     )
-    if isinstance(model, str):
+    if model is None or isinstance(model, str):
         opik_model = models_factory.get(model_name=model)
     elif not isinstance(model, base_model.OpikBaseModel):
         raise ValueError("`model` must be either a string or an OpikBaseModel instance")

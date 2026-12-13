@@ -82,7 +82,7 @@ class ROUGE(base_metric.BaseMetric):
                     - "rouge1": unigram (1-gram) based scoring
                     - "rouge2": bigram (2-gram) based scoring
                     - "rougeL": Longest common subsequence based scoring
-                    - "rougeLSum": splits text using '\\n'"
+                    - "rougeLsum": splits text using '\\n'"
         use_stemmer: Whether to use stemming when computing ROUGE. Defaults to False.
         split_summaries: Whether to split summaries into sentences. Defaults to False.
         tokenizer: A tokenizer to use when splitting summaries into sentences. Defaults to None,

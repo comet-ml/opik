@@ -3,6 +3,8 @@ package com.comet.opik.domain.cost;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
+import javax.annotation.Nullable;
+
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
@@ -40,12 +42,14 @@ class ModelPriceMerger {
                             base.outputPrice(), output));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().outputPrice(BigDecimal.ZERO).build());
         }
-        if (row.cacheReadPerMillion() != null) {
-            merged.cacheReadInputTokenPrice(perMillionToPerToken(row.cacheReadPerMillion()));
+        BigDecimal cacheReadPerMillion = cacheReadPerMillion(row);
+        if (cacheReadPerMillion != null) {
+            merged.cacheReadInputTokenPrice(perMillionToPerToken(cacheReadPerMillion));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().cacheReadInputTokenPrice(BigDecimal.ZERO).build());
         }
-        if (row.cacheWritePerMillion() != null) {
-            BigDecimal write = perMillionToPerToken(row.cacheWritePerMillion());
+        BigDecimal cacheWritePerMillion = cacheWritePerMillion(row);
+        if (cacheWritePerMillion != null) {
+            BigDecimal write = perMillionToPerToken(cacheWritePerMillion);
             merged.cacheCreationInputTokenPrice(write)
                     .cacheCreationInputTokenPriceAbove1hr(
                             SpanCostCalculator.scaledToTier(base.cacheCreationInputTokenPriceAbove1hr(),
@@ -147,6 +151,20 @@ class ModelPriceMerger {
                 .rate(rate.rate())
                 .ratePer(builtIn.ratePer())
                 .build();
+    }
+
+    @Nullable BigDecimal cacheReadPerMillion(@NonNull CustomModelPrice row) {
+        return row.cacheReadPerMillion() != null ? row.cacheReadPerMillion() : cacheRateOfAFreeInput(row);
+    }
+
+    @Nullable BigDecimal cacheWritePerMillion(@NonNull CustomModelPrice row) {
+        return row.cacheWritePerMillion() != null ? row.cacheWritePerMillion() : cacheRateOfAFreeInput(row);
+    }
+
+    // A cache rate left out inherits the built-in one, except on a row with a free input: cached tokens are input
+    // tokens, so billing them at the built-in cache rate would make a free model cost money.
+    private @Nullable BigDecimal cacheRateOfAFreeInput(CustomModelPrice row) {
+        return row.inputPerMillion() != null && row.inputPerMillion().signum() == 0 ? BigDecimal.ZERO : null;
     }
 
     private BigDecimal perMillionToPerToken(BigDecimal perMillion) {

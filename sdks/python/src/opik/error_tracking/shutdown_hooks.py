@@ -7,11 +7,11 @@ from types import TracebackType
 import opik.exceptions
 from opik.rest_api.core import api_error
 
+from . import sentry_scope
 
-def register_flush_hook() -> None:
-    client = sentry_sdk.Hub.current.client
-    if client is not None:
-        atexit.register(client.flush, timeout=2.0)
+
+def register_flush_hook(opik_sentry_client: sentry_sdk.Client) -> None:
+    atexit.register(opik_sentry_client.flush, timeout=2.0)
 
 
 def register_exception_hook() -> None:
@@ -22,19 +22,12 @@ def register_exception_hook() -> None:
         exception_value: BaseException,
         traceback: Optional[TracebackType],
     ) -> Any:
-        client = sentry_sdk.Hub.current.client
-        if client is None:
-            return original_exception_hook(exception_type, exception_value, traceback)
-
-        is_opik_related = False
-
         if isinstance(
             exception_value, (opik.exceptions.OpikException, api_error.ApiError)
         ):
-            is_opik_related = True
-
-        if is_opik_related:
-            sentry_sdk.capture_exception(error=exception_value)
+            with sentry_scope.reporting_scope() as can_report:
+                if can_report:
+                    sentry_sdk.capture_exception(error=exception_value)
 
         return original_exception_hook(exception_type, exception_value, traceback)
 

@@ -21,13 +21,14 @@ import static com.comet.opik.domain.filter.FilterQueryBuilder.JSONPATH_ROOT;
  * The path therefore has to be settled while it is being built.
  * <p>
  * Unquoted dot notation only accepts {@code [A-Za-z0-9_]} in a key, so a key holding any other
- * character — a hyphen being by far the most common — cannot be expressed that way. Bracket notation
- * accepts arbitrary characters once quoted and is used for those keys.
+ * character — a hyphen being by far the most common — cannot be expressed that way. A key that starts
+ * with a digit may be read as a number, so {@code 1e5}, {@code 0EGy} or {@code 1_000} fails to parse.
+ * Bracket notation accepts arbitrary characters once quoted, means the same key, and is used for both.
  */
 @UtilityClass
 public class JsonPathUtils {
 
-    private static final Pattern DOT_NOTATION_SEGMENT = Pattern.compile("[A-Za-z0-9_]+");
+    private static final Pattern DOT_NOTATION_SEGMENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     /**
      * A subscript that carries path meaning rather than being part of a key: an array index, a
@@ -58,8 +59,8 @@ public class JsonPathUtils {
      * Everything else is quoted segment by segment into bracket notation, which can express any
      * character and therefore always parses. Two kinds of key land there:
      * <ul>
-     * <li>a plain key using characters dot notation does not support, such as a hyphen. Quoting lets
-     * it resolve normally.</li>
+     * <li>a plain key that dot notation cannot express, such as one with a hyphen or one starting with
+     * a digit. Quoting lets it resolve normally.</li>
      * <li>an authored expression that is malformed. Quoting turns it into a literal key no document
      * carries, so it matches nothing.</li>
      * </ul>

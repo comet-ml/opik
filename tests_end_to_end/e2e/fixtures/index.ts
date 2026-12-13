@@ -1,4 +1,4 @@
-export { test, expect } from './environment-split-thread.fixture';
+export { test, expect } from './project-leaderboard-experiments.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -496,8 +496,8 @@ export type {
 } from './emptied-source-versions.fixture';
 export type {
   ProjectOverviewTracesRef,
-  ProjectOverviewCopyFixtures,
-} from './project-overview-copy.fixture';
+  ProjectOverviewFixtures,
+} from './project-overview.fixture';
 export type {
   OpenRouterSpelling,
   OpenRouterCostSpanSeed,
@@ -640,3 +640,7 @@ export type {
   EnvironmentSplitThreadRef,
   EnvironmentSplitThreadFixtures,
 } from './environment-split-thread.fixture';
+export type {
+  ProjectLeaderboardExperimentsRef,
+  ProjectLeaderboardExperimentsFixtures,
+} from './project-leaderboard-experiments.fixture';

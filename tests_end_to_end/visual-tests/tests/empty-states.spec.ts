@@ -13,7 +13,7 @@ import { AnnotationQueuesPage } from '../page-objects/annotation-queues.page';
 import { OnlineEvaluationPage } from '../page-objects/online-evaluation.page';
 import { AlertsPage } from '../page-objects/alerts.page';
 import { ConfigurationPage } from '../page-objects/configuration.page';
-import { screenshot } from './utils/screenshot';
+import { screenshot, tableMasks } from './utils/screenshot';
 
 test.setTimeout(300000);
 
@@ -72,7 +72,7 @@ test.describe('Visual Comparison - Empty States', () => {
     const dashboardsPage = new DashboardsPage(page, baseUrl, workspace);
     await dashboardsPage.goto(projectId);
     await dashboardsPage.waitForLoaded();
-    await screenshot(page, 'E06-dashboards-default');
+    await screenshot(page, 'E06-dashboards-default', tableMasks(page));
   });
 
   test('E07: Prompt Library empty state', { tag: ['@vcap:prompts.prompt-library-empty'] }, async ({ page }) => {

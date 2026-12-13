@@ -152,7 +152,7 @@ def test_add_widget__project_scoped_without_dashboard_project_raises():
     assert rest.dashboards.update_calls == []
 
 
-def test_add_widget__incompatible_type_raises_before_write():
+def test_add_widget__experiment_widget_on_multi_project_dashboard__accepted():
     config = {
         "version": 4,
         "sections": [{"id": "s1", "title": "t", "widgets": [], "layout": []}],
@@ -160,12 +160,11 @@ def test_add_widget__incompatible_type_raises_before_write():
     }
     dashboard, rest, _ = _make_dashboard(config, dashboard_type="multi_project")
 
-    with pytest.raises(exceptions.DashboardValidationError, match="not supported"):
-        dashboard.add_widget(
-            types.DashboardWidget(type=types.WidgetType.EXPERIMENT_LEADERBOARD)
-        )
+    dashboard.add_widget(
+        types.DashboardWidget(type=types.WidgetType.EXPERIMENT_LEADERBOARD)
+    )
 
-    assert rest.dashboards.update_calls == []
+    assert len(rest.dashboards.update_calls) == 1
 
 
 def test_add_widget__unknown_section_raises():
@@ -311,26 +310,22 @@ def test_create_dashboard__default_section_and_config():
     client = opik_client.Opik()
     captured = {}
 
-    def fake_create(*, name, config, type, description, project_id, project_name):
+    def fake_create(*, name, config, description, project_id, project_name):
         captured.update(
             name=name,
             config=config,
-            type=type,
             description=description,
             project_id=project_id,
             project_name=project_name,
         )
-        return dp.DashboardPublic(id="d1", name=name, type=type, config=config)
+        return dp.DashboardPublic(id="d1", name=name, config=config)
 
     with patch.object(
         client._rest_client.dashboards, "create_dashboard", side_effect=fake_create
     ):
-        dashboard = client.create_dashboard(
-            name="Prod", type=types.DashboardType.MULTI_PROJECT
-        )
+        dashboard = client.create_dashboard(name="Prod")
 
     assert dashboard.name == "Prod"
-    assert captured["type"] == "multi_project"
     assert captured["config"]["version"] == types.DASHBOARD_VERSION
     assert len(captured["config"]["sections"]) == 1
     assert captured["config"]["sections"][0]["title"] == "Overview"
@@ -341,9 +336,9 @@ def test_create_dashboard__with_provided_sections():
     client = opik_client.Opik()
     captured = {}
 
-    def fake_create(*, name, config, type, description, project_id, project_name):
+    def fake_create(*, name, config, description, project_id, project_name):
         captured["config"] = config
-        return dp.DashboardPublic(id="d1", name=name, type=type, config=config)
+        return dp.DashboardPublic(id="d1", name=name, config=config)
 
     section = types.DashboardSection(
         title="Custom",
@@ -363,8 +358,8 @@ def test_create_dashboard__with_provided_sections():
 def test_create_dashboard__project_scoped_widget_with_project_id_injects():
     client = opik_client.Opik()
 
-    def fake_create(*, name, config, type, description, project_id, project_name):
-        return dp.DashboardPublic(id="d1", name=name, type=type, config=config)
+    def fake_create(*, name, config, description, project_id, project_name):
+        return dp.DashboardPublic(id="d1", name=name, config=config)
 
     section = types.DashboardSection(
         title="S",
@@ -385,7 +380,6 @@ def test_create_dashboard__project_scoped_widget_with_project_id_injects():
     ):
         dashboard = client.create_dashboard(
             name="Prod",
-            type=types.DashboardType.MULTI_PROJECT,
             project_id="proj-123",
             sections=[section],
         )
@@ -397,8 +391,8 @@ def test_create_dashboard__project_scoped_widget_with_project_id_injects():
 def test_create_dashboard__project_scoped_widget_with_project_name_only_does_not_raise():
     client = opik_client.Opik()
 
-    def fake_create(*, name, config, type, description, project_id, project_name):
-        return dp.DashboardPublic(id="d1", name=name, type=type, config=config)
+    def fake_create(*, name, config, description, project_id, project_name):
+        return dp.DashboardPublic(id="d1", name=name, config=config)
 
     section = types.DashboardSection(
         title="S",
@@ -420,7 +414,6 @@ def test_create_dashboard__project_scoped_widget_with_project_name_only_does_not
     ):
         client.create_dashboard(
             name="Prod",
-            type=types.DashboardType.MULTI_PROJECT,
             project_name="Default Project",
             sections=[section],
         )
@@ -443,14 +436,27 @@ def test_create_dashboard__project_scoped_widget_without_any_project_raises():
         with pytest.raises(exceptions.DashboardValidationError, match="project-scoped"):
             client.create_dashboard(
                 name="Prod",
-                type=types.DashboardType.MULTI_PROJECT,
                 sections=[section],
             )
 
     mock_create.assert_not_called()
 
 
-def test_create_dashboard__incompatible_widget_raises_before_create():
+def test_create_dashboard__type_passed__deprecation_warning_and_not_forwarded():
+    client = opik_client.Opik()
+
+    with patch.object(
+        client._rest_client.dashboards,
+        "create_dashboard",
+        return_value=dp.DashboardPublic(id="d1", name="Prod", config={}),
+    ) as mock_create:
+        with pytest.warns(DeprecationWarning, match="`type` argument"):
+            client.create_dashboard(name="Prod", type=types.DashboardType.EXPERIMENTS)
+
+    assert "type" not in mock_create.call_args.kwargs
+
+
+def test_create_dashboard__experiment_widget_on_any_dashboard__accepted():
     client = opik_client.Opik()
 
     section = types.DashboardSection(
@@ -462,16 +468,13 @@ def test_create_dashboard__incompatible_widget_raises_before_create():
     )
 
     with patch.object(
-        client._rest_client.dashboards, "create_dashboard"
+        client._rest_client.dashboards,
+        "create_dashboard",
+        return_value=dp.DashboardPublic(id="d1", name="Prod", config={}),
     ) as mock_create:
-        with pytest.raises(exceptions.DashboardValidationError, match="not supported"):
-            client.create_dashboard(
-                name="Prod",
-                type=types.DashboardType.MULTI_PROJECT,
-                sections=[section],
-            )
+        client.create_dashboard(name="Prod", sections=[section])
 
-    mock_create.assert_not_called()
+    mock_create.assert_called_once()
 
 
 def test_replace_sections__injects_project_id_for_project_scoped_widgets():
@@ -525,7 +528,7 @@ def test_replace_sections__project_scoped_widget_without_dashboard_project_raise
     assert rest.dashboards.update_calls == []
 
 
-def test_replace_sections__incompatible_widget_raises_before_write():
+def test_replace_sections__experiment_widget_on_multi_project_dashboard__accepted():
     config = {
         "version": 4,
         "sections": [{"id": "s1", "title": "t", "widgets": [], "layout": []}],
@@ -541,10 +544,9 @@ def test_replace_sections__incompatible_widget_raises_before_write():
         layout=[types.DashboardLayoutItem(id="w1", x=0, y=0, w=6, h=6)],
     )
 
-    with pytest.raises(exceptions.DashboardValidationError, match="not supported"):
-        dashboard.replace_sections([section])
+    dashboard.replace_sections([section])
 
-    assert rest.dashboards.update_calls == []
+    assert len(rest.dashboards.update_calls) == 1
 
 
 def test_get_dashboard__returns_wrapper():

@@ -12,6 +12,7 @@ from ..types.dashboard_update_public_type import DashboardUpdatePublicType
 from ..types.dashboard_write_type import DashboardWriteType
 from ..types.json_node_public import JsonNodePublic
 from ..types.json_node_write import JsonNodeWrite
+from ..types.pinned_insights_views import PinnedInsightsViews
 from .raw_client import AsyncRawInsightsViewsClient, RawInsightsViewsClient
 
 # this is used as the default value for optional parameters
@@ -40,6 +41,7 @@ class InsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -56,6 +58,8 @@ class InsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -80,6 +84,7 @@ class InsightsViewsClient:
             size=size,
             name=name,
             project_id=project_id,
+            insights_view_ids=insights_view_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -113,6 +118,7 @@ class InsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -215,6 +221,7 @@ class InsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -268,6 +275,41 @@ class InsightsViewsClient:
         client.insights_views.delete_insights_views_batch(ids=['ids'], )
         """
         _response = self._raw_client.delete_insights_views_batch(ids=ids, request_options=request_options)
+        return _response.data
+
+    def find_pinned_insights_views(
+        self,
+        *,
+        project_id: str,
+        insights_view_ids: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PinnedInsightsViews:
+        """
+        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+
+        Parameters
+        ----------
+        project_id : str
+
+        insights_view_ids : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PinnedInsightsViews
+            Pinned and default insights views
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.insights_views.find_pinned_insights_views(project_id='project_id', )
+        """
+        _response = self._raw_client.find_pinned_insights_views(
+            project_id=project_id, insights_view_ids=insights_view_ids, request_options=request_options
+        )
         return _response.data
 
     def run_insights_view_widget_query(
@@ -350,6 +392,7 @@ class AsyncInsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -366,6 +409,8 @@ class AsyncInsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -393,6 +438,7 @@ class AsyncInsightsViewsClient:
             size=size,
             name=name,
             project_id=project_id,
+            insights_view_ids=insights_view_ids,
             sorting=sorting,
             filters=filters,
             request_options=request_options,
@@ -426,6 +472,7 @@ class AsyncInsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -537,6 +584,7 @@ class AsyncInsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -596,6 +644,44 @@ class AsyncInsightsViewsClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.delete_insights_views_batch(ids=ids, request_options=request_options)
+        return _response.data
+
+    async def find_pinned_insights_views(
+        self,
+        *,
+        project_id: str,
+        insights_view_ids: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PinnedInsightsViews:
+        """
+        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+
+        Parameters
+        ----------
+        project_id : str
+
+        insights_view_ids : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PinnedInsightsViews
+            Pinned and default insights views
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.insights_views.find_pinned_insights_views(project_id='project_id', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.find_pinned_insights_views(
+            project_id=project_id, insights_view_ids=insights_view_ids, request_options=request_options
+        )
         return _response.data
 
     async def run_insights_view_widget_query(

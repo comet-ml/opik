@@ -29,7 +29,11 @@ jobs:
     # tests into balanced groups. No manual maintenance when adding new tests.
     discover-tests:
         runs-on: ubuntu-latest
-        timeout-minutes: 2
+        timeout-minutes: 3
+        # "actions: read" is for the class run times of earlier runs
+        permissions:
+          contents: read
+          actions: read
         outputs:
           matrix: ${{ steps.split.outputs.matrix }}
         steps:
@@ -37,13 +41,33 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                 fetch-depth: 1
+                persist-credentials: false
                 sparse-checkout: |
                   apps/opik-backend/src/test/java
                   .github/scripts
 
+            # The split balances the groups with these. It falls back to line counts for what is missing,
+            # so a failure here must not stop the tests.
+            - name: Download the class run times of the last runs on main
+              continue-on-error: true
+              timeout-minutes: 1
+              env:
+                GH_TOKEN: ${{ github.token }}
+                GH_REPO: ${{ github.repository }}
+              run: |
+                # A run cancelled while it waited for the one before it has no times
+                runs=$(gh run list --workflow backend_tests.yml --branch main --event push --status completed --limit 10 \
+                  --json databaseId,conclusion --jq '[.[] | select(.conclusion != "cancelled")][:3][].databaseId')
+                for run in $runs; do
+                  gh run download "$run" --pattern 'backend-class-times-*' --dir "$RUNNER_TEMP/class-times/$run" || echo "Run $run has no class run times" &
+                done
+                wait
+
             - name: Classify and split tests
               id: split
               working-directory: apps/opik-backend
+              env:
+                TIMES_DIR: ${{ runner.temp }}/class-times
               run: ../../.github/scripts/discover-backend-tests.sh
 
     run-backend-tests:
@@ -76,6 +100,32 @@ jobs:
                 distribution: 'corretto'
                 cache: maven
 
+            # Maven chooses the version of each plugin that the pom does not pin (clean, resources), so the Maven of
+            # the runner is part of the cache key below. Without it the key is only less exact, so this never fails.
+            - name: Read the Maven version
+              id: maven
+              shell: bash
+              run: |
+                # The first line is "Apache Maven 3.9.11 (...)"
+                version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
+                if [[ -z "$version" ]]; then
+                  echo "::warning::No Maven version was read from 'mvn -v', so the Maven cache key does not have it"
+                fi
+                echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+
+            # On top of the "cache: maven" above: other workflows save that key first, from a job that only compiles,
+            # so it has no test plugins and no test dependencies. After a pom.xml change or a Maven upgrade the last
+            # cache is restored, so only what changed is downloaded. When this cache is missing, the job still has
+            # the one above. Bump "v1" when the mvn command or the JDK below changes: that starts a clean cache.
+            - name: Restore the Maven repository of the tests
+              id: maven-cache
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                restore-keys: |
+                  backend-tests-maven-v1-${{ runner.os }}-
+
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
@@ -87,6 +137,41 @@ jobs:
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
+
+            # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
+            # push the caches of other workflows out of the store. The first job to finish saves it.
+            - name: Save the Maven repository of the tests
+              if: ${{ github.event_name == 'push' && steps.maven-cache.outputs.cache-hit != 'true' }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+
+            # Only on pushes to main, and only for the integration groups: the split reads no other times
+            - name: Collect the class run times
+              if: ${{ always() && github.event_name == 'push' && startsWith(matrix.name, 'Integration') }}
+              run: |
+                shopt -s nullglob
+                reports=(target/surefire-reports/TEST-*.xml)
+                for report in "${reports[@]}"; do
+                  # A class with a failed or rerun test reports the time of its last rerun only, so it gets no line
+                  if suite=$(grep -m1 -o '<testsuite [^>]*' "$report" | grep 'errors="0" skipped="[0-9]*" failures="0" flakes="0"'); then
+                    class=${report##*/TEST-}
+                    printf '%s\t%s\n' "${class%.xml}" "$(grep -o ' time="[^"]*"' <<< "$suite" | cut -d'"' -f2)"
+                  fi
+                done > "$RUNNER_TEMP/class-times.tsv"
+                # For example after a Surefire upgrade that writes these attributes in another way
+                if (( ${#reports[@]} )) && [[ ! -s "$RUNNER_TEMP/class-times.tsv" ]]; then
+                  echo "::warning::No class run time was read from the ${#reports[@]} Surefire reports of this job"
+                fi
+
+            - name: Upload the class run times
+              if: ${{ always() && github.event_name == 'push' && startsWith(matrix.name, 'Integration') }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                name: backend-class-times-${{ strategy.job-index }}
+                path: ${{ runner.temp }}/class-times.tsv
+                retention-days: 14
 
             - name: Publish Test Report
               uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
