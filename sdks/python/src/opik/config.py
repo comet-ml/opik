@@ -68,7 +68,8 @@ class IniConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
 
     def _read_file(self, file_path: pathlib.Path) -> Dict[str, Any]:
         config = configparser.ConfigParser(interpolation=None)
-        config.read(file_path)
+        # "utf-8-sig" also reads files that start with a BOM (Windows PowerShell 5.1 writes one)
+        config.read(file_path, encoding="utf-8-sig")
         config_values = {
             section: dict(config.items(section)) for section in config.sections()
         }
