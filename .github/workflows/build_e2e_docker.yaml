@@ -72,15 +72,18 @@ jobs:
           # hits: BuildKit still compares the real files of every layer.
           BUILD_KEY: ${{ hashFiles('apps/opik-backend/**', '!apps/opik-backend/src/test/**', '!apps/opik-backend/docs/**', '!apps/opik-backend/data-migrations/**', '!apps/opik-backend/*.md', '!apps/opik-backend/test_*.sh') }}
           DEPS_KEY: ${{ hashFiles('apps/opik-backend/Dockerfile', 'apps/opik-backend/pom.xml', 'apps/opik-backend/spotless.xml', 'apps/opik-backend/lombok.config') }}
-          SAVE_BUILD_CACHE: ${{ inputs.save_build_cache && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          SAVE_BUILD_CACHE: ${{ inputs.save_build_cache }}
         run: |
+          docker version --format 'docker {{.Server.Version}}'
+          docker info --format 'image store: {{.Driver}} {{.DriverStatus}}'
+          docker buildx ls
           SERVICES="backend python-backend"
           if [ "${{ inputs.include_guardrails }}" = "true" ]; then
             SERVICES="$SERVICES guardrails-backend"
           fi
 
-          BUILD_REF="${CACHE_REPO}:ci-e2e-cache-build-${BUILD_KEY}"
-          DEPS_REF="${CACHE_REPO}:ci-e2e-cache-deps-${DEPS_KEY}"
+          BUILD_REF="${CACHE_REPO}:ci-e2e-cachetest-build-${BUILD_KEY}"
+          DEPS_REF="${CACHE_REPO}:ci-e2e-cachetest-deps-${DEPS_KEY}"
           CACHE_FROM=""
           CACHE_TO=""
           for REF in "$BUILD_REF" "$DEPS_REF"; do
