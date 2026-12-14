@@ -56,7 +56,7 @@ Spans sent with the [OpenTelemetry GenAI semantic conventions](/integrations/ope
   - `trackGemini` traces messages sent through Gemini chats and logs the span when a stream is not read to the end. `trackOpenAI` streams keep `controller`, `tee()` and `toReadableStream()`.
   - The LangChain handler logs tool messages with the `tool` role and keeps the root trace metadata.
   - Filter numbers reject a bare `-` or a trailing `.`.
-- **Documentation** - A new [PII data redaction](/pii-redaction/overview) section covers SDK anonymizers and redaction in the [OpenTelemetry Collector](/pii-redaction/opentelemetry-collector). The Prompt Library, Optimization Studio and online evaluation rule pages match the current UI.
+- **Documentation** - A new [PII data redaction](/production/pii-redaction/overview) section covers SDK anonymizers and redaction in the [OpenTelemetry Collector](/production/pii-redaction/opentelemetry-collector). The Prompt Library, Optimization Studio and online evaluation rule pages match the current UI.
 
 ## Performance Improvements
 
