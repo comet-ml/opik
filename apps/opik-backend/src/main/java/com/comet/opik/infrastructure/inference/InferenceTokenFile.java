@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,19 +30,22 @@ final class InferenceTokenFile {
     private final Path path;
     private final Duration refreshInterval;
     private final String fallback;
+    private final Clock clock;
     private final AtomicReference<Read> last = new AtomicReference<>();
     private final AtomicReference<Instant> lastWarning = new AtomicReference<>();
 
-    InferenceTokenFile(@NonNull String path, @NonNull Duration refreshInterval, String fallback) {
+    InferenceTokenFile(@NonNull String path, @NonNull Duration refreshInterval, String fallback,
+            @NonNull Clock clock) {
         this.path = Path.of(path);
         this.refreshInterval = refreshInterval;
         this.fallback = StringUtils.trimToNull(fallback);
+        this.clock = clock;
     }
 
     /** The token to send, or empty when neither the file nor the fallback has one. */
     Mono<String> current() {
         var read = last.get();
-        if (read != null && Instant.now().isBefore(read.at().plus(refreshInterval))) {
+        if (read != null && clock.instant().isBefore(read.at().plus(refreshInterval))) {
             return Mono.just(read.token());
         }
         // Concurrent calls past the interval may each read the file: harmless, the last read wins.
@@ -80,13 +84,13 @@ final class InferenceTokenFile {
             logUnusable("empty");
             return null;
         }
-        last.set(new Read(token, Instant.now()));
+        last.set(new Read(token, clock.instant()));
         return token;
     }
 
     /** At most once per refresh interval: while the file is unusable, every call reads it. */
     private void logUnusable(String reason) {
-        var now = Instant.now();
+        var now = clock.instant();
         var previous = lastWarning.get();
         if ((previous != null && now.isBefore(previous.plus(refreshInterval)))
                 || !lastWarning.compareAndSet(previous, now)) {

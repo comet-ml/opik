@@ -35,6 +35,7 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -118,7 +119,7 @@ public class InferenceClient {
 
     @Inject
     public InferenceClient(@NonNull Client client, @NonNull @Config("inference") InferenceConfig config,
-            @NonNull @Config("aiLabels") AiLabelsConfig aiLabels) {
+            @NonNull @Config("aiLabels") AiLabelsConfig aiLabels, @NonNull Clock clock) {
         this.client = client;
         this.config = config;
         this.aiLabels = aiLabels;
@@ -126,7 +127,7 @@ public class InferenceClient {
         this.generatePool = Pool.of(config.getMaxConcurrentGenerates(), "opik-inference-generate");
         this.tokenFile = StringUtils.isNotBlank(config.getTokenFile())
                 ? new InferenceTokenFile(config.getTokenFile(), config.getTokenFileRefreshInterval().toJavaDuration(),
-                        config.getCredential())
+                        config.getCredential(), clock)
                 : null;
     }
 

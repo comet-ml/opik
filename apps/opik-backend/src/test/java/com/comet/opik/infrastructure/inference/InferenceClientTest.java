@@ -4,6 +4,7 @@ import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.TestHttpClientUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.domain.topics.TopicsTestClock;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -20,6 +21,7 @@ import jakarta.ws.rs.client.Client;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +39,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -1088,18 +1091,49 @@ class InferenceClientTest {
         server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
         var refusedToken = fakeToken();
         var tokenFile = Files.writeString(directory.resolve("token"), refusedToken);
-        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1));
-        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+        // A clock that stands still: every call below is within the refresh interval of the first read.
+        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1), new TopicsTestClock(Instant.now()));
+        assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
         Files.delete(tokenFile);
-        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+        assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
         var newToken = fakeToken();
         Files.writeString(tokenFile, newToken);
         server.resetRequests();
 
-        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+        assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
 
-        // Within the refresh interval, yet the file is read again: the refused token was not kept.
+        // The refused token was not kept, so the file is read again: the new token, then the same after its 401.
         assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + newToken, "Bearer " + newToken);
+    }
+
+    @Test
+    void getJobWhenTokenFileUnusableWarnsOncePerRefreshInterval(@TempDir Path directory) {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var tokenFile = directory.resolve("token");
+        var refreshInterval = Duration.ofSeconds(RandomUtils.secure().randomInt(1, 60));
+        var start = Instant.now();
+        var clock = new TopicsTestClock(start);
+        var client = tokenFileClient(tokenFile, CREDENTIAL, refreshInterval, clock);
+        var warning = "opik-inference token file unusable, path '%s', reason 'NoSuchFileException', credentialFallback 'true'"
+                .formatted(tokenFile);
+
+        var logs = LogCaptureUtils.logEventsOf(() -> {
+            client.getJob(JOB_ID, 0, false, later()).block();
+            clock.set(start.plus(refreshInterval).minusMillis(1));
+            client.getJob(JOB_ID, 0, false, later()).block();
+            clock.set(start.plus(refreshInterval));
+            client.getJob(JOB_ID, 0, false, later()).block();
+        });
+
+        assertThat(logs).filteredOn(line -> line.startsWith("opik-inference token file unusable"))
+                .containsExactly(warning, warning);
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + CREDENTIAL, "Bearer " + CREDENTIAL,
+                "Bearer " + CREDENTIAL);
+    }
+
+    private static void assertUnauthorized(ThrowingCallable call) {
+        assertThatThrownBy(call).isExactlyInstanceOf(InferenceException.class)
+                .satisfies(exception -> assertThat(((InferenceException) exception).isUnauthorized()).isTrue());
     }
 
     static Stream<Arguments> unavailableBodies() {
@@ -1141,12 +1175,17 @@ class InferenceClientTest {
     }
 
     private InferenceClient tokenFileClient(Path tokenFile, String credential, Duration refreshInterval) {
+        return tokenFileClient(tokenFile, credential, refreshInterval, Clock.systemUTC());
+    }
+
+    private InferenceClient tokenFileClient(Path tokenFile, String credential, Duration refreshInterval,
+            Clock clock) {
         var config = config(Duration.ofSeconds(5), 1024 * 1024);
         config.getInference().setCredential(credential);
         config.getInference().setTokenFile(tokenFile.toString());
         config.getInference().setTokenFileRefreshInterval(
                 io.dropwizard.util.Duration.milliseconds(refreshInterval.toMillis()));
-        return newClient(TestHttpClientUtils.client(), config);
+        return newClient(TestHttpClientUtils.client(), config, clock);
     }
 
     private static Instant later() {
@@ -1352,6 +1391,10 @@ class InferenceClientTest {
     }
 
     private static InferenceClient newClient(Client httpClient, OpikConfiguration config) {
-        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels());
+        return newClient(httpClient, config, Clock.systemUTC());
+    }
+
+    private static InferenceClient newClient(Client httpClient, OpikConfiguration config, Clock clock) {
+        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels(), clock);
     }
 }
