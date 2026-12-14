@@ -93,6 +93,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -2578,6 +2579,96 @@ class OpenTelemetryResourceTest {
                     .put("otel.scope.name", scopeName)
                     .put("otel.scope.version", scopeVersion);
             assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);
+        }
+
+        @Test
+        @DisplayName("span links are stored in the span and trace metadata, without changing the parent or the trace")
+        void spanLinksAreStoredInMetadata() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var linkedTraceId = RandomUtils.secure().randomBytes(16);
+            var linkedSpanId = RandomUtils.secure().randomBytes(8);
+            var otherTraceId = RandomUtils.secure().randomBytes(16);
+            var otherSpanId = RandomUtils.secure().randomBytes(8);
+            var traceState = "vendor=" + RandomStringUtils.secure().nextAlphanumeric(8);
+            var linkKind = RandomStringUtils.secure().nextAlphanumeric(10);
+            var linkCount = RandomUtils.secure().randomInt(1, 100);
+
+            var spans = rootAndChild();
+            var root = spans.getFirst().toBuilder()
+                    .addLinks(Span.Link.newBuilder()
+                            .setTraceId(ByteString.copyFrom(linkedTraceId))
+                            .setSpanId(ByteString.copyFrom(linkedSpanId))
+                            .setTraceState(traceState)
+                            .addAttributes(attribute("link.kind", linkKind))
+                            .addAttributes(KeyValue.newBuilder()
+                                    .setKey("link.count")
+                                    .setValue(AnyValue.newBuilder().setIntValue(linkCount))))
+                    .addLinks(Span.Link.newBuilder()
+                            .setTraceId(ByteString.copyFrom(otherTraceId))
+                            .setSpanId(ByteString.copyFrom(otherSpanId)))
+                    .build();
+            var child = spans.getLast();
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("opentelemetry.links", "[]")))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(List.of(root, child))))
+                    .build();
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedLinks = JsonUtils.createArrayNode();
+            expectedLinks.addObject()
+                    .put("trace_id", HexFormat.of().formatHex(linkedTraceId))
+                    .put("span_id", HexFormat.of().formatHex(linkedSpanId))
+                    .put("trace_state", traceState)
+                    .set("attributes", JsonUtils.createObjectNode()
+                            .put("link.kind", linkKind)
+                            .put("link.count", linkCount));
+            expectedLinks.addObject()
+                    .put("trace_id", HexFormat.of().formatHex(otherTraceId))
+                    .put("span_id", HexFormat.of().formatHex(otherSpanId));
+            var expectedRootMetadata = JsonUtils.createObjectNode().set("opentelemetry.links", expectedLinks);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var expectedSpans = Stream.of(root, child)
+                    .map(otelSpan -> {
+                        var mappedSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                                OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), opikTraceId, null);
+                        return mappedSpan.toBuilder()
+                                .metadata(otelSpan == root ? expectedRootMetadata : null)
+                                .environment("")
+                                .build();
+                    })
+                    .toList();
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(expectedSpans);
+
+            var expectedRoot = expectedSpans.getFirst();
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(expectedRoot.name())
+                    .startTime(expectedRoot.startTime())
+                    .endTime(expectedRoot.endTime())
+                    .metadata(expectedRootMetadata)
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            var actualTrace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertThat(actualTrace)
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
         }
 
         @Test
