@@ -15,6 +15,7 @@ from opik import semantic_version
 from opik.integrations.adk import OpikTracer, track_adk_agent_recursive
 from opik.integrations.adk import helpers as opik_adk_helpers
 from opik.integrations.adk import opik_tracer, legacy_opik_tracer
+from ... import llm_constants
 from . import agent_tools
 from . import constants, helpers
 from .agent_instructions import TOOL_USE_WEATHER, TOOL_USE_WEATHER_OR_TIME
@@ -639,7 +640,7 @@ def test_adk__tool_calls_tracked_function__tracked_function_span_attached_to_the
 def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
     fake_backend,
 ):
-    model_name = "openai/gpt-5-nano"
+    model_name = llm_constants.LITELLM_OPENAI_GPT_5_LUNA
 
     opik_tracer = OpikTracer(
         tags=["adk-test"], metadata={"adk-metadata-key": "adk-metadata-value"}
@@ -647,7 +648,9 @@ def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
 
     root_agent = adk_agents.Agent(
         name="weather_time_agent",
-        model=adk_lite_llm.LiteLlm(model_name, reasoning_effort="minimal"),
+        model=adk_lite_llm.LiteLlm(
+            model_name, reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT
+        ),
         description=(
             "Agent to answer questions about the weather in a city (only 'New York' supported)."
         ),
@@ -709,7 +712,7 @@ def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
 def test_adk__litellm_used_for_openai_model__streaming_mode_is_SSE__usage_logged_in_openai_format(
     fake_backend,
 ):
-    model_name = "openai/gpt-5-nano"
+    model_name = llm_constants.LITELLM_OPENAI_GPT_5_LUNA
 
     opik_tracer = OpikTracer(
         tags=["adk-test"], metadata={"adk-metadata-key": "adk-metadata-value"}
@@ -717,7 +720,14 @@ def test_adk__litellm_used_for_openai_model__streaming_mode_is_SSE__usage_logged
 
     root_agent = adk_agents.Agent(
         name="weather_time_agent",
-        model=adk_lite_llm.LiteLlm(model_name, reasoning_effort="minimal"),
+        # litellm<1.97 sends gpt-5.4+ calls with tools and reasoning_effort
+        # through its Responses API bridge, which streams usage only when
+        # asked; google-adk<1.3.0 does not ask.
+        model=adk_lite_llm.LiteLlm(
+            model_name,
+            reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
+            stream_options={"include_usage": True},
+        ),
         description=(
             "Agent to answer questions about the weather in a city (only 'New York' supported)."
         ),

@@ -23,7 +23,7 @@ import pytest
 
 import opik
 
-from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_MINI
+from llm_constants import ANTHROPIC_CLAUDE_HAIKU, OPENAI_GPT_4O
 from opik_backend.executor_process import PROCESS_NETWORK_ISOLATION_ENV_VAR
 from opik_backend.jobs.optimizer import process_optimizer_job
 
@@ -150,9 +150,9 @@ def resolve_e2e_model() -> str:
 
     print(
         f"[e2e-preflight] Anthropic unusable ({rejection}); "
-        f"running against {OPENAI_GPT_MINI} instead."
+        f"running against {OPENAI_GPT_4O} instead."
     )
-    return OPENAI_GPT_MINI
+    return OPENAI_GPT_4O
 
 
 def pytest_configure(config: pytest.Config) -> None:
