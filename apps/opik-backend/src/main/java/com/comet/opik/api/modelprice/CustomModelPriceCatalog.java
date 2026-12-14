@@ -12,5 +12,8 @@ import java.util.List;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record CustomModelPriceCatalog(
         @Schema(description = "The list's version, as the list returns it; send it back as expected_version") long version,
-        @Schema(description = "The organization's rows by model and provider, then the built-in prices, by provider and model, less those a row of the same model and provider replaces") @NonNull List<CustomModelPriceCatalogEntry> entries) {
+        @Schema(description = "The organization's rows by model and provider, then the built-in prices, by provider and model, less those a row of the same model and provider replaces") @NonNull List<CustomModelPriceCatalogEntry> entries,
+        @Schema(description = "The organization's priced fields, as the list returns them; absent when custom rates are off") List<CustomModelPriceField> fields,
+        @Schema(description = "Fields every organization can rate without defining them; absent when custom rates are off") List<CustomModelPriceField> builtInFields,
+        @Schema(description = "Whether this organization can define fields and set custom rates") boolean customRatesEnabled) {
 }
