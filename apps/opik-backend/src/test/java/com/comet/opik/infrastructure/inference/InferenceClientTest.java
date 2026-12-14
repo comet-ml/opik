@@ -976,7 +976,8 @@ class InferenceClientTest {
         assertThat(single(getRequestedFor(urlPathEqualTo(JOB_PATH))).getHeader("Authorization"))
                 .isEqualTo("Bearer " + CREDENTIAL);
         assertThat(logs).anySatisfy(line -> assertThat(line)
-                .startsWith("opik-inference token file unusable, sending inference.credential instead"));
+                .startsWith("opik-inference token file unusable, path '%s'".formatted(tokenFile))
+                .endsWith("credentialFallback 'true'"));
         assertThat(logs).noneSatisfy(line -> assertThat(line).contains(CREDENTIAL));
     }
 
@@ -1065,6 +1066,40 @@ class InferenceClientTest {
         // The cached token is sent; after its 401 the re-read file's token once more, or nothing when it is gone.
         var expected = fileDeleted ? List.of("Bearer " + token) : List.of("Bearer " + token, "Bearer " + token);
         assertThat(authorizationHeaders(JOB_PATH)).isEqualTo(expected);
+    }
+
+    @Test
+    void getJobWhenTokenFileWasMissingReadsItAgainOnTheNextCall(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var tokenFile = directory.resolve("token");
+        var client = tokenFileClient(tokenFile, null, Duration.ofMinutes(1));
+        assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
+                .isExactlyInstanceOf(IllegalStateException.class);
+        var token = fakeToken();
+        Files.writeString(tokenFile, token);
+
+        client.getJob(JOB_ID, 0, false, later()).block();
+
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + token);
+    }
+
+    @Test
+    void getJobWhenUnauthorizedAndTokenFileGoneDropsTheRefusedToken(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
+        var refusedToken = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), refusedToken);
+        var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1));
+        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+        Files.delete(tokenFile);
+        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+        var newToken = fakeToken();
+        Files.writeString(tokenFile, newToken);
+        server.resetRequests();
+
+        client.getJob(JOB_ID, 0, false, later()).onErrorComplete().block();
+
+        // Within the refresh interval, yet the file is read again: the refused token was not kept.
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + newToken, "Bearer " + newToken);
     }
 
     static Stream<Arguments> unavailableBodies() {
