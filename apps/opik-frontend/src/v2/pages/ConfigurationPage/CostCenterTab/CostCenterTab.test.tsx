@@ -4985,6 +4985,61 @@ describe("CostCenterTab", () => {
       expect(name).toHaveAccessibleDescription("Enter a name");
     });
 
+    it("imports a file's custom rates, adding a field for a new key in the same save", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        updated: [{ before: shownList().rows[0], after: request.rows[0] }],
+        fields_created: [request.fields[1]],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.click(screen.getByText("File format"));
+      expect(screen.getByTestId("batch-update-format")).toHaveTextContent(
+        "Custom rates are keyed by usage key",
+      );
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: JSON.stringify({
+            "gpt-4o": {
+              litellm_provider: "openai",
+              input_cost_per_token: 0.000002,
+              custom_rates: { web_search_requests: 12, platform_fee: 0.5 },
+            },
+          }),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      const preview = await screen.findByTestId("batch-preview");
+      expect(preview).toHaveTextContent(
+        "Added field Platform fee (platform_fee)",
+      );
+      expect(preview).toHaveTextContent("rate platform_fee not set → 0.5");
+      const { request } = mutateAsync.mock.lastCall![0];
+      expect(request.fields).toEqual([
+        {
+          field_key: "web_search_requests",
+          label: "Web searches",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        },
+        {
+          field_key: "platform_fee",
+          label: "Platform fee",
+          category: "other",
+          unit: "unit",
+          rate_per: 1,
+        },
+      ]);
+      expect(request.rows[0].custom_rates).toEqual([
+        { field_key: "platform_fee", rate: "0.5" },
+        { field_key: "web_search_requests", rate: "12" },
+      ]);
+    });
+
     it("keeps fields and rates out of history while custom rates are off", async () => {
       const entries = (enabled: boolean) => {
         withRates(enabled);

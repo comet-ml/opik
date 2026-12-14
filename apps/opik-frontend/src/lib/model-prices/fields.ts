@@ -12,9 +12,9 @@ import {
   canonicalPrice,
   isDecimal,
   isPriceEdited,
+  shiftDecimalLeft,
   toEditableRow,
 } from "./rows";
-import { shiftDecimalLeft } from "./litellm";
 import { describeRatePer, unitName } from "./units";
 
 // The backend's limits (PricedFieldChecks). It checks them again on save, so these only catch a mistake early.

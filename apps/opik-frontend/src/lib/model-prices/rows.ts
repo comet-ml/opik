@@ -25,6 +25,14 @@ export const canonicalPrice = (value?: string | null): string => {
   return negative && plain !== "0" ? `-${plain}` : plain;
 };
 
+export const shiftDecimalLeft = (digits: string, places: number) => {
+  const [integer, fraction = ""] = digits.split(".");
+  const padded = integer.padStart(places + 1, "0");
+  const head = padded.slice(0, padded.length - places);
+  const tail = padded.slice(padded.length - places) + fraction;
+  return canonicalPrice(`${head}.${tail}`);
+};
+
 export const isPriceEdited = (
   base?: string | null,
   mine?: string | null,
