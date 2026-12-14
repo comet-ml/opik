@@ -194,13 +194,15 @@ def patch_sync_chat_completion_stream_manager(
         ) -> openai.lib.streaming.chat.ChatCompletionStream:
             chat_completion_stream = enter_func(self)
 
-            chat_completion_stream._raw_stream = patch_sync_stream(
-                stream=chat_completion_stream._raw_stream,
-                span_to_end=span_to_end,
-                trace_to_end=trace_to_end,
-                generations_aggregator=generations_aggregator,
-                finally_callback=finally_callback,
-            )
+            if hasattr(self, "opik_tracked_instance"):
+                delattr(self, "opik_tracked_instance")
+                chat_completion_stream._raw_stream = patch_sync_stream(
+                    stream=chat_completion_stream._raw_stream,
+                    span_to_end=self.span_to_end,
+                    trace_to_end=self.trace_to_end,
+                    generations_aggregator=self.opik_generations_aggregator,
+                    finally_callback=self.opik_finally_callback,
+                )
 
             return chat_completion_stream
 
@@ -212,6 +214,14 @@ def patch_sync_chat_completion_stream_manager(
             original_chat_completion_stream_manager_enter_method
         )
     )
+
+    # Kept on the instance, not in the class-level wrapper: the wrapper stays in
+    # place for every stream manager entered later, including untracked ones.
+    chat_completion_stream_manager.opik_tracked_instance = True
+    chat_completion_stream_manager.span_to_end = span_to_end
+    chat_completion_stream_manager.trace_to_end = trace_to_end
+    chat_completion_stream_manager.opik_generations_aggregator = generations_aggregator
+    chat_completion_stream_manager.opik_finally_callback = finally_callback
 
     return chat_completion_stream_manager
 
@@ -246,13 +256,15 @@ def patch_async_chat_completion_stream_manager(
         ) -> openai.lib.streaming.chat.AsyncChatCompletionStream:
             async_chat_completion_stream = await aenter_func(self)
 
-            async_chat_completion_stream._raw_stream = patch_async_stream(
-                stream=async_chat_completion_stream._raw_stream,
-                span_to_end=span_to_end,
-                trace_to_end=trace_to_end,
-                generations_aggregator=generations_aggregator,
-                finally_callback=finally_callback,
-            )
+            if hasattr(self, "opik_tracked_instance"):
+                delattr(self, "opik_tracked_instance")
+                async_chat_completion_stream._raw_stream = patch_async_stream(
+                    stream=async_chat_completion_stream._raw_stream,
+                    span_to_end=self.span_to_end,
+                    trace_to_end=self.trace_to_end,
+                    generations_aggregator=self.opik_generations_aggregator,
+                    finally_callback=self.opik_finally_callback,
+                )
 
             return async_chat_completion_stream
 
@@ -263,5 +275,14 @@ def patch_async_chat_completion_stream_manager(
             original_async_chat_completion_stream_manager_aenter_method
         )
     )
+
+    # Kept on the instance for the same reason as in the sync version above.
+    async_chat_completion_stream_manager.opik_tracked_instance = True
+    async_chat_completion_stream_manager.span_to_end = span_to_end
+    async_chat_completion_stream_manager.trace_to_end = trace_to_end
+    async_chat_completion_stream_manager.opik_generations_aggregator = (
+        generations_aggregator
+    )
+    async_chat_completion_stream_manager.opik_finally_callback = finally_callback
 
     return async_chat_completion_stream_manager

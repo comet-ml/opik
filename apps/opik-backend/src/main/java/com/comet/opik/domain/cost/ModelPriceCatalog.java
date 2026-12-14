@@ -9,7 +9,6 @@ import com.comet.opik.domain.cost.ModelPriceResolver.PriceMatch;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
-import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
@@ -191,12 +190,10 @@ public class ModelPriceCatalog {
                 .toList();
     }
 
-    // Without a provider, the alias follows each span's provider, so it has no single price. A span named like the alias
-    // pays the target's prices only when the alias decided its price, which it doesn't when the target prices nothing.
+    // A span named like the alias pays the target's prices only when the alias decided its price, which it doesn't when
+    // the target prices nothing. Without a target provider these are what a span with no provider pays: a span whose
+    // own provider prices the target pays that provider's price instead.
     private @Nullable CustomModelPriceRates aliasPrices(CustomModelPrice alias, Optional<PriceMatch> match) {
-        if (StringUtils.isBlank(alias.aliasProvider())) {
-            return null;
-        }
         return match.filter(found -> alias.equals(found.customRow()))
                 .map(ModelPriceCatalog::pricesOf)
                 .orElse(null);

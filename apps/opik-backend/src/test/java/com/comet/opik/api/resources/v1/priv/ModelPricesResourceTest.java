@@ -124,6 +124,22 @@ class ModelPricesResourceTest {
         return CustomModelPriceValidator.validate(new ArrayList<>(rows)).warnings();
     }
 
+    private static CustomModelPriceValidator.Problem problem(int row, String field,
+            CustomModelPriceValidator.Code code, String message) {
+        return CustomModelPriceValidator.Problem.builder().row(row).field(field).code(code).message(message).build();
+    }
+
+    private static CustomModelPriceValidator.Problem providerUnpriced(int row, String provider) {
+        return problem(row, "provider", CustomModelPriceValidator.Code.PROVIDER_UNPRICED,
+                "No built-in price is filed under '%s', so only these rows price its spans".formatted(provider));
+    }
+
+    private static CustomModelPriceValidator.Problem noBase(int row, String model, String provider) {
+        return problem(row, "model", CustomModelPriceValidator.Code.NO_BASE, """
+                No built-in price for '%s' on '%s': rates left unset bill nothing, and cached tokens bill at the \
+                input price""".formatted(model, provider));
+    }
+
     private static CustomModelPriceRow listedFixed(String model, String provider, String inputPrice,
             String outputPrice) {
         return CustomModelPriceRow.builder()
@@ -286,21 +302,7 @@ class ModelPricesResourceTest {
                         .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
                         .build());
 
-        var warnings = List.of(
-                CustomModelPriceValidator.Problem.builder()
-                        .row(0)
-                        .field("provider")
-                        .code(CustomModelPriceValidator.Code.PROVIDER_UNPRICED)
-                        .message("No built-in price is filed under 'ollama:local', so only these rows price its spans")
-                        .build(),
-                CustomModelPriceValidator.Problem.builder()
-                        .row(0)
-                        .field("model")
-                        .code(CustomModelPriceValidator.Code.NO_BASE)
-                        .message("""
-                                No built-in price for '%s' on 'ollama:local': rates left unset bill nothing, and \
-                                cached tokens bill at the input price""".formatted(model))
-                        .build());
+        var warnings = List.of(providerUnpriced(0, "ollama:local"), noBase(0, model, "ollama:local"));
         List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
         for (boolean dryRun : List.of(true, false)) {
             try (var response = put(body(readBack, list.version()), dryRun)) {
@@ -343,6 +345,45 @@ class ModelPricesResourceTest {
                             .deleted(List.of())
                             .unchanged(0)
                             .warnings(warningsOf(rows))
+                            .build());
+        }
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void dryRunWarnsThatAnAnyProviderAliasToATargetSeveralProvidersPricePricesNoSpanWithoutAProvider() {
+        replace(List.of());
+        var before = find();
+        String alias = randomModel();
+        String target = randomModel();
+        var rows = List.of(alias(alias, "", target, ""), fixed(target, "vllm", "1.00", "4.00"),
+                fixed(target, "ollama:local", "3.00", "4.00"));
+
+        try (var response = put(body(rows, before.version()), true)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                    .usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(CustomModelPriceReplaceResult.builder()
+                            .version(before.version())
+                            .saved(false)
+                            .created(sorted(listedAlias(alias, "", target, ""),
+                                    listedFixed(target, "vllm", "1", "4"),
+                                    listedFixed(target, "ollama:local", "3", "4")))
+                            .updated(List.of())
+                            .deleted(List.of())
+                            .unchanged(0)
+                            .warnings(List.of(
+                                    problem(0, "alias_of.provider",
+                                            CustomModelPriceValidator.Code.ALIAS_TARGET_NEEDS_PROVIDER, """
+                                                    Spans with no provider, or on one that doesn't price '%s', get \
+                                                    no price from this alias, as no single provider prices it under \
+                                                    that name. Pick the provider to price it like\
+                                                    """.formatted(target)),
+                                    providerUnpriced(1, "vllm"),
+                                    noBase(1, target, "vllm"),
+                                    providerUnpriced(2, "ollama:local"),
+                                    noBase(2, target, "ollama:local")))
                             .build());
         }
         assertThat(find()).isEqualTo(before);

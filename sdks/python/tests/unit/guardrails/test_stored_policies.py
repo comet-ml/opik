@@ -240,6 +240,39 @@ def test_build_rules__every_rule_type__merged_into_one_rule_list():
     ]
 
 
+def test_build_rules__custom_classifier_rules__prompt_or_model_kept():
+    policies = [
+        stored_policies.StoredPolicy(
+            name="policy_a",
+            rules=[
+                {
+                    "type": "CUSTOM_CLASSIFIER",
+                    "config": {"prompt": "Does the reply promise a refund?"},
+                }
+            ],
+        ),
+        stored_policies.StoredPolicy(
+            name="policy_b",
+            rules=[{"type": "CUSTOM_CLASSIFIER", "config": {"model_id": "model-1"}}],
+        ),
+    ]
+
+    built_rules = stored_policies.build_rules(policies)
+
+    assert [
+        config for rule in built_rules for config in rule.get_validation_configs()
+    ] == [
+        {
+            "type": schemas.ValidationType.CUSTOM_CLASSIFIER,
+            "config": {"prompt": "Does the reply promise a refund?"},
+        },
+        {
+            "type": schemas.ValidationType.CUSTOM_CLASSIFIER,
+            "config": {"model_id": "model-1"},
+        },
+    ]
+
+
 def test_build_rules__unknown_rule_type__error_raised():
     policies = [
         stored_policies.StoredPolicy(

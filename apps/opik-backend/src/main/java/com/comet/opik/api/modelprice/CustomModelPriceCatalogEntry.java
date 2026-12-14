@@ -18,7 +18,7 @@ public record CustomModelPriceCatalogEntry(
         @Schema(description = "The built-in price's mode, such as chat or embedding; null without a built-in price") String mode,
         @Schema(description = "The built-in rates the entry falls back to; null for custom and alias entries") CustomModelPriceRates builtIn,
         @Schema(description = "The rates a new span of this model and provider pays; all null for an alias") @NonNull CustomModelPriceRates prices,
-        @Schema(description = "For an alias whose target names a provider, the target's prices; otherwise null") CustomModelPriceRates aliasPrices,
+        @Schema(description = "For an alias, the target's rates a new span of this model and provider pays, a span with no provider for an any-provider alias; null when it pays none") CustomModelPriceRates aliasPrices,
         @Schema(description = "The organization's row, as the list returns it; null for a default") CustomModelPriceRow row,
         @Schema(description = "For a default, the organization's row under another name or provider that prices its spans now; null otherwise") CustomModelPriceRowRef pricedBy) {
 }

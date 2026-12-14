@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.bundle;
 
 import com.comet.opik.OpikApplication;
+import com.comet.opik.api.resources.utils.ProductionOnlyScan;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -62,7 +63,12 @@ class JsonUtilsConfigurationBundleTest {
             }
         };
 
-        application.initialize(bootstrap);
+        ProductionOnlyScan.hideTestClasses();
+        try {
+            application.initialize(bootstrap);
+        } finally {
+            ProductionOnlyScan.restore();
+        }
 
         int guiceIndex = indexOfType(registrationOrder, GuiceBundle.class);
         int jsonUtilsIndex = indexOfType(registrationOrder, JsonUtilsConfigurationBundle.class);
