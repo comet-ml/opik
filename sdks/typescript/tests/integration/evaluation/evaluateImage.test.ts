@@ -249,7 +249,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-single-url-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         // Validate experiment metadata
@@ -305,7 +305,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-data-url-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.experimentId).toBeDefined();
@@ -342,7 +342,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-cat-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
           temperature: 0.3, // Lower temperature for more deterministic outputs
           seed: 42,
         });
@@ -386,7 +386,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-input-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         const testResult = result.testResults[0];
@@ -430,7 +430,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: IMAGE_ONLY_MESSAGES,
           experimentName: `test-img-only-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.testResults.length).toBeGreaterThan(0);
@@ -469,7 +469,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: MULTI_IMAGE_MESSAGES,
           experimentName: `test-multi-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.testResults.length).toBeGreaterThan(0);
@@ -504,7 +504,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: MULTI_IMAGE_MESSAGES,
           experimentName: `test-mixed-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.experimentId).toBeDefined();
@@ -542,7 +542,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-empty-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.experimentId).toBeDefined();
@@ -574,7 +574,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-metrics-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
           scoringMetrics: [new Contains("contains", true)],
           scoringKeyMapping: {
             substring: "reference",
@@ -619,7 +619,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-mapping-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
           scoringMetrics: [new Contains("output_check", true)],
           scoringKeyMapping: {
             substring: "expected_output",
@@ -676,7 +676,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-missing-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
         });
 
         expect(result.experimentId).toBeDefined();
@@ -710,7 +710,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-batch-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
           nbSamples: 3, // Test all samples
         });
 
@@ -741,7 +741,7 @@ describe.skipIf(!shouldRunApiTests)(
           dataset,
           messages: SINGLE_IMAGE_MESSAGES,
           experimentName: `test-samples-${Date.now()}`,
-          model: "gpt-5",
+          model: "gpt-6-luna",
           nbSamples: 2, // Only process 2 samples
         });
 
