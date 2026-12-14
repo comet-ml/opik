@@ -1346,6 +1346,34 @@ describe("CostCenterTab", () => {
       expect(screen.queryByText(/won't have a price/)).toBeNull();
     });
 
+    it("lists a row that only carries custom rates, while they are off, as the default its spans pay", () => {
+      const ratesOnly = {
+        id: "row-5",
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed" as const,
+      };
+      catalogState.current = catalogOf(3, [
+        {
+          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
+          row: ratesOnly,
+        },
+        ...CATALOG.entries.slice(1, 3),
+      ]);
+      renderTab(ADMIN);
+
+      expect(within(rowOf("gpt-4o")).getByText("Default")).toBeVisible();
+      expect(rowAction("gpt-4o", /^(Delete|Restore)/)).toBeNull();
+
+      openRow("gpt-4o");
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getAllByText("Default").length).toBeGreaterThan(0);
+      expect(within(drawer).queryByText("Override")).toBeNull();
+      expect(
+        within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
+      ).toBeNull();
+    });
+
     it("offers no row action for built-in prices or to read-only users", () => {
       const { unmount } = renderTab(ADMIN);
 

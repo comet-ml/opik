@@ -56,6 +56,7 @@ import {
   inheritedPrice,
   isInformational,
   isSameSavedRow,
+  isSetAside,
   matchingNames,
   overrideFields,
   priceKeyOf,
@@ -234,7 +235,7 @@ const typeOf = (
 ): CatalogType => {
   if (loadedRow?.kind === "alias") return "alias";
   if (!builtIn) return "custom";
-  return loadedRow ? "override" : "default";
+  return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
 };
 
 const ModelPriceForm: React.FC<ModelPriceFormProps> = ({

@@ -516,6 +516,52 @@ describe("custom rates in the cost breakdown", () => {
     ).toBeTruthy();
   });
 
+  it("shows the seconds a video model's custom rate bills, and adds up", () => {
+    const sora: ModelPriceResolution = {
+      model: "sora-2",
+      provider: "openai",
+      cost: "0.8",
+      cost_source: "organization",
+      list_version: 6,
+      match: {
+        provider: "openai",
+        name_form: "exact",
+        row: {
+          model: "sora-2",
+          provider: "openai",
+          kind: "fixed",
+          custom_rates: [CUSTOM_RATES[0]],
+        },
+        type: "override",
+      },
+      lines: [
+        { name: "input", rate_per_million: "0", source: "none" },
+        { name: "output", rate_per_million: "0", source: "none" },
+        { name: "cache_read", rate_per_million: "0", source: "none" },
+        { name: "cache_write", rate_per_million: "0", source: "none" },
+      ],
+      unit_lines: [videoLine(8)],
+    };
+    resolve.mockReturnValue({ data: sora, isPending: false });
+    render(
+      <SpanCostBreakdown
+        span={{
+          ...span,
+          model: "sora-2",
+          usage: { video_duration_seconds: 8 },
+          total_estimated_cost: 0.8,
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Override")).toBeTruthy();
+    expect(screen.getByText("Video seconds")).toBeTruthy();
+    expect(screen.getByText("8 seconds")).toBeTruthy();
+    expect(screen.getByText("$0.1 / second")).toBeTruthy();
+    expect(screen.queryByText("Rate/1M tok")).toBeNull();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
   it("says no price applies when the model has none", () => {
     resolve.mockReturnValue({
       data: { ...OVERRIDE, cost: "0", cost_source: "none", match: null },
