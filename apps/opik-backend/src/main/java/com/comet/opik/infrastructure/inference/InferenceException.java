@@ -77,18 +77,25 @@ public class InferenceException extends RuntimeException {
 
     /**
      * A known code's retryability comes from the code, as in the Python client; a code this client doesn't know yet
-     * falls back to the envelope's own flag.
+     * falls back to the envelope's own flag. A 401 is {@code unauthorized} whatever its body: a proxy in front of the
+     * service answers it with text or HTML of its own.
      */
     static InferenceException fromResponse(int httpStatus, String retryAfterHeader, byte[] body) {
         var retryAfter = parseRetryAfter(retryAfterHeader);
-        ErrorEnvelope envelope;
+        ErrorEnvelope envelope = null;
+        Exception parseFailure = null;
         try {
             envelope = InferenceJson.MAPPER.readValue(body, ErrorEnvelope.class);
         } catch (IOException | RuntimeException exception) {
-            return upstreamError(httpStatus, retryAfter, exception);
+            parseFailure = exception;
+        }
+        if (httpStatus == InferenceErrorCode.UNAUTHORIZED.getHttpStatus()) {
+            var serviceMessage = envelope != null && envelope.error() != null ? envelope.error().message() : null;
+            return new InferenceException(InferenceErrorCode.UNAUTHORIZED.getValue(), false, httpStatus, retryAfter,
+                    serviceMessage, null);
         }
         if (envelope == null) {
-            return upstreamError(httpStatus, retryAfter, null);
+            return upstreamError(httpStatus, retryAfter, parseFailure);
         }
         var error = envelope.error();
         var retryable = InferenceErrorCode.find(error.code())
