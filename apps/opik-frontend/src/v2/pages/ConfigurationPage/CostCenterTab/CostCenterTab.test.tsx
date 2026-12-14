@@ -3718,6 +3718,28 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("installs only the opik-price skill and says it needs an admin's API key", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.mouseDown(
+        screen.getByRole("tab", { name: "Use the Opik skill" }),
+      );
+
+      expect(
+        screen.getByText(
+          "npx skills add comet-ml/opik-skills --skill opik-price",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          "The skill needs an Opik API key of an organization admin.",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/-g --all/)).toBeNull();
+      expect(screen.queryByText(/custom price fields/)).toBeNull();
+    });
+
     const pasteAndPreview = (value: string) => {
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.change(screen.getByRole("textbox"), { target: { value } });
