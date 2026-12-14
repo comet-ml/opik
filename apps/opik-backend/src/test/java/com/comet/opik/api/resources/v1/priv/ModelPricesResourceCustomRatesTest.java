@@ -128,6 +128,18 @@ class ModelPricesResourceCustomRatesTest {
                 .put("rate_per", 1000);
     }
 
+    private static CustomModelPriceUnitLine webSearchesLine(long amount, String cost) {
+        return CustomModelPriceUnitLine.builder()
+                .fieldKey(WEB_SEARCHES)
+                .label("Web searches")
+                .unit("request")
+                .rate("10")
+                .ratePer(1000)
+                .amount(amount)
+                .cost(cost)
+                .build();
+    }
+
     private static ObjectNode fixedWithRate(String model, String inputPrice, String fieldKey, String rate) {
         var row = JsonUtils.createObjectNode()
                 .put("model", model)
@@ -265,15 +277,7 @@ class ModelPricesResourceCustomRatesTest {
 
         // 1M input tokens at $1 per 1M, plus 2,500 searches at $10 per 1,000
         assertThat(resolution.cost()).isEqualTo("26");
-        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
-                .fieldKey(WEB_SEARCHES)
-                .label("Web searches")
-                .unit("request")
-                .rate("10")
-                .ratePer(1000)
-                .amount(2_500)
-                .cost("25")
-                .build());
+        assertThat(resolution.unitLines()).containsExactly(webSearchesLine(2_500, "25"));
     }
 
     @Test
@@ -444,15 +448,7 @@ class ModelPricesResourceCustomRatesTest {
 
         // The token cost is 7,000 text tokens at $1 per 1M plus 3,000 audio tokens at $40 per 1M: $0.127. The 3
         // searches at $10 per 1,000 bill on top of it.
-        var searchesLine = CustomModelPriceUnitLine.builder()
-                .fieldKey(WEB_SEARCHES)
-                .label("Web searches")
-                .unit("request")
-                .rate("10")
-                .ratePer(1000)
-                .amount(3)
-                .cost("0.03")
-                .build();
+        var searchesLine = webSearchesLine(3, "0.03");
         assertThat(resolution.unitLines()).containsExactly(searchesLine);
         assertThat(new BigDecimal(resolution.cost()))
                 .isEqualByComparingTo(new BigDecimal("0.127").add(new BigDecimal(searchesLine.cost())));
@@ -543,6 +539,25 @@ class ModelPricesResourceCustomRatesTest {
             assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
             assertThat(resolution.match().row()).isNull();
             assertThat(resolution.unitLines()).isNull();
+        });
+    }
+
+    @Test
+    void rateOnlyRowStandsInForItsDefaultAndPricesNoOtherWhileCustomRatesAreOff() {
+        replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        assertThat(catalog().entries()).filteredOn(entry -> entry.pricedBy() != null).isNotEmpty();
+
+        withCustomRatesOff(() -> {
+            var entries = catalog().entries();
+
+            assertThat(entries)
+                    .filteredOn(entry -> entry.model().equals("gpt-4o") && entry.provider().equals("openai"))
+                    .singleElement()
+                    .satisfies(entry -> {
+                        assertThat(entry.row()).isNotNull();
+                        assertThat(entry.prices()).isEqualTo(entry.builtIn());
+                    });
+            assertThat(entries).filteredOn(entry -> entry.pricedBy() != null).isEmpty();
         });
     }
 
