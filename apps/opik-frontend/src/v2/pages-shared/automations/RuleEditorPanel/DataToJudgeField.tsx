@@ -3,20 +3,13 @@ import { UseFormReturn } from "react-hook-form";
 import { Braces } from "lucide-react";
 
 import { FormErrorSkeleton, FormField, FormItem, FormMessage } from "@/ui/form";
-import { Description } from "@/ui/description";
-import { Tag } from "@/ui/tag";
 import IconTag from "@/shared/IconTag/IconTag";
-import { EVALUATORS_RULE_SCOPE } from "@/types/automations";
 import { EvaluationRuleFormType } from "@/v2/pages-shared/automations/RuleEditorPanel/schema";
+import { EXAMPLE_VARIABLE } from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
+import { VariableHint } from "@/v2/pages-shared/automations/RuleEditorPanel/PromptSectionHeader";
 import RuleEditorCard from "@/v2/pages-shared/automations/RuleEditorPanel/RuleEditorCard";
 import JudgePromptInput from "@/v2/pages-shared/automations/RuleEditorPanel/JudgePromptInput";
 import { RuleSampleData } from "@/v2/pages-shared/automations/RuleEditorPanel/useRuleSampleData";
-
-const EXAMPLE_VARIABLE: Record<EVALUATORS_RULE_SCOPE, string> = {
-  [EVALUATORS_RULE_SCOPE.trace]: "{{input}}",
-  [EVALUATORS_RULE_SCOPE.span]: "{{input}}",
-  [EVALUATORS_RULE_SCOPE.thread]: "{{context}}",
-};
 
 type DataToJudgeFieldProps = {
   form: UseFormReturn<EvaluationRuleFormType>;
@@ -51,9 +44,11 @@ const DataToJudgeField: React.FC<DataToJudgeFieldProps> = ({
             className="flex-none"
             hasError={Boolean(fieldState.error) || errors.length > 0}
             header={
-              <div className="comet-body-xs flex items-center gap-1.5">
+              <div className="comet-body-xs flex flex-1 items-center gap-1.5">
                 <IconTag icon={Braces} className="bg-emerald-300" />
                 <span>Data to judge</span>
+                <div className="flex-1" />
+                <VariableHint />
               </div>
             }
           >
@@ -67,17 +62,6 @@ const DataToJudgeField: React.FC<DataToJudgeFieldProps> = ({
               className="min-h-32"
             />
           </RuleEditorCard>
-          <Description className="px-0.5">
-            <span>{`The data of the ${scope} being scored, which changes with every ${scope}. Type`}</span>{" "}
-            <Tag variant="green" className="px-1 align-top font-mono">
-              {"{{"}
-            </Tag>{" "}
-            <span>to insert variables, such as</span>{" "}
-            <Tag variant="green" className="px-1 align-top font-mono">
-              {exampleVariable}
-            </Tag>
-            <span>. Keep instructions out of it: they go above.</span>
-          </Description>
           <FormMessage />
           {errors.map((message) => (
             <FormErrorSkeleton key={message}>{message}</FormErrorSkeleton>

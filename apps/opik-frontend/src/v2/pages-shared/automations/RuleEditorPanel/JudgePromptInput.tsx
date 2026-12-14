@@ -94,7 +94,7 @@ const JudgePromptInput: React.FC<JudgePromptInputProps> = ({
         </div>
       </FormControl>
       {showMedia && (
-        <div className="flex flex-col gap-1 px-2 pb-1">
+        <div className="flex shrink-0 flex-col gap-1 px-2 pb-1">
           {hasMedia && (
             <div className="flex flex-wrap items-center gap-1.5 px-1">
               {MEDIA_BUTTONS.map(({ type }) => (

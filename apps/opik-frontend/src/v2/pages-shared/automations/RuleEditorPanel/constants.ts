@@ -83,6 +83,18 @@ export const createJudgePrompt = (
   { id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content: userContent },
 ];
 
+export const EXAMPLE_VARIABLE: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: "{{input}}",
+  [EVALUATORS_RULE_SCOPE.span]: "{{input}}",
+  [EVALUATORS_RULE_SCOPE.thread]: "{{context}}",
+};
+
+export const WHOLE_OBJECT_VARIABLE: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: "{{trace}}",
+  [EVALUATORS_RULE_SCOPE.span]: "{{span}}",
+  [EVALUATORS_RULE_SCOPE.thread]: "{{context}}",
+};
+
 const INPUT_OUTPUT_DATA = "INPUT:\n{{input}}\n\nOUTPUT:\n{{output}}";
 
 export const DECISION_MODEL_DEFAULT_PROMPT = INPUT_OUTPUT_DATA;

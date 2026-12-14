@@ -53,7 +53,7 @@ describe("Judge prompt validation", () => {
     ).toBe(true);
   });
 
-  it("requires a user prompt", () => {
+  it("requires the data to judge", () => {
     expect(
       issues(
         LLMJudgeDetailsTraceFormSchema.safeParse(
@@ -61,7 +61,11 @@ describe("Judge prompt validation", () => {
         ),
       ),
     ).toEqual([
-      { message: "Prompt is required", path: ["messages", 1, "content"] },
+      {
+        message:
+          "Data to judge is required. Try {{trace}} to send the whole trace.",
+        path: ["messages", 1, "content"],
+      },
     ]);
   });
 
