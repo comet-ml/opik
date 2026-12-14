@@ -1,18 +1,15 @@
 package com.comet.opik.domain.cost;
 
 import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.ClientIds;
 import com.comet.opik.infrastructure.http.CorsFactory;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
-import lombok.AccessLevel;
-import lombok.Builder;
-import lombok.Getter;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.StringUtils;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.HashMap;
@@ -37,50 +34,36 @@ public class ModelPriceEvents {
 
     private final @NonNull AnalyticsService analyticsService;
 
-    @Getter
-    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-    public enum Client {
-        OPIK_UI("opik_ui"),
-        SDK("sdk"),
-        API("api");
-
-        private final String value;
-    }
-
-    @Builder(toBuilder = true)
-    public record Replace(String workspaceId, String userName, Client client, int rowCount, boolean dryRun) {
-    }
-
     // From headers the clients already send for ActiveClientsFilter. Any caller can set them, so this splits usage
     // and must never decide access.
-    public static Client clientOf(MultivaluedMap<String, String> headers) {
+    public static ModelPriceEventClient clientOf(MultivaluedMap<String, String> headers) {
         if (headers == null) {
-            return Client.API;
+            return ModelPriceEventClient.API;
         }
-        if (StringUtils.isNotBlank(headers.getFirst(CorsFactory.OPIK_BROWSER_ID_HEADER))) {
-            return Client.OPIK_UI;
+        if (ClientIds.browserId(headers.getFirst(CorsFactory.OPIK_BROWSER_ID_HEADER)).isPresent()) {
+            return ModelPriceEventClient.OPIK_UI;
         }
-        if (StringUtils.isNotBlank(headers.getFirst(CorsFactory.OPIK_CLIENT_ID_HEADER))) {
-            return Client.SDK;
+        if (ClientIds.sdkClientId(headers.getFirst(CorsFactory.OPIK_CLIENT_ID_HEADER)).isPresent()) {
+            return ModelPriceEventClient.SDK;
         }
-        return Client.API;
+        return ModelPriceEventClient.API;
     }
 
     // Called from the save's reactive chain, which can end on a Redis client thread that nothing may block. The work
     // moves off it, which also keeps an analytics bug from failing the save.
-    public void replaced(Replace replace, String organizationId, ModelPriceReplaceResult result) {
+    public void replaced(ModelPriceReplaceEvent replace, String organizationId, ModelPriceReplaceResult result) {
         Schedulers.boundedElastic().schedule(() -> analyticsService.trackEvent(
                 replace.dryRun() ? PREVIEWED : SAVED,
                 replacedProperties(replace, organizationId, result),
                 replace.userName()));
     }
 
-    public void rejected(Replace replace, String organizationId, Throwable error) {
+    public void rejected(ModelPriceReplaceEvent replace, String organizationId, Throwable error) {
         Schedulers.boundedElastic().schedule(() -> rejectedProperties(replace, organizationId, error)
                 .ifPresent(properties -> analyticsService.trackEvent(REJECTED, properties, replace.userName())));
     }
 
-    static Map<String, String> replacedProperties(Replace replace, String organizationId,
+    static Map<String, String> replacedProperties(ModelPriceReplaceEvent replace, String organizationId,
             ModelPriceReplaceResult result) {
         var diff = result.diff();
         Map<CustomModelPrice.Kind, Long> kinds = Stream.of(
@@ -104,7 +87,7 @@ public class ModelPriceEvents {
         return properties;
     }
 
-    static Optional<Map<String, String>> rejectedProperties(Replace replace, String organizationId,
+    static Optional<Map<String, String>> rejectedProperties(ModelPriceReplaceEvent replace, String organizationId,
             Throwable error) {
         var properties = commonProperties(replace, organizationId);
         properties.put("dry_run", String.valueOf(replace.dryRun()));
@@ -122,11 +105,12 @@ public class ModelPriceEvents {
         return Optional.empty();
     }
 
-    private static Map<String, String> commonProperties(Replace replace, String organizationId) {
+    private static Map<String, String> commonProperties(ModelPriceReplaceEvent replace, String organizationId) {
         var properties = new HashMap<String, String>();
         properties.put("workspace_id", replace.workspaceId());
         properties.put("organization_id", organizationId);
-        properties.put("client", replace.client() == null ? Client.API.getValue() : replace.client().getValue());
+        properties.put("client",
+                replace.client() == null ? ModelPriceEventClient.API.getValue() : replace.client().getValue());
         properties.put("row_count", String.valueOf(replace.rowCount()));
         return properties;
     }

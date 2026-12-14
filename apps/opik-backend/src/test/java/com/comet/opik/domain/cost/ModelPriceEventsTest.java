@@ -38,11 +38,11 @@ class ModelPriceEventsTest {
         return RandomStringUtils.secure().nextAlphanumeric(10).toLowerCase(Locale.ROOT);
     }
 
-    private static ModelPriceEvents.Replace replace(boolean dryRun) {
-        return ModelPriceEvents.Replace.builder()
+    private static ModelPriceReplaceEvent replace(boolean dryRun) {
+        return ModelPriceReplaceEvent.builder()
                 .workspaceId(WORKSPACE_ID)
                 .userName(randomName())
-                .client(ModelPriceEvents.Client.SDK)
+                .client(ModelPriceEventClient.SDK)
                 .rowCount(3)
                 .dryRun(dryRun)
                 .build();
@@ -201,19 +201,21 @@ class ModelPriceEventsTest {
     static Stream<Arguments> clientOf() {
         return Stream.of(
                 arguments(headers(Map.of(CorsFactory.OPIK_BROWSER_ID_HEADER, UUID.randomUUID().toString())),
-                        ModelPriceEvents.Client.OPIK_UI),
+                        ModelPriceEventClient.OPIK_UI),
                 arguments(headers(Map.of(CorsFactory.OPIK_CLIENT_ID_HEADER, "a".repeat(64))),
-                        ModelPriceEvents.Client.SDK),
+                        ModelPriceEventClient.SDK),
                 arguments(headers(Map.of(CorsFactory.OPIK_BROWSER_ID_HEADER, UUID.randomUUID().toString(),
-                        CorsFactory.OPIK_CLIENT_ID_HEADER, "a".repeat(64))), ModelPriceEvents.Client.OPIK_UI),
-                arguments(headers(Map.of(CorsFactory.OPIK_CLIENT_ID_HEADER, " ")), ModelPriceEvents.Client.API),
-                arguments(headers(Map.of()), ModelPriceEvents.Client.API),
-                arguments(null, ModelPriceEvents.Client.API));
+                        CorsFactory.OPIK_CLIENT_ID_HEADER, "a".repeat(64))), ModelPriceEventClient.OPIK_UI),
+                arguments(headers(Map.of(CorsFactory.OPIK_CLIENT_ID_HEADER, " ")), ModelPriceEventClient.API),
+                arguments(headers(Map.of(CorsFactory.OPIK_BROWSER_ID_HEADER, "not-a-uuid",
+                        CorsFactory.OPIK_CLIENT_ID_HEADER, "A".repeat(64))), ModelPriceEventClient.API),
+                arguments(headers(Map.of()), ModelPriceEventClient.API),
+                arguments(null, ModelPriceEventClient.API));
     }
 
     @ParameterizedTest
     @MethodSource
-    void clientOf(MultivaluedMap<String, String> headers, ModelPriceEvents.Client expected) {
+    void clientOf(MultivaluedMap<String, String> headers, ModelPriceEventClient expected) {
         assertThat(ModelPriceEvents.clientOf(headers)).isEqualTo(expected);
     }
 }

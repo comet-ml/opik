@@ -12,6 +12,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.cost.ModelPriceCatalog;
 import com.comet.opik.domain.cost.ModelPriceEvents;
 import com.comet.opik.domain.cost.ModelPriceMapper;
+import com.comet.opik.domain.cost.ModelPriceReplaceEvent;
 import com.comet.opik.domain.cost.ModelPriceReplaceRequest;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.ModelPriceValidationException;
@@ -110,7 +111,7 @@ public class ModelPricesResource {
                     .rows(replace.rows())
                     .expectedVersion(replace.expectedVersion())
                     .build();
-            var event = ModelPriceEvents.Replace.builder()
+            var event = ModelPriceReplaceEvent.builder()
                     .workspaceId(workspaceId)
                     .userName(userName)
                     .client(ModelPriceEvents.clientOf(requestContext.get().getHeaders()))
