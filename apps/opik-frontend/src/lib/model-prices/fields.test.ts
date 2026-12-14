@@ -4,8 +4,6 @@ import {
   describePerUnit,
   describeRateUnit,
   describeFieldChanges,
-  describeFieldRate,
-  describeRates,
   fieldByKey,
   fieldsOf,
   findField,
@@ -348,14 +346,6 @@ describe("priced fields", () => {
     ).toEqual([
       "Every price needs a name",
       '"web_search_requests" is listed twice',
-    ]);
-  });
-
-  it("describes rates with what they're quoted per", () => {
-    expect(describeFieldRate("10.0", WEB_SEARCH)).toBe("$10 per 1K requests");
-    expect(describeRates(ROW.custom_rates, fieldByKey([WEB_SEARCH]))).toEqual([
-      "Web searches: $10 per 1K requests",
-      "audio_input_tokens: 40",
     ]);
   });
 

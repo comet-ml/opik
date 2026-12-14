@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
+  CACHE_FIELDS,
   catalogTypeLabel,
   CatalogEntry,
   ModelPriceFieldDef,
@@ -36,7 +37,6 @@ import {
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
-  describeRates,
   fieldByKey,
 } from "@/lib/model-prices";
 import {
@@ -124,45 +124,65 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   size: 240,
 };
 
-export const CUSTOM_RATES_COLUMN_ID = "custom_rates";
+export const MORE_COLUMN_ID = "more";
 
-type CustomRatesMeta = { fields: Map<string, ModelPriceFieldDef> };
+type MoreMeta = {
+  fields: Map<string, ModelPriceFieldDef>;
+  onOpen?: (entry: CatalogEntry) => void;
+};
 
-const ratesOf = (
+// Every price besides input and output: the cache prices, then each custom rate by its field's name.
+export const morePricesOf = (
   entry: CatalogEntry,
   fields: Map<string, ModelPriceFieldDef>,
-) =>
-  entry.row?.kind === "alias"
-    ? []
-    : describeRates(entry.row?.custom_rates, fields);
+) => {
+  if (entry.row?.kind === "alias") return [];
+  return [
+    ...CACHE_FIELDS.filter((field) => entry.prices[field]).map(
+      (field) => PRICE_LABELS[field],
+    ),
+    ...(entry.row?.custom_rates ?? []).map(
+      (rate) => fields.get(rate.field_key)?.label ?? rate.field_key,
+    ),
+  ];
+};
 
-const CustomRatesCell = (context: CellContext<CatalogEntry, unknown>) => {
-  const { fields } = (context.column.columnDef.meta?.custom ??
-    {}) as Partial<CustomRatesMeta>;
-  const [first, ...more] = ratesOf(context.row.original, fields ?? new Map());
+const describeMore = (count: number) =>
+  `+${count} ${count === 1 ? "field" : "fields"}`;
+
+const MoreCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const { fields, onOpen } = (context.column.columnDef.meta?.custom ??
+    {}) as Partial<MoreMeta>;
+  const entry = context.row.original;
+  const labels = morePricesOf(entry, fields ?? new Map());
   return (
     <CellWrapper
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
-      {first ? (
+      {labels.length ? (
         <TooltipWrapper
           content={
             <span className="flex flex-col gap-0.5">
-              {[first, ...more].map((rate) => (
-                <span key={rate}>{rate}</span>
+              {labels.map((label, i) => (
+                <span key={i}>{label}</span>
               ))}
             </span>
           }
         >
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="truncate">{first}</span>
-            {more.length > 0 && (
-              <span className="shrink-0 text-muted-slate">
-                +{more.length} more
-              </span>
-            )}
-          </span>
+          <button
+            type="button"
+            className="min-w-0 max-w-full truncate text-left hover:underline"
+            aria-label={`${labels.length} more ${
+              labels.length === 1 ? "price" : "prices"
+            } for ${entry.model}: ${labels.join(", ")}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen?.(entry);
+            }}
+          >
+            {describeMore(labels.length)}
+          </button>
         </TooltipWrapper>
       ) : (
         <span>{NO_VALUE}</span>
@@ -171,16 +191,15 @@ const CustomRatesCell = (context: CellContext<CatalogEntry, unknown>) => {
   );
 };
 
-const customRatesColumn = (
-  fields: Map<string, ModelPriceFieldDef>,
-): ColumnData<CatalogEntry> => ({
-  id: CUSTOM_RATES_COLUMN_ID,
-  label: "Custom rates",
+const moreColumn = (meta: MoreMeta): ColumnData<CatalogEntry> => ({
+  id: MORE_COLUMN_ID,
+  label: "More",
   type: COLUMN_TYPE.string,
-  accessorFn: (entry) => ratesOf(entry, fields).join(" · ") || NO_VALUE,
-  cell: CustomRatesCell as never,
-  customMeta: { fields } satisfies CustomRatesMeta,
-  size: 200,
+  accessorFn: (entry) =>
+    morePricesOf(entry, meta.fields).join(", ") || NO_VALUE,
+  cell: MoreCell as never,
+  customMeta: meta,
+  size: 110,
 });
 
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
@@ -207,7 +226,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     cell: PriceCell as never,
     size: 140,
   })),
-  customRatesColumn(new Map()),
+  moreColumn({ fields: new Map() }),
   {
     id: "last_updated_at",
     label: "Last updated",
@@ -231,7 +250,7 @@ export const DEFAULT_SELECTED_COLUMNS = [
   "type",
   "input_price",
   "output_price",
-  CUSTOM_RATES_COLUMN_ID,
+  MORE_COLUMN_ID,
   "last_updated_at",
 ];
 
@@ -287,8 +306,8 @@ const PricesTable: React.FC<PricesTableProps> = ({
       }),
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(
         PRICE_COLUMNS.map((column) =>
-          column.id === CUSTOM_RATES_COLUMN_ID
-            ? customRatesColumn(fieldByKey(fields))
+          column.id === MORE_COLUMN_ID
+            ? moreColumn({ fields: fieldByKey(fields), onOpen })
             : column,
         ),
         { selectedColumns, columnsOrder },
@@ -305,7 +324,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove, fields],
+    [selectedColumns, columnsOrder, canEdit, onRemove, fields, onOpen],
   );
 
   const rowPinning = useMemo<RowPinningState>(

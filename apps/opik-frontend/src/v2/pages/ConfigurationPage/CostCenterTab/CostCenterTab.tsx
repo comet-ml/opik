@@ -57,7 +57,7 @@ import { useToast } from "@/ui/use-toast";
 import HistorySheet from "./HistorySheet";
 import { toCsvExportRows, toExportRows } from "./exportPrices";
 import PricesTable, {
-  CUSTOM_RATES_COLUMN_ID,
+  MORE_COLUMN_ID,
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
   PRICE_COLUMNS,
@@ -397,10 +397,10 @@ const CostCenterTab: React.FC = () => {
   const fields = useMemo(() => fieldsOf(list), [list]);
   const visibleColumns = customRatesEnabled
     ? PRICE_COLUMNS
-    : PRICE_COLUMNS.filter((column) => column.id !== CUSTOM_RATES_COLUMN_ID);
+    : PRICE_COLUMNS.filter((column) => column.id !== MORE_COLUMN_ID);
   const shownColumns = customRatesEnabled
     ? selectedColumns
-    : selectedColumns.filter((id) => id !== CUSTOM_RATES_COLUMN_ID);
+    : selectedColumns.filter((id) => id !== MORE_COLUMN_ID);
 
   const resetPage =
     <T,>(setter: (value: T) => void) =>

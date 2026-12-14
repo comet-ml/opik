@@ -507,30 +507,9 @@ export const isFieldInUseProblem = (found: ModelPriceProblem) =>
 export const countModels = (count: number) =>
   count === 1 ? "1 model" : `${count} models`;
 
-export const describeFieldRate = (
-  rate: string,
-  field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
-) =>
-  `$${canonicalPrice(rate)} per ${describeRatePer(field.rate_per, field.unit)}`;
-
 // For where the field's label and unit aren't at hand.
 export const describeRawRate = (rate: ModelPriceRate) =>
   `${rate.field_key} ${canonicalPrice(rate.rate)}`;
-
-export const describeRate = (
-  rate: ModelPriceRate,
-  fields: Map<string, ModelPriceFieldDef>,
-) => {
-  const field = fields.get(rate.field_key);
-  return field
-    ? `${field.label}: ${describeFieldRate(rate.rate, field)}`
-    : `${rate.field_key}: ${canonicalPrice(rate.rate)}`;
-};
-
-export const describeRates = (
-  rates: ModelPriceRate[] | null | undefined,
-  fields: Map<string, ModelPriceFieldDef>,
-) => (rates ?? []).map((rate) => describeRate(rate, fields));
 
 // Merges someone else's save into rates being edited, by usage key, as rebaseValues does for prices. A rate you
 // added, changed or removed keeps your change; every other key takes theirs, so a rate they added, changed or

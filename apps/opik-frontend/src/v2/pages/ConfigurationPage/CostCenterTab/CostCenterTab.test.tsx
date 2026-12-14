@@ -4042,9 +4042,7 @@ describe("CostCenterTab", () => {
       expect(
         screen.queryByRole("button", { name: "Manage fields" }),
       ).toBeNull();
-      expect(
-        screen.queryByRole("columnheader", { name: /Custom rates/ }),
-      ).toBeNull();
+      expect(screen.queryByRole("columnheader", { name: /More/ })).toBeNull();
       openRow("gpt-4o");
       expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
     });
@@ -4060,39 +4058,50 @@ describe("CostCenterTab", () => {
       expect(sentRows()[0]).not.toHaveProperty("custom_rates");
     });
 
-    it("shows a model's rates in the table", () => {
+    it("counts a model's prices besides input and output in the More column", () => {
       withRates();
       renderTab(ADMIN);
 
+      const more = within(rowOf("gpt-4o")).getByRole("button", {
+        name: "2 more prices for gpt-4o: Cache read, Web searches",
+      });
+      expect(more).toHaveTextContent("+2 fields");
+      expect(more).toHaveClass("truncate");
       expect(
-        within(rowOf("gpt-4o")).getByText("Web searches: $10 per 1K requests"),
-      ).toBeInTheDocument();
+        within(rowOf("acme-llama-70b")).queryByRole("button", {
+          name: /more price/,
+        }),
+      ).toBeNull();
+      expect(
+        within(rowOf("claude-sonnet-4-5")).getAllByText("-").length,
+      ).toBeGreaterThan(0);
     });
 
-    it("says how many more rates a model has than the column shows", () => {
+    it("names an unknown key in the More column and opens the model from it", () => {
       withRates();
       const loaded = shownList();
       catalogState.current = catalogOfList({
         ...loaded,
         rows: [
+          loaded.rows[0],
           {
-            ...loaded.rows[0],
-            custom_rates: [
-              { field_key: "audio_input_tokens", rate: "40" },
-              { field_key: "web_search_requests", rate: "10" },
-            ],
+            ...loaded.rows[1],
+            custom_rates: [{ field_key: "platform_fee", rate: "1" }],
           },
-          ...loaded.rows.slice(1),
+          ...loaded.rows.slice(2),
         ],
       });
       renderTab(ADMIN);
 
-      const row = rowOf("gpt-4o");
+      const more = within(rowOf("acme-llama-70b")).getByRole("button", {
+        name: "1 more price for acme-llama-70b: platform_fee",
+      });
+      expect(more).toHaveTextContent("+1 field");
+      fireEvent.click(more);
+
       expect(
-        within(row).getByText("Audio input tokens: $40 per 1M tokens"),
+        screen.getByRole("dialog", { name: "acme-llama-70b" }),
       ).toBeInTheDocument();
-      expect(within(row).getByText("+1 more")).toBeInTheDocument();
-      expect(within(row).queryByText(/^Web searches/)).toBeNull();
     });
 
     it("adds each custom rate to the cost formula", () => {
