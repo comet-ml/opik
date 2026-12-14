@@ -78,8 +78,8 @@ import java.util.function.Function;
  * the raw bytes are never held next to the parsed value.
  * <p>
  * Every call sends the token in {@code inference.tokenFile} when it is set, see {@link InferenceTokenFile}, otherwise
- * {@code inference.credential}. A call with the file's token answered 401 is sent once more with the file read again,
- * and never with the credential.
+ * {@code inference.credential}. A call answered 401 reads the file again and is sent once more only when it holds a
+ * different token, never with the credential.
  * <p>
  * Constructed whether or not ai-labels is enabled: the url and credential are only required when a call is made.
  */
@@ -410,16 +410,12 @@ public class InferenceClient {
 
     private <T> Mono<T> attempt(Call<T> call) {
         var retry = config.getRetry();
-        return bearerToken().flatMap(token -> sendInTime(call, token))
-                // Kubernetes may have rotated the token since the last read: one more try with the file read now.
+        return bearerToken().flatMap(token -> sendInTime(call, token)
+                // Kubernetes may have rotated the token since the last read: one more try if the file has a new one.
                 .onErrorResume(failure -> tokenFile != null && failure instanceof InferenceException exception
-                        && exception.isUnauthorized(), failure -> {
-                            log.warn(
-                                    "opik-inference token refused, retrying once with the token file re-read, method '{}', path '{}'",
-                                    call.method(), call.path());
-                            return tokenFile.reread().flatMap(token -> sendInTime(call, token))
-                                    .switchIfEmpty(Mono.error(failure));
-                        })
+                        && exception.isUnauthorized(),
+                        failure -> tokenFile.reread(token).flatMap(reread -> sendInTime(call, reread))
+                                .switchIfEmpty(Mono.error(failure))))
                 .retryWhen(RetryUtils.untilDeadline(retry.getMaxRetries(), retry.getBaseBackoff().toJavaDuration(),
                         call.deadline(),
                         failure -> failure instanceof InferenceException exception && isRetried(call, exception),

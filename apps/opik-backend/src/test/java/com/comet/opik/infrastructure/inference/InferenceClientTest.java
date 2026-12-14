@@ -1015,8 +1015,8 @@ class InferenceClientTest {
         var actualHeaders = server.findAll(getRequestedFor(urlPathEqualTo(JOB_PATH))).stream()
                 .map(request -> request.getHeader("Authorization"))
                 .toList();
-        // The file's token, then the same again after the 401's re-read; the credential once the file is gone.
-        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + token, "Bearer " + CREDENTIAL);
+        // The file's token, not resent as the file holds no other; the credential once the file is gone.
+        assertThat(actualHeaders).containsExactly("Bearer " + token, "Bearer " + CREDENTIAL);
         assertThat(thrown.get()).isExactlyInstanceOf(InferenceException.class);
         assertThat(ExceptionUtils.getStackTrace(thrown.get())).doesNotContain(token).doesNotContain(CREDENTIAL);
         assertThat(logs).isNotEmpty().noneSatisfy(line -> assertThat(line).contains(token));
@@ -1046,29 +1046,90 @@ class InferenceClientTest {
         assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + oldToken, "Bearer " + newToken);
     }
 
+    @Test
+    void getJobWhenUnauthorizedAndTokenFileUnchangedFailsWithoutResending(@TempDir Path directory) throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var refusedToken = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), refusedToken);
+        var refreshInterval = Duration.ofMinutes(1);
+        var start = Instant.now();
+        var clock = new TopicsTestClock(start);
+        var client = tokenFileClient(tokenFile, CREDENTIAL, refreshInterval, clock);
+        client.getJob(JOB_ID, 0, false, later()).block();
+        server.resetAll();
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
+        clock.set(start.plus(refreshInterval).minusMillis(1));
+
+        var logs = LogCaptureUtils.logEventsOf(() -> {
+            assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
+            assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
+        });
+
+        // One request per call, never the credential, and one warning for both.
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + refusedToken, "Bearer " + refusedToken);
+        assertThat(logs).filteredOn(line -> line.startsWith("opik-inference refused the token"))
+                .containsExactly("opik-inference refused the token, and the token file holds no other, path '%s'"
+                        .formatted(tokenFile));
+        // The refused token kept its first read's time: at the end of that interval the file is read again.
+        var newToken = fakeToken();
+        Files.writeString(tokenFile, newToken);
+        server.resetAll();
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        clock.set(start.plus(refreshInterval));
+
+        client.getJob(JOB_ID, 0, false, later()).block();
+
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + newToken);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void getJobWhenUnauthorizedAgainFailsWithoutFallingBackToTheCredential(boolean fileDeleted,
-            @TempDir Path directory) throws IOException {
-        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(unauthorized()));
-        var token = fakeToken();
-        var tokenFile = Files.writeString(directory.resolve("token"), token);
+    void getJobWhenUnauthorizedWithANonJsonBodyRereadsTheTokenFile(boolean rotated, @TempDir Path directory)
+            throws IOException {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(jobView()));
+        var oldToken = fakeToken();
+        var newToken = fakeToken();
+        var tokenFile = Files.writeString(directory.resolve("token"), oldToken);
         var client = tokenFileClient(tokenFile, CREDENTIAL, Duration.ofMinutes(1));
-
-        assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
-                .isExactlyInstanceOf(InferenceException.class)
-                .satisfies(exception -> assertThat(((InferenceException) exception).isUnauthorized()).isTrue());
-        if (fileDeleted) {
-            Files.delete(tokenFile);
+        client.getJob(JOB_ID, 0, false, later()).block();
+        if (rotated) {
+            Files.writeString(tokenFile, newToken);
         }
-        server.resetRequests();
+        server.resetAll();
+        // As a proxy in front of the service answers it.
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).withHeader("Authorization", equalTo("Bearer " + oldToken))
+                .willReturn(aResponse().withStatus(401).withHeader("Content-Type", "text/html")
+                        .withBody("<html><body>401 Authorization Required</body></html>")));
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).withHeader("Authorization", equalTo("Bearer " + newToken))
+                .willReturn(jobView()));
+
+        if (rotated) {
+            assertThat(client.getJob(JOB_ID, 0, false, later()).block().status()).isEqualTo(JobStatus.RUNNING);
+        } else {
+            assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
+        }
+
+        // Unauthorized, so never retried as upstream_error: the new token once when there is one, nothing more.
+        var expected = rotated
+                ? List.of("Bearer " + oldToken, "Bearer " + newToken)
+                : List.of("Bearer " + oldToken);
+        assertThat(authorizationHeaders(JOB_PATH)).isEqualTo(expected);
+    }
+
+    @Test
+    void getJobWhenUnauthorizedWithANonJsonBodyAndNoTokenFileFailsAtOnce() {
+        server.stubFor(get(urlPathEqualTo(JOB_PATH)).willReturn(aResponse().withStatus(401)
+                .withHeader("Content-Type", "text/plain").withBody("Unauthorized")));
+
         assertThatThrownBy(() -> client.getJob(JOB_ID, 0, false, later()).block())
                 .isExactlyInstanceOf(InferenceException.class)
-                .satisfies(exception -> assertThat(((InferenceException) exception).isUnauthorized()).isTrue());
-
-        // The cached token is sent; after its 401 the re-read file's token once more, or nothing when it is gone.
-        var expected = fileDeleted ? List.of("Bearer " + token) : List.of("Bearer " + token, "Bearer " + token);
-        assertThat(authorizationHeaders(JOB_PATH)).isEqualTo(expected);
+                .satisfies(exception -> {
+                    var actual = (InferenceException) exception;
+                    assertThat(actual.getCode()).isEqualTo("unauthorized");
+                    assertThat(actual.isRetryable()).isFalse();
+                    assertThat(actual.getHttpStatus()).isEqualTo(401);
+                });
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + CREDENTIAL);
     }
 
     @Test
@@ -1102,8 +1163,8 @@ class InferenceClientTest {
 
         assertUnauthorized(() -> client.getJob(JOB_ID, 0, false, later()).block());
 
-        // The refused token was not kept, so the file is read again: the new token, then the same after its 401.
-        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + newToken, "Bearer " + newToken);
+        // The refused token was not kept, so the file is read again: the new token, not resent after its 401.
+        assertThat(authorizationHeaders(JOB_PATH)).containsExactly("Bearer " + newToken);
     }
 
     @Test

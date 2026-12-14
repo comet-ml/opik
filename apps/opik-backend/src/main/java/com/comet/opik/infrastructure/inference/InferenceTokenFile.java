@@ -32,7 +32,8 @@ final class InferenceTokenFile {
     private final String fallback;
     private final Clock clock;
     private final AtomicReference<Read> last = new AtomicReference<>();
-    private final AtomicReference<Instant> lastWarning = new AtomicReference<>();
+    private final AtomicReference<Instant> lastUnusableWarning = new AtomicReference<>();
+    private final AtomicReference<Instant> lastRefusalWarning = new AtomicReference<>();
 
     InferenceTokenFile(@NonNull String path, @NonNull Duration refreshInterval, String fallback,
             @NonNull Clock clock) {
@@ -51,26 +52,40 @@ final class InferenceTokenFile {
         // Concurrent calls past the interval may each read the file: harmless, the last read wins.
         return Offload.blocking(() -> {
             var token = readFile();
-            return token != null ? token : fallback;
-        });
-    }
-
-    /**
-     * Reads the file now, whatever the interval, for a call the service refused as unauthorized: the file's token, or
-     * empty when it has none. Never the fallback, which would hide why the file's token was refused. When the file has
-     * none, the refused token is dropped too, so the next call reads the file again.
-     */
-    Mono<String> reread() {
-        return Offload.blocking(() -> {
-            var token = readFile();
             if (token == null) {
-                last.set(null);
+                return fallback;
             }
+            last.set(new Read(token, clock.instant()));
             return token;
         });
     }
 
-    /** The file's token, kept for the next calls, or null when the file is missing or empty. */
+    /**
+     * Reads the file now, whatever the interval, for a call the service refused as unauthorized: a token to send once
+     * more, or empty when the file holds none other than the refused one. Never the fallback, which would hide why the
+     * file's token was refused. A file holding no token drops the refused one, so the next call reads the file again;
+     * a file still holding it keeps its first read's time, so the refused token isn't kept any longer for it.
+     */
+    Mono<String> reread(@NonNull String refused) {
+        return Offload.blocking(() -> {
+            var token = readFile();
+            if (token == null) {
+                last.set(null);
+                return null;
+            }
+            if (token.equals(refused)) {
+                warnOncePerInterval(lastRefusalWarning,
+                        "opik-inference refused the token, and the token file holds no other, path '{}'");
+                return null;
+            }
+            last.set(new Read(token, clock.instant()));
+            warnOncePerInterval(lastRefusalWarning,
+                    "opik-inference refused the token, sending the call once more with the token file's new one, path '{}'");
+            return token;
+        });
+    }
+
+    /** The file's token, or null when the file is missing or empty. */
     private String readFile() {
         String token;
         try {
@@ -82,21 +97,28 @@ final class InferenceTokenFile {
         }
         if (token == null) {
             logUnusable("empty");
-            return null;
         }
-        last.set(new Read(token, clock.instant()));
         return token;
     }
 
-    /** At most once per refresh interval: while the file is unusable, every call reads it. */
     private void logUnusable(String reason) {
+        if (isWarningDue(lastUnusableWarning)) {
+            log.warn("opik-inference token file unusable, path '{}', reason '{}', credentialFallback '{}'",
+                    path, reason, fallback != null);
+        }
+    }
+
+    private void warnOncePerInterval(AtomicReference<Instant> lastWarning, String message) {
+        if (isWarningDue(lastWarning)) {
+            log.warn(message, path);
+        }
+    }
+
+    /** At most once per refresh interval: while the file is unusable or its token refused, every call gets here. */
+    private boolean isWarningDue(AtomicReference<Instant> lastWarning) {
         var now = clock.instant();
         var previous = lastWarning.get();
-        if ((previous != null && now.isBefore(previous.plus(refreshInterval)))
-                || !lastWarning.compareAndSet(previous, now)) {
-            return;
-        }
-        log.warn("opik-inference token file unusable, path '{}', reason '{}', credentialFallback '{}'",
-                path, reason, fallback != null);
+        return (previous == null || !now.isBefore(previous.plus(refreshInterval)))
+                && lastWarning.compareAndSet(previous, now);
     }
 }
