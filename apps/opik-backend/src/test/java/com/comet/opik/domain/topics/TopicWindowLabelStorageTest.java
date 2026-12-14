@@ -95,8 +95,8 @@ class TopicWindowLabelStorageTest {
     private static final TopicsTestData.Traces TRACES = TopicsTestData.Traces.synthetic(BUILT, NIGHT, 7);
     /** One trace every 72 minutes over the window. */
     private static final int SPREAD = 600;
-    /** A cut pass's deadline: past its first page's insert, which takes well under a second, then the stalled one. */
-    private static final Duration CUT_AFTER = Duration.ofMillis(1500);
+    /** A cut pass's deadline: past its first page's insert, which takes well under 500 ms, then the stalled one. */
+    private static final Duration CUT_AFTER = Duration.ofMillis(500);
     private static final TopicsTestData.Traces SPREAD_TRACES = TopicsTestData.Traces.spread(SPREAD, NIGHT,
             WINDOW_DAYS, 3);
     // The app needs Redis to start; no test here uses it.
@@ -120,6 +120,10 @@ class TopicWindowLabelStorageTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true")))
                 .build());
     }
@@ -709,9 +713,13 @@ class TopicWindowLabelStorageTest {
                                 : Mono.error(new IllegalStateException("insert failed")))
                         .when(broken).insert(any());
                 outcome = label(service(config, windowDAO, broken), workspaceId, projectId,
-                        Instant.now().plusSeconds(cut ? 1 : 60));
+                        Instant.now().plus(cut ? CUT_AFTER : Duration.ofMinutes(1)));
                 assertThat(outcome).as("night %d", night).isIn(LabelPassOutcome.COMPLETE,
                         cut ? LabelPassOutcome.CUT : LabelPassOutcome.FAILED);
+                if (outcome == LabelPassOutcome.CUT) {
+                    // The deadline came at the stalled insert, past the real ones.
+                    assertThat(calls).as("night %d", night).hasValueGreaterThan(after);
+                }
                 if (outcome != LabelPassOutcome.COMPLETE) {
                     cutOrFailedPasses++;
                     if (random.nextBoolean()) {

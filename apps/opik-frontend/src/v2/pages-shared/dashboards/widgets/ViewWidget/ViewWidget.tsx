@@ -12,7 +12,6 @@ import {
 } from "@/store/DashboardStore";
 import {
   DASHBOARD_SCOPE,
-  DASHBOARD_TYPE,
   DashboardWidgetComponentProps,
   WIDGET_TYPE,
   ViewWidgetType,
@@ -44,10 +43,6 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
   const canProposeArtifacts = useCanProposeArtifacts();
   const dateRange = useDashboardStore(
     (state) => selectRuntimeConfig(state)?.dateRange ?? DEFAULT_DATE_PRESET,
-  );
-  const hasDateRange = useDashboardStore(
-    (state) =>
-      selectRuntimeConfig(state)?.dashboardType !== DASHBOARD_TYPE.EXPERIMENTS,
   );
   const { dashboardId, dashboardScope } = useDashboardStore(
     useShallow((state) => ({
@@ -84,11 +79,8 @@ const ViewWidget: React.FunctionComponent<DashboardWidgetComponentProps> = ({
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
 
   const { intervalStart, intervalEnd } = useMemo(
-    () =>
-      hasDateRange
-        ? calculateIntervalConfig(dateRange)
-        : { intervalStart: undefined, intervalEnd: undefined },
-    [dateRange, hasDateRange],
+    () => calculateIntervalConfig(dateRange),
+    [dateRange],
   );
 
   const {

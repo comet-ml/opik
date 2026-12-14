@@ -48,6 +48,25 @@ describe("validatePrice", () => {
     expect(validatePrice("input_price", "0")).toBeUndefined();
   });
 
+  it("says an empty cache price falls back to the built-in one only when there is one", () => {
+    const builtIn = {
+      model: "gpt-4o",
+      provider: "openai",
+      input_price: "2.5",
+      cache_read_price: "1.25",
+    };
+
+    expect(
+      validatePrice("cache_read_price", "0", undefined, builtIn)?.message,
+    ).toBe("Must be above 0. Leave it empty to use the built-in cache price");
+    expect(
+      validatePrice("cache_write_price", "0", undefined, builtIn)?.message,
+    ).toBe("Must be above 0. Leave it empty for no cache price");
+    expect(validatePrice("cache_read_price", "0")?.message).toBe(
+      "Must be above 0. Leave it empty for no cache price",
+    );
+  });
+
   it.each([["0"], ["0.000"], ["-0"], [" 0 "]])(
     "accepts a zero cache price when the input price is %j, since it bills like an empty one",
     (inputPrice) => {
@@ -73,8 +92,7 @@ describe("validatePrice", () => {
         row: null,
         field: "cache_read_price",
         code: "cache_price_not_positive",
-        message:
-          "Must be above 0. Leave it empty to use the built-in cache price",
+        message: "Must be above 0. Leave it empty for no cache price",
       });
     },
   );

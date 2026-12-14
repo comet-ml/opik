@@ -2302,6 +2302,56 @@ class GetTracesByProjectResourceTest {
                     values.all(), filters, Map.of());
         }
 
+        Stream<Arguments> whenFilterMetadataKeyStartsWithDigits__thenReturnTracesFiltered() {
+            return getFilterTestArguments().flatMap(args -> Stream.of(
+                    Arguments.of(args.get()[0], args.get()[1], "8EyFfXPPA7",
+                            (Function<String, Object>) value -> Map.of("8EyFfXPPA7", value)),
+                    Arguments.of(args.get()[0], args.get()[1], "parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value)))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void whenFilterMetadataKeyStartsWithDigits__thenReturnTracesFiltered(String endpoint,
+                TracePageTestAssertion testAssertion, String key, Function<String, Object> metadataWithValue) {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var value = RandomStringUtils.secure().nextAlphanumeric(10);
+            var traces = PodamFactoryUtils.manufacturePojoList(factory, Trace.class)
+                    .stream()
+                    .map(trace -> setCommonTraceDefaults(trace.toBuilder())
+                            .projectName(projectName)
+                            .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
+                            .build())
+                    .collect(Collectors.toCollection(ArrayList::new));
+            traces.set(0, traces.getFirst().toBuilder()
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
+                    .build());
+
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+            var expectedTraces = List.of(traces.getFirst());
+            var unexpectedTraces = List.of(createTrace().toBuilder()
+                    .projectId(null)
+                    .build());
+            traceResourceClient.batchCreateTraces(unexpectedTraces, apiKey, workspaceName);
+
+            var filters = List.of(TraceFilter.builder()
+                    .field(TraceField.METADATA)
+                    .operator(Operator.EQUAL)
+                    .key(key)
+                    .value(value)
+                    .build());
+
+            var values = testAssertion.transformTestParams(traces, expectedTraces, unexpectedTraces);
+
+            testAssertion.assertTest(projectName, null, apiKey, workspaceName, values.expected(), values.unexpected(),
+                    values.all(), filters, Map.of());
+        }
+
         @ParameterizedTest
         @MethodSource("getFilterTestArguments")
         void whenFilterMetadataEqualBoolean__thenReturnTracesFiltered(String endpoint,

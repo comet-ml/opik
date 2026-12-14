@@ -44,19 +44,13 @@ A few things to know before you ask:
 
 <Steps>
   <Step title="Open Ollie from the dashboard">
-    Start from the dashboard the widget belongs on, so Ollie can add it there in one click:
-
-    - Click **Add widget** in a section header and choose **Ask Ollie**.
-    - In an empty section, click the **Ask Ollie** card.
-    - In the **Add widget** dialog, click **Ask Ollie** next to **Need a custom widget?**.
+    Start from the dashboard the widget belongs on, so Ollie can add it there in one click: click **Add widget** in a section header or in an empty section, then click **Ask Ollie** at the top of the panel.
 
     Ollie opens in the sidebar and asks what the widget should show. You can also open Ollie from any other page and ask for a chart; you then pick the dashboard when you add it.
 
     <Frame>
-      <img src="/img/production/dashboard_ollie_add_widget_menu.png" alt="The Add widget menu of an empty section, with Pick a chart and Ask Ollie" />
+      <img src="/img/production/dashboard_add_widget_panel.png" alt="The Add widget panel with Ask Ollie at the top" />
     </Frame>
-
-    On a built-in dashboard such as **Project overview**, which can't be edited, Ollie adds the widget to a new or existing dashboard of the project instead.
   </Step>
   <Step title="Describe the widget">
     Say what to measure, how to break it down, and which period to cover. Ollie writes the query, runs it, and draws the result in the chat.
@@ -77,7 +71,8 @@ A few things to know before you ask:
 </Frame>
 
 - **Badge and freshness:** the title carries an owl badge, **Created with Ollie**. The header shows when the data was last computed, with a refresh icon next to it.
-- **Date range:** on project dashboards and Multi-project dashboards the widget follows the dashboard's [date range](/tracing/dashboards/dashboards#date-range), so changing the range changes the widget. Experiments dashboards have no date range, so the widget shows whatever period its query covers.
+- **Date range:** the widget follows the dashboard's [date range](/tracing/dashboards/dashboards#date-range), so changing the range changes the widget. A widget built on experiment results shows whatever period its query covers.
+- **Project scope:** on a project dashboard, the widget reads that project's data, including its experiments. On a workspace dashboard, it can combine projects.
 - **Theme:** the widget follows the light or dark theme of Opik.
 - **Size:** Ollie picks a size that fits the content. Drag the widget's edge to resize it, down to one column by one row.
 - **Saved table settings:** when you sort a table or resize its columns on a dashboard you can edit, Opik saves those settings with the widget, so everyone who opens the dashboard sees the same table. On a read-only dashboard your changes last until you leave the page.

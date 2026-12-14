@@ -5455,17 +5455,16 @@ class TracesResourceTest {
         @Test
         @DisplayName("when batch update with max size (1000), then success")
         void batchUpdate__whenMaxSize__thenSuccess() {
-            // Create 1000 traces
-            var ids = new HashSet<UUID>();
-            for (int i = 0; i < 1000; i++) {
-                var trace = factory.manufacturePojo(Trace.class).toBuilder()
-                        .projectName(DEFAULT_PROJECT)
-                        .tags(Set.of("old-tag"))
-                        .feedbackScores(null)
-                        .build();
-                var id = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
-                ids.add(id);
-            }
+            // Create 1000 traces in one batch, the most a batch accepts
+            var traces = IntStream.range(0, 1000)
+                    .mapToObj(i -> factory.manufacturePojo(Trace.class).toBuilder()
+                            .projectName(DEFAULT_PROJECT)
+                            .tags(Set.of("old-tag"))
+                            .feedbackScores(null)
+                            .build())
+                    .toList();
+            traceResourceClient.batchCreateTraces(traces, API_KEY, TEST_WORKSPACE);
+            var ids = traces.stream().map(Trace::id).collect(Collectors.toSet());
 
             var batchUpdate = TraceBatchUpdate.builder()
                     .ids(ids)

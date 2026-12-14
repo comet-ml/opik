@@ -2,15 +2,14 @@ import { test, expect } from '@e2e/fixtures';
 import { DashboardsPage } from '@e2e/pom/dashboards.page';
 import {
   ProjectDashboardsPage,
-  DEFAULT_PROJECT_VIEW_ID,
   DEFAULT_PROJECT_VIEW_NAME,
-  DEFAULT_PROJECT_VIEW_SECTION,
+  DEFAULT_PROJECT_VIEW_SECTIONS,
 } from '@e2e/pom/project-dashboards.page';
 
 /**
  * Project dashboards stay in the project they were made in, and a `dashboardId`
- * from somewhere else falls back to the built-in template (OPIK-7791, shipped in
- * 2.2.60 by opik#8240).
+ * from somewhere else falls back to the project's Dashboards list (OPIK-7791,
+ * shipped in 2.2.60 by opik#8240).
  *
  * A project dashboard lives in a second collection — `insights-views`, keyed on
  * `project_id` — while the workspace Dashboards list reads `dashboards`, keyed on
@@ -24,7 +23,7 @@ import {
  * path that does it. Scoping that is too tight takes people's dashboards away
  * from them. The fallback is the half with no coverage anywhere: the page has to
  * notice that the id it was handed belongs to another project and quietly land
- * on the default template instead of rendering someone else's view.
+ * on its own list instead of rendering someone else's view.
  *
  * The seed carries a workspace-scoped dashboard nobody touches as well, because
  * "the project view is not in the workspace list" would pass just as well against
@@ -34,9 +33,7 @@ test.describe(
   'Project dashboard scoping',
   { tag: ['@t2-cuj', '@area:dashboards'] },
   () => {
-    // The built-in template renders a dozen widgets, each of which issues its own
-    // metrics read on mount. Declared on the describe so it covers the fixture's
-    // four seed writes too.
+    // Declared on the describe so it covers the fixture's four seed writes too.
     test.slow();
 
     test(
@@ -100,113 +97,106 @@ test.describe(
     );
 
     test(
-      'the view picker offers the dashboard in its own project and opens it, and does not offer it in another',
+      'the list offers the dashboard in its own project and opens it, and does not offer it in another',
       { tag: ['@cap:dashboards.open-dashboard'] },
       async ({ projectScopedDashboard, page }) => {
         const { view, viewSectionTitle, ownerProject, otherProject } = projectScopedDashboard;
 
         const owner = new ProjectDashboardsPage(page, ownerProject.id);
 
-        await test.step('A fresh project opens on the built-in template', async () => {
+        await test.step("The list offers this project's own dashboard", async () => {
           await owner.goto();
           await owner.waitForReady();
-          expect(owner.currentDashboardId(), 'the default view a project resolves to').toBe(
-            DEFAULT_PROJECT_VIEW_ID,
-          );
-        });
-
-        await test.step("The picker offers this project's own view", async () => {
-          await owner.openViewPicker(DEFAULT_PROJECT_VIEW_NAME);
           await expect(
-            owner.viewOption(view.name),
-            "the view created in this project is offered in this project's picker",
+            owner.row(view.name),
+            "the view created in this project is listed in this project",
           ).toHaveCount(1);
         });
 
-        await test.step('Selecting it opens that dashboard rather than the template', async () => {
-          await owner.selectView(view.name, view.id);
-          await expect(
-            owner.viewPickerShowing(view.name),
-            'the picker now shows the selected view',
-          ).toBeVisible();
+        await test.step('Opening it renders that dashboard', async () => {
+          await owner.openFromList(view.name, view.id);
+          await owner.waitForDashboard(view.name);
           // Which dashboard is actually rendered, not merely which id is in the
-          // URL: the seeded view carries a section of its own, and the template
-          // carries "At a glance". Asserting both directions is what separates
-          // "the right dashboard opened" from "the id changed and the page kept
-          // drawing the template".
+          // URL: the seeded view carries a section of its own, and the
+          // project's seeded Project overview carries "At a glance".
           await expect(
             owner.sectionTitle(viewSectionTitle),
             "the opened dashboard renders its own section",
           ).toBeVisible();
           await expect(
-            owner.sectionTitle(DEFAULT_PROJECT_VIEW_SECTION),
-            'the built-in template is no longer the dashboard on screen',
+            owner.sectionTitle(DEFAULT_PROJECT_VIEW_SECTIONS[0]),
+            'Project overview is not the dashboard on screen',
           ).toBeHidden();
         });
 
         const other = new ProjectDashboardsPage(page, otherProject.id);
 
-        await test.step("The other project's picker does not offer it", async () => {
-          await other.goto();
+        await test.step("The other project's list does not offer it", async () => {
+          // The positive control: the first visit seeds and pins the project's
+          // Project overview, and the table lists pinned dashboards, so an
+          // empty or still-loading table fails here rather than passing below.
+          await other.gotoAndAwaitSeed();
           await other.waitForReady();
-          expect(other.currentDashboardId(), 'a project with no views of its own').toBe(
-            DEFAULT_PROJECT_VIEW_ID,
-          );
-
-          // `openViewPicker` asserts the built-in option is listed before this
-          // reads the absence, so an empty or still-loading popover fails there
-          // rather than passing here.
-          await other.openViewPicker(DEFAULT_PROJECT_VIEW_NAME);
           await expect(
-            other.viewOption(view.name),
-            "another project's view must not be offered here",
+            other.row(DEFAULT_PROJECT_VIEW_NAME),
+            "the other project's own seeded dashboard is listed",
+          ).toBeVisible();
+          await expect(
+            other.row(view.name),
+            "another project's view must not be listed here",
           ).toHaveCount(0);
-          await other.dismissViewPicker();
         });
       },
     );
 
     test(
-      "a dashboardId belonging to another project falls back to the built-in template",
+      'a pre-redesign ?dashboardId= link opens the dashboard at its own path',
+      { tag: ['@cap:dashboards.open-dashboard'] },
+      async ({ projectScopedDashboard, page }) => {
+        const { view, viewSectionTitle, ownerProject } = projectScopedDashboard;
+        const owner = new ProjectDashboardsPage(page, ownerProject.id);
+
+        await owner.gotoLegacyLink(view.id);
+
+        await expect
+          .poll(() => owner.currentDashboardId(), {
+            message: 'the legacy link must redirect to the dashboard path',
+            timeout: 30_000,
+          })
+          .toBe(view.id);
+        await owner.waitForDashboard(view.name);
+        await expect(owner.sectionTitle(viewSectionTitle)).toBeVisible();
+      },
+    );
+
+    test(
+      "a dashboardId belonging to another project falls back to the project's Dashboards list",
       { tag: ['@cap:dashboards.open-dashboard'] },
       async ({ projectScopedDashboard, page }) => {
         const { view, viewSectionTitle, otherProject } = projectScopedDashboard;
 
         const other = new ProjectDashboardsPage(page, otherProject.id);
 
-        await test.step("Open the other project's Dashboards page carrying the foreign id", async () => {
+        await test.step("Open the foreign dashboard's path under the other project", async () => {
           // The shape a shared link has. Reading a view by id is not project
           // scoped server-side, so the page receives the foreign dashboard and
-          // has to decline it — this is the assertion the release added.
-          await other.goto({ dashboardId: view.id });
-          await other.waitForReady();
+          // has to decline it.
+          await other.gotoDashboard(view.id);
         });
 
-        await test.step('The URL settles on the default template', async () => {
-          // Polled rather than read once: the page resolves the id, discovers it
-          // belongs elsewhere and rewrites the param, so the foreign id is
-          // legitimately in the URL for a render or two first.
+        await test.step('The URL settles on the list', async () => {
           await expect
             .poll(() => other.currentDashboardId(), {
-              message: 'the foreign dashboardId must be replaced by the default template id',
+              message: 'the foreign dashboardId must be dropped for the list',
               timeout: 30_000,
             })
-            .toBe(DEFAULT_PROJECT_VIEW_ID);
+            .toBeNull();
         });
 
-        await test.step('The default template is what renders, with no trace of the foreign dashboard', async () => {
-          await expect(
-            other.sectionTitle(DEFAULT_PROJECT_VIEW_SECTION),
-            'the built-in template rendered',
-          ).toBeVisible();
-          await expect(
-            other.viewPickerShowing(DEFAULT_PROJECT_VIEW_NAME),
-            'the picker shows the built-in view',
-          ).toBeVisible();
-          // The leak assertion, and the reason it is page-wide rather than
-          // scoped: the failure being excluded is another project's dashboard
-          // rendering here, whether that shows up as its name in the picker, its
-          // section, or one of its widgets.
+        await test.step('The list is what renders, with no trace of the foreign dashboard', async () => {
+          await other.waitForReady();
+          // Page-wide on purpose: the failure being excluded is another
+          // project's dashboard rendering here in any form.
           await expect(
             other.anyMentionOf(view.name),
             "the foreign dashboard's name must not appear anywhere on this page",

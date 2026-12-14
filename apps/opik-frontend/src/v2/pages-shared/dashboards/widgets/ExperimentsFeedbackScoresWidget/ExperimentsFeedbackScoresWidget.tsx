@@ -21,6 +21,7 @@ import { isGroupValid, calculateGroupLabel } from "@/lib/groups";
 import useExperimentsList from "@/api/datasets/useExperimentsList";
 import useExperimentsGroupsAggregations from "@/api/datasets/useExperimentsGroupsAggregations";
 import useAppStore from "@/store/AppStore";
+import IgnoresTimeRangeTag from "@/v2/pages-shared/dashboards/widgets/shared/IgnoresTimeRangeTag/IgnoresTimeRangeTag";
 import useChartConfig from "@/hooks/useChartConfig";
 import { formatDate } from "@/lib/date";
 import { CHART_TYPE } from "@/constants/chart";
@@ -229,7 +230,6 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
 > = ({ sectionId, widgetId, preview = false }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const readOnly = useDashboardStore(selectReadOnly);
-
   const widget = useDashboardStore(
     useShallow((state) => {
       if (preview) {
@@ -246,6 +246,7 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
       const rc = selectRuntimeConfig(state);
       return {
         experimentIds: rc?.experimentIds || [],
+        projectId: rc?.projectIds?.[0],
       };
     }),
   );
@@ -277,6 +278,7 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
   const experimentIds = hasRuntimeExperiments
     ? runtimeConfig.experimentIds
     : filterExperimentIds;
+  const projectId = hasRuntimeExperiments ? undefined : runtimeConfig.projectId;
 
   const validFilters = useMemo(() => {
     if (hasRuntimeExperiments) return [];
@@ -306,6 +308,7 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
     useExperimentsList(
       {
         workspaceName,
+        projectId,
         filters: validFilters,
         experimentIds: hasExperimentIds ? experimentIds : undefined,
         page: 1,
@@ -322,6 +325,7 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
   } = useExperimentsGroupsAggregations(
     {
       workspaceName,
+      projectId,
       filters: validFilters,
       groups: validGroups,
     },
@@ -514,6 +518,9 @@ const ExperimentsFeedbackScoresWidget: React.FunctionComponent<
           subtitle={widget.subtitle}
           warningMessage={warningMessage}
           readOnly={readOnly}
+          titleAdornment={
+            hasRuntimeExperiments ? undefined : <IgnoresTimeRangeTag />
+          }
           actions={
             <DashboardWidget.ActionsMenu
               sectionId={sectionId!}

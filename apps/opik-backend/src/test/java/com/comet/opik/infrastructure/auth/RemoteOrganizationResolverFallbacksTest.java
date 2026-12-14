@@ -51,7 +51,7 @@ class RemoteOrganizationResolverFallbacksTest {
     }
 
     private RemoteOrganizationResolver resolver(boolean lookupEnabled) {
-        return new RemoteOrganizationResolver(() -> requestContext, client, cache, lookupEnabled);
+        return new RemoteOrganizationResolver(client, cache, lookupEnabled);
     }
 
     private <T> Mono<T> inRequest(Mono<T> mono) {

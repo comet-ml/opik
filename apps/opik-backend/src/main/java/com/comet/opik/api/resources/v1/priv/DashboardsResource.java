@@ -139,7 +139,8 @@ public class DashboardsResource {
         var dashboardFilters = filtersFactory.newFilters(filters, DashboardFilter.LIST_TYPE_REFERENCE);
         var ids = Optional.ofNullable(idsQueryParam)
                 .filter(param -> !param.isBlank())
-                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE))
+                .map(param -> ParamsValidator.getIds(param, DashboardService.FIND_IDS_MAX_SIZE,
+                        "dashboard_ids"))
                 .orElse(null);
 
         log.info(

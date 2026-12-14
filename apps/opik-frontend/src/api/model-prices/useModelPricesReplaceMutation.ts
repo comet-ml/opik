@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import api, {
+  MODEL_PRICE_CATALOG_KEY,
   MODEL_PRICE_HISTORY_KEY,
   MODEL_PRICE_RESOLVE_KEY,
-  MODEL_PRICES_KEY,
   MODEL_PRICES_REST_ENDPOINT,
 } from "@/api/api";
 import { ModelPriceReplace, ModelPriceReplaceResult } from "@/lib/model-prices";
@@ -30,7 +30,7 @@ const useModelPricesReplaceMutation = () => {
     },
     onSuccess: (result) => {
       if (!result.saved) return;
-      queryClient.invalidateQueries({ queryKey: [MODEL_PRICES_KEY] });
+      queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_CATALOG_KEY] });
       queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_HISTORY_KEY] });
       queryClient.invalidateQueries({ queryKey: [MODEL_PRICE_RESOLVE_KEY] });
     },

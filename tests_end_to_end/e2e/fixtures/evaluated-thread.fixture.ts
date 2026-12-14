@@ -190,7 +190,7 @@ export const test = baseTest.extend<EvaluatedThreadFixtures>({
     if (!shouldLeaveArtifacts(testInfo)) {
       for (const run of [plainRun, contextRun]) {
         try {
-          await backendClient.deleteProject(run.evalProjectId);
+          await backendClient.deleteProjectWithInsightsViews(run.evalProjectId);
         } catch (err) {
           console.warn(
             `[evaluated-thread fixture] delete warning for ${run.evalProjectName}:`,

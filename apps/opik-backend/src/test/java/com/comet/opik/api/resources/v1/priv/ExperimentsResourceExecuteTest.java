@@ -22,6 +22,7 @@ import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -203,6 +204,35 @@ class ExperimentsResourceExecuteTest {
 
         var experiments = experimentResourceClient.findExperiments(1, 10, datasetId, null, null, null, false, null,
                 null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
+        assertThat(experiments.content()).isEmpty();
+    }
+
+    @Test
+    void executeRejectsAGeminiPromptWithAnUnsupportedCustomParameterWithoutCreatingExperiments() {
+        var workspace = newWorkspace();
+        createProviderApiKey(workspace, ProviderApiKey.builder()
+                .provider(LlmProvider.GEMINI)
+                .apiKey("gemini-key")
+                .build());
+        var dataset = createDatasetWithOneItem(workspace);
+
+        var request = ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .prompts(List.of(promptVariant(GeminiModelName.GEMINI_2_5_FLASH.toString()).toBuilder()
+                        .configs(Map.of("custom_parameters", JsonUtils.getJsonNodeFromString("""
+                                {"top_k": 40}""")))
+                        .build()))
+                .build();
+
+        try (var response = experimentResourceClient.callExecute(request, workspace.apiKey(), workspace.name())) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(ErrorMessage.class).getMessage()).startsWith(
+                    "Unsupported Gemini setting in custom_parameters, key 'top_k', supported '[temperature, ");
+        }
+
+        var experiments = experimentResourceClient.findExperiments(1, 10, dataset.id(), null, null, null, false,
+                null, null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
         assertThat(experiments.content()).isEmpty();
     }
 

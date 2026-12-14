@@ -77,7 +77,7 @@ async function sweepOrphans(apiKey: string | null, workspaceName: string | null 
   await sweep('alerts', () => backend.listAlertsWithPrefix('cuj-'), (id) => backend.deleteAlertsBatch([id]));
   await sweep('optimizations', () => backend.listOptimizationsWithPrefix('cuj-'), (id) => backend.deleteOptimizationsBatch([id]));
   await sweep('datasets', () => backend.listDatasetsWithPrefix('cuj-'), (id) => backend.deleteDataset(id));
-  await sweep('projects', () => backend.listProjectsWithPrefix('cuj-'), (id) => backend.deleteProject(id));
+  await sweep('projects', () => backend.listProjectsWithPrefix('cuj-'), (id) => backend.deleteProjectWithInsightsViews(id));
 }
 
 /**

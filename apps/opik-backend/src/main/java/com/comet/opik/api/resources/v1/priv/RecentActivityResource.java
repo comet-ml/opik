@@ -6,6 +6,7 @@ import com.comet.opik.domain.RecentActivityService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -60,6 +61,7 @@ public class RecentActivityResource {
             @QueryParam("size") @Min(1) @Max(100) @DefaultValue("10") int size) {
 
         var activity = recentActivityService.getRecentActivity(projectId, page, size)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

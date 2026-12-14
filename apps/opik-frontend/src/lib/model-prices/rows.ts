@@ -84,7 +84,7 @@ export const changedFields = (
 export const isSameRow = (left: ModelPriceRow, right: ModelPriceRow) =>
   JSON.stringify(toEditableRow(left)) === JSON.stringify(toEditableRow(right));
 
-export const identityOf = (row: ModelPriceRow) =>
+export const identityOf = (row: Pick<ModelPriceRow, "model" | "provider">) =>
   `${text(row.model).toLowerCase()}|${text(row.provider).toLowerCase()}`;
 
 // Opik prices a span by the model name after its first "/", so "azure/gpt-4.1-mini" and "gpt-4.1-mini" on

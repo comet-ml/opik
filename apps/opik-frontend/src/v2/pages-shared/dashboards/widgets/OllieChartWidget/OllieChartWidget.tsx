@@ -26,7 +26,6 @@ import {
 } from "@/store/DashboardStore";
 import {
   DASHBOARD_SCOPE,
-  DASHBOARD_TYPE,
   DashboardWidgetComponentProps,
   OllieChartWidgetType,
 } from "@/types/dashboard";
@@ -101,11 +100,6 @@ const OllieChartWidget: React.FunctionComponent<
   const dateRange = useDashboardStore(
     (state) => selectRuntimeConfig(state)?.dateRange ?? DEFAULT_DATE_PRESET,
   );
-  // Experiments dashboards show no date range, so a widget there must not be bounded by a hidden one.
-  const hasDateRange = useDashboardStore(
-    (state) =>
-      selectRuntimeConfig(state)?.dashboardType !== DASHBOARD_TYPE.EXPERIMENTS,
-  );
   const { dashboardId, dashboardScope } = useDashboardStore(
     useShallow((state) => ({
       dashboardId: selectRuntimeConfig(state)?.dashboardId,
@@ -146,11 +140,8 @@ const OllieChartWidget: React.FunctionComponent<
   const kpi = parseKpiSpec(spec);
 
   const { intervalStart, intervalEnd } = useMemo(
-    () =>
-      hasDateRange
-        ? calculateIntervalConfig(dateRange)
-        : { intervalStart: undefined, intervalEnd: undefined },
-    [dateRange, hasDateRange],
+    () => calculateIntervalConfig(dateRange),
+    [dateRange],
   );
 
   // `live` also covers the moment before the dashboard id arrives (skeleton); only `canQuery` may hit the endpoint.

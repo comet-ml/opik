@@ -5,6 +5,7 @@ import com.comet.opik.domain.llm.LlmProviderService;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator.DocumentedErrors;
 import com.comet.opik.domain.llm.ProviderFailures;
+import com.comet.opik.infrastructure.llm.GeminiCustomParameters;
 import com.comet.opik.infrastructure.llm.GeminiMaxOutputTokens;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderLangChainMapper;
@@ -145,7 +146,7 @@ public class LlmProviderVertexAI implements LlmProviderService {
     // InvalidRequestException is non-retriable, so the cut-off is not re-run (and re-billed) by the retry policy,
     // and it is classified as a 400 on both the streaming and the non-streaming path.
     private static CutOffBeforeAnsweringException cutOffBeforeAnswering(ChatCompletionRequest request) {
-        var limit = GeminiMaxOutputTokens.firstPositive(request).map(" (%s)"::formatted).orElse("");
+        var limit = GeminiMaxOutputTokens.effective(request).map(" (%s)"::formatted).orElse("");
         return new CutOffBeforeAnsweringException(CUT_OFF_BEFORE_ANSWERING.formatted(limit));
     }
 
@@ -232,7 +233,7 @@ public class LlmProviderVertexAI implements LlmProviderService {
 
     @Override
     public void validateRequest(@NonNull ChatCompletionRequest request) {
-
+        GeminiCustomParameters.parse(request.customParameters());
     }
 
     /**

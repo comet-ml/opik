@@ -731,6 +731,18 @@ jacksonConfig:
   #   fall through and are bounded by maxDocumentLength during parsing.
   maxRequestSizeBytes: ${JACKSON_MAX_REQUEST_SIZE_BYTES:-536870912}
 
+# Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
+# after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
+offload:
+  # Default: server.maxThreads, resolved at startup since only the server factory knows it
+  # Minimum: server.maxThreads (startup fails below it). Maximum: 100000
+  # Description: Most virtual threads running request work at once; further tasks queue
+  virtualThreadsCap: ${OFFLOAD_VIRTUAL_THREADS_CAP:-}
+  # Default: 100000 (Reactor's boundedElastic default)
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected. Between 1 and
+  #   1000000
+  virtualThreadsQueueSize: ${OFFLOAD_VIRTUAL_THREADS_QUEUE_SIZE:-100000}
+
 # Configuration for batch operations
 batchOperations:
   datasets:
@@ -928,9 +940,10 @@ rateLimit:
       errorMessage: "You have exceeded the rate limit for dashboard widget queries in this workspace. Please try again later."
     analyticsQueries:
       # Default: 120
-      # Description: how many queries the public analytics-queries endpoint (API keys and the Opik MCP server) allows
-      #   per workspace in the specified time bucket. Separate from dashboardWidgetQueries, so programmatic callers
-      #   cannot use up the budget of dashboard and insights view viewers.
+      # Description: how many runs and saves the public analytics-queries and dashboard-saved-queries endpoints (API
+      #   keys and the Opik MCP server) allow per workspace in the specified time bucket, together: both query
+      #   ClickHouse as the EXTENDED user. Separate from dashboardWidgetQueries, so programmatic callers cannot use up
+      #   the budget of dashboard and insights view viewers.
       limit: ${RATE_LIMIT_ANALYTICS_QUERIES_PER_WORKSPACE_LIMIT:-120}
       # Default: 60
       # Description: Time bucket size in seconds
@@ -940,7 +953,7 @@ rateLimit:
       # Description: User facing bucket name
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
-      errorMessage: "You have exceeded the rate limit for analytics queries in this workspace. Please try again later."
+      errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -2149,6 +2162,12 @@ serviceToggles:
   # Default: false
   # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
   modelPricesEnabled: ${TOGGLE_MODEL_PRICES_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
+  customRatesEnabled: ${TOGGLE_CUSTOM_RATES_ENABLED:-"false"}
+  # Default: empty
+  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
+  customRatesOrganizations: ${TOGGLE_CUSTOM_RATES_ORGANIZATIONS:-""}
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: ${TOGGLE_OPENAI_PROVIDER_ENABLED:-"true"}
@@ -2463,6 +2482,10 @@ webhook:
     # Default: 3m
     # Description: Time-to-live for debouncing buckets in Redis
     bucketTtl: ${WEBHOOK_DEBOUNCING_BUCKET_TTL:-3m}
+    # Default: 5s
+    # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
+    # and windowSize plus this interval plus alertJobTimeout must be less than bucketTtl
+    alertJobInterval: ${WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL:-5s}
     # Default: 4s
     # Description: Timeout for alert job execution
     alertJobTimeout: ${WEBHOOK_DEBOUNCING_ALERT_JOB_TIMEOUT:-4s}
@@ -2798,7 +2821,8 @@ aiLabels:
   #  Description: The most traces one submit turn renders
   chunkTraces: ${AI_LABELS_CHUNK_TRACES:-1000}
   #  Default: 4
-  #  Description: Finished jobs whose results are read in parallel
+  #  Description: Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then
+  #  the jobs its submit turns filled, sent in parallel (one workspace's jobs one after another)
   loadConcurrency: ${AI_LABELS_LOAD_CONCURRENCY:-4}
   #  Default: 200000
   #  Description: A tick stops starting job loads once it holds this many label and status rows
@@ -2819,6 +2843,10 @@ aiLabels:
   #  Default: 4
   #  Description: Traces rendered in parallel by a submit turn
   renderThreads: ${AI_LABELS_RENDER_THREADS:-4}
+  #  Default: 4
+  #  Description: Submit turns whose chunks render at once, the current turn's and the next ones'. Bounds the tick's
+  #  concurrent render reads on ClickHouse, and the chunks rendered but not admitted when the turns stop
+  renderConcurrency: ${AI_LABELS_RENDER_CONCURRENCY:-4}
   #  Default: 200
   #  Description: A trace's spans are read in start order up to this many; 200 keeps every span of 99.8% of traces
   maxSpansPerTrace: ${AI_LABELS_MAX_SPANS_PER_TRACE:-200}
