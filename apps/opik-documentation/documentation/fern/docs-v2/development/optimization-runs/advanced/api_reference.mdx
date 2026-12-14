@@ -83,7 +83,7 @@ optimizer = FewShotBayesianOptimizer(
 
 ```python wordWrap
 FewShotBayesianOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     min_examples: int = 2,
     max_examples: int = 8,
@@ -104,7 +104,7 @@ FewShotBayesianOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="min_examples" type="int" optional={true} default="2" />
 <ParamField path="max_examples" type="int" optional={true} default="8" />
@@ -693,7 +693,7 @@ with_dataset_split(
 
 ```python wordWrap
 GepaOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     n_threads: int = 12,
     verbose: int = 1,
@@ -708,7 +708,7 @@ GepaOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="n_threads" type="int" optional={true} default="12" />
 <ParamField path="verbose" type="int" optional={true} default="1" />
@@ -1291,7 +1291,7 @@ with_dataset_split(
 
 ```python wordWrap
 MetaPromptOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     prompts_per_round: int = 4,
     enable_context: bool = True,
@@ -1311,7 +1311,7 @@ MetaPromptOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="prompts_per_round" type="int" optional={true} default="4" />
 <ParamField path="enable_context" type="bool" optional={true} default="True" />
@@ -1899,7 +1899,7 @@ with_dataset_split(
 
 ```python wordWrap
 EvolutionaryOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     population_size: int = 30,
     num_generations: int = 15,
@@ -1926,7 +1926,7 @@ EvolutionaryOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="population_size" type="int" optional={true} default="30" />
 <ParamField path="num_generations" type="int" optional={true} default="15" />
@@ -2521,7 +2521,7 @@ with_dataset_split(
 
 ```python wordWrap
 HierarchicalReflectiveOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     reasoning_model: str | None = None,
     reasoning_model_parameters: dict[str, typing.Any] | None = None,
@@ -2541,7 +2541,7 @@ HierarchicalReflectiveOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="reasoning_model" type="str | None" optional={true} />
 <ParamField path="reasoning_model_parameters" type="dict[str, typing.Any] | None" optional={true} />
@@ -3129,7 +3129,7 @@ with_dataset_split(
 
 ```python wordWrap
 ParameterOptimizer(
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     default_n_trials: int = 20,
     local_search_ratio: float = 0.3,
@@ -3146,7 +3146,7 @@ ParameterOptimizer(
 
 **Parameters:**
 
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="default_n_trials" type="int" optional={true} default="20" />
 <ParamField path="local_search_ratio" type="float" optional={true} default="0.3" />
@@ -4380,7 +4380,7 @@ ChatPrompt(
     messages: list[dict[str, typing.Any]] | None = None,
     tools: list[dict[str, typing.Any]] | collections.abc.Mapping[str, typing.Any] | None = None,
     function_map: collections.abc.Mapping[str, collections.abc.Callable[..., typing.Any]] | None = None,
-    model: str = 'openai/gpt-5-nano',
+    model: str = 'openai/gpt-6-luna',
     model_parameters: dict[str, typing.Any] | None = None,
     model_kwargs: dict[str, typing.Any] | None = None,
     kwargs: Any
@@ -4396,7 +4396,7 @@ ChatPrompt(
 <ParamField path="messages" type="list[dict[str, typing.Any]] | None" optional={true}>a list of dictionaries with role/content, with a content containing &#123;input-dataset-field&#125;</ParamField>
 <ParamField path="tools" type="list[dict[str, typing.Any]] | collections.abc.Mapping[str, typing.Any] | None" optional={true} />
 <ParamField path="function_map" type="collections.abc.Mapping[str, collections.abc.Callable[..., typing.Any]] | None" optional={true} />
-<ParamField path="model" type="str" optional={true} default="openai/gpt-5-nano" />
+<ParamField path="model" type="str" optional={true} default="openai/gpt-6-luna" />
 <ParamField path="model_parameters" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="model_kwargs" type="dict[str, typing.Any] | None" optional={true} />
 <ParamField path="kwargs" type="Any" />
