@@ -19,21 +19,18 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
   const OpikCostCenterLink = usePluginsStore(
     (state) => state.OpikCostCenterLink,
   );
+  const label = `${upperFirst(action)} in the Cost center`;
 
   if (isInsideComet) {
-    const adminPath = `An organization admin can ${action} in Admin → Organization → `;
-    return (
+    const adminText = (
       <p className="comet-body-xs text-muted-slate">
-        {OpikCostCenterLink ? (
-          <>
-            <span>{adminPath}</span>
-            <OpikCostCenterLink label="Opik cost center" />
-            <span>.</span>
-          </>
-        ) : (
-          `${adminPath}Opik cost center.`
-        )}
+        {`An organization admin can ${action} in Admin → Organization → Opik cost center.`}
       </p>
+    );
+    return OpikCostCenterLink ? (
+      <OpikCostCenterLink label={label} fallback={adminText} />
+    ) : (
+      adminText
     );
   }
 
@@ -44,7 +41,7 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
         params={{ workspaceName }}
         search={{ tab: CONFIGURATION_TABS.COST_CENTER }}
       >
-        {`${upperFirst(action)} in the Cost center`}
+        {label}
       </Link>
     </Button>
   );

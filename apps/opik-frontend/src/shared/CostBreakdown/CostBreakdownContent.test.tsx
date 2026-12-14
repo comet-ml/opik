@@ -7,12 +7,13 @@ import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
 import { CostBreakdownTarget } from "./types";
 
-const { isEnabled, plugin, navigate } = vi.hoisted(() => ({
+const { isEnabled, plugin, organization, navigate } = vi.hoisted(() => ({
   isEnabled: vi.fn(),
   plugin: {
     CollaboratorsTab: null as unknown,
     OpikCostCenterLink: null as unknown,
   },
+  organization: { role: "" },
   navigate: vi.fn(),
 }));
 
@@ -44,7 +45,7 @@ vi.mock("@/plugins/comet/useAllWorkspaces", () => ({
 
 vi.mock("@/plugins/comet/useOrganizations", () => ({
   default: () => ({
-    data: [{ id: "org-1", role: ORGANIZATION_ROLE_TYPE.admin }],
+    data: [{ id: "org-1", role: organization.role }],
   }),
 }));
 
@@ -126,6 +127,7 @@ describe("CostBreakdownContent Cost center footer", () => {
     isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
     plugin.OpikCostCenterLink = null;
+    organization.role = ORGANIZATION_ROLE_TYPE.admin;
     navigate.mockReset();
   });
 
@@ -172,7 +174,7 @@ describe("CostBreakdownContent Cost center footer", () => {
     expect(screen.queryByTestId("link")).toBeNull();
   });
 
-  it("links an admin inside Comet to EM's model prices page, with no Opik link", async () => {
+  it("links an admin inside Comet straight to EM's model prices page, with no Opik link", async () => {
     plugin.CollaboratorsTab = () => null;
     plugin.OpikCostCenterLink = OpikCostCenterLink;
     renderCost();
@@ -180,13 +182,26 @@ describe("CostBreakdownContent Cost center footer", () => {
     hoverCost();
 
     const emLink = await screen.findByRole("link", {
-      name: "Opik cost center",
+      name: "Manage prices in the Cost center",
     });
     expect(emLink.getAttribute("href")).toContain(
       "organizations/org-1/model-prices",
     );
-    expect(emLink.closest("p")!.textContent).toBe(ADMIN_TEXT);
+    expect(emLink.getAttribute("target")).toBe("_blank");
+    expect(screen.queryByText(ADMIN_TEXT)).toBeNull();
     expect(screen.queryByTestId("link")).toBeNull();
+  });
+
+  it("names EM's admin page as text for a member inside Comet, who can't open it", async () => {
+    plugin.CollaboratorsTab = () => null;
+    plugin.OpikCostCenterLink = OpikCostCenterLink;
+    organization.role = ORGANIZATION_ROLE_TYPE.member;
+    renderCost();
+
+    hoverCost();
+
+    expect(await screen.findByText(ADMIN_TEXT)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("shows no link when model prices are off and the breakdown never opens", () => {

@@ -5,7 +5,8 @@ import OpikCostCenterLink from "./OpikCostCenterLink";
 
 const ORG_ID = "org-1";
 const WORKSPACE = "my-workspace";
-const LABEL = "Opik cost center";
+const LABEL = "Manage prices in the Cost center";
+const FALLBACK = "An organization admin can manage prices.";
 
 const hooks = vi.hoisted(() => ({
   useActiveWorkspaceName: vi.fn(),
@@ -32,6 +33,9 @@ const givenRole = (role?: ORGANIZATION_ROLE_TYPE) => {
   });
 };
 
+const renderLink = () =>
+  render(<OpikCostCenterLink label={LABEL} fallback={<p>{FALLBACK}</p>} />);
+
 describe("OpikCostCenterLink", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -44,7 +48,7 @@ describe("OpikCostCenterLink", () => {
   });
 
   it("links an organization admin to EM's model prices page in a new tab", () => {
-    render(<OpikCostCenterLink label={LABEL} />);
+    renderLink();
 
     const link = screen.getByRole("link", { name: LABEL });
     expect(link).toHaveAttribute(
@@ -56,10 +60,11 @@ describe("OpikCostCenterLink", () => {
       expect.stringContaining(`from_workspace_name=${WORKSPACE}`),
     );
     expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.queryByText(FALLBACK)).toBeNull();
   });
 
   it("reuses the cached user and organizations, so opening a cost card sends no request", () => {
-    render(<OpikCostCenterLink label={LABEL} />);
+    renderLink();
 
     expect(hooks.useUser).toHaveBeenCalledWith(
       expect.objectContaining({ staleTime: Infinity }),
@@ -73,30 +78,33 @@ describe("OpikCostCenterLink", () => {
     ["a member", ORGANIZATION_ROLE_TYPE.member],
     ["a view-only member", ORGANIZATION_ROLE_TYPE.viewOnly],
     ["an LLM-only user", ORGANIZATION_ROLE_TYPE.opik],
-  ])("shows the label as plain text for %s", (_label, role) => {
+  ])("shows the fallback instead of the link for %s", (_label, role) => {
     givenRole(role);
 
-    render(<OpikCostCenterLink label={LABEL} />);
+    renderLink();
 
-    expect(screen.getByText(LABEL)).toBeVisible();
+    expect(screen.getByText(FALLBACK)).toBeVisible();
+    expect(screen.queryByText(LABEL)).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("shows the label as plain text while organizations are still loading", () => {
+  it("shows the fallback while organizations are still loading", () => {
     givenRole(undefined);
 
-    render(<OpikCostCenterLink label={LABEL} />);
+    renderLink();
 
-    expect(screen.getByText(LABEL)).toBeVisible();
+    expect(screen.getByText(FALLBACK)).toBeVisible();
+    expect(screen.queryByText(LABEL)).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("shows the label as plain text when the workspace has no organization", () => {
+  it("shows the fallback when the workspace has no organization", () => {
     hooks.useAllWorkspaces.mockReturnValue({ data: [] });
 
-    render(<OpikCostCenterLink label={LABEL} />);
+    renderLink();
 
-    expect(screen.getByText(LABEL)).toBeVisible();
+    expect(screen.getByText(FALLBACK)).toBeVisible();
+    expect(screen.queryByText(LABEL)).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 });

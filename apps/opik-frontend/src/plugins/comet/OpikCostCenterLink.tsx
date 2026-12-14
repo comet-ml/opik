@@ -5,12 +5,17 @@ import useOrganizations from "@/plugins/comet/useOrganizations";
 import useUser from "@/plugins/comet/useUser";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import { buildUrl } from "@/plugins/comet/utils";
+import { Button } from "@/ui/button";
 
 export type OpikCostCenterLinkProps = {
   label: string;
+  fallback: React.ReactNode;
 };
 
-const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({ label }) => {
+const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({
+  label,
+  fallback,
+}) => {
   const activeWorkspaceName = useActiveWorkspaceName();
   const { data: user } = useUser({ staleTime: Infinity });
   const { data: allWorkspaces } = useAllWorkspaces({
@@ -30,21 +35,22 @@ const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({ label }) => {
 
   // The page is admin-only: EM bounces anyone else back to Opik with no explanation.
   if (organization?.role !== ORGANIZATION_ROLE_TYPE.admin) {
-    return <span>{label}</span>;
+    return fallback;
   }
 
   return (
-    <a
-      href={buildUrl(
-        `organizations/${organization.id}/model-prices`,
-        activeWorkspaceName,
-      )}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="underline underline-offset-4 hover:text-primary"
-    >
-      {label}
-    </a>
+    <Button variant="link" size="2xs" className="justify-start px-0" asChild>
+      <a
+        href={buildUrl(
+          `organizations/${organization.id}/model-prices`,
+          activeWorkspaceName,
+        )}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {label}
+      </a>
+    </Button>
   );
 };
 
