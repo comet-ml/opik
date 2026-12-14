@@ -74,7 +74,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
             Trace.TraceField.DURATION, Trace.TraceField.SPAN_COUNT, Trace.TraceField.LLM_SPAN_COUNT)));
     // Excluding everything but the trace bodies drops the enrichment CTEs from the read.
     private static final Set<Trace.TraceField> BODY_EXCLUDE = Set.copyOf(EnumSet.complementOf(EnumSet.of(
-            Trace.TraceField.INPUT, Trace.TraceField.OUTPUT, Trace.TraceField.METADATA)));
+            Trace.TraceField.INPUT, Trace.TraceField.OUTPUT)));
 
     private final ChatCompletionService aiProxyService;
     private final Logger userFacingLogger;
