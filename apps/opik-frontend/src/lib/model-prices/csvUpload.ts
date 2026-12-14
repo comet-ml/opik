@@ -390,7 +390,10 @@ const parseExportedJson = (
   const upload = parseRecords(
     records,
     (index) => `Row ${index + 1}`,
-    (index) => objects[index][CUSTOM_RATES_COLUMN],
+    (index) =>
+      Object.entries(objects[index]).find(
+        ([name]) => name.trim() === CUSTOM_RATES_COLUMN,
+      )?.[1],
     fields,
   );
   return {

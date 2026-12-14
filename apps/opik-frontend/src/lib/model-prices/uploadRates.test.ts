@@ -151,6 +151,27 @@ describe("custom rates in an upload", () => {
     expect(upload.rows[1]).not.toHaveProperty("custom_rates");
   });
 
+  it("reads custom_rates under a key with spaces around it, like the other fields", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        {
+          model: "gpt-4o",
+          provider: "openai",
+          input_price_per_1m: "2",
+          " custom_rates ": [{ field_key: "web_search_requests", rate: "10" }],
+        },
+        { model: "acme", input_price_per_1m: 1, "custom_rates ": [] },
+      ]),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows.map((row) => row.custom_rates)).toEqual([
+      [{ field_key: "web_search_requests", rate: "10" }],
+      [],
+    ]);
+  });
+
   it("reads custom_rates in LiteLLM's format, keeping a model priced by rates alone", () => {
     const upload = parsePriceUpload(
       JSON.stringify({
