@@ -656,6 +656,64 @@ export interface PythonSdkClient {
       caught: string | null;
     }>;
   }>;
+  /**
+   * Attach ONE caller-owned `Attachment` list to a trace and two sibling spans
+   * (opik#10161).
+   *
+   * The arrangement is fixed in the bridge, not described here: the aliasing it
+   * has to provoke only shows at the backend in one order — the trace and span B
+   * take the shared list BEFORE span A's second update appends to it — and a
+   * caller-described sequence would let a spec express orders that prove
+   * nothing while looking as though they did. See the route's header.
+   *
+   * Returns the two facts that exist only inside the bridge's process (what the
+   * caller's lists hold afterwards, and whether any observation stored the
+   * caller's list rather than a copy) plus the three ids. Which files actually
+   * landed on which observation is the caller's to read back over REST — that is
+   * where the leak is visible to a user.
+   */
+  reusedAttachmentList(args: {
+    project_name: string;
+    /** The tracked functions' names, and so how each observation is addressed after the fact. */
+    trace_name: string;
+    span_a_name: string;
+    span_b_name: string;
+    /** The list the caller reuses on the trace, on span A and on span B. */
+    shared_files: Array<{ file_name: string; content_type: string; text: string }>;
+    /**
+     * A SEPARATE list, handed to span A's second update only. Pre-fix this is
+     * what `extend()` appended into the shared list, and so what leaked onto the
+     * trace and onto span B.
+     */
+    extra_files: Array<{ file_name: string; content_type: string; text: string }>;
+    workspace?: string;
+  }): Promise<{
+    trace_id: string;
+    span_a_id: string;
+    span_b_id: string;
+    /**
+     * The caller's own lists after every update. `shared_file_names` growing is
+     * the mutation itself; `extra_file_names` is the control — handed over once,
+     * so it has no reason to change in either build.
+     */
+    shared_file_names: string[];
+    extra_file_names: string[];
+    trace_state: ObservationAttachmentState;
+    span_a_state: ObservationAttachmentState;
+    span_b_state: ObservationAttachmentState;
+  }>;
+}
+
+/**
+ * What one observation held in memory at the end of its tracked function.
+ *
+ * `isCallerList` (`is_caller_list`) is identity, not equality: post-fix a copy
+ * of the shared list compares equal to it, so only identity distinguishes the
+ * fixed build from the broken one.
+ */
+export interface ObservationAttachmentState {
+  file_names: string[];
+  is_caller_list: boolean;
 }
 
 export class PythonSdkBridgeError extends Error {
@@ -1062,6 +1120,23 @@ export function makePythonSdkClient(opts: { bridgeUrl?: string } = {}): PythonSd
           caught: string | null;
         }>;
       }>('POST', '/traces/track-generator', args, { timeoutMs: 150_000 });
+    },
+    async reusedAttachmentList(args) {
+      // One request builds the lists, makes all four updates and then flushes —
+      // so the budget covers the three observation writes plus one attachment
+      // upload per file, each of which is a presigned multipart round trip and
+      // rate limited on a shared cloud workspace, where a 429 makes the SDK back
+      // off. The merge itself is local and instant.
+      return request<{
+        trace_id: string;
+        span_a_id: string;
+        span_b_id: string;
+        shared_file_names: string[];
+        extra_file_names: string[];
+        trace_state: ObservationAttachmentState;
+        span_a_state: ObservationAttachmentState;
+        span_b_state: ObservationAttachmentState;
+      }>('POST', '/traces/reused-attachment-list', args, { timeoutMs: 150_000 });
     },
   };
 }

@@ -87,6 +87,51 @@ export interface InsightsViewSectionRef {
 export interface InsightsViewDetail extends InsightsViewRef {
   type: string | null;
   sections: InsightsViewSectionRef[];
+  /**
+   * Who the backend recorded as the author — `system` for a view the server
+   * seeded for a project, a user identity for one somebody made.
+   *
+   * The only field that tells the two apart. `GET /v1/private/insights-views`
+   * returns a seeded default in the same shape as a user's own view, so a spec
+   * asserting "this is the server's seed and not a leftover from another run"
+   * has nothing else to read.
+   */
+  createdBy: string | null;
+}
+
+/**
+ * The answer of `GET /v1/private/insights-views/pinned` — the project's
+ * requested views and its defaults, each as the bare `{id, name}` the endpoint
+ * serves.
+ *
+ * Kept as two separate lists rather than merged, because the split IS the
+ * contract: a view can come back under both at once (asking for the seeded
+ * default by id puts it in `pinned` and leaves it in `defaults`), so a helper
+ * that concatenated them would hide a duplicate from the caller — and a client
+ * that renders the concatenation is exactly what would show the user the same
+ * view twice.
+ */
+export interface PinnedInsightsViewsRef {
+  pinned: Array<{ id: string; name: string }>;
+  defaults: Array<{ id: string; name: string }>;
+}
+
+/**
+ * One page of a dashboard-family list read, as the `ids` filter path returns it.
+ *
+ * `total` and `ids` are both carried because the failure this exists to catch is
+ * a filter that was parsed and then ignored: the rows a caller recognises would
+ * still be in `content`, and only the envelope's `total` — or the presence of
+ * rows the caller never seeded — says the answer was the whole collection.
+ *
+ * `total` is `number | null` rather than defaulted to 0: a 400 carries no
+ * envelope at all, and "the endpoint refused" must not read as "the endpoint
+ * returned nothing". A 200 whose envelope has no numeric `total` throws in the
+ * reader instead of arriving here as null.
+ */
+export interface IdsFilteredPage extends RawApiResult {
+  total: number | null;
+  ids: string[];
 }
 
 export interface DatasetRef {
@@ -394,6 +439,27 @@ export interface ExperimentRefDetail {
 }
 
 /**
+ * One experiment as the LIST read projects it, with the feedback-score averages
+ * the list endpoint rolls up per experiment.
+ *
+ * A separate shape from {@link ExperimentRefDetail} rather than three more
+ * fields on it: that one is what five identity-only callers compare against by
+ * equality, and widening it would quietly change what each of those assertions
+ * means.
+ *
+ * `feedbackScores` is the server's own average per score name — the number the
+ * Experiments table and the dashboard's Experiments Leaderboard both render. It
+ * is `{}` for an experiment whose items carry no scores yet, which is a real
+ * answer and the reason a caller polls on the value rather than on presence.
+ */
+export interface ExperimentScoreRollupRef {
+  id: string;
+  name: string;
+  /** Average per score name, keyed as the server spells the name. */
+  feedbackScores: Record<string, number>;
+}
+
+/**
  * An experiment's lifecycle, read off `GET /v1/private/experiments/{id}`.
  *
  * `status` and `finishedAt` are the pair `/experiments/cancel` writes, and the
@@ -423,6 +489,18 @@ export interface ExecutePromptSeed {
    * same payload shape the Playground sends.
    */
   experimentName?: string;
+  /**
+   * The variant's model settings, as `PromptVariant.configs` —
+   * `{ custom_parameters: … }` among them.
+   *
+   * This is the half of the request `ExperimentExecutionService.validatePrompts`
+   * hands to `ChatCompletionService.validateRequest`, so it is the only way to
+   * reach the provider's parameter gate on THIS endpoint rather than on
+   * `POST /v1/private/chat/completions`. Typed as `unknown` values rather than
+   * a settings shape on purpose: a caller probing a strict read has to be able
+   * to send a value no settings record would accept.
+   */
+  configs?: Record<string, unknown>;
 }
 
 /**
@@ -501,6 +579,18 @@ export interface PromptVersionRef {
    */
   commit: string | null;
   template: string;
+  /**
+   * The environment names this commit is assigned to — `null` when the server
+   * sent no `environments` field at all, `[]` when it sent an empty one.
+   *
+   * Absent and empty are kept apart on purpose, like `commit` above. opik#10054
+   * routed a version's `environments` through the same `EnvironmentService
+   * .bulkCreate` ingestion uses, so "the server did not answer this field" and
+   * "this version carries no environment" are different facts, and a spec
+   * asserting that only the FIRST version carries the names has to be able to
+   * tell them apart.
+   */
+  environments: string[] | null;
 }
 
 /**
@@ -611,15 +701,33 @@ export interface TrackedSpanRef {
  */
 export interface OtelSpanSeed {
   name: string;
-  /**
-   * Numbers are sent as OTLP `intValue`, strings as `stringValue`.
-   *
-   * There is no float case, and that is not an omission: every numeric
-   * attribute Opik reads off an OTel span is a token count, and
-   * `extractUsageField` only reads `hasIntValue()`.
-   */
-  attributes: Record<string, string | number>;
+  /** See {@link OtelAttributeValue} for how each JS type reaches the wire. */
+  attributes: Record<string, OtelAttributeValue>;
 }
+
+/**
+ * One attribute value as a caller states it, and how it reaches the wire.
+ *
+ * - a `number` is an OTLP `intValue`, and a `string` a `stringValue`. That is
+ *   the mapping every existing seed relies on, and it is the one that matters
+ *   for a token count: `extractUsageField` reads `hasIntValue()` only, so a
+ *   count that arrived as a string leaves the span unpriced.
+ * - a `boolean` is a `boolValue`, and `{ double }` a `doubleValue`.
+ *
+ * The `double` wrapper is explicit rather than inferred from a fractional
+ * number, for two reasons. A caller asserting what Opik does with a `1.0` has
+ * to be able to send a double that happens to be whole — inference would send
+ * it as an int and the vector would be testing the other branch. And proto3
+ * JSON represents the non-finite doubles as the STRINGS `"Infinity"`,
+ * `"-Infinity"` and `"NaN"`, which no JS number can express at all; they are
+ * admitted here because "a bad attribute is skipped rather than fatal to the
+ * batch" is a claim about exactly those values.
+ */
+export type OtelAttributeValue =
+  | string
+  | number
+  | boolean
+  | { double: number | 'Infinity' | '-Infinity' | 'NaN' };
 
 /**
  * One span of a `postOtelExport` export — the general OTLP shape, where the
@@ -637,9 +745,10 @@ export interface OtelExportSpanSeed {
   name: string;
   /**
    * Span-level attributes, `opik.project_name` among them when the span routes
-   * itself. Sent through the same encoder as the resource attributes.
+   * itself. Sent through the same encoder as the resource attributes, so the
+   * value forms {@link OtelAttributeValue} describes all apply here too.
    */
-  attributes?: Record<string, string | number>;
+  attributes?: Record<string, OtelAttributeValue>;
   /**
    * This span's own OTLP trace id, as lowercase hex.
    *
@@ -1001,6 +1110,16 @@ export interface SpanPayload {
   output: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;
   tags: string[] | null;
+  /**
+   * Time to first token, in MILLISECONDS, as the server stored it.
+   *
+   * `null` for absent, kept distinct from `0`: a value the ingestion mapper
+   * skipped and one it read as zero seconds are different answers, and a caller
+   * that defaulted the first to 0 would pass over a skipped attribute as though
+   * it had been stored. The field is rendered nowhere in the product outside
+   * `explainStore.ts`, so this read is the only handle on it.
+   */
+  ttft: number | null;
 }
 
 /** One conversation thread as `GET /v1/private/traces/threads/retrieve` answers it. */
@@ -1848,14 +1967,27 @@ function hexToBase64(hex: string): string {
  *
  * Numbers become `intValue` carrying a STRING, not a bare JSON number: proto3
  * JSON represents int64 as a string, and a large count sent as a number
- * overflows silently. There is no float case for the reason `OtelSpanSeed`
- * gives — every numeric attribute Opik reads off an OTel span is a token count,
- * and `extractUsageField` only reads `hasIntValue()`.
+ * overflows silently.
+ *
+ * A `doubleValue` is the opposite case: proto3 JSON represents a double as a
+ * bare JSON number, and the three non-finite values as the strings
+ * `"Infinity"`, `"-Infinity"` and `"NaN"` — which is why `{ double }` carries
+ * either, and why those strings must NOT be sent as a `stringValue` (the
+ * backend's own `valueCase` switch treats a string as a different branch
+ * entirely). See {@link OtelAttributeValue} for why the wrapper is explicit
+ * rather than inferred from a fractional number.
  */
-function toOtelAnyValue(value: string | number): { intValue: string } | { stringValue: string } {
-  return typeof value === 'number'
-    ? { intValue: String(Math.trunc(value)) }
-    : { stringValue: value };
+function toOtelAnyValue(
+  value: OtelAttributeValue,
+):
+  | { intValue: string }
+  | { stringValue: string }
+  | { boolValue: boolean }
+  | { doubleValue: number | string } {
+  if (typeof value === 'number') return { intValue: String(Math.trunc(value)) };
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'string') return { stringValue: value };
+  return { doubleValue: value.double };
 }
 
 export function makeBackendClient(apiKey: string | null = null, workspaceName: string | null = null) {
@@ -2058,6 +2190,33 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     throw new Error(
       `${describe}: expected ${expectedStatus}, got ${last.status} after ${attempted} attempt(s): ${last.message}`,
     );
+  };
+
+  /**
+   * The wire body `POST /v1/private/traces/batch` takes.
+   *
+   * Shared by `createTracesBatch` (which asserts the write landed) and
+   * `createTracesBatchRaw` (which reports what the server said). One builder so
+   * the two cannot drift: a spec that compares a raw send against a seeded one
+   * is only comparing the endpoint's behaviour if the payloads are identical.
+   */
+  const traceBatchBody = (projectName: string, traces: TraceBatchSeed[]): unknown => {
+    const now = new Date();
+    return {
+      traces: traces.map((trace) => ({
+        id: trace.id,
+        project_name: projectName,
+        name: trace.name,
+        start_time: (trace.startTime ?? now).toISOString(),
+        end_time: (trace.endTime ?? now).toISOString(),
+        source: 'sdk' as const,
+        ...(trace.threadId ? { thread_id: trace.threadId } : {}),
+        ...(trace.environment === undefined ? {} : { environment: trace.environment }),
+        ...(trace.input === undefined ? {} : { input: trace.input }),
+        ...(trace.output === undefined ? {} : { output: trace.output }),
+        ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
+      })),
+    };
   };
 
   /**
@@ -2373,6 +2532,70 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     },
 
     /**
+     * `GET /v1/private/insights-views/pinned` — the read that answers "which
+     * views does this project pin, and what are its defaults", and whose FIRST
+     * call for a project also CREATES that project's default "Project overview"
+     * view (opik#10253).
+     *
+     * So this is not an idle read and a caller must treat it as a write: the
+     * view it mints belongs to the project forever, nothing cascades to it, and
+     * `global-teardown`'s prefix sweep does not know the collection. Register
+     * the id it hands back with `registerInsightsViewCleanup`.
+     *
+     * `rawFetch` rather than the typed client: the pinned TS SDK has no method
+     * for this endpoint at all (`opik.api.insightsViews` stops at
+     * find/create/get/update/delete), and the status is asserted here so a
+     * caller gets "the seed read answered 403" instead of an empty list that
+     * looks like a project with no defaults.
+     *
+     * `insightsViewIds` is sent as the JSON array the endpoint parses, and only
+     * when supplied — a blank param and an absent one take different branches
+     * server-side.
+     */
+    async getPinnedInsightsViews(args: {
+      projectId: string;
+      insightsViewIds?: string[];
+    }): Promise<PinnedInsightsViewsRef> {
+      const query = new URLSearchParams({ project_id: args.projectId });
+      if (args.insightsViewIds !== undefined) {
+        query.set('insights_view_ids', JSON.stringify(args.insightsViewIds));
+      }
+      const { status, message, json } = await rawFetch(
+        'GET',
+        '/v1/private/insights-views/pinned',
+        { query },
+      );
+      if (status !== 200) {
+        throw new Error(
+          `getPinnedInsightsViews(${args.projectId}) answered ${status}: ${message}`,
+        );
+      }
+      const body = (json ?? {}) as {
+        pinned?: Array<{ id?: unknown; name?: unknown }>;
+        defaults?: Array<{ id?: unknown; name?: unknown }>;
+      };
+      // Both lists are mapped through the same shape so a caller comparing them
+      // is comparing like with like; an entry missing either field is a
+      // malformed answer and says so rather than arriving as an empty string.
+      const toEntries = (
+        entries: Array<{ id?: unknown; name?: unknown }> | undefined,
+        label: string,
+      ): Array<{ id: string; name: string }> =>
+        (entries ?? []).map((entry) => {
+          if (typeof entry.id !== 'string' || typeof entry.name !== 'string') {
+            throw new Error(
+              `getPinnedInsightsViews: a '${label}' entry arrived without an id and a name: ${JSON.stringify(entry)}`,
+            );
+          }
+          return { id: entry.id, name: entry.name };
+        });
+      return {
+        pinned: toEntries(body.pinned, 'pinned'),
+        defaults: toEntries(body.defaults, 'defaults'),
+      };
+    },
+
+    /**
      * `GET /v1/private/insights-views/{id}` — the read a shared link resolves,
      * and the only one that carries the stored `config`.
      *
@@ -2403,6 +2626,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           projectId: view.projectId ?? null,
           scope: view.scope ?? null,
           type: view.type ?? null,
+          createdBy: view.createdBy ?? null,
           sections: (config.sections ?? []).map((section) => ({
             id: String(section.id ?? ''),
             title: String(section.title ?? ''),
@@ -2432,6 +2656,76 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       } catch (err) {
         if (!isNotFoundError(err)) throw err;
       }
+    },
+
+    /**
+     * A list read of one of the two dashboard collections, driven by the `ids`
+     * query filter opik#10201 threaded into their shared query path.
+     *
+     * Through `rawFetch` rather than the SDK's `findDashboards` /
+     * `findInsightsViews` for two reasons, both load-bearing:
+     *
+     * - The pinned generated client has no field for the parameter, so the call
+     *   cannot be expressed through it at 2.4.11 at all.
+     * - The refusal branches ARE the contract. `idsParam` is a raw string, not a
+     *   `string[]`, so a spec can send `not-json` or `["nope"]` — the inputs that
+     *   must answer 400 instead of quietly listing the whole workspace. A typed
+     *   `string[]` argument could only ever send well-formed JSON.
+     *
+     * `paramName` defaults to the collection's own parameter and is overridable
+     * so a spec can prove the OTHER collection's name is ignored rather than
+     * honoured: JAX-RS drops an unknown query param silently, which looks
+     * exactly like a filter that failed to apply.
+     */
+    async findDashboardFamilyByIds(args: {
+      collection: 'dashboards' | 'insights-views';
+      /** The raw ids query value, sent exactly as given. Omitted = no filter. */
+      idsParam?: string;
+      /** Defaults to `dashboard_ids` / `insights_view_ids` per collection. */
+      paramName?: string;
+      name?: string;
+      projectId?: string;
+      filters?: BackendFilter[];
+      size?: number;
+    }): Promise<IdsFilteredPage> {
+      const defaultParam =
+        args.collection === 'dashboards' ? 'dashboard_ids' : 'insights_view_ids';
+      const query = new URLSearchParams({
+        page: '1',
+        size: String(args.size ?? 100),
+      });
+      if (args.idsParam !== undefined) {
+        query.set(args.paramName ?? defaultParam, args.idsParam);
+      }
+      if (args.name !== undefined) query.set('name', args.name);
+      if (args.projectId !== undefined) query.set('project_id', args.projectId);
+      if (args.filters?.length) query.set('filters', JSON.stringify(args.filters));
+
+      const { status, message, json } = await rawFetch(
+        'GET',
+        `/v1/private/${args.collection}`,
+        { query },
+      );
+      if (status !== 200) return { status, message, total: null, ids: [] };
+
+      const page = (json ?? {}) as { total?: unknown; content?: unknown };
+      if (typeof page.total !== 'number') {
+        throw new Error(
+          `findDashboardFamilyByIds(${args.collection}): 200 response carried no numeric ` +
+            "'total' — the envelope is where an ignored filter shows up, so it cannot be assumed.",
+        );
+      }
+      if (!Array.isArray(page.content)) {
+        throw new Error(
+          `findDashboardFamilyByIds(${args.collection}): 200 response carried no 'content' array.`,
+        );
+      }
+      return {
+        status,
+        message,
+        total: page.total,
+        ids: page.content.map((row) => String((row as { id?: unknown }).id ?? '')),
+      };
     },
 
     async createProject(name: string, description?: string): Promise<void> {
@@ -2796,6 +3090,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * on it), so a chat seed must set it on its first version.
        */
       templateStructure?: 'text' | 'chat';
+      /**
+       * Environment names to assign this commit to — the non-ingestion entry
+       * point into the workspace's environment registry (opik#10054).
+       *
+       * `PromptService.createPromptVersion` hands these to
+       * `EnvironmentService.bulkCreate`, the same call a trace batch's
+       * `environment` goes through, so a name here that the workspace does not
+       * hold yet is REGISTERED by this write rather than rejected. Passing an
+       * empty array is a different request from passing none — the backend
+       * reads the latter as "no opinion" — so it is only sent when supplied.
+       */
+      environments?: string[];
     }): Promise<PromptVersionRef> {
       const created = await opik.api.prompts.createPromptVersion({
         name: args.name,
@@ -2803,6 +3109,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           template: args.template,
           ...(args.changeDescription ? { changeDescription: args.changeDescription } : {}),
           ...(args.metadata ? { metadata: args.metadata } : {}),
+          ...(args.environments === undefined ? {} : { environments: args.environments }),
         },
         ...(args.templateStructure ? { templateStructure: args.templateStructure } : {}),
         ...(args.projectId ? { projectId: args.projectId } : {}),
@@ -2820,6 +3127,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         versionNumber: created.versionNumber ?? null,
         commit: created.commit ?? null,
         template: created.template,
+        environments: created.environments ?? null,
       };
     },
 
@@ -2847,6 +3155,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         versionNumber: v.versionNumber ?? null,
         commit: v.commit ?? null,
         template: v.template,
+        environments: v.environments ?? null,
       }));
     },
 
@@ -3723,6 +4032,18 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       intervalStart: Date;
       intervalEnd?: Date;
       breakdown?: MetricBreakdown;
+      /**
+       * The widget's `trace_filters`, sent verbatim.
+       *
+       * The same `BackendFilter` shape the `filters` query param uses on the
+       * trace and span listings, so a spec can drive ONE filter object through
+       * the list read and through this aggregation and know the two were asked
+       * the same question. That matters for a filter whose SQL differs between
+       * them: a `dictionary` filter on a metadata key renders a JSONPath here as
+       * well, and opik#10264's digit-leading keys made this endpoint answer 500
+       * while the listing merely came back empty.
+       */
+      traceFilters?: BackendFilter[];
     }): Promise<RawApiResult & { series: MetricSeries[] }> {
       const { status, message, json } = await rawFetch(
         'POST',
@@ -3733,6 +4054,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             interval: args.interval,
             interval_start: args.intervalStart.toISOString(),
             ...(args.intervalEnd ? { interval_end: args.intervalEnd.toISOString() } : {}),
+            ...(args.traceFilters?.length ? { trace_filters: args.traceFilters } : {}),
             ...(args.breakdown
               ? {
                   breakdown: {
@@ -4179,6 +4501,51 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       }));
     },
 
+    /**
+     * `GET /v1/private/experiments?dataset_id=…` with each row's rolled-up
+     * feedback-score averages — the oracle for anything that RANKS experiments
+     * on a score.
+     *
+     * Separate from `listExperimentsForDataset` for the reason the shape is
+     * separate: the identity-only projection is compared by equality in several
+     * specs, and the averages are a different, eventually-consistent fact. An
+     * experiment's average appears only once its items' scores have been rolled
+     * up, so a caller polls this until the numbers it seeded are the numbers the
+     * server reports — and only then opens a browser. A leaderboard asserted
+     * against a rollup that had not landed yet would be asserting the order of
+     * an empty column.
+     *
+     * Scoped by dataset for the same reason: it keeps the set closed on a shared
+     * workspace, where an unscoped read sees only the first page of whatever the
+     * workspace already holds.
+     */
+    async listExperimentScoreAverages(args: {
+      datasetId: string;
+    }): Promise<ExperimentScoreRollupRef[]> {
+      const page = await opik.api.experiments.findExperiments({
+        datasetId: args.datasetId,
+        size: 500,
+      });
+      return (page.content ?? []).map((experiment) => {
+        const name = experiment.name;
+        if (typeof name !== 'string') {
+          throw new Error(
+            `listExperimentScoreAverages(${args.datasetId}): an experiment came back with no name`,
+          );
+        }
+        return {
+          id: String(experiment.id),
+          name,
+          // Built from the list the server sent rather than defaulted: a score
+          // whose rollup is absent must read as absent, so that a spec polling
+          // for a value cannot settle on a substituted zero.
+          feedbackScores: Object.fromEntries(
+            (experiment.feedbackScores ?? []).map((score) => [score.name, Number(score.value)]),
+          ),
+        };
+      });
+    },
+
     async deleteExperiment(id: string): Promise<void> {
       try {
         await opik.api.experiments.deleteExperimentsById({ ids: [id] });
@@ -4349,6 +4716,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
             ...(prompt.experimentName === undefined
               ? {}
               : { experiment_name: prompt.experimentName }),
+            ...(prompt.configs === undefined ? {} : { configs: prompt.configs }),
           })),
         },
       });
@@ -4604,15 +4972,25 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * an empty page, which again reads identically to "everything was deleted".
      */
     async listSpanRefs(args: { projectId: string; traceId?: string }): Promise<SpanRef[]> {
-      const content = await fetchAllPages(
-        (page) =>
-          opik.api.spans.getSpansByProject({
-            projectId: args.projectId,
-            ...(args.traceId ? { traceId: args.traceId } : {}),
-            page,
-            size: 100,
-          }),
-        100,
+      // `withRateLimitRetry` with `listSpanCosts`'s longer ladder, for its
+      // reason: the spans listing is limited per workspace
+      // (`getSpans:{workspaceId}`), callers poll this inside an `expect.poll`
+      // as an ingestion check, and `expect.poll` does not swallow a throw — so
+      // unretried, a 429 escapes and fails the test as though the spans had
+      // never landed. Observed on staging with four span specs in parallel.
+      const content = await withRateLimitRetry(
+        () =>
+          fetchAllPages(
+            (page) =>
+              opik.api.spans.getSpansByProject({
+                projectId: args.projectId,
+                ...(args.traceId ? { traceId: args.traceId } : {}),
+                page,
+                size: 100,
+              }),
+            100,
+          ),
+        [2_000, 5_000, 10_000, 20_000, 30_000, 30_000, 30_000],
       );
       return content.map((s) => ({
         id: String(s.id ?? ''),
@@ -4934,11 +5312,19 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
      * compares answers rather than defaults.
      */
     async getSpanPayload(spanId: string): Promise<SpanPayload | null> {
-      const { status, message, json } = await rawFetch('GET', `/v1/private/spans/${spanId}`);
+      // `withRateLimitRetry`, for the reason `listSpanCosts` gives, and more
+      // sharply here: a caller comparing a per-span rule across a seeded set
+      // reads this once per span in a loop, which is a burst against the
+      // per-workspace spans limit by construction. The thrown message carries
+      // a delimited `429`, which is what `isRateLimitedError` matches on.
+      const { status, message, json } = await withRateLimitRetry(async () => {
+        const answer = await rawFetch('GET', `/v1/private/spans/${spanId}`);
+        if (answer.status !== 200 && answer.status !== 404) {
+          throw new Error(`GET /v1/private/spans/${spanId} -> ${answer.status}: ${answer.message}`);
+        }
+        return answer;
+      });
       if (status === 404) return null;
-      if (status !== 200) {
-        throw new Error(`GET /v1/private/spans/${spanId} -> ${status}: ${message}`);
-      }
       const s = (json ?? {}) as Record<string, unknown>;
       return {
         id: String(s.id ?? ''),
@@ -4953,6 +5339,11 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         // and one whose tags an update wiped are precisely what a caller here
         // is telling apart.
         tags: Array.isArray(s.tags) ? s.tags.map(String) : null,
+        // `typeof` rather than a truthiness check or a `?? null`: a stored ttft
+        // of 0 is a legitimate answer (an attribute of 0 seconds), and both of
+        // those would turn it into "absent" — collapsing the one distinction a
+        // caller asserting the skip rules is making.
+        ttft: typeof s.ttft === 'number' ? s.ttft : null,
       };
     },
 
@@ -6627,15 +7018,20 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
     async listSpanIds(
       args: { projectId: string; filters?: BackendFilter[]; size?: number } & ReadWindow,
     ): Promise<string[]> {
-      const page = await opik.api.spans.getSpansByProject({
-        projectId: args.projectId,
-        size: args.size ?? 200,
-        page: 1,
-        truncate: true,
-        ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
-        ...(args.fromTime ? { fromTime: args.fromTime } : {}),
-        ...(args.toTime ? { toTime: args.toTime } : {}),
-      });
+      // `withRateLimitRetry`, for the reason `listSpanCosts` gives: the spans
+      // listing is limited per workspace, and a caller comparing what several
+      // filters each return issues a burst of them.
+      const page = await withRateLimitRetry(() =>
+        opik.api.spans.getSpansByProject({
+          projectId: args.projectId,
+          size: args.size ?? 200,
+          page: 1,
+          truncate: true,
+          ...(args.filters?.length ? { filters: JSON.stringify(args.filters) } : {}),
+          ...(args.fromTime ? { fromTime: args.fromTime } : {}),
+          ...(args.toTime ? { toTime: args.toTime } : {}),
+        }),
+      );
       return (page.content ?? []).map((s) => String(s.id));
     },
 
@@ -6786,7 +7182,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
       /** The `projectName` header — the fallback every unrouted span must follow. */
       projectNameHeader: string;
       /** Export-wide attributes, on `resource.attributes`. */
-      resourceAttributes?: Record<string, string | number>;
+      resourceAttributes?: Record<string, OtelAttributeValue>;
       spans: OtelExportSpanSeed[];
     }): Promise<{ status: number; message: string }> {
       if (args.spans.length === 0) {
@@ -7035,6 +7431,26 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
        * "some string" are different seeds and the caller has to say which.
        */
       environment?: string;
+      /**
+       * The trace's `tags`, written by the CREATE rather than by a follow-up
+       * `updateTraceTags` PATCH.
+       *
+       * Here because the PATCH route is unsafe as a seeding step. An update is
+       * persisted as a partial insert that merges over the stored row, and when
+       * that row is not queryable yet — which it is not, for the first seconds
+       * after its own create — the merge resolves nothing and the insert keeps
+       * only the fields the PATCH carried. `start_time` is not one of them, so
+       * the trace surfaces with a default timestamp: still returned by an
+       * unwindowed `GET /v1/private/traces`, but outside the Logs table's own
+       * time window and so invisible on the page. Observed while seeding this
+       * way against staging — the API reported all six seeded traces and the
+       * table's footer reported four.
+       *
+       * `updateTraceTags` remains the right call for a spec whose SUBJECT is
+       * the update path. For a spec that merely needs tagged traces to exist,
+       * one write is both faster and the only race-free option.
+       */
+      tags?: string[];
     }): Promise<string> {
       await postSeedWrite('/v1/private/traces', `createTraceWithSource '${args.name}'`, {
         id: args.id,
@@ -7057,6 +7473,7 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
         ...(args.input === undefined ? {} : { input: args.input }),
         ...(args.output === undefined ? {} : { output: args.output }),
         ...(args.metadata ? { metadata: args.metadata } : {}),
+        ...(args.tags === undefined ? {} : { tags: args.tags }),
       });
       return args.id;
     },
@@ -7086,27 +7503,43 @@ export function makeBackendClient(apiKey: string | null = null, workspaceName: s
           `createTracesBatch: the endpoint accepts 1..1000 traces, got ${args.traces.length}`,
         );
       }
-      const now = new Date();
       await postSeedWrite(
         '/v1/private/traces/batch',
         `createTracesBatch of ${args.traces.length} into '${args.projectName}'`,
-        {
-          traces: args.traces.map((trace) => ({
-            id: trace.id,
-            project_name: args.projectName,
-            name: trace.name,
-            start_time: (trace.startTime ?? now).toISOString(),
-            end_time: (trace.endTime ?? now).toISOString(),
-            source: 'sdk' as const,
-            ...(trace.threadId ? { thread_id: trace.threadId } : {}),
-            ...(trace.environment === undefined ? {} : { environment: trace.environment }),
-            ...(trace.input === undefined ? {} : { input: trace.input }),
-            ...(trace.output === undefined ? {} : { output: trace.output }),
-            ...(trace.metadata === undefined ? {} : { metadata: trace.metadata }),
-          })),
-        },
+        traceBatchBody(args.projectName, args.traces),
         204,
       );
+    },
+
+    /**
+     * `POST /v1/private/traces/batch` as ONE request, reporting what the server
+     * answered and how long it took, instead of insisting the write landed.
+     *
+     * `createTracesBatch` above is a seed helper: it retries 5xx and throws on
+     * anything but 204, which is right when the batch is setup. Here the
+     * response IS the subject. opik#10054 fixed environment auto-create
+     * deadlocking the `boundedElastic` pool, and the user-visible shape of that
+     * bug was ingestion hanging — so a spec about it has to see the status and
+     * the elapsed time of each individual request, and must not have a retry
+     * quietly convert a hung first attempt into a passing second one.
+     *
+     * Deliberately NOT retried and deliberately NOT asserting: the caller
+     * decides what 204-in-how-long means. `elapsedMs` is wall-clock around the
+     * one `fetch`, which is what a client would experience.
+     */
+    async createTracesBatchRaw(args: {
+      projectName: string;
+      traces: TraceBatchSeed[];
+    }): Promise<{ status: number; message: string; elapsedMs: number }> {
+      if (args.traces.length < 1 || args.traces.length > 1000) {
+        throw new Error(
+          `createTracesBatchRaw: the endpoint accepts 1..1000 traces, got ${args.traces.length}`,
+        );
+      }
+      const body = traceBatchBody(args.projectName, args.traces);
+      const startedAt = Date.now();
+      const { status, message } = await rawFetch('POST', '/v1/private/traces/batch', { body });
+      return { status, message, elapsedMs: Date.now() - startedAt };
     },
 
     /**

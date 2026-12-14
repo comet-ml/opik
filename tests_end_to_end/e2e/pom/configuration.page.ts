@@ -58,10 +58,32 @@ export interface CustomProviderConfig {
   auth?: CustomProviderAuthConfig;
 }
 
+/** The `tab=` query value and the trigger label of the Environments tab. */
+const ENVIRONMENTS_TAB = 'environments';
+const ENVIRONMENTS_TAB_LABEL = 'Environments';
+
 /**
- * Workspace Configuration → AI Providers tab. Used by provider-sanity tests
- * to make sure a provider key exists: read the key from env, check the
- * deployment offers the provider here, add the key if absent. Idempotent.
+ * The `columnId` half of the name cell's `data-cell-id` — `COLUMN_NAME_ID` in
+ * the frontend's shared column vocabulary.
+ */
+const ENVIRONMENT_NAME_COLUMN = 'name';
+
+/**
+ * Workspace Configuration → AI Providers and Environments tabs.
+ *
+ * The AI Providers half is used by provider-sanity tests to make sure a provider
+ * key exists: read the key from env, check the deployment offers the provider
+ * here, add the key if absent. Idempotent.
+ *
+ * The Environments half reads the workspace's environment registry as a user
+ * sees it. The tab carries no `data-testid` of its own — unlike
+ * `ai-providers-tabpanel` — so it is addressed through the tab's ARIA wiring
+ * (Radix mounts only the active `TabsContent`, so there is exactly one
+ * `role="tabpanel"` on screen) and its rows through the shared `DataTable`'s
+ * `data-row-id` / `data-cell-id`. These specs run against a deployed image, so
+ * they cannot add an attribute and have it render; a `data-testid` on the
+ * environments tabpanel and table would be better and belongs in a frontend
+ * change.
  */
 export class ConfigurationPage {
   constructor(private readonly page: Page) {}
@@ -74,6 +96,115 @@ export class ConfigurationPage {
       .waitFor({ state: 'visible' });
     await this.page.getByTestId('ai-providers-tabpanel').waitFor({ state: 'visible' });
   }
+
+  // ── Environments tab ────────────────────────────────────────────────────
+
+  /**
+   * Open Configuration → Environments and wait for its table to resolve.
+   *
+   * The tab is reached through the URL rather than by clicking the trigger:
+   * `?tab=` is the page's own state, and landing on it directly is what a user
+   * following a link does.
+   */
+  async gotoEnvironments(workspaceName?: string): Promise<void> {
+    return test.step('open Configuration → Environments', async () => {
+      const env = loadEnvConfig();
+      await this.page.goto(
+        `${env.baseUrl}/${workspaceName ?? env.workspace}/configuration?tab=${ENVIRONMENTS_TAB}`,
+      );
+      await this.page
+        .getByRole('tab', { name: ENVIRONMENTS_TAB_LABEL, selected: true })
+        .waitFor({ state: 'visible' });
+      await this.waitForEnvironmentsTableSettled();
+    });
+  }
+
+  /**
+   * The Environments tab panel.
+   *
+   * Scoped by accessible name rather than taken as "the only mounted
+   * tabpanel": Radix does unmount the inactive `TabsContent`, but it also wires
+   * each panel's `aria-labelledby` to its trigger, so the name is available and
+   * naming it means this locator does not quietly start matching a sibling
+   * panel if that unmount behaviour is ever changed.
+   */
+  private get environmentsPanel(): Locator {
+    return this.page.getByRole('tabpanel', { name: ENVIRONMENTS_TAB_LABEL });
+  }
+
+  /** Every environment row currently rendered. Skeleton rows carry no `data-row-id`. */
+  get environmentRows(): Locator {
+    return this.environmentsPanel.locator('tbody tr[data-row-id]');
+  }
+
+  /** The row for one environment, by the id `DataTable` stamps on it. */
+  environmentRow(environmentId: string): Locator {
+    return this.environmentsPanel.locator(`tbody tr[data-row-id="${environmentId}"]`);
+  }
+
+  /** One environment's Name cell, addressed by identity rather than position. */
+  environmentNameCell(environmentId: string): Locator {
+    return this.environmentsPanel.locator(
+      `td[data-cell-id="${environmentId}_${ENVIRONMENT_NAME_COLUMN}"]`,
+    );
+  }
+
+  /**
+   * The ids of the environments the page is currently listing, sorted.
+   *
+   * Read off `data-row-id` in one `evaluateAll` rather than by walking
+   * locators, so the answer is a single snapshot of the DOM: the list refetches
+   * on a 30s interval, and a per-row read could straddle a refetch and report a
+   * set that was never on screen at once.
+   */
+  async readEnvironmentIdsOnPage(): Promise<string[]> {
+    return test.step('read the environment ids the table is listing', async () => {
+      const ids = await this.environmentRows.evaluateAll((rows) =>
+        rows.map((row) => row.getAttribute('data-row-id') ?? ''),
+      );
+      return ids.sort();
+    });
+  }
+
+  /**
+   * Type into the tab's "Search by name" box and wait for the table to settle.
+   *
+   * The filter is client-side over the whole registry, behind a 300ms debounce,
+   * so the wait is on the table resolving rather than on a request.
+   */
+  async searchEnvironments(text: string): Promise<void> {
+    return test.step(`search the environments table for "${text}"`, async () => {
+      await this.environmentsPanel.getByPlaceholder('Search by name').fill(text);
+      await this.waitForEnvironmentsTableSettled();
+    });
+  }
+
+  /**
+   * Block until the environments table has resolved into either rows or its
+   * no-rows state.
+   *
+   * Reading row ids before this settles answers `[]` for a populated table,
+   * which would make "exactly my 16 are listed" fail as "none of them is" — a
+   * failure that reads like a product defect and is not one.
+   */
+  async waitForEnvironmentsTableSettled(): Promise<void> {
+    const firstRow = this.environmentRows.first();
+    const noRows = this.environmentsPanel.getByTestId('no-data-row');
+    await expect
+      .poll(
+        async () =>
+          (await firstRow.isVisible().catch(() => false)) ||
+          (await noRows.isVisible().catch(() => false)),
+        {
+          message: 'the environments table resolved into rows or its no-rows state',
+          timeout: 30_000,
+          intervals: [100, 250, 500],
+        },
+      )
+      .toBe(true);
+  }
+
+  // ── AI Providers tab ────────────────────────────────────────────────────
 
   // The table was read before the REST write and does not refetch on its own.
   private async reloadAiProviders(): Promise<void> {

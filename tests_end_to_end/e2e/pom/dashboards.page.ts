@@ -2,6 +2,12 @@ import type { Page, Locator } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 import { loadEnvConfig } from '../config/env.config';
 import { openWidgetConfigDialog } from './add-widget-control';
+import {
+  bulkDeleteSelected,
+  expandSidebar,
+  selectRows,
+  bulkDeleteButton,
+} from './dashboards-table';
 
 /** The dashboard date-range presets, labelled as the control renders them. */
 export type DashboardDateRange =
@@ -28,6 +34,127 @@ export class DashboardsPage {
       const env = loadEnvConfig();
       await this.page.goto(`${env.baseUrl}/${env.workspace}/dashboards`);
     });
+  }
+
+  /**
+   * Opens one workspace dashboard by its own URL, the way a shared link or a
+   * pre-redesign bookmark does.
+   *
+   * A different route from the project list's `/projects/$projectId/dashboards/
+   * $dashboardId`: this one hangs off the workspace, and `DashboardPage.tsx` —
+   * reworked in opik#10257 — is what renders it. Nothing in the estate visited
+   * it before.
+   */
+  async gotoDashboard(dashboardId: string): Promise<void> {
+    return test.step(`Open workspace dashboard ${dashboardId} by its own link`, async () => {
+      const env = loadEnvConfig();
+      await this.page.goto(
+        `${env.baseUrl}/${env.workspace}/dashboards/${encodeURIComponent(dashboardId)}`,
+      );
+    });
+  }
+
+  /** Waits for a dashboard page to render the dashboard named `name`. */
+  async waitForDashboard(name: string): Promise<void> {
+    return test.step(`Wait for the "${name}" dashboard`, async () => {
+      await this.dashboardHeading(name).waitFor({ state: 'visible' });
+    });
+  }
+
+  /** The open dashboard's own `h1`, which is how the page says which one it is. */
+  dashboardHeading(name: string): Locator {
+    return this.page.getByRole('heading', { level: 1, name, exact: true });
+  }
+
+  /**
+   * The open dashboard's pin pill, by the state it is in.
+   *
+   * `DashboardPinButton` labels itself for the action it would perform, so the
+   * pill a PINNED dashboard shows reads "Unpin dashboard". Addressed by that
+   * label rather than by the "Pinned"/"Unpinned" text beside the icon, because
+   * the label is also what `aria-pressed` hangs off — so one locator can assert
+   * both which pill is on screen and what it believes the state to be.
+   */
+  pinToggle(pinned: boolean): Locator {
+    return this.page.getByRole('button', {
+      name: pinned ? 'Unpin dashboard' : 'Pin dashboard',
+      exact: true,
+    });
+  }
+
+  /**
+   * The dashboard ids this browser has pinned for the WORKSPACE.
+   *
+   * A different localStorage key from a project's: `usePinnedEntities` joins
+   * `["pins", entityType, workspaceName, projectId]` and drops the falsy tail,
+   * so the workspace list's pins live under `pins:dashboards:<workspace>` with
+   * no project segment. Reading the project key here would answer `[]` for a
+   * pin that is perfectly in place.
+   */
+  async storedPins(): Promise<string[]> {
+    const { workspace } = loadEnvConfig();
+    return this.page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) ?? '[]') as string[],
+      `pins:dashboards:${workspace}`,
+    );
+  }
+
+  /**
+   * Narrows the list to rows whose name matches `text`, and waits for the
+   * narrowed read rather than for an idle network.
+   *
+   * The search box is debounced, so `networkidle` can resolve against the
+   * UNFILTERED list and the caller then asserts on rows that are about to be
+   * replaced. Any status is accepted so a backend that refused the search
+   * surfaces as the caller's row assertion — which says what the user would
+   * see — rather than as an opaque wait timeout.
+   */
+  async searchByName(text: string): Promise<void> {
+    return test.step(`Search the dashboards list for "${text}"`, async () => {
+      const searched = this.page.waitForResponse(
+        (res) =>
+          res.url().includes('/v1/private/dashboards') &&
+          res.url().includes(`name=${encodeURIComponent(text)}`),
+      );
+      await this.page.getByPlaceholder('Search by name').fill(text);
+      await searched;
+    });
+  }
+
+  /** Pins or unpins a row from the table's pin column, which shows on row hover. */
+  async toggleRowPin(name: string, pin: boolean): Promise<void> {
+    return test.step(`${pin ? 'Pin' : 'Unpin'} "${name}" from the table`, async () => {
+      const row = this.row(name);
+      await expect(row, `exactly one row for "${name}"`).toHaveCount(1);
+      const toggle = row.getByRole('button', { name: pin ? 'Pin to the top' : 'Unpin', exact: true });
+      await expect(async () => {
+        await row.hover();
+        await toggle.click({ timeout: 2_000 });
+      }, 'the table re-sorts as pins land, so the hover-only button is retried').toPass();
+      await expect(
+        row.getByRole('button', { name: pin ? 'Unpin' : 'Pin to the top', exact: true }),
+      ).toHaveAttribute('aria-pressed', String(pin));
+    });
+  }
+
+  /** Ticks the named rows' selection checkboxes. */
+  async selectRows(names: string[]): Promise<void> {
+    await selectRows(this.page, (name) => this.row(name), names);
+  }
+
+  /** Deletes the current selection through the toolbar control and its dialog. */
+  async bulkDeleteSelected(): Promise<void> {
+    await bulkDeleteSelected(this.page);
+  }
+
+  /** The toolbar's bulk-delete control, for asserting it is disabled with no selection. */
+  get bulkDeleteControl(): Locator {
+    return bulkDeleteButton(this.page);
+  }
+
+  /** Expands the left sidebar, which the workspace dashboard route starts collapsed. */
+  async expandSidebar(): Promise<void> {
+    await expandSidebar(this.page);
   }
 
   async waitForReady(): Promise<void> {

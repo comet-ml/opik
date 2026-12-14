@@ -49,6 +49,17 @@ const EXPLAIN_LABEL: Record<ExplainKind, string> = {
   cost: 'Explain cost',
 };
 
+/**
+ * `value` as a literal inside a `RegExp`, for the anchored exact-text lookups
+ * the filter-chip suggestion helpers build.
+ *
+ * Needed because those values are user data: a metadata path or a tag may hold
+ * a `.`, a `(` or a `+`, which would otherwise be read as regex syntax and
+ * either match the wrong suggestion or throw.
+ */
+const escapeForRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export class LogsPage {
   private projectId: string | null = null;
 
@@ -231,6 +242,81 @@ export class LogsPage {
       const raw = await this.page.evaluate((k) => window.localStorage.getItem(k), key);
       if (raw === null) return null;
       return JSON.parse(raw) as string[];
+    });
+  }
+
+  /**
+   * The defaults the chip bar has already OFFERED for one table, read from the
+   * store that records them.
+   *
+   * This is the key opik#9941 introduced (`chips:seenDefaultPinned:<tableId>`),
+   * and it is what makes "a default added after the pins were saved is pinned
+   * once" different from "defaults always win": a default listed here is never
+   * re-pinned, so unpinning it sticks.
+   *
+   * Returned as the RAW parsed value rather than narrowed to `string[]`,
+   * because its type is part of what a spec about this key asserts — the hook
+   * guards it with `isArray` and rewrites a malformed value, so "it holds an
+   * array again" is the assertion, and a signature promising an array could not
+   * express it. `null` when the key has never been written.
+   */
+  async readSeenDefaultPinnedChips(type: 'traces' | 'spans'): Promise<unknown> {
+    return test.step(`Read the seen default pins stored for the ${type} table`, async () => {
+      const key = `chips:seenDefaultPinned:logs.${type}`;
+      const raw = await this.page.evaluate((k) => window.localStorage.getItem(k), key);
+      if (raw === null) return null;
+      return JSON.parse(raw) as unknown;
+    });
+  }
+
+  /**
+   * Put one table's chip-pin storage into a chosen state, as a user who has
+   * been using the app for a while already has it.
+   *
+   * There is no UI route to this. The behaviour opik#9941 fixed is invisible to
+   * any session that starts with empty localStorage — which is every CI run and
+   * every fresh Playwright profile — so the saved-pins precondition has to be
+   * written directly. `undefined` leaves a key alone; `null` removes it, which
+   * is the "this user saved pins before the default existed" state and is
+   * distinct from writing an empty array.
+   *
+   * Values are JSON-encoded because that is how `use-local-storage-state`
+   * stores them. `seenDefaultPinned` is typed `unknown` so a spec can write a
+   * deliberately malformed value and assert the hook's guard.
+   *
+   * Requires a document on the app's origin already — call after a `goto`.
+   * Does NOT reload: the hook reads the key on mount, so the caller decides
+   * when the new state takes effect.
+   */
+  async seedChipPinStorage(
+    type: 'traces' | 'spans',
+    state: { pinned?: string[] | null; seenDefaultPinned?: unknown },
+  ): Promise<void> {
+    return test.step(`Seed the ${type} table's chip-pin storage`, async () => {
+      await this.page.evaluate(
+        ({ tableType, pinned, seen, hasPinned, hasSeen }) => {
+          const pinnedKey = `chips:pinnedConfig:logs.${tableType}`;
+          const seenKey = `chips:seenDefaultPinned:logs.${tableType}`;
+          if (hasPinned) {
+            if (pinned === null) window.localStorage.removeItem(pinnedKey);
+            else window.localStorage.setItem(pinnedKey, JSON.stringify(pinned));
+          }
+          if (hasSeen) {
+            if (seen === null) window.localStorage.removeItem(seenKey);
+            else window.localStorage.setItem(seenKey, JSON.stringify(seen));
+          }
+        },
+        {
+          tableType: type,
+          pinned: state.pinned ?? null,
+          seen: state.seenDefaultPinned ?? null,
+          // Passed explicitly: `undefined` ("leave this key alone") does not
+          // survive the serialization boundary into the page, so an absent
+          // option would be indistinguishable from an explicit removal.
+          hasPinned: 'pinned' in state,
+          hasSeen: 'seenDefaultPinned' in state,
+        },
+      );
     });
   }
 
@@ -670,6 +756,34 @@ export class LogsPage {
   }
 
   /**
+   * The Input or Output preview cell of one row, on the Traces or Spans table.
+   *
+   * Both tables declare these columns as `input` and `output` and render them
+   * with the shared `PrettyCell`, so the cell id the DataTable stamps is
+   * `<rowId>_input` / `<rowId>_output` for a trace row and a span row alike —
+   * hence one method keyed on the row id rather than two.
+   *
+   * What is in the cell is `prettifyMessage()`'s answer, not the payload: a
+   * recognised chat shape previews as one line of its last relevant message,
+   * and a shape no prettifier claims falls back to the whole payload
+   * re-serialised as indented JSON. That fallback is why a spec about the
+   * preview must assert the cell's EXACT text — "the cell contains my marker"
+   * is satisfied by the raw-JSON fallback, which is the regression such a spec
+   * exists to catch.
+   *
+   * Addressed by cell id rather than by column position: the column set and
+   * order are user-configurable and persisted per project (`selected-columns`
+   * in localStorage), so any `nth-child` lookup would be asserting on a
+   * profile. `input` and `output` are both in `DEFAULT_TRACES_COLUMNS` and
+   * `DEFAULT_SPANS_COLUMNS`, so a caller does not have to open the column
+   * picker first — and a caller asserting on a count of 1 gets a loud failure
+   * rather than a silent miss if a stored profile ever hid one.
+   */
+  payloadPreviewCell(rowId: string, field: 'input' | 'output'): Locator {
+    return this.page.locator(`td[data-cell-id="${rowId}_${field}"]`);
+  }
+
+  /**
    * Wait for a trace's own row to be in the table, re-issuing the listing if
    * the table came back without it.
    *
@@ -1034,6 +1148,112 @@ export class LogsPage {
   }
 
   /**
+   * The amount rendered in a row's Estimated cost cell, as its own element.
+   *
+   * `rowId` is a trace id in the Traces view and a span id in the Spans view —
+   * the shared `DataTable` stamps `data-cell-id="<rowId>_<columnId>"` either
+   * way, which is why this takes a row id rather than naming one of the two.
+   *
+   * Scoped to the cell's value element rather than asserted on the whole cell,
+   * because the cell also holds the Ollie "Explain cost" trigger: the cell's
+   * own text reads "$0.53\nExplain", so an exact-text assertion on the cell
+   * would be asserting the presence of an unrelated affordance, and a
+   * substring one would let "$0.53" pass for "$0.537".
+   *
+   * Addressed through `data-cell-wrapper`, the attribute `CellWrapper` stamps
+   * on the element that holds a cell's rendered value. Not a `data-testid`,
+   * because these specs run against a pre-built deployment — a front-end
+   * attribute added beside this POM would not exist in the build under test.
+   */
+  costCellAmount(rowId: string): Locator {
+    return this.estimatedCostCell(rowId).locator('[data-cell-wrapper="true"] span');
+  }
+
+  /**
+   * The cost-breakdown hover card, once open.
+   *
+   * Radix portals the card's content and gives it no role, name or test hook,
+   * so it is addressed by the popper wrapper Radix itself stamps, narrowed to
+   * the one carrying the breakdown table's own column header. The narrowing is
+   * load-bearing: an ordinary tooltip is portalled into an identical wrapper,
+   * and the cost cell renders a plain tooltip instead of this card whenever the
+   * model-prices feature is off or the span resolved no price — so an
+   * unnarrowed lookup would match the fallback tooltip and read its text as a
+   * breakdown.
+   */
+  get costBreakdownCard(): Locator {
+    return this.page
+      .locator('[data-radix-popper-content-wrapper]')
+      .filter({ has: this.page.getByText('Rate / 1M tok', { exact: true }) });
+  }
+
+  /**
+   * Hover a row's Estimated cost amount and wait for its breakdown card.
+   *
+   * Hovers the amount itself, not the cell: `CostBreakdownHoverCard` wraps the
+   * value element as its trigger, and the cell around it is a wider container
+   * whose centre is not over the trigger at all — hovering the cell opens
+   * nothing.
+   *
+   * Waits for the card's rate lines rather than for the card element, because
+   * `SpanCostBreakdown` renders a skeleton first and resolves the rates through
+   * a second request (`POST /v1/private/model-prices/resolve`). Returning on
+   * the wrapper alone would hand back a card whose lines are still blank.
+   */
+  async openCostBreakdown(rowId: string): Promise<Locator> {
+    return test.step(`Hover the Estimated cost amount of row ${rowId}`, async () => {
+      await this.costCellAmount(rowId).hover();
+      await expect(
+        this.costBreakdownCard,
+        'the cost-breakdown hover card opens with its rate table',
+      ).toBeVisible({ timeout: 30_000 });
+      return this.costBreakdownCard;
+    });
+  }
+
+  /** Move the pointer off any hovered cell, closing an open hover card. */
+  async closeCostBreakdown(): Promise<void> {
+    return test.step('Move the pointer off the cost cell', async () => {
+      await this.page.mouse.move(0, 0);
+      await expect(this.costBreakdownCard).toBeHidden({ timeout: 15_000 });
+    });
+  }
+
+  /**
+   * The rate lines of the open cost-breakdown card, in render order.
+   *
+   * `CostLinesTable` is a bare CSS grid of `<span>`s — there is no row element
+   * per line and no test hook — so the four columns are read as a flat list and
+   * regrouped. The first four cells are the column headers and are dropped.
+   *
+   * Throws on a cell count that is not a multiple of four rather than
+   * truncating: a grid that gained or lost a column would otherwise be
+   * regrouped into lines that silently mis-attribute every rate.
+   */
+  async readCostBreakdownLines(): Promise<
+    Array<{ field: string; tokens: string; rate: string; cost: string }>
+  > {
+    return test.step('Read the rate lines of the cost-breakdown card', async () => {
+      const grid = this.costBreakdownCard
+        .locator('div')
+        .filter({ has: this.page.getByText('Rate / 1M tok', { exact: true }) })
+        .last();
+      const cells = (await grid.locator('> span').allInnerTexts()).map((t) => t.trim());
+      if (cells.length % 4 !== 0) {
+        throw new Error(
+          `LogsPage.readCostBreakdownLines: the breakdown grid held ${cells.length} cells, which is not a whole number of 4-column lines — the card's column set has changed: ${JSON.stringify(cells)}`,
+        );
+      }
+      const [, , , , ...body] = cells;
+      const lines: Array<{ field: string; tokens: string; rate: string; cost: string }> = [];
+      for (let i = 0; i < body.length; i += 4) {
+        lines.push({ field: body[i], tokens: body[i + 1], rate: body[i + 2], cost: body[i + 3] });
+      }
+      return lines;
+    });
+  }
+
+  /**
    * Hover a trace's Errors/Duration/Estimated cost cell and click its Ollie
    * "Explain" owl trigger, opening the popover. The trigger only renders once
    * the Ollie assistant bridge handshake (mounted via the page's assistant
@@ -1137,6 +1357,30 @@ export class LogsPage {
   }
 
   /**
+   * The "All filters" manager's trigger — the one control the chip bar always
+   * renders, whatever is pinned.
+   *
+   * Its presence is how a spec says "the chip bar came up at all", which an
+   * assertion about a particular chip being absent cannot: a bar that never
+   * rendered, and a bar that rendered without that chip, both satisfy
+   * `toHaveCount(0)` on the chip.
+   */
+  get filterChipManagerTrigger(): Locator {
+    return this.page.getByTestId('filter-chip-manager-trigger');
+  }
+
+  /**
+   * The app's route-level failure card — what renders in place of the page when
+   * something it depends on throws during render.
+   *
+   * Matched on the heading text because the card carries no `data-testid`, the
+   * same idiom `CompareExperimentsPage` uses for it.
+   */
+  get appFailurePanel(): Locator {
+    return this.page.getByRole('heading', { level: 3, name: 'Something went wrong' });
+  }
+
+  /**
    * Open a chip's popover, leaving *this* chip the open one.
    *
    * Readiness is gated on the requested chip's own aria-expanded, not on "some
@@ -1173,6 +1417,41 @@ export class LogsPage {
   }
 
   /**
+   * Wait until `chipId`'s own popover is the open one, WITHOUT clicking it.
+   *
+   * The counterpart to {@link openFilterChip} for the one route that opens a
+   * chip as a side effect: picking an unpinned chip out of the "All filters"
+   * manager both pins it and opens it (`FilterManagerPopover`'s
+   * `onCloseAutoFocus` -> `onRequestOpenChip`), and for a chip whose value cell
+   * is an autocomplete it also focuses that cell and drops its suggestion list.
+   *
+   * Asking `openFilterChip` for it from there is a fight, not a no-op: the chip
+   * trigger toggles, so a click that lands while the popover is still mounting
+   * closes it, and the recovery path presses Escape into the autocomplete cell,
+   * which consumes the first press itself rather than passing it to the
+   * popover. Observed on staging as a 10s timeout in which the final page state
+   * had the chip open and expanded all along.
+   *
+   * So a caller that has just pinned a chip waits for the state the app is
+   * already producing instead of asking for it a second time.
+   */
+  async waitForFilterChipOpen(chipId: string): Promise<void> {
+    return test.step(`Wait for the "${chipId}" filter chip to be the open one`, async () => {
+      const chip = this.filterChip(chipId);
+      await expect(chip, `exactly one "${chipId}" chip on the bar`).toHaveCount(1);
+      await expect(chip, `the "${chipId}" chip reports itself open`).toHaveAttribute(
+        'aria-expanded',
+        'true',
+        { timeout: 30_000 },
+      );
+      await expect(
+        this.filterChipPopover,
+        `the "${chipId}" chip's popover is mounted`,
+      ).toBeVisible({ timeout: 30_000 });
+    });
+  }
+
+  /**
    * Close the open chip popover and wait for it to detach, so the next click
    * isn't swallowed by the closing animation.
    *
@@ -1205,6 +1484,212 @@ export class LogsPage {
    */
   filterChipRow(index = 0): Locator {
     return this.filterChipPopover.getByRole('listitem').nth(index);
+  }
+
+  /**
+   * The key cell of one of the open chip's rows — the left-hand input a keyed
+   * chip (metadata, feedback scores) renders before its operator.
+   */
+  filterChipKeyInput(rowIndex = 0): Locator {
+    return this.filterChipRow(rowIndex).getByTestId('filter-chip-key-input');
+  }
+
+  /** The value cell of one of the open chip's rows. */
+  filterChipValueInput(rowIndex = 0): Locator {
+    return this.filterChipRow(rowIndex).getByTestId('filter-chip-value-input');
+  }
+
+  /**
+   * The suggestions the open autocomplete cell is offering, in render order.
+   *
+   * Addressed by role: `AutocompleteCell` builds its list out of cmdk
+   * `CommandItem`s, which carry `role="option"` inside a single
+   * `role="listbox"`, and the closed list is `aria-hidden` so it is not matched.
+   * Returns `[]` when no list is open.
+   */
+  async readFilterChipSuggestions(): Promise<string[]> {
+    const list = this.page.getByRole('listbox');
+    if ((await list.count()) === 0) return [];
+    return (await list.getByRole('option').allInnerTexts()).map((t) => t.trim());
+  }
+
+  /**
+   * Type `text` into one autocomplete cell the way a user does, and return
+   * whatever real suggestions it settles on — `[]` if none arrive in time.
+   *
+   * `pressSequentially`, not `fill()`: the whole point of a type-then-pick spec
+   * is to go through the keystroke path. `fill()` sets the value in one shot,
+   * which is how every existing filter spec in the estate applies a value and
+   * precisely why none of them reaches the suggestion list at all.
+   *
+   * "Real" excludes the single "No match in recent …" option the cell renders
+   * when its own options list is empty, which is both the still-loading state
+   * and the state a shed options request leaves behind. A caller waiting for
+   * merely a non-empty list would latch onto that placeholder and then assert
+   * against a list that had nothing in it.
+   *
+   * Re-focuses the cell whenever it finds no list open at all: the list renders
+   * only while the input holds focus, and focus is lost to the popover's own
+   * repositioning and to re-renders while the options request is in flight.
+   * That is a wait on state rather than a retry of the typing — the draft is
+   * already in the cell, so focus alone reopens the list over it.
+   *
+   * Returns rather than asserts, so {@link suggestionsFor} can tell "not yet"
+   * from "not coming" and recover. Not called directly by specs.
+   */
+  private async typeAndAwaitSuggestions(
+    cell: Locator,
+    text: string,
+    timeoutMs: number,
+  ): Promise<string[]> {
+    const realSuggestions = async () =>
+      (await this.readFilterChipSuggestions()).filter(
+        (s) => !s.startsWith('No match in recent'),
+      );
+
+    await cell.click();
+    await cell.pressSequentially(text, { delay: 50 });
+
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = await realSuggestions();
+      if (found.length > 0) return found;
+      if (Date.now() >= deadline) return [];
+      if ((await this.page.getByRole('listbox').count()) === 0) {
+        await cell.focus().catch(() => {});
+      }
+      await this.page.waitForTimeout(500);
+    }
+  }
+
+  /**
+   * Open `chipId`, type `text` into its key or value autocomplete, and return
+   * the suggestions it offers.
+   *
+   * Recovers from a shed options read. Every one of these lists is built from a
+   * 100-row listing of the project's own rows — `GET /v1/private/traces` with a
+   * `tags is_not_empty` filter for the Tags chip, the error-type listing for
+   * Error type, the metadata paths read for Metadata — and those are rate
+   * limited per workspace. When one is refused, react-query leaves the cell
+   * with an empty options list and `isLoading` false, so the cell settles on its
+   * "No match in recent …" placeholder and no amount of further waiting changes
+   * anything. Observed on staging: the Tags cell holding the typed draft with
+   * that placeholder as its only option, indefinitely.
+   *
+   * So a lookup that produced nothing is re-tried over a reload, after a
+   * stand-off, exactly as {@link waitForReady} recovers a shed table read — and
+   * for the same reason it stands off first: on staging an immediate reload is
+   * shed again inside the same rate-limit window. The recovery is gated on the
+   * read actually having been shed, so an options list that legitimately has no
+   * match fails fast instead of spending three attempts proving it.
+   *
+   * `alreadyOpen` is for the chip that the "All filters" manager has just pinned
+   * and therefore opened: clicking its trigger again is a fight (see
+   * {@link waitForFilterChipOpen}). Only honoured on the first attempt — after
+   * a reload the chip is closed like any other.
+   */
+  async suggestionsFor(
+    chipId: string,
+    cellKind: 'key' | 'value',
+    text: string,
+    opts: { alreadyOpen?: boolean; rowIndex?: number } = {},
+  ): Promise<string[]> {
+    return test.step(`Read the "${chipId}" autocomplete's suggestions for "${text}"`, async () => {
+      const attempts = 3;
+      const standoffMs = [5_000, 15_000];
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        if (attempt === 1 && opts.alreadyOpen) {
+          await this.waitForFilterChipOpen(chipId);
+        } else {
+          await this.openFilterChip(chipId);
+        }
+
+        const cell =
+          cellKind === 'key'
+            ? this.filterChipKeyInput(opts.rowIndex)
+            : this.filterChipValueInput(opts.rowIndex);
+        const suggestions = await this.typeAndAwaitSuggestions(cell, text, 30_000);
+        if (suggestions.length > 0) return suggestions;
+
+        if (attempt === attempts || !(await this.listReadWasShed())) {
+          throw new Error(
+            `LogsPage.suggestionsFor: the "${chipId}" chip's ${cellKind} autocomplete offered no ` +
+              `suggestion for "${text}" after ${attempt} attempt(s). Its options list is empty, ` +
+              'which is either a project with no such values or an options read this run never ' +
+              'got an answer to — the page requests made since the last load say which.',
+          );
+        }
+
+        await this.page.waitForTimeout(standoffMs[Math.min(attempt - 1, standoffMs.length - 1)]);
+        await this.page.reload();
+        await expect(
+          this.filterChipManagerTrigger,
+          'the chip bar comes back after the reload',
+        ).toBeVisible({ timeout: 60_000 });
+      }
+      // Unreachable: the loop either returns or throws.
+      throw new Error('LogsPage.suggestionsFor: exhausted attempts without a verdict');
+    });
+  }
+
+  /**
+   * Click one of the open autocomplete's suggestions.
+   *
+   * Matched anchored and exact, never as a substring: the lists this drives
+   * hold values that are prefixes of each other (`cujzebra` beside
+   * `cujzenith`), so a `hasText` filter would resolve to whichever came first.
+   * The count is asserted so an ambiguous match fails loudly instead of
+   * silently picking the wrong suggestion.
+   *
+   * Waits for the list to close afterwards, which is the cell's own signal
+   * that the pick was taken: `pick()` blurs the input, which is what closes
+   * the popover.
+   */
+  async pickFilterChipSuggestion(label: string): Promise<void> {
+    return test.step(`Pick the "${label}" suggestion`, async () => {
+      const option = this.page
+        .getByRole('listbox')
+        .getByRole('option')
+        .filter({ hasText: new RegExp(`^\\s*${escapeForRegExp(label)}\\s*$`) });
+      await expect(option, `exactly one "${label}" suggestion is offered`).toHaveCount(1);
+      await option.click();
+      await expect(
+        this.page.getByRole('listbox'),
+        'the suggestion list closes once the pick is taken',
+      ).toHaveCount(0, { timeout: 15_000 });
+    });
+  }
+
+  /**
+   * Unpin a chip from the "All filters" manager's Pinned section.
+   *
+   * The counterpart of {@link pinFilterChip}. The menu item is addressed by its
+   * `aria-label` rather than by the chip's own label, because the Pinned
+   * section renders the same label text as the Unpinned one — only the label
+   * ("Unpin", or "Unpin and clear filter" once the chip holds a value) says
+   * which section an item is in, and clicking the wrong one would PIN the chip
+   * this is trying to remove.
+   *
+   * The manager is left open by the click (`onSelect` preventDefaults), so it
+   * is dismissed before returning.
+   */
+  async unpinFilterChip(chipLabel: string): Promise<void> {
+    return test.step(`Unpin the "${chipLabel}" filter chip`, async () => {
+      await this.page.getByTestId('filter-chip-manager-trigger').click();
+      const menu = this.page.getByRole('menu');
+      await menu.waitFor({ state: 'visible' });
+      const item = menu
+        .getByRole('menuitem')
+        .filter({ hasText: new RegExp(`^\\s*${escapeForRegExp(chipLabel)}`) })
+        .filter({ has: this.page.locator('svg.lucide-pin, svg.lucide-pin-off') });
+      await expect(
+        item,
+        `exactly one pinned "${chipLabel}" entry in the All filters menu`,
+      ).toHaveCount(1);
+      await item.click();
+      await this.page.keyboard.press('Escape');
+      await expect(menu, 'the All filters menu closes').toHaveCount(0, { timeout: 15_000 });
+    });
   }
 
   /**

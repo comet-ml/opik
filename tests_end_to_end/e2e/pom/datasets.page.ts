@@ -206,13 +206,83 @@ export class DatasetsPage {
   /**
    * The dropzone's hidden `<input type="file">`, scoped to the sidebar.
    *
-   * `DatasetCsvDropzone` renders it with `className="hidden"` and no testid, so
-   * it is addressed by type. Playwright's `setInputFiles` does not require the
-   * input to be visible, which is what makes driving the real control possible
-   * without synthesising a drag event.
+   * The shared `FileDropzone` (opik#9976 swapped `DatasetCsvDropzone` for it)
+   * renders it with `className="hidden"` and no testid, so it is addressed by
+   * type. Playwright's `setInputFiles` does not require the input to be
+   * visible, which is what makes driving the real control possible without
+   * synthesising a drag event.
+   *
+   * It exists only while NO file is attached. `FileDropzone` renders the chip
+   * **instead of** the whole drop target, input included, so attaching a file
+   * unmounts this — which is why {@link removeUploadFile} has to settle on it
+   * coming back before a second file can be attached.
    */
   private get uploadFileInput(): Locator {
     return this.createDialog.locator('input[type="file"]');
+  }
+
+  /**
+   * The dropzone's own "Browse files" button — the handle for "the drop target
+   * is on screen".
+   *
+   * A real `<button>` with a static label, and the sibling of the hidden input
+   * above: both live in the branch `FileDropzone` renders when no file is
+   * attached, so either one's presence says the dropzone is mounted. The button
+   * is the one a user can see, which is what makes it the assertion and the
+   * input merely the mechanism.
+   */
+  get browseFilesButton(): Locator {
+    return this.createDialog.getByRole('button', { name: 'Browse files', exact: true });
+  }
+
+  /**
+   * The attached file's chip, addressed by the file name it renders.
+   *
+   * `FileDropzone`'s chip carries no testid and no role, and its only stable
+   * content is the file name in a plain `<span>` — so the name is the locator.
+   * That is not a weak fallback here: the name is the fixture's own data rather
+   * than product copy, and whether the chip names the FIRST or the SECOND file
+   * is precisely what this flow is about. Matched `exact`, because the two file
+   * names in the re-pick flow share a prefix.
+   */
+  uploadFileChip(fileName: string): Locator {
+    return this.createDialog.getByText(fileName, { exact: true });
+  }
+
+  /** The chip's X, which discards the attached file. */
+  get removeUploadFileButton(): Locator {
+    return this.createDialog.getByRole('button', { name: 'Remove file', exact: true });
+  }
+
+  /**
+   * Discard the attached file through the chip's X, and wait for the dropzone
+   * to be back.
+   *
+   * The settle is on the drop target having remounted, not on the chip having
+   * gone. `FileDropzone.clearFile` calls back with `undefined`, the sidebar
+   * drops its `uploadFile`, and only then does the component swap the chip out
+   * for the drop target again — so a caller that attached the next file as soon
+   * as the chip disappeared would be racing the input it needs back.
+   *
+   * The Name field going is asserted as part of the same settle because it is
+   * the sidebar's own signal that it registered the clear:
+   * `CreateDatasetSidebar` renders the name and description fields only while
+   * `uploadFile !== undefined && !uploadError`. (What the field holds when it
+   * comes BACK is a separate question, and deliberately not this method's.)
+   */
+  async removeUploadFile(): Promise<void> {
+    return test.step('Remove the attached file from the dropzone', async () => {
+      await this.removeUploadFileButton.click();
+      await expect(
+        this.browseFilesButton,
+        'the dropzone is back, so its input[type=file] has remounted and a second file can ' +
+          'be attached — FileDropzone renders the chip instead of the whole drop target',
+      ).toBeVisible();
+      await expect(
+        this.uploadNameField,
+        'and the sidebar dropped the file, which is what unmounts the Name field',
+      ).toBeHidden();
+    });
   }
 
   /**

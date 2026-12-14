@@ -1,4 +1,4 @@
-export { test, expect } from './project-leaderboard-experiments.fixture';
+export { test, expect } from './pinnable-workspace-dashboards.fixture';
 export type {
   OauthProviderSeed,
   UnreachableProviderSeed,
@@ -641,6 +641,158 @@ export type {
   EnvironmentSplitThreadFixtures,
 } from './environment-split-thread.fixture';
 export type {
+  AutoCreateEnvironmentBatch,
+  AutoCreatedEnvironmentsRef,
+  AutoCreatedEnvironmentsFixtures,
+} from './auto-created-environments.fixture';
+export {
+  CONCURRENT_BATCHES,
+  TRACES_PER_BATCH,
+} from './auto-created-environments.fixture';
+export type {
+  ReusedAttachmentFile,
+  ObservationMemoryState,
+  ReusedAttachmentObservation,
+  ReusedAttachmentListRef,
+  ReusedAttachmentListFixtures,
+} from './reused-attachment-list.fixture';
+export { SHARED_FILES, SPAN_A_ONLY_FILE } from './reused-attachment-list.fixture';
+export type {
+  IdsFilterDashboardsRef,
+  IdsFilterViewsRef,
+  DashboardIdsFilterFixtures,
+} from './dashboard-ids-filter.fixture';
+export {
+  IDS_FILTER_DASHBOARD_COUNT,
+  IDS_FILTER_VIEW_COUNT,
+} from './dashboard-ids-filter.fixture';
+export type {
+  GenAIPartsTraceRef,
+  GenAIPartsTracesRef,
+  GenAIPartsTracesFixtures,
+} from './genai-parts-traces.fixture';
+export {
+  GENAI_ALL_PARTS,
+  GENAI_ALL_PARTS_INPUT_BLOCKS,
+  GENAI_ALL_PARTS_OUTPUT_BLOCKS,
+  GENAI_LABEL_ONLY,
+  GENAI_PNG_BASE64,
+  GENAI_WAV_BASE64,
+} from './genai-parts-traces.fixture';
+export type {
+  PreviewFallbackRowRef,
+  GenAIPreviewFallbackRef,
+  GenAIPreviewFallbackFixtures,
+} from './genai-preview-fallback-traces.fixture';
+export { UNTYPED_PART_TEXT } from './genai-preview-fallback-traces.fixture';
+export type {
+  GenAIPartsThreadRef,
+  GenAIPartsThreadFixtures,
+} from './genai-parts-thread.fixture';
+export { GENAI_THREAD_MARKERS } from './genai-parts-thread.fixture';
+export type {
+  BedrockOtlpCacheSpanSeed,
+  BedrockOtlpCacheSpansRef,
+  BedrockOtlpCacheSpansFixtures,
+} from './bedrock-otlp-cache-spans.fixture';
+export {
+  BEDROCK_CACHE_MODEL,
+  BEDROCK_CACHE_PROVIDER,
+  BEDROCK_CACHE_SAVING,
+  BEDROCK_OTEL_GENAI_KEY,
+  BEDROCK_NO_CACHE_KEY,
+} from './bedrock-otlp-cache-spans.fixture';
+export type {
+  ExpectedSpanType,
+  OtelSpanTypeVector,
+  OtelSpanTypePairRef,
+  OtelSpanTypeSpansRef,
+  OtelSpanTypeSpansFixtures,
+} from './otel-span-typing-spans.fixture';
+export {
+  OPERATION_NAME_ATTR,
+  OPIK_SPAN_TYPE_ATTR,
+  CUSTOM_OPERATION,
+  PAIR_MESSAGES,
+} from './otel-span-typing-spans.fixture';
+export type {
+  OtelTtftVector,
+  OtelTtftSpansRef,
+  OtelTtftSpansFixtures,
+} from './otel-ttft-spans.fixture';
+export { TTFT_ATTR } from './otel-ttft-spans.fixture';
+export type { PinnedProjectOverviewFixtures } from './pinned-project-overview.fixture';
+export type {
+  BlankProviderCostSpanSeed,
+  BlankProviderCostSpansRef,
+  BlankProviderCostSpansFixtures,
+} from './blank-provider-cost-spans.fixture';
+export type {
+  AutocompleteFilterTraceSeed,
+  AutocompleteFilterTracesRef,
+  AutocompleteFilterTracesFixtures,
+} from './autocomplete-filter-traces.fixture';
+export {
+  META_ZENITH,
+  META_ZEBRA,
+  META_ZONE,
+  META_VALUE,
+  TAG_ZENITH,
+  TAG_ZEBRA,
+  ERROR_ALPHA,
+  ERROR_BETA,
+} from './autocomplete-filter-traces.fixture';
+export type {
+  GeminiChatOperation,
+  GeminiChatStubRequest,
+  GeminiChatStubRef,
+  GeminiChatStubFixtures,
+} from './gemini-chat-stub.fixture';
+export {
+  GEMINI_CHAT_MODEL,
+  GEMINI_CHAT_USAGE,
+  GEMINI_CHAT_REPLY,
+  GEMINI_CHAT_STREAM_CHUNKS,
+  GEMINI_CHAT_STREAMED_REPLY,
+} from './gemini-chat-stub.fixture';
+export type {
   ProjectLeaderboardExperimentsRef,
   ProjectLeaderboardExperimentsFixtures,
 } from './project-leaderboard-experiments.fixture';
+export type {
+  DigitKeyMetadataRef,
+  DigitKeyMetadataFixtures,
+} from './digit-key-metadata.fixture';
+export {
+  DIGIT_METADATA_KEYS,
+  CONTROL_METADATA_KEY,
+  ALL_METADATA_KEYS,
+  ALPHA,
+  BETA,
+  GAMMA,
+  SEEDED_VALUES,
+  UNMATCHED_VALUE,
+} from './digit-key-metadata.fixture';
+export type {
+  RepickFile,
+  DatasetRepickFilesRef,
+  DatasetRepickFilesFixtures,
+} from './dataset-repick-files.fixture';
+export type {
+  BulkDeleteDashboardsRef,
+  BulkDeleteProjectViewsRef,
+  DashboardBulkDeleteFixtures,
+} from './dashboard-bulk-delete.fixture';
+export {
+  BULK_DELETE_SEED_COUNT,
+  BULK_DELETE_SELECTED_COUNT,
+} from './dashboard-bulk-delete.fixture';
+export type {
+  RankedExperimentRef,
+  RankedLeaderboardExperimentsRef,
+  RankedLeaderboardExperimentsFixtures,
+} from './ranked-leaderboard-experiments.fixture';
+export type {
+  PinnableWorkspaceDashboardsRef,
+  PinnableWorkspaceDashboardsFixtures,
+} from './pinnable-workspace-dashboards.fixture';
