@@ -93,9 +93,10 @@ jobs:
               with:
                 fetch-depth: 1
 
-            # The first test classes pull these images one after another, about 15 seconds in all. Here they are
-            # pulled side by side while the JDK set-up, the cache restore and the compile run. Nothing waits for
-            # this step: an image that is missing when a test asks for it is pulled by Testcontainers, as before.
+            # The first test classes pull these images one after another. Here they are pulled side by side while
+            # the JDK set-up, the cache restore and the compile run. Nothing waits for this step or reads its
+            # result: a pull that fails, and an image the grep misses (it reads only DockerImageName.parse("...")
+            # in the *ContainerUtils classes), is pulled by Testcontainers when a test asks for it, as before.
             - name: Pull the test container images in the background
               if: ${{ startsWith(matrix.name, 'Integration') }}
               shell: bash
