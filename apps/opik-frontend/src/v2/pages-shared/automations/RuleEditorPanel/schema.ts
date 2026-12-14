@@ -182,6 +182,13 @@ const isTextOnlyMessage = (message: LLMMessage) =>
   isString(message.content) ||
   message.content.every((part) => part.type === "text");
 
+// The user prompt is the last message: a judge's system prompt comes before it.
+const getUserPromptPath = (messages: LLMMessage[]) => [
+  "messages",
+  Math.max(messages.length - 1, 0),
+  "content",
+];
+
 const requirePrompt = (
   data: { messages: LLMMessage[]; parsingVariablesError?: boolean },
   ctx: z.RefinementCtx,
@@ -195,7 +202,7 @@ const requirePrompt = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message,
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
   });
 };
 
@@ -207,7 +214,7 @@ const requirePromptVariable = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message: "Add at least one variable, for example {{input}}",
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
   });
 };
 
@@ -307,12 +314,12 @@ const LLMJudgeBaseSchema = z.object({
   }),
   template: z.nativeEnum(LLM_JUDGE),
   messages: z.array(
-    z.object({
-      id: z.string(),
-      content: z.union([
-        z.string().min(1, { message: "Prompt is required" }),
-        z
-          .array(
+    z
+      .object({
+        id: z.string(),
+        content: z.union([
+          z.string(),
+          z.array(
             z.union([
               z.object({ type: z.literal("text"), text: z.string() }),
               z.object({
@@ -328,11 +335,20 @@ const LLMJudgeBaseSchema = z.object({
                 audio_url: z.object({ url: z.string() }),
               }),
             ]),
-          )
-          .min(1, { message: "Prompt is required" }),
-      ]),
-      role: z.nativeEnum(LLM_MESSAGE_ROLE),
-    }),
+          ),
+        ]),
+        role: z.nativeEnum(LLM_MESSAGE_ROLE),
+      })
+      .superRefine((message, ctx) => {
+        // A judge's system prompt is optional: an empty one is left out on save.
+        if (message.role === LLM_MESSAGE_ROLE.system || message.content.length)
+          return;
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Prompt is required",
+          path: ["content"],
+        });
+      }),
   ),
   parsingVariablesError: z.boolean().optional(),
   schema: z

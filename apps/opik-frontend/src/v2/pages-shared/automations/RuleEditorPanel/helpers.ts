@@ -22,6 +22,7 @@ import {
   TextPart,
 } from "@/types/llm";
 import { COLUMN_TYPE, ColumnData } from "@/types/shared";
+import { createJudgePrompt } from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 import {
   createFilter,
   durationToMilliseconds,
@@ -191,24 +192,66 @@ export const mergeMessagesIntoPrompt = (
   ];
 };
 
+const isSystemMessage = (message: LLMMessage) =>
+  message.role === LLM_MESSAGE_ROLE.system;
+
+export const toJudgePrompt = (messages: LLMMessage[]): LLMMessage[] => {
+  const [userMessage] = mergeMessagesIntoPrompt(
+    messages.filter((message) => !isSystemMessage(message)),
+  );
+  return createJudgePrompt(
+    messages
+      .filter(isSystemMessage)
+      .map((message) => getMessageText(message.content))
+      .filter(Boolean)
+      .join("\n\n"),
+    userMessage?.content ?? "",
+  );
+};
+
+export const withoutEmptySystemPrompt = (messages: LLMMessage[]) =>
+  messages.filter(
+    (message) =>
+      !isSystemMessage(message) || getMessageText(message.content).trim(),
+  );
+
+// A line is an instruction when, without its variables, it reads as a sentence: three or more words, and not a short
+// label such as "INPUT:" or "Here is the trace:". It is a hint for the author, so a rare miss in either direction is fine.
+const isInstructionLine = (line: string) => {
+  const words = line.match(/[A-Za-z]+/g) ?? [];
+  const isLabel = /:\s*$/.test(line) && words.length <= 4;
+  return words.length >= 3 && !isLabel;
+};
+
+export const hasInstructionsOnlyInData = ([
+  instructions,
+  dataToJudge,
+]: LLMMessage[]) =>
+  Boolean(instructions && dataToJudge) &&
+  !getMessageText(instructions.content).trim() &&
+  getMessageText(dataToJudge.content)
+    .replace(/\{\{[^}]*\}\}/g, "")
+    .split("\n")
+    .some(isInstructionLine);
+
 export type PromptMergeInfo = {
-  messageCount: number;
+  mergedMessageCount: number;
   hasSystemMedia: boolean;
 };
 
 export const getPromptMergeInfo = (
   messages: LLMMessage[],
-): PromptMergeInfo | null =>
-  messages.length < 2
-    ? null
-    : {
-        messageCount: messages.length,
-        hasSystemMedia: messages.some(
-          (message) =>
-            message.role === LLM_MESSAGE_ROLE.system &&
-            getMediaParts(message.content).length > 0,
-        ),
-      };
+): PromptMergeInfo | null => {
+  const systemMessages = messages.filter(isSystemMessage);
+  const isMerged =
+    systemMessages.length > 1 || messages.length - systemMessages.length > 1;
+  const hasSystemMedia = systemMessages.some(
+    (message) => getMediaParts(message.content).length > 0,
+  );
+  return isMerged || hasSystemMedia
+    ? { mergedMessageCount: isMerged ? messages.length : 0, hasSystemMedia }
+    : null;
+};
 
 export const getSavedCodeArguments = (
   details: PythonCodeObject,

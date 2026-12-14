@@ -2,6 +2,7 @@ import React, { useRef } from "react";
 import { Image, LucideIcon, Music, Video } from "lucide-react";
 
 import { Button } from "@/ui/button";
+import { cn } from "@/lib/utils";
 import { FormControl } from "@/ui/form";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { MessageContent } from "@/types/llm";
@@ -39,6 +40,8 @@ type JudgePromptInputProps = {
   sampleData: RuleSampleData | null;
   showMedia: boolean;
   editorRef?: React.RefObject<PromptVariableEditorHandle | null>;
+  placeholder: string;
+  className: string;
 };
 
 const JudgePromptInput: React.FC<JudgePromptInputProps> = ({
@@ -48,6 +51,8 @@ const JudgePromptInput: React.FC<JudgePromptInputProps> = ({
   sampleData,
   showMedia,
   editorRef: externalEditorRef,
+  placeholder,
+  className,
 }) => {
   const localEditorRef = useRef<PromptVariableEditorHandle>(null);
   const editorRef = externalEditorRef ?? localEditorRef;
@@ -73,7 +78,7 @@ const JudgePromptInput: React.FC<JudgePromptInputProps> = ({
     <>
       <FormControl>
         <div
-          className="min-h-80 flex-1 cursor-text px-3 py-2"
+          className={cn("flex-1 cursor-text px-3 py-2", className)}
           onClick={() => editorRef.current?.focus()}
         >
           <PromptVariableEditor
@@ -81,7 +86,7 @@ const JudgePromptInput: React.FC<JudgePromptInputProps> = ({
             value={localText}
             onChange={handleContentChange}
             onBlur={onBlur}
-            placeholder="Type your prompt..."
+            placeholder={placeholder}
             jsonTreeData={sampleData?.treeData}
             jsonTreeEmptyState={sampleData?.emptyState}
             openInsideTag
