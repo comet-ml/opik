@@ -935,7 +935,8 @@ class AiLabelsTickTest {
     }
 
     @Test
-    @DisplayName("rendered bytes and each item's tokens are recorded per workspace")
+    @DisplayName("rendered bytes and each item's tokens are recorded per workspace, the tokens once for a job "
+            + "loaded twice")
     void sizeAndTokensAreRecordedPerWorkspace() {
         var reader = InMemoryMetricReader.create();
         GlobalOpenTelemetry.resetForTest();
@@ -947,6 +948,11 @@ class AiLabelsTickTest {
             var service = tickService(template, statusDAO);
             tick(service);
             completeJobs(workspaceId);
+            // The first load fails after its rows are written, so the job is loaded twice; its tokens count once.
+            var failing = spy(labelsDAO);
+            doReturn(Mono.error(new IllegalStateException("check failed"))).when(failing)
+                    .findLiveTraceIds(anyString(), any(UUID.class), anyCollection(), anyLong());
+            tick(tickService(template, statusDAO, failing));
 
             tick(service);
 

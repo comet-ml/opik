@@ -12,8 +12,8 @@ import com.comet.opik.infrastructure.inference.BatchSubmitResponse;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
-import com.comet.opik.infrastructure.inference.ItemResult;
 import com.comet.opik.infrastructure.inference.JobView;
+import com.comet.opik.infrastructure.inference.Usage;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.Offload;
@@ -429,7 +429,8 @@ public class AiLabelsTickService {
         write(jobs, loaded, tickEnd);
     }
 
-    private record LoadedJob(AiLabelJob job, List<AiLabel> labels, List<AiLabelStatus> statuses) {
+    /** {@code usages}: the GPU work of the job's items, cache hits excluded. */
+    private record LoadedJob(AiLabelJob job, List<AiLabel> labels, List<AiLabelStatus> statuses, List<Usage> usages) {
     }
 
     private record WrittenTrace(String workspaceId, UUID projectId, UUID traceId) {
@@ -475,6 +476,7 @@ public class AiLabelsTickService {
         lastJobs.set(JobsObservation.of(polled.stream().filter(job -> !loadedIds.contains(job.jobId())).toList()));
         for (var result : checkedJobs) {
             countOutcomes(result.job().endpoint(), result.statuses());
+            recordUsage(result);
             inFlightBytes.update(0L, bytes -> bytes - result.job().bytes());
             jobAge.record(Duration.between(result.job().submittedAt(), now).toMillis() / 1_000.0,
                     Attributes.of(stringKey("endpoint"), result.job().endpoint().getValue()));
@@ -567,6 +569,7 @@ public class AiLabelsTickService {
         var planned = plannedItems(job, jobItems);
         var labels = new ArrayList<AiLabel>();
         var statuses = new ArrayList<AiLabelStatus>();
+        var usages = new ArrayList<Usage>();
         var seen = new HashSet<String>();
         Integer cursor = 0;
         while (cursor != null) {
@@ -590,7 +593,10 @@ public class AiLabelsTickService {
                     continue;
                 }
                 var mapped = resultMapper.map(result, item.plan(), item.items());
-                recordUsage(job, result);
+                var response = result.response();
+                if (response != null && !response.cacheHit()) {
+                    usages.add(response.usage());
+                }
                 labels.addAll(mapped.labels());
                 statuses.addAll(mapped.statuses());
             }
@@ -605,7 +611,7 @@ public class AiLabelsTickService {
                 .filter(row -> !reported.contains(row))
                 .map(row -> row.failed(MISSING_RESULT, true))
                 .forEach(statuses::add);
-        return new LoadedJob(job, labels, statuses);
+        return new LoadedJob(job, labels, statuses, usages);
     }
 
     /** The job is gone or its results expired: its items become retryable failures, with the same attempt. */
@@ -616,7 +622,8 @@ public class AiLabelsTickService {
     private LoadedJob lost(AiLabelJob job, List<AiLabelJobItem> jobItems) {
         log.warn("ai-labels job '{}' not found, workspace '{}'; '{}' pairs will be retried", job.jobId(),
                 job.workspaceId(), jobItems.size());
-        return new LoadedJob(job, List.of(), jobItems.stream().map(row -> row.failed(JOB_LOST, true)).toList());
+        return new LoadedJob(job, List.of(), jobItems.stream().map(row -> row.failed(JOB_LOST, true)).toList(),
+                List.of());
     }
 
     private List<AiLabelJobItem> findItems(AiLabelJob job) {
@@ -1262,16 +1269,14 @@ public class AiLabelsTickService {
                 .toList();
     }
 
-    /** A cache hit is left out: it took no GPU time. */
-    private void recordUsage(AiLabelJob job, ItemResult result) {
-        var response = result.response();
-        if (response == null || response.cacheHit()) {
-            return;
+    /** Runs once the job is marked loaded, so a job loaded again after a failed write is not counted twice. */
+    private void recordUsage(LoadedJob loaded) {
+        var attributes = Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, loaded.job().workspaceId(),
+                stringKey("endpoint"), loaded.job().endpoint().getValue());
+        for (var usage : loaded.usages()) {
+            inputTokens.record(usage.inputTokens(), attributes);
+            outputTokens.record(usage.outputTokens(), attributes);
         }
-        var attributes = Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, job.workspaceId(),
-                stringKey("endpoint"), job.endpoint().getValue());
-        inputTokens.record(response.usage().inputTokens(), attributes);
-        outputTokens.record(response.usage().outputTokens(), attributes);
     }
 
     /**
