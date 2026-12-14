@@ -3,6 +3,7 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
@@ -179,20 +180,35 @@ class ModelPriceCustomRatesTest {
 
     @Test
     void catalogListsARowTheToggleSetsAsideAsTheDefaultItsSpansPay() {
+        var ratesOnly = stored(fixed("gpt-4o", null, rate("web_search_requests", "10")));
         var rows = ModelPriceRows.builder()
                 .version(3)
-                .rows(List.of(stored(fixed("gpt-4o", null, rate("web_search_requests", "10")))))
+                .rows(List.of(ratesOnly))
                 .fields(List.of(storedField(WEB_SEARCHES)))
                 .build();
+        var gpt4oRates = CustomModelPriceRates.builder()
+                .inputPrice("2.5")
+                .outputPrice("10")
+                .cacheReadPrice("1.25")
+                .build();
+        var override = CustomModelPriceCatalogEntry.builder()
+                .model("gpt-4o")
+                .provider("openai")
+                .type(CustomModelPriceCatalogType.OVERRIDE)
+                .mode("chat")
+                .builtIn(gpt4oRates)
+                .prices(gpt4oRates)
+                .row(ModelPriceMapper.INSTANCE.toRow(ratesOnly))
+                .build();
 
-        var off = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, false), "gpt-4o");
         var on = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, true), "gpt-4o");
+        var off = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, false), "gpt-4o");
 
-        assertThat(off.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT);
-        assertThat(off.prices()).isEqualTo(off.builtIn());
-        assertThat(off.row().customRates()).isNull();
-        assertThat(on.type()).isEqualTo(CustomModelPriceCatalogType.OVERRIDE);
-        assertThat(on.row().customRates()).isNotEmpty();
+        assertThat(on).isEqualTo(override);
+        assertThat(off).isEqualTo(override.toBuilder()
+                .type(CustomModelPriceCatalogType.DEFAULT)
+                .row(ModelPriceMapper.INSTANCE.toRow(ratesOnly).toBuilder().customRates(null).build())
+                .build());
     }
 
     @Test

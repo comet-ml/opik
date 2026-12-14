@@ -8,6 +8,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceProblems;
 import com.comet.opik.api.modelprice.CustomModelPriceRate;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
@@ -493,10 +494,17 @@ class ModelPricesResourceCustomRatesTest {
                 .cost("0.4")
                 .build());
         assertThat(resolution.match().type()).isEqualTo(CustomModelPriceCatalogType.OVERRIDE);
-        assertThat(catalog().entries())
-                .filteredOn(entry -> entry.model().equals("sora-2") && entry.row() != null)
-                .extracting(CustomModelPriceCatalogEntry::type)
-                .containsExactly(CustomModelPriceCatalogType.OVERRIDE);
+        var noTokenRates = CustomModelPriceRates.builder().inputPrice("0").outputPrice("0").build();
+        assertThat(catalog().entries()).filteredOn(entry -> entry.row() != null)
+                .containsExactly(CustomModelPriceCatalogEntry.builder()
+                        .model("sora-2")
+                        .provider("openai")
+                        .type(CustomModelPriceCatalogType.OVERRIDE)
+                        .mode("video_generation")
+                        .builtIn(noTokenRates)
+                        .prices(noTokenRates)
+                        .row(find().rows().getFirst())
+                        .build());
     }
 
     @Test
