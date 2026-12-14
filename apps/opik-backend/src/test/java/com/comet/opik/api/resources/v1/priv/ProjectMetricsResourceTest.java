@@ -2674,10 +2674,8 @@ class ProjectMetricsResourceTest {
         return threadIds;
     }
 
-    // Threads created by one batch can share a created_at: their rows are stamped concurrently, at the resolution of
-    // the clock, and when the threads are closed before those rows are written, every row takes the created_at of the
-    // batch's traces. So the thread a filter test looks for goes in alone, and its row is awaited before any other
-    // thread is created.
+    // Threads created by one batch can get the same created_at, so the thread a filter test looks for goes in alone,
+    // and its row is awaited before any other thread is created.
     private void batchCreateTracesStartingWithThread(String projectName, List<Trace> traces, String threadId) {
         Map<Boolean, List<Trace>> tracesByIsTarget = traces.stream()
                 .collect(Collectors.partitioningBy(trace -> trace.threadId().equals(threadId)));
