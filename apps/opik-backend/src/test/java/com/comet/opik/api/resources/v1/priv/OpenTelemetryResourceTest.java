@@ -7,6 +7,8 @@ import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
+import com.comet.opik.api.attachment.Attachment;
+import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.InvalidUUIDException.Reason;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
@@ -17,12 +19,14 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.ExpectContinueUpload;
 import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.QuotaLimitTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.AttachmentResourceClient;
 import com.comet.opik.api.resources.utils.resources.OpenTelemetryResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
@@ -38,6 +42,7 @@ import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.db.TestUuidV7TimestampValidatorFactory;
 import com.comet.opik.infrastructure.db.UuidV7TimestampValidator;
 import com.comet.opik.infrastructure.usagelimit.Quota;
+import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -71,6 +76,7 @@ import org.apache.commons.lang3.RandomUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
+import org.awaitility.Awaitility;
 import org.junit.experimental.runners.Enclosed;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -108,6 +114,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -146,6 +154,7 @@ class OpenTelemetryResourceTest {
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
     private final ClickHouseContainer CLICK_HOUSE_CONTAINER = ClickHouseContainerUtils
             .newClickHouseContainer(ZOOKEEPER_CONTAINER);
+    private final GenericContainer<?> MINIO_CONTAINER = MinIOContainerUtils.newMinIOContainer();
     private final TimeBasedEpochGenerator UUID_V7_GENERATOR = Generators.timeBasedEpochGenerator();
     private final WireMockUtils.WireMockRuntime wireMock;
 
@@ -153,7 +162,9 @@ class OpenTelemetryResourceTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(REDIS, MY_SQL_CONTAINER, CLICK_HOUSE_CONTAINER, ZOOKEEPER_CONTAINER).join();
+        Startables.deepStart(REDIS, MY_SQL_CONTAINER, CLICK_HOUSE_CONTAINER, ZOOKEEPER_CONTAINER, MINIO_CONTAINER)
+                .join();
+        String minioUrl = "http://%s:%d".formatted(MINIO_CONTAINER.getHost(), MINIO_CONTAINER.getMappedPort(9000));
 
         wireMock = WireMockUtils.startWireMock();
 
@@ -162,6 +173,7 @@ class OpenTelemetryResourceTest {
 
         MigrationUtils.runMysqlDbMigration(MY_SQL_CONTAINER);
         MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
+        MinIOContainerUtils.setupBucketAndCredentials(minioUrl);
 
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 TestDropwizardAppExtensionUtils.AppContextConfig.builder()
@@ -178,6 +190,8 @@ class OpenTelemetryResourceTest {
                                         TestUuidV7TimestampValidatorFactory.create(BYPASS_WORKSPACE_ID));
                             }
                         }))
+                        .isMinIO(true)
+                        .minioUrl(minioUrl)
                         .build());
     }
 
@@ -186,6 +200,7 @@ class OpenTelemetryResourceTest {
     private TraceResourceClient traceResourceClient;
     private OpenTelemetryResourceClient otelResourceClient;
     private SpanResourceClient spanResourceClient;
+    private AttachmentResourceClient attachmentResourceClient;
 
     @BeforeAll
     void setUpAll(ClientSupport client) throws SQLException {
@@ -201,6 +216,7 @@ class OpenTelemetryResourceTest {
         this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.otelResourceClient = new OpenTelemetryResourceClient(this.client, baseURI);
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.attachmentResourceClient = new AttachmentResourceClient(this.client);
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName) {
@@ -2811,6 +2827,174 @@ class OpenTelemetryResourceTest {
             return AnyValue.newBuilder()
                     .setArrayValue(ArrayValue.newBuilder().addAllValues(List.of(values)))
                     .build();
+        }
+
+        @Test
+        @DisplayName("GenAI blob parts over the attachment threshold are stored as span and trace attachments, and read back inline")
+        void genAiBlobPartsAreStoredAsAttachments() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var question = RandomStringUtils.secure().nextAlphanumeric(20);
+            var png = AttachmentPayloadUtilsTest.createLargePngBase64();
+            var gif = AttachmentPayloadUtilsTest.createLargeGifBase64();
+            var conversation = RandomStringUtils.secure().nextAlphanumeric(10);
+            var pngBytes = Base64.getDecoder().decode(png);
+            var gifBytes = Base64.getDecoder().decode(gif);
+
+            var rootSpan = rootAndChild().getFirst();
+            var span = rootSpan.toBuilder()
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.input.messages")
+                            .setValue(array(messageWithParts("user",
+                                    part(Map.of("type", stringValue("text"), "content", stringValue(question))),
+                                    blobPart("image/png", AnyValue.newBuilder()
+                                            .setBytesValue(ByteString.copyFrom(pngBytes))
+                                            .build())))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("gen_ai.output.messages")
+                            .setValue(array(messageWithParts("assistant", blobPart("image/gif", stringValue(gif))))))
+                    .addAttributes(KeyValue.newBuilder()
+                            .setKey("opik.metadata.conversation")
+                            .setValue(stringValue(conversation)))
+                    .build();
+
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(span)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(span);
+            var mappedRootSpan = OpenTelemetryMapper.toOpikSpan(rootSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(rootSpan), opikTraceId, null);
+            var expectedSpan = mappedRootSpan.toBuilder()
+                    .type(SpanType.llm)
+                    .input(blobMessages("user", question, "image/png", png))
+                    .output(blobMessages("assistant", null, "image/gif", gif))
+                    .metadata(JsonUtils.createObjectNode().put("conversation", conversation))
+                    .environment("")
+                    .createdAt(beforeExport)
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedRootSpan.startTime(),
+                            mappedRootSpan.endTime()))
+                    .build();
+
+            // Reading reinjects the attachments, so the span reads back as it was sent once they are uploaded
+            Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).atMost(30, TimeUnit.SECONDS)
+                    .untilAsserted(() -> SpanAssertions.assertSpan(
+                            spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                                    okApikey).content(),
+                            List.of(expectedSpan), USER));
+
+            var projectId = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content().getFirst().projectId();
+            var spanAttachments = assertBlobAttachments(projectId, EntityType.SPAN, expectedSpan.id(), workspaceName,
+                    pngBytes.length, gifBytes.length);
+            var traceAttachments = assertBlobAttachments(projectId, EntityType.TRACE, opikTraceId, workspaceName,
+                    pngBytes.length, gifBytes.length);
+
+            // Stored, the blob content is a reference to its attachment
+            var expectedStrippedSpan = expectedSpan.toBuilder()
+                    .input(blobMessages("user", question, "image/png", "[" + spanAttachments.getFirst() + "]"))
+                    .output(blobMessages("assistant", null, "image/gif", "[" + spanAttachments.getLast() + "]"))
+                    .build();
+            SpanAssertions.assertSpan(
+                    spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey,
+                            false, true).content(),
+                    List.of(expectedStrippedSpan), USER);
+
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(expectedSpan.name())
+                    .startTime(expectedSpan.startTime())
+                    .endTime(expectedSpan.endTime())
+                    .input(blobMessages("user", question, "image/png", "[" + traceAttachments.getFirst() + "]"))
+                    .output(blobMessages("assistant", null, "image/gif", "[" + traceAttachments.getLast() + "]"))
+                    .metadata(expectedSpan.metadata())
+                    .tags(expectedSpan.tags())
+                    .errorInfo(expectedSpan.errorInfo())
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            assertThat(traceResourceClient.getById(opikTraceId, workspaceName, okApikey, true))
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
+        }
+
+        /**
+         * Waits for the PNG input and the GIF output attachments of an entity, asserts them, and returns their file
+         * names, input first.
+         */
+        private List<String> assertBlobAttachments(UUID projectId, EntityType entityType, UUID entityId,
+                String workspaceName, long pngSize, long gifSize) {
+            var path = Base64.getUrlEncoder().encodeToString(baseURI.getBytes());
+            var attachments = new AtomicReference<List<Attachment>>();
+            Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).atMost(30, TimeUnit.SECONDS)
+                    .untilAsserted(() -> {
+                        attachments.set(attachmentResourceClient.attachmentList(projectId, entityType, entityId, path,
+                                okApikey, workspaceName, HttpStatus.SC_OK).content());
+                        assertThat(attachments.get()).hasSize(2);
+                    });
+
+            var inputFile = fileNameMatching(attachments.get(), "input-attachment-1-\\d+\\.png");
+            var outputFile = fileNameMatching(attachments.get(), "output-attachment-1-\\d+\\.gif");
+            assertThat(attachments.get())
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("link")
+                    .containsExactlyInAnyOrder(
+                            Attachment.builder().fileName(inputFile).fileSize(pngSize).mimeType("image/png").build(),
+                            Attachment.builder().fileName(outputFile).fileSize(gifSize).mimeType("image/gif")
+                                    .build());
+            return List.of(inputFile, outputFile);
+        }
+
+        private String fileNameMatching(List<Attachment> attachments, String regex) {
+            return attachments.stream()
+                    .map(Attachment::fileName)
+                    .filter(fileName -> fileName.matches(regex))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("No attachment matches '%s' in '%s'".formatted(regex,
+                            attachments)));
+        }
+
+        private JsonNode blobMessages(String role, String text, String mimeType, String content) {
+            var parts = JsonUtils.createArrayNode();
+            if (text != null) {
+                parts.add(JsonUtils.createObjectNode().put("type", "text").put("content", text));
+            }
+            parts.add(JsonUtils.createObjectNode()
+                    .put("type", "blob")
+                    .put("modality", "image")
+                    .put("mime_type", mimeType)
+                    .put("content", content));
+            var message = JsonUtils.createObjectNode().put("role", role);
+            message.set("parts", parts);
+            var messages = JsonUtils.createObjectNode();
+            messages.set("messages", JsonUtils.createArrayNode().add(message));
+            return messages;
+        }
+
+        private AnyValue messageWithParts(String role, AnyValue... parts) {
+            return part(Map.of("role", stringValue(role), "parts", array(parts)));
+        }
+
+        private AnyValue blobPart(String mimeType, AnyValue content) {
+            return part(Map.of("type", stringValue("blob"), "modality", stringValue("image"),
+                    "mime_type", stringValue(mimeType), "content", content));
+        }
+
+        private AnyValue part(Map<String, AnyValue> fields) {
+            var values = KeyValueList.newBuilder();
+            fields.entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(entry -> values.addValues(KeyValue.newBuilder()
+                            .setKey(entry.getKey())
+                            .setValue(entry.getValue())));
+            return AnyValue.newBuilder().setKvlistValue(values).build();
+        }
+
+        private AnyValue stringValue(String value) {
+            return AnyValue.newBuilder().setStringValue(value).build();
         }
 
         @Test
