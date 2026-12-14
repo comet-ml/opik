@@ -299,6 +299,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
+  const formulaRates = useMemo(() => {
+    const byKey = fieldByKey(fields);
+    return rateLines.flatMap((line) => {
+      const field = byKey.get(line.fieldKey);
+      return field ? [{ field, rate: line.rate }] : [];
+    });
+  }, [fields, rateLines]);
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [warnings, setWarnings] = useState<ModelPriceProblem[]>([]);
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
@@ -1194,6 +1201,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             )}
             builtIn={builtIn}
             savedRow={loaded.row}
+            rates={customRatesEnabled ? formulaRates : undefined}
           />
         )}
 

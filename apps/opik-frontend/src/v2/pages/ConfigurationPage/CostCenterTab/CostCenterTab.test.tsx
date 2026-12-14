@@ -4092,6 +4092,57 @@ describe("CostCenterTab", () => {
       expect(within(row).queryByText(/^Web searches/)).toBeNull();
     });
 
+    it("adds each custom rate to the cost formula", () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "web_search_requests", rate: "10" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+      const formula = screen.getByTestId("price-formula");
+      expect(formula).toHaveTextContent(
+        "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000+N1·$401,000,000+N2·$101,000",
+      );
+      expect(formula).toHaveTextContent(
+        /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price/,
+      );
+      expect(formula).toHaveTextContent(
+        /N2\s*Web searches \(web_search_requests\) · added on top of the token cost/,
+      );
+
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Rate for Web searches" }),
+        { target: { value: "12.5" } },
+      );
+      expect(formula).toHaveTextContent("+N2·$12.51,000");
+    });
+
+    it("leaves custom rates out of the cost formula while they are off", () => {
+      withRates(false);
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+      expect(screen.getByTestId("price-formula")).not.toHaveTextContent("N1");
+    });
+
     it("changes a model's rate in its drawer", async () => {
       withRates();
       renderTab(ADMIN);

@@ -3,6 +3,7 @@ import { Lightbulb } from "lucide-react";
 import {
   BuiltInPrice,
   CACHE_FIELDS,
+  ModelPriceFieldDef,
   ModelPriceRow,
   PRICE_FIELDS,
   PriceField,
@@ -11,7 +12,7 @@ import {
   isDecimal,
   overrideFields,
 } from "@/lib/model-prices";
-import { formatPrice } from "@/shared/CostBreakdown/format";
+import { formatExactPrice, formatPrice } from "@/shared/CostBreakdown/format";
 import ExpandableHint from "./ExpandableHint";
 
 const TERM_LABELS: Record<PriceField, { sub: string; tokens: string }> = {
@@ -62,10 +63,13 @@ const Variable: React.FC<{ letter: string; sub: string }> = ({
   </msub>
 );
 
+type FormulaRate = { field: ModelPriceFieldDef; rate: string };
+
 type PriceFormulaProps = {
   prices: Prices;
   builtIn?: BuiltInPrice;
   savedRow?: ModelPriceRow;
+  rates?: FormulaRate[];
 };
 
 const SOURCES: Record<string, string> = {
@@ -75,10 +79,20 @@ const SOURCES: Record<string, string> = {
   "no price": "no price set",
 };
 
+const rateTermsOf = (rates: FormulaRate[]) =>
+  rates
+    .filter(({ rate }) => isDecimal(canonicalPrice(rate)))
+    .map(({ field, rate }, index) => ({
+      field,
+      sub: String(index + 1),
+      rate: canonicalPrice(rate),
+    }));
+
 const PriceFormula: React.FC<PriceFormulaProps> = ({
   prices,
   builtIn,
   savedRow,
+  rates = [],
 }) => {
   const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
   const terms = PRICE_FIELDS.map((field) => ({
@@ -86,6 +100,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
     ...TERM_LABELS[field],
     ...termOf(field, saved, builtIn),
   }));
+  const rateTerms = rateTermsOf(rates);
 
   return (
     <ExpandableHint
@@ -110,6 +125,28 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
             </mrow>
             <mn>1,000,000</mn>
           </mfrac>
+          {rateTerms.map(({ field, sub, rate }) => {
+            const product = (
+              <>
+                <Variable letter="N" sub={sub} />
+                <mo>·</mo>
+                <mn>{formatExactPrice(rate)}</mn>
+              </>
+            );
+            return (
+              <React.Fragment key={field.field_key}>
+                <mo>+</mo>
+                {field.rate_per === 1 ? (
+                  product
+                ) : (
+                  <mfrac>
+                    <mrow>{product}</mrow>
+                    <mn>{field.rate_per.toLocaleString("en-US")}</mn>
+                  </mfrac>
+                )}
+              </React.Fragment>
+            );
+          })}
         </mrow>
       </math>
       <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
@@ -121,6 +158,20 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
             <span>
               {tokens}
               {source && <span>{` · ${SOURCES[source]}`}</span>}
+            </span>
+          </React.Fragment>
+        ))}
+        {rateTerms.map(({ field, sub }) => (
+          <React.Fragment key={field.field_key}>
+            <math className="text-foreground">
+              <Variable letter="N" sub={sub} />
+            </math>
+            <span>
+              {`${field.label} (${field.field_key}) · ${
+                field.built_in
+                  ? "instead of Opik's built-in price"
+                  : "added on top of the token cost"
+              }`}
             </span>
           </React.Fragment>
         ))}
