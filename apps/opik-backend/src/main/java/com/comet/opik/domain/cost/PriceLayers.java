@@ -45,6 +45,7 @@ public final class PriceLayers {
     private final Map<RowKey, CustomModelPrice> rowsByKey;
     private final Map<String, ModelPriceField> fieldsByKey;
     private final Map<String, Set<String>> fixedRowProvidersByName;
+    private final Set<String> rowProviders;
 
     private PriceLayers(Origin origin, @Nullable String organizationId, long listVersion,
             List<CustomModelPrice> rows, List<ModelPriceField> fields) {
@@ -64,6 +65,11 @@ public final class PriceLayers {
                 .collect(Collectors.groupingBy(row -> nameKey(row.modelName()),
                         Collectors.mapping(row -> row.provider().toLowerCase(Locale.ROOT),
                                 Collectors.toUnmodifiableSet())));
+        this.rowProviders = rows.stream()
+                .map(CustomModelPrice::provider)
+                .filter(provider -> !provider.isEmpty())
+                .map(provider -> provider.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public static PriceLayers of(@NonNull String organizationId, long listVersion,
@@ -87,6 +93,10 @@ public final class PriceLayers {
 
     @Nullable CustomModelPrice find(@NonNull String modelName, @NonNull String provider) {
         return rowsByKey.get(RowKey.of(modelName, provider));
+    }
+
+    Set<String> rowProviders() {
+        return rowProviders;
     }
 
     /** The providers, in lower case, of the fixed rows named {@code modelName} as typed, ignoring case. */

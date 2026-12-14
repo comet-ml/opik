@@ -163,6 +163,8 @@ export interface ModelPriceResolution {
   list_version: number;
   // The total_estimated_cost_version a span priced this way gets; absent from older servers.
   cost_version?: string;
+  // For a model with no provider and no price: the providers of the organization's rows for it.
+  row_providers?: string[] | null;
   match?: ModelPriceMatch | null;
   lines: ModelPriceResolutionLine[];
 }

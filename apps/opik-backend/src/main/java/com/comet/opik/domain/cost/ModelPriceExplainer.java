@@ -57,7 +57,11 @@ class ModelPriceExplainer {
         List<CustomModelPriceUnitLine> unitLines = match.map(found -> unitLinesOf(spanUsage, found.price(), layers))
                 .filter(charges -> !charges.isEmpty())
                 .orElse(null);
-        return resolution.match(matched).lines(lines).unitLines(unitLines);
+        List<String> rowProviders = match.isEmpty() && provider == null
+                ? ModelPriceResolver.rowProvidersOf(request.model(), layers)
+                : List.of();
+        return resolution.match(matched).lines(lines).unitLines(unitLines)
+                .rowProviders(rowProviders.isEmpty() ? null : rowProviders);
     }
 
     private CustomModelPriceMatch matchOf(ModelPriceResolver.PriceMatch match) {

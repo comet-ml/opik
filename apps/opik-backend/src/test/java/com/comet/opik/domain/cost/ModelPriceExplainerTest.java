@@ -300,6 +300,33 @@ class ModelPriceExplainerTest {
         assertThat(resolution.costVersion()).isEqualTo(BuiltInPricesVersion.VERSION);
     }
 
+    @Test
+    void modelWithNoProviderNamesTheProvidersOfTheRowsItMisses() {
+        var resolution = ModelPriceExplainer.explain(request("gpt-4o-mini-2024-07-18", null, 1000, 0, 500),
+                layers(fixed("gpt-4o-mini", "openai", "0.12", "0.48"), fixed("gpt-4o-mini", "azure", "0.1", "0.4"),
+                        fixed("gpt-4o", "anthropic", "1.00", "2.00")));
 
+        assertThat(resolution.costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolution.match()).isNull();
+        assertThat(resolution.rowProviders()).containsExactly("azure", "openai");
+    }
 
+    @Test
+    void modelWithNoProviderPricedByAnAnyProviderRowNamesNoProviders() {
+        var resolution = ModelPriceExplainer.explain(request("gpt-4o-mini", null, 1000, 0, 500),
+                layers(fixed("gpt-4o-mini", "openai", "0.12", "0.48"),
+                        fixed("gpt-4o-mini", CustomModelPrice.ANY_PROVIDER, "0.1", "0.4")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.ORGANIZATION);
+        assertThat(resolution.rowProviders()).isNull();
+    }
+
+    @Test
+    void modelWithAProviderNamesNoOtherProviders() {
+        var resolution = ModelPriceExplainer.explain(request("acme-model", "acme", 1000, 0, 500),
+                layers(fixed("acme-model", "openai", "1.00", "2.00")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolution.rowProviders()).isNull();
+    }
 }

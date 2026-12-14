@@ -774,4 +774,16 @@ class ModelPricesResourceTest {
         }
     }
 
+    @Test
+    void resolveOfAModelWithNoProviderNamesTheProvidersOfItsRows() {
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "1", "2"), fixed(model, "azure", "1", "2")));
+
+        try (var response = postResolve("/resolve", resolveRequest(model, null, USAGE, null))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            var resolution = response.readEntity(CustomModelPriceResolution.class);
+            assertThat(resolution.costSource()).isEqualTo(CostSource.NONE);
+            assertThat(resolution.rowProviders()).containsExactly("azure", "openai");
+        }
+    }
 }
