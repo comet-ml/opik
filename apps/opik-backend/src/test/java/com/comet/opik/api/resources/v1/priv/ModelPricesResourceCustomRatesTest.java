@@ -398,6 +398,27 @@ class ModelPricesResourceCustomRatesTest {
         }
     }
 
+    @Test
+    void resolveAtAnEarlierListVersionUsesItsRatesAndFields() {
+        String model = randomModel();
+        long first = replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()))
+                .version();
+        long second = replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "20")), null).version();
+        replace(List.of(), List.of());
+
+        try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve/batch")
+                .request()
+                .post(Entity.json(Map.of("items", List.of(
+                        Map.of("model", model, "provider", "openai", "usage", Map.of(WEB_SEARCHES, 1_000),
+                                "list_version", first),
+                        Map.of("model", model, "provider", "openai", "usage", Map.of(WEB_SEARCHES, 1_000),
+                                "list_version", second)))))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolutions.class).items())
+                    .extracting(item -> item.unitLines().getFirst().rate(), CustomModelPriceResolution::cost)
+                    .containsExactly(tuple("10", "10"), tuple("20", "20"));
+        }
+    }
 
     @Test
     void batchResolveRefusesANullItem() {

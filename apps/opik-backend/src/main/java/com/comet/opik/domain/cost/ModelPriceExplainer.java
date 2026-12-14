@@ -33,7 +33,8 @@ class ModelPriceExplainer {
                 .provider(request.provider())
                 .cost(priced.cost().stripTrailingZeros().toPlainString())
                 .costSource(priced.source())
-                .listVersion(layers.getListVersion());
+                .listVersion(layers.getListVersion())
+                .costVersion(CostVersion.of(priced, layers, usage));
         try {
             return withBreakdown(resolution, request, usage, layers).build();
         } catch (RuntimeException exception) {

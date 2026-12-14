@@ -10,6 +10,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceProblems;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
+import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -20,7 +21,9 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.cost.BuiltInPricesVersion;
 import com.comet.opik.domain.cost.CostSource;
+import com.comet.opik.domain.cost.CostVersion;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceHistoryAction;
@@ -69,6 +72,8 @@ import static org.assertj.core.api.Assertions.tuple;
 class ModelPricesResourceTest {
 
     private static final String URL_TEMPLATE = "%s/v1/private/model-prices";
+    private static final Map<String, Integer> USAGE = Map.of("prompt_tokens", 1_000_000, "completion_tokens",
+            1_000_000);
     // The server sets these on a saved row, so a test can't know them.
     private static final RecursiveComparisonConfiguration IGNORING_SERVER_SET_FIELDS = RecursiveComparisonConfiguration
             .builder()
@@ -235,6 +240,27 @@ class ModelPricesResourceTest {
         try (var response = client.target(URL_TEMPLATE.formatted(baseURI) + "/resolve")
                 .request()
                 .post(Entity.json(Map.of("model", model, "provider", provider, "usage", usage)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceResolution.class);
+        }
+    }
+
+    private Response postResolve(String path, Object body) {
+        return client.target(URL_TEMPLATE.formatted(baseURI) + path).request().post(Entity.json(body));
+    }
+
+    private static Map<String, Object> resolveRequest(String model, String provider, Map<String, Integer> usage,
+            Long listVersion) {
+        var request = new HashMap<String, Object>();
+        request.put("model", model);
+        request.put("provider", provider);
+        request.put("usage", usage);
+        request.put("list_version", listVersion);
+        return request;
+    }
+
+    private CustomModelPriceResolution resolveAt(String model, Long listVersion) {
+        try (var response = postResolve("/resolve", resolveRequest(model, "openai", USAGE, listVersion))) {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceResolution.class);
         }
@@ -622,6 +648,7 @@ class ModelPricesResourceTest {
                 .cost("1.5125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(version)
+                .costVersion(CostVersion.ESTIMATED + ";o" + version)
                 .match(CustomModelPriceMatch.builder()
                         .provider("azure")
                         .nameForm("exact")
@@ -649,6 +676,7 @@ class ModelPricesResourceTest {
                 .cost("0.00125")
                 .costSource(CostSource.BUILT_IN)
                 .listVersion(version)
+                .costVersion(BuiltInPricesVersion.VERSION)
                 .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -679,4 +707,71 @@ class ModelPricesResourceTest {
 
         assertThat(replace(rows).warnings()).isEqualTo(warningsOf(rows));
     }
+
+    @Test
+    void resolveAtAListVersionPricesWithTheRowsAsTheyWereThen() {
+        String first = randomModel();
+        String second = randomModel();
+        long created = replace(List.of(fixed(first, "openai", "1", "2"))).version();
+        long updated = replace(List.of(fixed(first, "openai", "3", "4"), fixed(second, "openai", "5", "6")))
+                .version();
+        long deleted = replace(List.of(fixed(second, "openai", "7", "8"))).version();
+
+        assertThat(resolveAt(first, created - 1).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(first, created)).satisfies(resolution -> {
+            assertThat(resolution.cost()).isEqualTo("3");
+            assertThat(resolution.costSource()).isEqualTo(CostSource.ORGANIZATION);
+            assertThat(resolution.listVersion()).isEqualTo(created);
+            assertThat(resolution.costVersion()).isEqualTo(CostVersion.ESTIMATED + ";o" + created);
+            assertThat(resolution.match().row()).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                    .isEqualTo(listedFixed(first, "openai", "1", "2"));
+        });
+        assertThat(resolveAt(first, updated).cost()).isEqualTo("7");
+        assertThat(resolveAt(first, deleted).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(first, null).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(second, created).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(second, updated).cost()).isEqualTo("11");
+        assertThat(resolveAt(second, deleted).cost()).isEqualTo("15");
+        assertThat(resolveAt(second, deleted + 1_000).listVersion()).isEqualTo(deleted);
+    }
+
+    @Test
+    void resolveAtListVersionZeroUsesOnlyTheBuiltInPrices() {
+        long version = replace(List.of(fixed("gpt-5-mini", "openai", "1", "2"))).version();
+
+        var resolution = resolveAt("gpt-5-mini", 0L);
+
+        // 1M*2.5e-7 + 1M*2e-6
+        assertThat(resolution.cost()).isEqualTo("2.25");
+        assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+        assertThat(resolution.listVersion()).isZero();
+        assertThat(resolution.costVersion()).isEqualTo(BuiltInPricesVersion.VERSION);
+        assertThat(resolveAt("gpt-5-mini", version).costSource()).isEqualTo(CostSource.ORGANIZATION);
+    }
+
+    @Test
+    void resolveBatchPricesEachItemAtItsOwnListVersion() {
+        String model = randomModel();
+        long before = replace(List.of(fixed(model, "openai", "1", "2"))).version();
+        long after = replace(List.of(fixed(model, "openai", "3", "4"))).version();
+        var items = List.of(resolveRequest(model, "openai", USAGE, before),
+                resolveRequest(model, "openai", USAGE, null),
+                resolveRequest(model, "openai", USAGE, before),
+                resolveRequest(model, "openai", USAGE, after));
+
+        try (var response = postResolve("/resolve/batch", Map.of("items", items))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceResolutions.class).items())
+                    .extracting(CustomModelPriceResolution::cost, CustomModelPriceResolution::listVersion)
+                    .containsExactly(tuple("3", before), tuple("7", after), tuple("3", before), tuple("7", after));
+        }
+    }
+
+    @Test
+    void resolveRefusesANegativeListVersion() {
+        try (var response = postResolve("/resolve", resolveRequest("gpt-5-mini", "openai", USAGE, -1L))) {
+            assertThat(response.getStatus()).isEqualTo(422);
+        }
+    }
+
 }

@@ -23,6 +23,7 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jdbi.v3.core.statement.SqlStatements;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.context.ContextView;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
@@ -30,6 +31,10 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
@@ -62,12 +67,13 @@ public interface ModelPriceService {
     Mono<PriceLayers> layersFor();
 
     /**
-     * Prices the request with the layers {@link #layersFor()} would give, but errors when the organization lookup or
-     * its prices fail, rather than answering with built-in prices as if the organization had no rows.
+     * Prices the request with the layers {@link #layersFor()} would give, or with the organization's rows at the
+     * request's list version, but errors when the organization lookup or its prices fail, rather than answering with
+     * built-in prices as if the organization had no rows.
      */
     Mono<CustomModelPriceResolution> resolve(CustomModelPriceResolveRequest request);
 
-    /** {@link #resolve} for several spans, priced with one load of the layers. */
+    /** {@link #resolve} for several spans, priced with one load of the layers per list version. */
     Mono<List<CustomModelPriceResolution>> resolveAll(List<CustomModelPriceResolveRequest> requests);
 
     boolean isCustomRatesEnabled(String organizationId);
@@ -83,6 +89,9 @@ class ModelPriceServiceImpl implements ModelPriceService {
                     Model price lookups (span writes and LLM-as-judge spend limits) that used built-in prices \
                     because the organization, or its prices, failed to load""")
             .build();
+
+    // Past every list's version, so it prices with the current list.
+    private static final long CURRENT_LIST = Long.MAX_VALUE;
 
     private final TransactionTemplate transactionTemplate;
     private final OrganizationResolver organizationResolver;
@@ -120,6 +129,15 @@ class ModelPriceServiceImpl implements ModelPriceService {
             // A caller that times out only stops waiting, so without this a slow query would keep its connection
             handle.configure(SqlStatements.class, statements -> statements.setQueryTimeout(loadQueryTimeoutSeconds));
             return store.load(handle, organizationId);
+        }));
+    }
+
+    // A list version never changes once saved, so its rebuild can be cached as long as the current list.
+    @Cacheable(name = CACHE_NAME, key = "'organization-v2-at-' + $listVersion + '-' + $organizationId", returnType = ModelPriceList.class)
+    Mono<ModelPriceList> findOrganizationListAt(@NonNull String organizationId, long listVersion) {
+        return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY, handle -> {
+            handle.configure(SqlStatements.class, statements -> statements.setQueryTimeout(loadQueryTimeoutSeconds));
+            return store.loadAt(handle, organizationId, listVersion);
         }));
     }
 
@@ -198,11 +216,18 @@ class ModelPriceServiceImpl implements ModelPriceService {
     }
 
     private Mono<PriceLayers> loadLayers() {
+        return loadLayers(CURRENT_LIST);
+    }
+
+    private Mono<PriceLayers> loadLayers(long listVersion) {
         if (!featureFlags.isModelPricesEnabled()) {
             return Mono.just(PriceLayers.BUILT_IN_ONLY);
         }
         return organizationResolver.organizationIdOrError()
                 .flatMap(organizationId -> findOrganizationList(organizationId)
+                        .flatMap(list -> listVersion >= list.version()
+                                ? Mono.just(list)
+                                : findOrganizationListAt(organizationId, listVersion))
                         .map(list -> list.toLayers(featureFlags.isCustomRatesEnabled(organizationId))))
                 .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
     }
@@ -226,14 +251,23 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     @Override
     public Mono<CustomModelPriceResolution> resolve(@NonNull CustomModelPriceResolveRequest request) {
-        return loadLayers().map(layers -> ModelPriceExplainer.explain(request, layers));
+        return loadLayers(listVersionOf(request)).map(layers -> ModelPriceExplainer.explain(request, layers));
     }
 
     @Override
     public Mono<List<CustomModelPriceResolution>> resolveAll(@NonNull List<CustomModelPriceResolveRequest> requests) {
-        return loadLayers().map(layers -> requests.stream()
-                .map(request -> ModelPriceExplainer.explain(request, layers))
-                .toList());
+        Map<Long, Mono<PriceLayers>> layersByVersion = requests.stream()
+                .map(ModelPriceServiceImpl::listVersionOf)
+                .distinct()
+                .collect(Collectors.toMap(Function.identity(), version -> loadLayers(version).cache()));
+        return Flux.fromIterable(requests)
+                .concatMap(request -> layersByVersion.get(listVersionOf(request))
+                        .map(layers -> ModelPriceExplainer.explain(request, layers)))
+                .collectList();
+    }
+
+    private static long listVersionOf(CustomModelPriceResolveRequest request) {
+        return Objects.requireNonNullElse(request.listVersion(), CURRENT_LIST);
     }
 
     @Override
