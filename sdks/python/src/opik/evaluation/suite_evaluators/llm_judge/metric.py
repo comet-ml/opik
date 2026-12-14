@@ -190,7 +190,7 @@ class LLMJudge(base.BaseSuiteEvaluator):
         >>> # Force the agentic tool loop whenever a trace context is supplied.
         >>> always_agentic = LLMJudge(
         ...     assertions=["Agent used the search tool before answering"],
-        ...     model="gpt-5",
+        ...     model="gpt-6.2-sol",
         ...     scoring_tool_strategy="always",
         ... )
         >>>

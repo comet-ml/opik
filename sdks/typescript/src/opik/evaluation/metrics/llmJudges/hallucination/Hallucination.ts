@@ -69,7 +69,7 @@ const responseSchema = z.object({
  *
  * // Using custom model with few-shot examples
  * const customMetric = new Hallucination({
- *   model: 'gpt-5',
+ *   model: 'gpt-6.2-sol',
  *   temperature: 0.3,
  *   seed: 42,
  *   fewShotExamples: [

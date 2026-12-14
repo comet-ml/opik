@@ -197,7 +197,7 @@ For verbose tool-calling logs (tool names + arguments), set `OPIK_OPTIMIZER_LOG_
 You can inspect optimizer capabilities at runtime:
 
 ```python
-optimizer = MetaPromptOptimizer(model="gpt-5")
+optimizer = MetaPromptOptimizer(model="gpt-6.2-sol")
 print(optimizer.supports_prompt_optimization)
 print(optimizer.supports_tool_optimization)
 print(optimizer.supports_multimodal)
@@ -280,7 +280,7 @@ from opik_optimizer import ChatPrompt, MetaPromptOptimizer
 
 # See scripts/litellm_metaprompt_context7_mcp_example.py or
 # scripts/litellm_metaprompt_context7_remote_example.py for working examples.
-optimizer = MetaPromptOptimizer(model="gpt-5")
+optimizer = MetaPromptOptimizer(model="gpt-6.2-sol")
 
 # MCP tools can be configured as OpenAI-style tool entries (local or remote)
 prompt = ChatPrompt(
