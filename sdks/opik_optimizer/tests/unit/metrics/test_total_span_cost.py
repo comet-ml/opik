@@ -1,4 +1,7 @@
+import logging
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -164,6 +167,16 @@ def fake_opik(
     return (lambda: rest_client), rest_client.model_prices.resolve_model_price
 
 
+# opik logs one-time warnings of its own (such as "No project name configured") in whichever
+# test happens to run first, so count only span_cost's.
+def pricing_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.name == span_cost.LOGGER.name and record.levelno == logging.WARNING
+    ]
+
+
 class TestSpanCostWithOpikPrices:
     def test_span_cost__opik_prices_the_span__uses_opik_cost_not_litellm(
         self,
@@ -237,8 +250,37 @@ class TestSpanCostWithOpikPrices:
         assert resolve.call_count == 1
         assert first.value == pytest.approx(0.03)
         assert second.value == pytest.approx(0.03)
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert len(warnings) == 1
+        assert len(pricing_warnings(caplog)) == 1
+
+    def test_span_cost__concurrent_resolve_failures__logs_one_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        thread_count = 8
+        all_threads_resolving = threading.Barrier(thread_count, timeout=5)
+
+        def unreachable_opik(**_: Any) -> None:
+            all_threads_resolving.wait()
+            raise httpx.ConnectError("connection refused")
+
+        rest_client, resolve = fake_opik()
+        resolve.side_effect = unreachable_opik
+        metric = SpanCost(opik_rest_client=rest_client)
+        span = make_span(
+            model="gpt-4o", usage={"prompt_tokens": 100, "completion_tokens": 50}
+        )
+
+        with patch("litellm.cost_per_token", return_value=(0.01, 0.02)):
+            with ThreadPoolExecutor(max_workers=thread_count) as pool:
+                results = list(
+                    pool.map(
+                        lambda _: metric.score(task_span=span), range(thread_count)
+                    )
+                )
+
+        assert [result.value for result in results] == pytest.approx(
+            [0.03] * thread_count
+        )
+        assert len(pricing_warnings(caplog)) == 1
 
     def test_span_cost__sdk_without_model_prices__falls_back_to_litellm(
         self,

@@ -1,5 +1,6 @@
 import dataclasses
 import logging
+import threading
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
@@ -72,11 +73,16 @@ class _OpikPrices:
         self._available = True
         self._unpriced: set[tuple[str, str]] = set()
         self._costs: dict[tuple[str, str, tuple[tuple[str, int], ...]], float] = {}
+        self._lock = threading.Lock()
 
     # One failure turns Opik pricing off for the run, so the rest of its spans aren't priced a
-    # second way.
+    # second way. Scoring threads share this instance, so the lock keeps concurrent failures to
+    # a single warning.
     def _disable(self, reason: object) -> None:
-        self._available = False
+        with self._lock:
+            if not self._available:
+                return
+            self._available = False
         LOGGER.warning(
             "Opik couldn't price span costs (%s); using LiteLLM's public prices instead, "
             "which don't include your organization's model prices.",
