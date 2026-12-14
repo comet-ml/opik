@@ -6,6 +6,8 @@ import com.comet.opik.api.ReactServiceErrorResponse;
 import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceThread;
+import com.comet.opik.api.TraceThreadStatus;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.EntityType;
@@ -1450,6 +1452,157 @@ class OpenTelemetryResourceTest {
                     .findFirst()
                     .orElseThrow();
             assertThat(rootSpanFromDb.metadata().get("thread_id").asLong()).isEqualTo(integerThreadId);
+        }
+
+        @Test
+        @DisplayName("opik.thread_tags on the root span of a new trace tags its thread, and only there")
+        void rootSpanThreadTagsTagItsThread() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            String threadId = RandomStringUtils.secure().nextAlphanumeric(20);
+            String tagA = RandomStringUtils.secure().nextAlphanumeric(10);
+            String tagB = RandomStringUtils.secure().nextAlphanumeric(10);
+            long startMillis = System.currentTimeMillis() - 10_000;
+
+            var threadTrace = threadTraceSpans(threadId, startMillis,
+                    stringAttribute("opik.thread_tags", "[\"" + tagA + "\", \"" + tagB + "\"]"),
+                    stringAttribute("opik.thread_tags", RandomStringUtils.secure().nextAlphanumeric(10)));
+            // Thread tags of a root span without a thread id have no thread to tag
+            var traceWithoutThread = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setStartTimeUnixNano(startMillis * 1_000_000L)
+                    .setEndTimeUnixNano((startMillis + 100) * 1_000_000L)
+                    .addAttributes(stringAttribute("opik.thread_tags", RandomStringUtils.secure().nextAlphanumeric(10)))
+                    .build();
+
+            sendProtobufTraces(Stream.concat(threadTrace.stream(), Stream.of(traceWithoutThread)).toList(),
+                    projectName, workspaceName, okApikey, true, null);
+
+            var trace = traceResourceClient.getById(opikTraceId(threadTrace), workspaceName, okApikey);
+            assertThreadEventually(List.of(trace), threadId, Set.of(tagA, tagB), workspaceName, null);
+        }
+
+        @Test
+        @DisplayName("opik.thread_tags stay on the thread when it registers a later trace, and later tags add to them")
+        void threadTagsStayWhenTheThreadRegistersLaterTracesAndLaterTagsAddToThem() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            String threadId = RandomStringUtils.secure().nextAlphanumeric(20);
+            String tagA = RandomStringUtils.secure().nextAlphanumeric(10);
+            String tagB = RandomStringUtils.secure().nextAlphanumeric(10);
+            String tagC = RandomStringUtils.secure().nextAlphanumeric(10);
+            long startMillis = System.currentTimeMillis() - 10_000;
+
+            var firstTrace = threadTraceSpans(threadId, startMillis,
+                    stringAttribute("opik.thread_tags", tagA + "," + tagB), null);
+            sendProtobufTraces(firstTrace, projectName, workspaceName, okApikey, true, null);
+            var first = traceResourceClient.getById(opikTraceId(firstTrace), workspaceName, okApikey);
+            var tagged = assertThreadEventually(List.of(first), threadId, Set.of(tagA, tagB), workspaceName, null);
+
+            // The thread registration of a trace without thread tags rewrites the thread row: it keeps the tags
+            var untaggedTrace = threadTraceSpans(threadId, startMillis + 1_000, null, null);
+            sendProtobufTraces(untaggedTrace, projectName, workspaceName, okApikey, true, null);
+            var untagged = traceResourceClient.getById(opikTraceId(untaggedTrace), workspaceName, okApikey);
+            var registered = assertThreadEventually(List.of(first, untagged), threadId, Set.of(tagA, tagB),
+                    workspaceName, tagged.lastUpdatedAt());
+
+            var secondTrace = threadTraceSpans(threadId, startMillis + 2_000,
+                    stringArrayAttribute("opik.thread_tags", tagB, tagC), null);
+            sendProtobufTraces(secondTrace, projectName, workspaceName, okApikey, true, null);
+            var second = traceResourceClient.getById(opikTraceId(secondTrace), workspaceName, okApikey);
+            assertThreadEventually(List.of(first, untagged, second), threadId, Set.of(tagA, tagB, tagC),
+                    workspaceName, registered.lastUpdatedAt());
+        }
+
+        /**
+         * A root span in the thread, carrying the given thread tags attribute, and a child span carrying the given
+         * child attribute, if any.
+         */
+        private List<Span> threadTraceSpans(String threadId, long startMillis, KeyValue rootThreadTags,
+                KeyValue childAttribute) {
+            var otelTraceId = ByteString.copyFrom(UUID.randomUUID().toString().getBytes());
+            var rootSpanId = ByteString.copyFrom(UUID.randomUUID().toString().getBytes());
+            var rootSpan = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(otelTraceId)
+                    .setSpanId(rootSpanId)
+                    .setStartTimeUnixNano(startMillis * 1_000_000L)
+                    .setEndTimeUnixNano((startMillis + 500) * 1_000_000L)
+                    .addAttributes(stringAttribute("thread_id", threadId))
+                    .addAttributes(stringAttribute("input", RandomStringUtils.secure().nextAlphanumeric(10)))
+                    .addAttributes(stringAttribute("output", RandomStringUtils.secure().nextAlphanumeric(10)));
+            if (rootThreadTags != null) {
+                rootSpan.addAttributes(rootThreadTags);
+            }
+            var childSpan = Span.newBuilder()
+                    .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .setTraceId(otelTraceId)
+                    .setParentSpanId(rootSpanId)
+                    .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                    .setStartTimeUnixNano((startMillis + 100) * 1_000_000L)
+                    .setEndTimeUnixNano((startMillis + 400) * 1_000_000L);
+            if (childAttribute != null) {
+                childSpan.addAttributes(childAttribute);
+            }
+            return List.of(rootSpan.build(), childSpan.build());
+        }
+
+        private UUID opikTraceId(List<Span> otelSpans) {
+            var minTimestampMs = Duration.ofNanos(otelSpans.stream()
+                    .map(Span::getStartTimeUnixNano)
+                    .min(Long::compareTo)
+                    .orElseThrow()).toMillis();
+            return OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpans.getFirst().getTraceId().toByteArray(),
+                    minTimestampMs);
+        }
+
+        private KeyValue stringArrayAttribute(String key, String... values) {
+            var array = ArrayValue.newBuilder();
+            Stream.of(values).forEach(value -> array.addValues(AnyValue.newBuilder().setStringValue(value)));
+            return KeyValue.newBuilder().setKey(key).setValue(AnyValue.newBuilder().setArrayValue(array)).build();
+        }
+
+        /**
+         * Waits until the threads API returns the thread of the given traces with the given tags, and, when given,
+         * updated after the given instant. Returns the thread it read.
+         */
+        private TraceThread assertThreadEventually(List<Trace> traces, String threadId, Set<String> expectedTags,
+                String workspaceName, Instant updatedAfter) {
+            var firstTrace = traces.stream().min(Comparator.comparing(Trace::startTime)).orElseThrow();
+            var lastTrace = traces.stream().max(Comparator.comparing(Trace::endTime)).orElseThrow();
+            var expectedThread = TraceThread.builder()
+                    .id(threadId)
+                    .projectId(firstTrace.projectId())
+                    .startTime(firstTrace.startTime())
+                    .endTime(lastTrace.endTime())
+                    .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(firstTrace.startTime(),
+                            lastTrace.endTime()))
+                    .firstMessage(firstTrace.input())
+                    .lastMessage(lastTrace.output())
+                    .numberOfMessages(traces.size() * 2L)
+                    .status(TraceThreadStatus.ACTIVE)
+                    .tags(expectedTags)
+                    .environment(firstTrace.environment())
+                    .build();
+
+            var actualThread = new AtomicReference<TraceThread>();
+            Awaitility.await()
+                    .atMost(10, TimeUnit.SECONDS)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
+                    .untilAsserted(() -> {
+                        var thread = traceResourceClient.getTraceThread(threadId, firstTrace.projectId(), okApikey,
+                                workspaceName);
+                        if (updatedAfter != null) {
+                            assertThat(thread.lastUpdatedAt()).isAfter(updatedAfter);
+                        }
+                        TraceAssertions.assertThreads(List.of(expectedThread), List.of(thread));
+                        actualThread.set(thread);
+                    });
+            return actualThread.get();
         }
 
         @Test

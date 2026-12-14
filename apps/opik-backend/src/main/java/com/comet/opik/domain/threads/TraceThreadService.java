@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -76,6 +77,15 @@ public interface TraceThreadService {
     Mono<Void> update(UUID threadModelId, TraceThreadUpdate threadUpdate);
 
     Mono<Void> batchUpdate(TraceThreadBatchUpdate batchUpdate);
+
+    /**
+     * Adds the given tags to each thread, keeping the tags the thread has. A thread that has no row yet is registered
+     * from its stored traces first, as when it is closed. Threads that get the same tags are updated together, and
+     * each update posts {@link TraceThreadsUpdated}.
+     *
+     * @param tagsByThreadId the tags to add, by thread id; every thread must have a stored trace in the project
+     */
+    Mono<Void> addTags(UUID projectId, Map<String, Set<String>> tagsByThreadId);
 
     Mono<Map<UUID, String>> getThreadIdsByThreadModelIds(List<UUID> threadModelIds);
 
@@ -202,6 +212,31 @@ class TraceThreadServiceImpl implements TraceThreadService {
                 .doOnSuccess(__ -> log.info("Completed batch update for '{}' threads", batchUpdate.ids().size()))
                 .then(postThreadsUpdated(null, Set.copyOf(threadModelIds)))
                 .onErrorResume(TagOperations::mapTagLimitError);
+    }
+
+    @Override
+    public Mono<Void> addTags(@NonNull UUID projectId, @NonNull Map<String, Set<String>> tagsByThreadId) {
+        if (tagsByThreadId.isEmpty()) {
+            return Mono.empty();
+        }
+        var threadIds = tagsByThreadId.keySet();
+        return verifyAndCreateThreadsIfNeeded(projectId, threadIds)
+                .then(Mono.defer(() -> traceThreadIdService.findThreadModelIds(projectId, threadIds)))
+                .flatMapMany(threadModelIds -> {
+                    Map<Set<String>, List<UUID>> threadModelIdsByTags = new HashMap<>();
+                    tagsByThreadId.forEach((threadId, tags) -> Optional.ofNullable(threadModelIds.get(threadId))
+                            .ifPresent(threadModelId -> threadModelIdsByTags
+                                    .computeIfAbsent(tags, _ -> new ArrayList<>())
+                                    .add(threadModelId)));
+                    return Flux.fromIterable(threadModelIdsByTags.entrySet());
+                })
+                // Every group is tried: a group over the tag limit fails after the others are stored
+                .concatMapDelayError(entry -> traceThreadDAO
+                        .bulkUpdate(entry.getValue(), TraceThreadUpdate.builder().tagsToAdd(entry.getKey()).build(),
+                                true)
+                        .then(postThreadsUpdated(projectId, Set.copyOf(entry.getValue())))
+                        .onErrorResume(TagOperations::mapTagLimitError))
+                .then();
     }
 
     @Override

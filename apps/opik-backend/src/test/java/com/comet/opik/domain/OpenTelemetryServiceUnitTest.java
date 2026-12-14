@@ -5,6 +5,7 @@ import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
+import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -80,6 +81,7 @@ class OpenTelemetryServiceUnitTest {
     private ProjectService projectService;
     @Mock
     private FeedbackScoreService feedbackScoreService;
+    private TraceThreadService traceThreadService;
     @Mock
     private RedissonReactiveClient redisson;
     @Mock
@@ -116,7 +118,7 @@ class OpenTelemetryServiceUnitTest {
                 .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                feedbackScoreService, redisson, redissonClient);
+                feedbackScoreService, traceThreadService, redisson, redissonClient);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));

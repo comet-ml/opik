@@ -6,6 +6,7 @@ import io.r2dbc.spi.Statement;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
 import org.stringtemplate.v4.ST;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -86,6 +87,18 @@ public class TagOperations {
                     Response.status(422).entity(new ErrorMessage(List.of(TAG_LIMIT_ERROR))).build()));
         }
         return Mono.error(ex);
+    }
+
+    /**
+     * Whether an error is the tag limit error {@link #mapTagLimitError} maps to, alone or for every error that a
+     * delayed-error flow combined.
+     */
+    public static boolean isTagLimitError(Throwable ex) {
+        return Exceptions.unwrapMultiple(ex).stream()
+                .allMatch(error -> error instanceof ClientErrorException clientError
+                        && clientError.getResponse().getStatus() == 422
+                        && clientError.getResponse().getEntity() instanceof ErrorMessage message
+                        && message.errors().contains(TAG_LIMIT_ERROR));
     }
 
     /**
