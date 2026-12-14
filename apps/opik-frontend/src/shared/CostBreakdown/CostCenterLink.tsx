@@ -4,6 +4,7 @@ import upperFirst from "lodash/upperFirst";
 import { Button } from "@/ui/button";
 import usePluginsStore from "@/store/PluginsStore";
 import { useActiveWorkspaceName } from "@/store/AppStore";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
 
 type CostCenterLinkProps = {
@@ -20,6 +21,11 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
     (state) => state.OpikCostCenterLink,
   );
   const label = `${upperFirst(action)} in the Cost center`;
+  const trackClick = (target: "opik" | "em") =>
+    trackEvent(OpikEvent.COST_CENTER_LINK_CLICKED, {
+      source: action === "manage prices" ? "cost_card" : "no_price",
+      target,
+    });
 
   if (isInsideComet) {
     const adminText = (
@@ -28,7 +34,11 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
       </p>
     );
     return OpikCostCenterLink ? (
-      <OpikCostCenterLink label={label} fallback={adminText} />
+      <OpikCostCenterLink
+        label={label}
+        fallback={adminText}
+        onClick={() => trackClick("em")}
+      />
     ) : (
       adminText
     );
@@ -40,6 +50,7 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
         to="/$workspaceName/configuration"
         params={{ workspaceName }}
         search={{ tab: CONFIGURATION_TABS.COST_CENTER }}
+        onClick={() => trackClick("opik")}
       >
         {label}
       </Link>

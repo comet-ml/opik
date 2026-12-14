@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import OpikCostCenterLink from "./OpikCostCenterLink";
 
@@ -33,8 +33,20 @@ const givenRole = (role?: ORGANIZATION_ROLE_TYPE) => {
   });
 };
 
-const renderLink = () =>
-  render(<OpikCostCenterLink label={LABEL} fallback={<p>{FALLBACK}</p>} />);
+const renderLink = (onClick?: () => void) =>
+  render(
+    <OpikCostCenterLink
+      label={LABEL}
+      fallback={<p>{FALLBACK}</p>}
+      onClick={onClick}
+    />,
+  );
+
+// happy-dom follows a clicked link for real and fetches the page, so the test stops it there.
+const clickWithoutNavigating = (link: HTMLElement) => {
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+};
 
 describe("OpikCostCenterLink", () => {
   beforeEach(() => {
@@ -61,6 +73,15 @@ describe("OpikCostCenterLink", () => {
     );
     expect(link).toHaveAttribute("target", "_blank");
     expect(screen.queryByText(FALLBACK)).toBeNull();
+  });
+
+  it("tells the caller when an admin follows the link", () => {
+    const onClick = vi.fn();
+    renderLink(onClick);
+
+    clickWithoutNavigating(screen.getByRole("link", { name: LABEL }));
+
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("reuses the cached user and organizations, so opening a cost card sends no request", () => {

@@ -1,6 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
 import CostCenterLink from "./CostCenterLink";
@@ -11,6 +12,11 @@ const { plugin, organization } = vi.hoisted(() => ({
     OpikCostCenterLink: null as unknown,
   },
   organization: { role: "" },
+}));
+
+vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/analytics/tracking")>()),
+  trackEvent: vi.fn(),
 }));
 
 vi.mock("@/store/PluginsStore", () => ({
@@ -62,6 +68,12 @@ const insideComet = (role: ORGANIZATION_ROLE_TYPE) => {
   organization.role = role;
 };
 
+// happy-dom follows a clicked link for real and fetches the page, so the test stops it there.
+const clickWithoutNavigating = (link: HTMLElement) => {
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+};
+
 describe("CostCenterLink in the no price note", () => {
   beforeEach(() => {
     plugin.CollaboratorsTab = null;
@@ -97,4 +109,47 @@ describe("CostCenterLink in the no price note", () => {
     expect(screen.getByText(ADMIN_TEXT)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   });
+});
+
+describe("CostCenterLink click tracking", () => {
+  beforeEach(() => {
+    plugin.CollaboratorsTab = null;
+    plugin.OpikCostCenterLink = null;
+    vi.mocked(trackEvent).mockClear();
+  });
+
+  it.each([
+    ["manage prices", "cost_card"],
+    ["add a price", "no_price"],
+  ] as const)(
+    "counts a click on %s in Opik's Cost center",
+    (action, source) => {
+      render(<CostCenterLink action={action} />);
+
+      clickWithoutNavigating(screen.getByRole("link"));
+
+      expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+        OpikEvent.COST_CENTER_LINK_CLICKED,
+        { source, target: "opik" },
+      );
+    },
+  );
+
+  it.each([
+    ["manage prices", "cost_card"],
+    ["add a price", "no_price"],
+  ] as const)(
+    "counts an admin's click on %s in EM's model prices page",
+    (action, source) => {
+      insideComet(ORGANIZATION_ROLE_TYPE.admin);
+      render(<CostCenterLink action={action} />);
+
+      clickWithoutNavigating(screen.getByRole("link"));
+
+      expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
+        OpikEvent.COST_CENTER_LINK_CLICKED,
+        { source, target: "em" },
+      );
+    },
+  );
 });

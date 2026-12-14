@@ -10,11 +10,13 @@ import { Button } from "@/ui/button";
 export type OpikCostCenterLinkProps = {
   label: string;
   fallback: React.ReactNode;
+  onClick?: () => void;
 };
 
 const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({
   label,
   fallback,
+  onClick,
 }) => {
   const activeWorkspaceName = useActiveWorkspaceName();
   const { data: user } = useUser({ staleTime: Infinity });
@@ -47,6 +49,7 @@ const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({
         )}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={onClick}
       >
         {label}
       </a>
