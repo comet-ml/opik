@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
@@ -19,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 @Slf4j
 @UtilityClass
@@ -65,7 +67,20 @@ class ModelPriceExplainer {
                 .nameForm(match.nameForm().name().toLowerCase(Locale.ROOT))
                 .row(Optional.ofNullable(match.customRow()).map(ModelPriceMapper.INSTANCE::toRow).orElse(null))
                 .targetRow(Optional.ofNullable(match.targetRow()).map(ModelPriceMapper.INSTANCE::toRow).orElse(null))
+                .type(typeOf(match))
                 .build();
+    }
+
+    // Decided as the catalog decides a row's type, so a span's cost card and the Cost center name the row alike.
+    private @Nullable CustomModelPriceCatalogType typeOf(ModelPriceResolver.PriceMatch match) {
+        CustomModelPrice row = match.customRow();
+        if (row == null) {
+            return null;
+        }
+        if (row.kind() == CustomModelPrice.Kind.ALIAS) {
+            return CustomModelPriceCatalogType.ALIAS;
+        }
+        return match.builtIn() != null ? CustomModelPriceCatalogType.OVERRIDE : CustomModelPriceCatalogType.CUSTOM;
     }
 
     // Rates at the tier the usage's prompt size picks, so a long prompt's lines add up to its cost.
@@ -82,10 +97,12 @@ class ModelPriceExplainer {
                         ModelPriceMerger::cacheWritePerMillion));
     }
 
-    // Only rates billed on top of the token cost get a line, so the cost is always the token cost plus the lines. A
-    // custom rate on a built-in slice such as audio or reasoning changes that slice's rate inside the token cost instead.
+    // Only custom rates outside the token cost get a line, so the cost is always the token cost plus the lines: those
+    // billed on top of it, and on a model priced per second or per character the rate its own unit bills at. A custom
+    // rate on a built-in slice such as audio or reasoning changes that slice's rate inside the token cost instead.
     private List<CustomModelPriceUnitLine> unitLinesOf(SpanUsage spanUsage, ModelPrice price, PriceLayers layers) {
-        return SpanCostCalculator.unitCharges(price, spanUsage).stream()
+        return Stream.concat(SpanCostCalculator.customPerUnitCharges(price, spanUsage).stream(),
+                SpanCostCalculator.unitCharges(price, spanUsage).stream())
                 .map(charge -> unitLine(charge, layers))
                 .toList();
     }
