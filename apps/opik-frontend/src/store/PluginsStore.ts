@@ -7,6 +7,7 @@ import { GoogleColabCardCoreProps } from "@/types/shared";
 import { InviteDevButtonProps } from "@/plugins/comet/InviteDevButton";
 import { CollaboratorsTabTriggerProps } from "@/plugins/comet/CollaboratorsTabTrigger";
 import { BillingLinkProps } from "@/plugins/comet/BillingLink";
+import { OpikCostCenterLinkProps } from "@/plugins/comet/OpikCostCenterLink";
 import { BridgeSurface, ExplainButtonProps } from "@/types/assistant-sidebar";
 import type { McpInstallRoutesProps } from "@/v2/pages-shared/traces/TraceDetailsPanel/McpHint/types";
 import {
@@ -44,6 +45,7 @@ type PluginStore = {
   AssistantDebugInfo: React.ComponentType | null;
   UpgradeButton: React.ComponentType | null;
   BillingLink: React.ComponentType<BillingLinkProps> | null;
+  OpikCostCenterLink: React.ComponentType<OpikCostCenterLinkProps> | null;
   sendOnboardingEmail: ((email: string) => Promise<void>) | null;
   getOllieCredits:
     | ((workspaceName: string, signal?: AbortSignal) => Promise<boolean>)
@@ -78,6 +80,7 @@ const PLUGIN_NAMES = [
   "AssistantDebugInfo",
   "UpgradeButton",
   "BillingLink",
+  "OpikCostCenterLink",
   "sendOnboardingEmail",
   "getOllieCredits",
   "getGuardrailsEnabled",
@@ -126,6 +129,7 @@ const usePluginsStore = create<PluginStore>((set) => ({
   AssistantDebugInfo: null,
   UpgradeButton: null,
   BillingLink: null,
+  OpikCostCenterLink: null,
   sendOnboardingEmail: null,
   getOllieCredits: null,
   getGuardrailsEnabled: null,
