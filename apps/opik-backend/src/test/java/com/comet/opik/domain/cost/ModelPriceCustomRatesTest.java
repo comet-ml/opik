@@ -141,8 +141,10 @@ class ModelPriceCustomRatesTest {
         assertThat(on.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
         assertThat(off.field("web_search_requests")).isNull();
         Map<String, Integer> usage = Map.of("prompt_tokens", 1_000_000, "web_search_requests", 2_000);
-        BigDecimal withRates = CostService.price("gpt-5-mini", "openai", usage, null, on).cost();
-        BigDecimal withoutRates = CostService.price("gpt-5-mini", "openai", usage, null, off).cost();
+        BigDecimal withRates = CostService.price("gpt-5-mini", "openai", usage, null, on, PriceLookupCaller.SPAN)
+                .cost();
+        BigDecimal withoutRates = CostService.price("gpt-5-mini", "openai", usage, null, off, PriceLookupCaller.SPAN)
+                .cost();
         // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000 when custom rates are on
         assertThat(withoutRates).isEqualByComparingTo("1");
         assertThat(withRates).isEqualByComparingTo("21");
@@ -160,7 +162,8 @@ class ModelPriceCustomRatesTest {
         var metadata = JsonUtils.createObjectNode();
         metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.5);
 
-        PricedCost priced = CostService.price("gpt-4o", "openai", usage, metadata, list.toLayers(false));
+        PricedCost priced = CostService.price("gpt-4o", "openai", usage, metadata, list.toLayers(false),
+                PriceLookupCaller.SPAN);
 
         assertThat(list.toLayers(false).find("gpt-4o", "openai")).isNull();
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);

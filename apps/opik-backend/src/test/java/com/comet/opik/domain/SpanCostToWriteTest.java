@@ -1,9 +1,12 @@
 package com.comet.opik.domain;
 
 import com.comet.opik.api.SpanUpdate;
+import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -21,6 +24,18 @@ class SpanCostToWriteTest {
 
     private static String unpricedModel() {
         return RandomStringUtils.secure().nextAlphanumeric(12);
+    }
+
+    @Test
+    void costToWritePricesTheUpdateAsASpanLookup() {
+        var update = usageUpdate("gpt-4o", USAGE);
+
+        try (var costService = Mockito.mockStatic(CostService.class, Mockito.CALLS_REAL_METHODS)) {
+            SpanDAO.costToWrite(update, false, PriceLayers.NO_ORGANIZATION);
+
+            costService.verify(() -> CostService.price("gpt-4o", "openai", USAGE, null, PriceLayers.NO_ORGANIZATION,
+                    PriceLookupCaller.SPAN));
+        }
     }
 
     @Test

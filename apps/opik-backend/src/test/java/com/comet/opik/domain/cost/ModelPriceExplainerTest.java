@@ -25,6 +25,20 @@ class ModelPriceExplainerTest {
     private static final String ORGANIZATION_ID = RandomStringUtils.secure().nextAlphanumeric(10);
     private static final long LIST_VERSION = RandomUtils.secure().randomLong(1, 1_000);
 
+    @Test
+    void explainPricesTheRequestAsAResolveLookup() {
+        var layers = layers(fixed("gpt-5-mini", "openai", "1.00", "10.00"));
+        var request = request("gpt-5-mini", "openai", RandomUtils.secure().randomInt(1, 100_000), 0,
+                RandomUtils.secure().randomInt(1, 100_000));
+
+        try (var costService = Mockito.mockStatic(CostService.class, Mockito.CALLS_REAL_METHODS)) {
+            ModelPriceExplainer.explain(request, layers);
+
+            costService.verify(() -> CostService.price("gpt-5-mini", "openai", request.usage(), null, layers,
+                    PriceLookupCaller.RESOLVE));
+        }
+    }
+
     private static CustomModelPrice fixed(String modelName, String provider, String inputPerMillion,
             String outputPerMillion) {
         return CustomModelPrice.builder()
