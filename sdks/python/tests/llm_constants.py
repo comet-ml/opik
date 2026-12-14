@@ -8,7 +8,7 @@ is a one-line change to the value — every test picks it up automatically.
 Naming convention
 -----------------
 * ``<PROVIDER>_<FAMILY>`` — the plain model id as the provider's own client
-  expects it (e.g. ``OPENAI_GPT_NANO = "gpt-5-nano"``). When the provider
+  expects it (e.g. ``OPENAI_GPT_LUNA = "gpt-6-luna"``). When the provider
   bumps the family we just bump the value here.
 * ``LITELLM_<PROVIDER>_<FAMILY>`` — the ``provider/model`` form LiteLLM,
   DSPy and CrewAI use (derived from the plain constant).
@@ -23,10 +23,10 @@ readability and avoids false-coupling with real model identifiers.
 # ---------------------------------------------------------------------------
 # OpenAI
 # ---------------------------------------------------------------------------
-# Default chat model: gpt-5-nano — the latest cheap+fast tier. gpt-4o-mini is
-# on the sunset path. When OpenAI bumps the "nano" tier again we only update
-# the value here.
-OPENAI_GPT_NANO = "gpt-5-nano"
+# Default chat model: gpt-6-luna — the latest cheap+fast tier, which replaced
+# gpt-5-nano when OpenAI retired it. gpt-4o-mini is on the sunset path. When
+# OpenAI bumps the "luna" tier again we only update the value here.
+OPENAI_GPT_LUNA = "gpt-6-luna"
 OPENAI_DECISIONS = "gpt-6-luna"
 
 # gpt-4o-mini kept only for CrewAI v0 — v0's hard pin on litellm==1.74.9
@@ -36,15 +36,16 @@ OPENAI_DECISIONS = "gpt-6-luna"
 # gpt-4o-mini.
 OPENAI_GPT_4O_MINI = "gpt-4o-mini"
 
-LITELLM_OPENAI_GPT_NANO = f"openai/{OPENAI_GPT_NANO}"
+LITELLM_OPENAI_GPT_LUNA = f"openai/{OPENAI_GPT_LUNA}"
 LITELLM_OPENAI_GPT_4O_MINI = f"openai/{OPENAI_GPT_4O_MINI}"
-AISUITE_OPENAI_GPT_NANO = f"openai:{OPENAI_GPT_NANO}"
+AISUITE_OPENAI_GPT_LUNA = f"openai:{OPENAI_GPT_LUNA}"
 
-# gpt-5 family members are reasoning models — they spend `max_tokens` on
-# internal reasoning before emitting visible content. Tests that cap
+# gpt-5 / gpt-6 family members are reasoning models — they spend `max_tokens`
+# on internal reasoning before emitting visible content. Tests that cap
 # `max_tokens` must pass this to leave room for actual output; we use the
-# lowest supported setting so reasoning overhead stays minimal.
-OPENAI_REASONING_EFFORT = "minimal"
+# lowest supported setting so reasoning overhead stays minimal. gpt-6 refuses
+# the gpt-5 floor "minimal" with a 400; its floor is "none".
+OPENAI_REASONING_EFFORT = "none"
 
 # ---------------------------------------------------------------------------
 # Anthropic

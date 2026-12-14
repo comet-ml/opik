@@ -23,7 +23,7 @@ from opik import semantic_version
 
 pytestmark = pytest.mark.usefixtures("ensure_openai_configured")
 
-MODEL_FOR_TESTS = llm_constants.OPENAI_GPT_NANO
+MODEL_FOR_TESTS = llm_constants.OPENAI_GPT_LUNA
 EXPECTED_OPENAI_USAGE_LOGGED_FORMAT = {
     "prompt_tokens": ANY_BUT_NONE,
     "completion_tokens": ANY_BUT_NONE,
@@ -588,7 +588,7 @@ def test_openai_client_chat_completions_parse__happyflow(fake_backend):
     ]
 
     _ = wrapped_client.chat.completions.parse(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_LUNA,
         messages=messages,
         max_completion_tokens=512,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
@@ -622,7 +622,7 @@ def test_openai_client_chat_completions_parse__happyflow(fake_backend):
                 end_time=ANY_BUT_NONE,
                 project_name=project_name,
                 spans=[],
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 source="sdk",
             )
@@ -659,7 +659,7 @@ def test_async_openai_client_chat_completions_parse__happyflow(fake_backend):
 
     asyncio.run(
         wrapped_client.chat.completions.parse(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_LUNA,
             messages=messages,
             response_format=CalendarEvent,
             max_completion_tokens=512,
@@ -692,7 +692,7 @@ def test_async_openai_client_chat_completions_parse__happyflow(fake_backend):
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 spans=[],
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 source="sdk",
             )

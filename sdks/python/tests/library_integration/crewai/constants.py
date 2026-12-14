@@ -8,10 +8,10 @@ PROJECT_NAME = "crewai-test"
 # CrewAI v0 still runs against gpt-4o-mini: its pinned litellm==1.74.9
 # reports `stop` as supported for gpt-5-nano and then CrewAI's ReAct loop
 # injects stop tokens the OpenAI API rejects. gpt-4o-mini dodges that.
-# v1 standardises on gpt-5-nano like the rest of the suite.
-# reasoning_effort only applies to gpt-5-nano; gpt-4o-mini rejects it.
+# v1 uses the suite's default OpenAI model (llm_constants.OPENAI_GPT_LUNA).
+# reasoning_effort only applies to that reasoning model; gpt-4o-mini rejects it.
 if opik_tracker.is_crewai_v1():
-    OPENAI_MODEL = llm_constants.LITELLM_OPENAI_GPT_NANO
+    OPENAI_MODEL = llm_constants.LITELLM_OPENAI_GPT_LUNA
     OPENAI_MODEL_KWARGS = {"reasoning_effort": llm_constants.OPENAI_REASONING_EFFORT}
 else:
     OPENAI_MODEL = llm_constants.LITELLM_OPENAI_GPT_4O_MINI

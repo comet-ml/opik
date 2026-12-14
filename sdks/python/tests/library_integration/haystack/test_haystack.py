@@ -25,7 +25,7 @@ def enable_haystack_content_tracing():
         yield
 
 
-MODEL_NAME = llm_constants.OPENAI_GPT_NANO
+MODEL_NAME = llm_constants.OPENAI_GPT_LUNA
 
 
 @pytest.mark.parametrize(

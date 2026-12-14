@@ -64,7 +64,7 @@ def test_aisuite__openai_provider__client_chat_completions_create__happyflow(
     ]
 
     _ = wrapped_client.chat.completions.create(
-        model=llm_constants.AISUITE_OPENAI_GPT_NANO,
+        model=llm_constants.AISUITE_OPENAI_GPT_LUNA,
         messages=messages,
         max_completion_tokens=10,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
@@ -97,7 +97,7 @@ def test_aisuite__openai_provider__client_chat_completions_create__happyflow(
                 end_time=ANY_BUT_NONE,
                 project_name=PROJECT_NAME,
                 spans=[],
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 source="sdk",
             )
@@ -195,7 +195,7 @@ def test_aisuite_client_chat_completions_create__create_raises_an_error__span_an
     with pytest.raises(Exception):
         _ = wrapped_client.chat.completions.create(
             messages=None,
-            model=llm_constants.AISUITE_OPENAI_GPT_NANO,
+            model=llm_constants.AISUITE_OPENAI_GPT_LUNA,
         )
 
     opik.flush_tracker()
@@ -209,7 +209,7 @@ def test_aisuite_client_chat_completions_create__create_raises_an_error__span_an
         metadata={
             "created_from": "aisuite",
             "type": "aisuite_chat",
-            "model": llm_constants.AISUITE_OPENAI_GPT_NANO,
+            "model": llm_constants.AISUITE_OPENAI_GPT_LUNA,
         },
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
@@ -231,13 +231,13 @@ def test_aisuite_client_chat_completions_create__create_raises_an_error__span_an
                 metadata={
                     "created_from": "aisuite",
                     "type": "aisuite_chat",
-                    "model": llm_constants.AISUITE_OPENAI_GPT_NANO,
+                    "model": llm_constants.AISUITE_OPENAI_GPT_LUNA,
                 },
                 usage=None,
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 project_name=PROJECT_NAME,
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 error_info={
                     "exception_type": ANY_STRING,
@@ -275,7 +275,7 @@ def test_aisuite_client_chat_completions_create__openai_call_made_in_another_tra
         )
 
         _ = wrapped_client.chat.completions.create(
-            model=llm_constants.AISUITE_OPENAI_GPT_NANO,
+            model=llm_constants.AISUITE_OPENAI_GPT_LUNA,
             messages=messages,
             max_completion_tokens=10,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
@@ -319,7 +319,7 @@ def test_aisuite_client_chat_completions_create__openai_call_made_in_another_tra
                         end_time=ANY_BUT_NONE,
                         project_name=PROJECT_NAME,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                         provider="openai",
                         source="sdk",
                     )
@@ -363,7 +363,7 @@ def test_aisuite__openai_provider__client_chat_completions_create__opik_args__ha
     }
 
     _ = wrapped_client.chat.completions.create(
-        model=llm_constants.AISUITE_OPENAI_GPT_NANO,
+        model=llm_constants.AISUITE_OPENAI_GPT_LUNA,
         messages=messages,
         max_completion_tokens=10,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
@@ -398,7 +398,7 @@ def test_aisuite__openai_provider__client_chat_completions_create__opik_args__ha
                 end_time=ANY_BUT_NONE,
                 project_name=PROJECT_NAME,
                 spans=[],
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 source="sdk",
             )
