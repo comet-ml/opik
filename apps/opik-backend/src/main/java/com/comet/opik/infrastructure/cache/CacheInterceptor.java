@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 @Slf4j
@@ -42,7 +43,7 @@ public class CacheInterceptor implements MethodInterceptor {
     static final AttributeKey<String> CACHE = AttributeKey.stringKey("cache");
     static final AttributeKey<String> RESULT = AttributeKey.stringKey("result");
 
-    enum Result {
+    private enum Result {
         HIT,
         MISS,
         ERROR
@@ -217,7 +218,7 @@ public class CacheInterceptor implements MethodInterceptor {
 
     private Flux<Object> getFromCacheOrCallMethod(MethodInvocation invocation, String key, String group,
             TypeReference<List<?>> collectionType) {
-        return counted(cacheManager.get().get(key, collectionType), group)
+        return counted(cacheManager.get().get(key, collectionType), group, list -> !list.isEmpty())
                 .map(Collection.class::cast)
                 .flatMapMany(Flux::fromIterable)
                 .switchIfEmpty(processFluxCacheMiss(invocation, key, group));
@@ -237,10 +238,16 @@ public class CacheInterceptor implements MethodInterceptor {
                 .switchIfEmpty(processCacheMiss(invocation, key, group));
     }
 
-    // A read that fails is treated as a miss, so the method runs, but it's counted apart: those are cache outages.
     private <T> Mono<T> counted(Mono<T> cacheRead, String group) {
+        return counted(cacheRead, group, value -> true);
+    }
+
+    // A read that fails is treated as a miss, so the method runs, but it's counted apart: those are cache outages. A
+    // cached empty list is a miss too, as the empty Flux it makes runs the method all the same.
+    private <T> Mono<T> counted(Mono<T> cacheRead, String group, Predicate<T> answersTheCall) {
         return cacheRead
-                .doOnSuccess(value -> countLookup(group, value != null ? Result.HIT : Result.MISS))
+                .doOnSuccess(value -> countLookup(group,
+                        value != null && answersTheCall.test(value) ? Result.HIT : Result.MISS))
                 .onErrorResume(exception -> {
                     log.error("Error getting value from cache", exception);
                     countLookup(group, Result.ERROR);
