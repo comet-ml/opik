@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 from ..logging_messages import (
     PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES,
     PARSE_API_KEY_EMPTY_KEY,
+    PARSE_API_KEY_MALFORMED_ATTRIBUTES,
     PARSE_API_KEY_TOO_MANY_PARTS,
 )
 from .base64_helper import decode_base64
@@ -83,8 +84,23 @@ def parse_api_key(raw_key: str) -> Optional[OpikApiKey]:
     elif size == 2:
         attr_string = parts[1]
         if len(attr_string) > 0:
-            data = decode_base64(attr_string)
-            attributes = json.loads(data)
+            try:
+                attributes = json.loads(decode_base64(attr_string))
+            except ValueError:
+                # binascii.Error (bad base64) and json.JSONDecodeError are
+                # both ValueErrors. A key whose attribute segment cannot be
+                # decoded is malformed, like the too-many-parts case below:
+                # report it and return None instead of letting the exception
+                # escape into config construction, where parse_api_key is
+                # called only to look for a base URL. The key material itself
+                # is never logged.
+                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                return None
+            if not isinstance(attributes, dict):
+                # Valid JSON, but not the attribute dictionary the format
+                # promises; OpikApiKey.__getitem__ would fail on it later.
+                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                return None
         else:
             # edge case - delimiter found but no encoded JSON afterward
             LOGGER.warning(PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES)
