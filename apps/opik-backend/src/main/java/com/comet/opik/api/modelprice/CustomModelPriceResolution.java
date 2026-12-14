@@ -18,5 +18,6 @@ public record CustomModelPriceResolution(
         @NonNull CostSource costSource,
         @Schema(description = "The organization's list version it was priced with; 0 for the built-in list only") long listVersion,
         @Schema(description = "Absent when no row prices the model") CustomModelPriceMatch match,
-        @Schema(description = "The rates that went into the cost") @NonNull List<CustomModelPriceLine> lines) {
+        @Schema(description = "The rates that went into the cost") @NonNull List<CustomModelPriceLine> lines,
+        @Schema(description = "What each custom rate added; absent when none applied") List<CustomModelPriceUnitLine> unitLines) {
 }

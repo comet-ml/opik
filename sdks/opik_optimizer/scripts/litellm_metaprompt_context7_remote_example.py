@@ -52,12 +52,12 @@ prompt = ChatPrompt(
     system="Use the docs tool when needed. Summarize sources with library IDs.",
     user="{user_query}",
     tools=CURSOR_MCP_CONFIG,
-    model="openai/gpt-5-nano",
+    model="openai/gpt-6-luna",
     model_parameters={"temperature": 0.2},
 )
 
 optimizer = MetaPromptOptimizer(
-    model="openai/gpt-5-nano",
+    model="openai/gpt-6-luna",
     prompts_per_round=3,
     n_threads=1,
     model_parameters={"temperature": 0.2},

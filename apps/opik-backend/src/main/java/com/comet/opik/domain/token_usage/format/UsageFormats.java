@@ -21,6 +21,8 @@ import java.util.Set;
 @UtilityClass
 public class UsageFormats {
 
+    private static final String REASONING_TOKENS = "reasoning_tokens";
+
     static final UsageFormat ANTHROPIC = new AnthropicUsageFormat();
     static final UsageFormat OPENAI = new OpenAiUsageFormat();
     static final UsageFormat GEMINI = new GeminiUsageFormat();
@@ -51,6 +53,18 @@ public class UsageFormats {
                 .or(() -> original.nested()
                         ? OPENAI.normalize(name, original.withOuterKeys(), warnings)
                         : Optional.empty());
+    }
+
+    /**
+     * Whether the provider's format reports {@code fieldKey}'s tokens on their own, so a rate on that built-in slice
+     * can bill: OpenAI's reports audio and reasoning, Gemini's only reasoning, Anthropic's and Bedrock's neither.
+     */
+    public boolean reportsSlice(@NonNull String provider, @NonNull String fieldKey) {
+        UsageFormat format = forProvider(provider);
+        if (format == OPENAI) {
+            return true;
+        }
+        return format == GEMINI && REASONING_TOKENS.equals(fieldKey);
     }
 
     UsageFormat forProvider(@NonNull String provider) {
