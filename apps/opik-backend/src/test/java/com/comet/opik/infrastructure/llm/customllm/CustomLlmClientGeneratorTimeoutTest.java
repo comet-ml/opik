@@ -18,6 +18,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
+import java.net.SocketTimeoutException;
+
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -123,6 +125,8 @@ class CustomLlmClientGeneratorTimeoutTest {
         var model = buildJudgeModel(Duration.seconds(3), Duration.milliseconds(150));
 
         assertThatThrownBy(() -> model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build()))
-                .isInstanceOf(TimeoutException.class);
+                .isExactlyInstanceOf(TimeoutException.class)
+                .hasCauseInstanceOf(SocketTimeoutException.class)
+                .hasMessageContaining("timeout");
     }
 }
