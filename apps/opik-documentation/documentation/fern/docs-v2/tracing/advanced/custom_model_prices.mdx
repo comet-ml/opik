@@ -20,9 +20,10 @@ of your organization.
 The price list belongs to the organization, so every workspace in it uses the same list. Where you edit it depends on
 how you run Opik:
 
-- **Opik Cloud and Enterprise deployments**: open the [Admin Dashboard](/administration/admin-dashboard/overview) and
-  pick **Opik cost center** in the sidebar. Only organization admins can open it. The page is in beta: if it doesn't
-  show for your organization yet, contact your Comet account team to turn it on.
+- **Opik Cloud and Enterprise deployments**: click your avatar in the top-right corner, pick
+  [Admin Dashboard](/administration/admin-dashboard/overview), then pick **Opik cost center** in the sidebar. Only
+  organization admins can open it. The page is in beta: if it doesn't show for your organization yet, contact your
+  Comet account team to turn it on.
 - **Self-hosted Opik**: open **Configuration** and pick the **Cost center** tab. Everyone can edit the list. The tab
   only shows once custom prices are turned on, see [Self-hosted Opik](#self-hosted-opik).
 
@@ -42,6 +43,8 @@ Each row prices one model, on one provider or on any provider. The **Type** colu
 
 Leave the provider empty to price a model on every provider. The table shows such a row as **Any provider**. A row
 for the span's own provider wins over an Any provider row, and an Any provider row wins over every built-in price.
+That includes built-in names that start with another provider: an Any provider row for `gpt-4o-mini` also prices
+`azure/gpt-4o-mini` on `azure`.
 
 To go back to the built-in price, use the row's restore button. To remove a custom model or an alias, use its delete
 button. Spans already logged keep their cost either way.
@@ -55,18 +58,23 @@ page also shows the per-token value Opik stores.
 - A cache rate must be above `0`, unless the input rate is `0`.
 - A rate you leave empty works like this:
   - If the model has a built-in price, it keeps the built-in rate.
-  - If it has none, an empty input or output rate bills nothing for those tokens. A custom model needs at least one
-    rate.
-  - If there is no cache rate at all, built-in or yours, cached tokens bill at the input rate.
+  - If it has none, an empty input or output rate has no price, so those tokens add nothing to the span's cost. The
+    panel says **Empty = no price (not $0)**. A custom model needs at least one rate.
+  - If there is no cache rate at all, built-in or yours, cached tokens bill at the input rate. The panel shows
+    that rate as **No price**.
   - If your input rate is `0`, empty cache rates are free too, even when the model has a built-in price.
 
 In this example, `gpt-4o-mini` on `openai` has its own input and output rates. Its cache read rate is empty, so it keeps
-the built-in rate. The model has no cache write price, so cache writes bill at the input rate. **How the cost is
-calculated** in the same panel shows the formula.
+the built-in rate. The model has no cache write price, so the field says **No price**, but cache writes bill at the
+input rate. **How the cost is calculated** in the same panel shows the formula.
 
 <Frame caption="An override: input and output are yours, cache read keeps the built-in rate">
   <img src="/img/tracing/custom_model_prices_override.png" alt="Edit panel of the gpt-4o-mini override with input 0.12 and output 0.48 per 1M tokens" />
 </Frame>
+
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
+If a new rate is more than 3 times higher or lower than its saved value, the panel and Batch update show a warning, so a
+typo like `1.2` for `0.12` stands out. The warning doesn't stop the save.
 
 <Note>
   Prices are per token. Models that the built-in list prices per unit, like `sora-2` per second of video or `tts-1`
@@ -81,6 +89,9 @@ the target model and, if you want, its provider.
 If you leave the target's provider empty, Opik uses the span's own provider. If that provider doesn't price the target
 and exactly one provider prices it under that name, Opik uses that one. If several do, pick the provider: otherwise
 those spans get no price from the alias, and saving the row shows a warning.
+
+In the Admin Dashboard, picking the target model also fills in its provider. To leave the provider empty, clear that
+field after you pick the model.
 
 ## Adding many prices at once
 
@@ -100,15 +111,19 @@ Files from **Export as CSV** and **Export as JSON** work as they are, so you can
 again.
 
 Select **Preview changes** to see what will change before anything is saved: the models added and changed, and
-warnings to check. One warning to look for: a price 10 times higher or lower than the built-in one usually means a
-per-token price was entered as a per-1M price. The save button then says how many changes it saves.
+warnings to check. One warning to look for: a price more than 10 times higher or lower than the built-in one. That is
+often a price in the wrong unit, like a per-token or per-1K price typed where a per-1M price goes. For a CSV, that
+warning can say the prices in the file are per token: CSV prices are always per 1M tokens. The save button then says
+how many changes it saves.
 
 <Frame caption="Batch update shows what will change before you save">
   <img src="/img/tracing/custom_model_prices_batch_preview.png" alt="Batch update preview listing three added models and two warnings" />
 </Frame>
 
-Every problem in the file is listed at once, so you can fix them in one go. In a CSV or exported JSON file, a column
-name Opik doesn't know is refused, with the closest known name when there is one. A list holds at most 1,000 rows.
+Problems in the file are listed together, so you can fix most of them in one go. A few checks run only after those
+are fixed, like a price with more than 10 decimals or above 100,000 per 1M tokens, so preview again after each fix. In
+a CSV or exported JSON file, a column name Opik doesn't know is refused, with the closest known name when there is
+one. A list holds at most 1,000 rows.
 
 <Frame caption="Misspelled columns and invalid values are listed together">
   <img src="/img/tracing/custom_model_prices_batch_errors.png" alt="Batch update errors: two unknown columns with a suggested name and an invalid price" />
@@ -117,10 +132,11 @@ name Opik doesn't know is refused, with the closest known name when there is one
 ### Using an agent skill
 
 For a price sheet in another format, like an Excel file, a PDF or a table in an email, use the `opik-price` agent
-skill. The **Use the Opik skill** tab in Batch update shows how. Install the Opik skills once:
+skill. The **Use the Opik skill** tab in Batch update shows how. Install the skill:
 
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
 ```bash
-npx skills add comet-ml/opik-skills -g --all
+npx skills add comet-ml/opik-skills --skill opik-price
 ```
 
 Then ask your coding agent, like Claude Code, Codex or Cursor, to upload the prices in your sheet. The skill:
@@ -131,7 +147,9 @@ Then ask your coding agent, like Claude Code, Codex or Cursor, to upload the pri
 4. **Saves** only after you say yes, against the list version it previewed, so it can't overwrite a colleague's
    change.
 
-On Opik Cloud and Enterprise deployments, the skill needs an organization admin's API key to preview and save.
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
+On Opik Cloud and Enterprise deployments, the skill needs an organization admin's API key to preview and save. The tab
+says so too.
 
 <Frame caption="The Use the Opik skill tab in Batch update">
   <img src="/img/tracing/custom_model_prices_skill.png" alt="Batch update panel with the install command and an example prompt for the opik-price skill" />
@@ -177,7 +195,8 @@ see the model and provider it was saved with, and enter them exactly as the span
   `openrouter`, the row also prices that gateway's spans logged as `openai/gpt-4o-mini`. A provider sent as the
   gateway's host, like `openrouter.ai`, is read as `openrouter`.
 - **Spans with no provider** get no built-in price, unless their model name starts with a provider, like
-  `anthropic/claude-sonnet-4-5`. An Any provider row can price them.
+  `anthropic/claude-sonnet-4-5`. Only an Any provider row can price them: a row for one provider, like `openai`,
+  doesn't.
 
 For example, a playground span that used a custom provider is saved as `custom-llm/<name>/<model>` on provider
 `custom-llm`. A local Ollama provider named `local` running `llama3.2` is saved as `custom-llm/local/llama3.2` on
@@ -193,23 +212,37 @@ For example, a playground span that used a custom provider is saved as `custom-l
 ## Where you see the cost
 
 Hover a span's cost in the trace view to see how Opik priced it: the model and provider, the kind of price used
-(**Default**, **Override**, **Custom**, or **Same as** the target model for an alias), and the tokens, rate and cost of
-each line. **Still current** means the prices haven't changed since the span ran. When they have, the card says so and
-shows what the span would cost at today's prices. **Calculation details** shows the formula.
+(**Default**, **Override**, **Custom**, or **Same as** the target model for an alias), and one line per kind of token
+with its tokens, rate and cost. **Prices used when this span ran. Still current.** means the prices haven't changed
+since the span ran.
+
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
+When a price has changed since then, the card says so. It still lists the rates the span was billed at, so its lines
+add up to the span's cost, and it says what the span would cost at today's prices.
 
 <Frame caption="The cost card of a span with a dated model name, priced by the gpt-4o-mini override">
   <img src="/img/tracing/custom_model_prices_span_cost.png" alt="Span cost card showing the prices used when the span ran, an Override tag and the input and output lines" />
 </Frame>
 
-Hover a trace's cost to see it split by model.
+Hover a trace's cost to see it split by model: each model's cost and its share of the trace. Open a model to see its
+lines. The card also lists the LLM spans that have no price. A thread's cost card shows the same split for all the
+thread's traces, but it doesn't list turns with no price yet.
 
 <Frame caption="A trace's cost by model, with a note about a span that has no price">
   <img src="/img/tracing/custom_model_prices_trace_cost.png" alt="Trace cost card listing four models and their costs, and one LLM span with no price" />
 </Frame>
 
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
+Every cost card ends with where to manage prices. In self-hosted Opik it's a **Manage prices in the Cost center** link.
+On Opik Cloud and Enterprise deployments, the card says that an organization admin can manage prices in **Admin →
+Organization → Opik cost center**. For organization admins, **Opik cost center** is a link to the page.
+
 An LLM span with tokens but no cost shows **No price**. Hover it to see why: Opik has no price for that model on that
-provider, or the span has no provider. In self-hosted Opik the note links to the Cost center tab. On Opik Cloud and
-Enterprise deployments, it says that an organization admin can add a price in the Admin Dashboard.
+provider, or the span has no provider. The note also says where to add a price.
+
+{/* TODO(after #10361 / QA-fixes PR deploy): verify */}
+For a span with no provider, the note names the providers your rows price that model on, and says that only an
+**Any provider** row prices spans with no provider.
 
 <Frame caption="A span with no price says why">
   <img src="/img/tracing/custom_model_prices_no_price.png" alt="No price hint on a span whose model has no price on its provider" />
@@ -226,6 +259,11 @@ Enterprise deployments, it says that an organization admin can add a price in th
     model picked in the rule. A row for the picked name then doesn't apply.
   - **Judge, Playground and experiment spend** isn't counted in the project cost totals shown in the projects list
     and the project's metrics.
+  - **Cost totals are cut off, not rounded.** A total of $50.509 shows as $50.5, not $50.51.
+  - **The thread cost card** doesn't list turns that have no price. The trace cost card does.
+  - **There is no undo.** History shows every change, but to go back you edit the rows again.
+  - **An Any provider row also prices other providers' names** that start with a provider, like `azure/gpt-4o-mini`
+    on `azure` for a `gpt-4o-mini` row.
   - **Spans with no provider** get no built-in price, unless an Any provider row prices them.
   - **Spans already logged** aren't priced again when you change a price.
   - **Cache rates don't follow a percentage discount.** An empty cache rate keeps the full built-in rate. If your
@@ -250,7 +288,8 @@ Invalid rows return `422` with each problem listed. On Opik Cloud and Enterprise
 can replace the list; others get `403`.
 
 Before you save a price, you can check which price would apply to a model, and what a span with a given usage would
-cost, with the resolve endpoint. Send the model name as the span has it:
+cost, with the resolve endpoint. Send the model name as the span has it. A cache write with no price comes back as a
+`cache_write` line with rate `0` and source `none`, but spans bill those tokens at the input rate.
 
 ```bash wordWrap
 curl -X POST "https://www.comet.com/opik/api/v1/private/model-prices/resolve" \
@@ -262,7 +301,7 @@ curl -X POST "https://www.comet.com/opik/api/v1/private/model-prices/resolve" \
 
 ## Self-hosted Opik
 
-Custom model prices as this page describes them need Opik 2.4.14 or later, and are off by default. To turn them on,
+Custom model prices as this page describes them need Opik 2.4.19 or later, and are off by default. To turn them on,
 set `TOGGLE_MODEL_PRICES_ENABLED=true` on `opik-backend` and restart it. With the Helm chart:
 
 ```yaml
