@@ -176,7 +176,7 @@ repos:
         args:
           - --chart-search-root=deployment/helm_chart/opik
         # The generated README is in scope too, so a hand edit to it fails the check.
-        files: (^deployment/helm_chart/opik/README\.md|README\.md\.gotmpl|values\.yaml|Chart\.yaml)$
+        files: ^deployment/helm_chart/opik/(README\.md|README\.md\.gotmpl|values\.yaml|Chart\.yaml)$
         pass_filenames: false
       - id: no-private-fe-plugins
         name: block non-public FE plugins
