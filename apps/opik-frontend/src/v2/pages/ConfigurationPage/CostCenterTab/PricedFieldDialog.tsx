@@ -3,6 +3,7 @@ import isEqual from "lodash/isEqual";
 import { Button } from "@/ui/button";
 import {
   Dialog,
+  DialogAutoScrollBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -25,6 +26,7 @@ import {
   PricedFieldCategory,
   PricedFieldUnit,
   countModels,
+  describeBilling,
   describeRatePer,
   fieldsOf,
   isFieldInUseProblem,
@@ -149,6 +151,12 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
     }
   };
 
+  const saveOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (!isSaving) save();
+  };
+
   const problemsFor = (name: string) =>
     problems.filter((problem) => matchesField(problem, name));
   const otherProblems = problems.filter(
@@ -209,138 +217,145 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
             bills nothing for it.
           </DialogDescription>
         </DialogHeader>
-        <form
-          id={FORM_ID}
-          className="flex flex-col gap-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            save();
-          }}
-        >
-          <div className="space-y-1.5">
-            <Label htmlFor="priced-field-key">Usage key</Label>
-            <Input
-              id="priced-field-key"
-              placeholder="web_search_requests"
-              value={draft.field_key}
-              disabled={!isNew}
-              onChange={(event) => change({ field_key: event.target.value })}
-              {...describedBy("field_key", "priced-field-key-hint")}
-            />
-            <p
-              id="priced-field-key-hint"
-              className="comet-body-xs text-light-slate"
-            >
-              {isNew ? (
-                <span>
-                  Use the key exactly as the provider&apos;s usage reports it,
-                  with dots for nested keys: for example{" "}
-                  <code className="font-mono">
-                    server_tool_use.web_search_requests
-                  </code>{" "}
-                  for Anthropic web searches. It can&apos;t change once saved.
-                </span>
-              ) : (
-                <span>
-                  The key can&apos;t change. Add a new field to read another
-                  key.
-                </span>
-              )}
-            </p>
-            {errorsOf("field_key")}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="priced-field-label">Name</Label>
-            <Input
-              id="priced-field-label"
-              placeholder="Web searches"
-              value={draft.label}
-              onChange={(event) => change({ label: event.target.value })}
-              {...describedBy("label")}
-            />
-            {errorsOf("label")}
-          </div>
-          {isBillingLocked && (
-            <p id={LOCKED_HINT_ID} className="comet-body-xs text-muted-slate">
-              {`Rated on ${countModels(rated.length)}; remove its rates to change how it's billed.`}
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-3">
+        <DialogAutoScrollBody>
+          <form
+            id={FORM_ID}
+            className="flex flex-col gap-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              save();
+            }}
+          >
             <div className="space-y-1.5">
-              <Label htmlFor="priced-field-category">Category</Label>
-              <SelectBox
-                id="priced-field-category"
-                value={draft.category}
-                onChange={(category: PricedFieldCategory) =>
-                  change({ category })
-                }
-                options={categoryOptions}
-                testId="priced-field-category"
+              <Label htmlFor="priced-field-key">Usage key</Label>
+              <Input
+                id="priced-field-key"
+                placeholder="web_search_requests"
+                value={draft.field_key}
+                disabled={!isNew}
+                onChange={(event) => change({ field_key: event.target.value })}
+                onKeyDown={saveOnEnter}
+                {...describedBy("field_key", "priced-field-key-hint")}
               />
+              <p
+                id="priced-field-key-hint"
+                className="comet-body-xs text-light-slate"
+              >
+                {isNew ? (
+                  <span>
+                    Use the key exactly as the provider&apos;s usage reports it,
+                    with dots for nested keys: for example{" "}
+                    <code className="font-mono">
+                      server_tool_use.web_search_requests
+                    </code>{" "}
+                    for Anthropic web searches. It can&apos;t change once saved.
+                  </span>
+                ) : (
+                  <span>
+                    The key can&apos;t change. Add a new field to read another
+                    key.
+                  </span>
+                )}
+              </p>
+              {errorsOf("field_key")}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="priced-field-unit">Counted in</Label>
-              <SelectBox
-                id="priced-field-unit"
-                value={draft.unit}
+              <Label htmlFor="priced-field-label">Name</Label>
+              <Input
+                id="priced-field-label"
+                placeholder="Web searches"
+                value={draft.label}
+                onChange={(event) => change({ label: event.target.value })}
+                onKeyDown={saveOnEnter}
+                {...describedBy("label")}
+              />
+              {errorsOf("label")}
+            </div>
+            {isBillingLocked && (
+              <p id={LOCKED_HINT_ID} className="comet-body-xs text-muted-slate">
+                {`Rated on ${countModels(rated.length)}; remove its rates to change how it's billed.`}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="priced-field-category">Category</Label>
+                <SelectBox
+                  id="priced-field-category"
+                  value={draft.category}
+                  onChange={(category: PricedFieldCategory) =>
+                    change({ category })
+                  }
+                  options={categoryOptions}
+                  testId="priced-field-category"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="priced-field-unit">Counted in</Label>
+                <SelectBox
+                  id="priced-field-unit"
+                  value={draft.unit}
+                  disabled={isBillingLocked}
+                  onChange={(unit: PricedFieldUnit) => change({ unit })}
+                  options={unitOptions}
+                  testId="priced-field-unit"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="priced-field-rate-per">
+                Rates are quoted per
+              </Label>
+              <Input
+                id="priced-field-rate-per"
+                inputMode="numeric"
+                value={ratePer}
                 disabled={isBillingLocked}
-                onChange={(unit: PricedFieldUnit) => change({ unit })}
-                options={unitOptions}
-                testId="priced-field-unit"
+                onChange={(event) => {
+                  setProblems([]);
+                  setRatePer(event.target.value);
+                }}
+                onKeyDown={saveOnEnter}
+                {...describedBy(
+                  "rate_per",
+                  "priced-field-rate-per-hint",
+                  isBillingLocked && LOCKED_HINT_ID,
+                )}
               />
+              <p
+                id="priced-field-rate-per-hint"
+                className="comet-body-xs text-light-slate"
+              >
+                {quotedPer
+                  ? `A rate of $10 means $10 per ${quotedPer}.`
+                  : "A whole number, like 1 or 1000."}
+              </p>
+              {errorsOf("rate_per")}
             </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="priced-field-rate-per">Rates are quoted per</Label>
-            <Input
-              id="priced-field-rate-per"
-              inputMode="numeric"
-              value={ratePer}
-              disabled={isBillingLocked}
-              onChange={(event) => {
-                setProblems([]);
-                setRatePer(event.target.value);
-              }}
-              {...describedBy(
-                "rate_per",
-                "priced-field-rate-per-hint",
-                isBillingLocked && LOCKED_HINT_ID,
-              )}
-            />
-            <p
-              id="priced-field-rate-per-hint"
-              className="comet-body-xs text-light-slate"
-            >
-              {quotedPer
-                ? `A rate of $10 means $10 per ${quotedPer}.`
-                : "A whole number, like 1 or 1000."}
+            <p className="comet-body-xs text-light-slate">
+              {`${describeBilling(next)}.`}
             </p>
-            {errorsOf("rate_per")}
-          </div>
-          <p className="comet-body-xs text-light-slate">
-            Added on top of the token cost.
-          </p>
-          <div className="space-y-1.5">
-            <Label htmlFor="priced-field-note">Note</Label>
-            <Textarea
-              id="priced-field-note"
-              rows={2}
-              value={draft.note ?? ""}
-              onChange={(event) => change({ note: event.target.value })}
-              {...describedBy("note")}
-            />
-            {errorsOf("note")}
-          </div>
-          {otherProblems.map((problem, i) => (
-            <p key={i} className="comet-body-xs text-destructive">
-              {problem.message}
-            </p>
-          ))}
-          {failure && (
-            <p className="comet-body-xs text-destructive">{failure}</p>
-          )}
-        </form>
+            <div className="space-y-1.5">
+              <Label htmlFor="priced-field-note">Note</Label>
+              <Textarea
+                id="priced-field-note"
+                rows={2}
+                value={draft.note ?? ""}
+                onChange={(event) => change({ note: event.target.value })}
+                {...describedBy("note")}
+              />
+              {errorsOf("note")}
+            </div>
+            {otherProblems.map((problem, i) => (
+              <p key={i} className="comet-body-xs text-destructive">
+                {problem.message}
+              </p>
+            ))}
+            {failure && (
+              <p className="comet-body-xs text-destructive">{failure}</p>
+            )}
+          </form>
+        </DialogAutoScrollBody>
         <DialogFooter>
           <Button variant="outline" onClick={requestClose}>
             Cancel

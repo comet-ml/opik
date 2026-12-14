@@ -4345,7 +4345,7 @@ describe("CostCenterTab", () => {
       });
     });
 
-    it("adds a field from Enter in the dialog's form", async () => {
+    it("adds a field from Enter in the dialog's name", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
@@ -4360,15 +4360,29 @@ describe("CostCenterTab", () => {
       fireEvent.change(screen.getByLabelText("Name"), {
         target: { value: "Audio seconds" },
       });
-      const form = screen.getByLabelText("Name").closest("form");
-      expect(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Add field",
-        }),
-      ).toHaveAttribute("type", "submit");
-      fireEvent.submit(form!);
+      fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Enter" });
 
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    });
+
+    it("scrolls the field dialog's form and keeps its buttons in view", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Add field" }));
+      const dialog = screen.getByRole("dialog");
+
+      expect(
+        screen.getByLabelText("Note").closest(".overflow-y-auto"),
+      ).not.toBeNull();
+      ["Add field", "Cancel"].forEach((name) =>
+        expect(
+          within(dialog)
+            .getByRole("button", { name })
+            .closest(".overflow-y-auto"),
+        ).toBeNull(),
+      );
     });
 
     it("asks before Escape throws away a changed field, and closes an unchanged one at once", async () => {
