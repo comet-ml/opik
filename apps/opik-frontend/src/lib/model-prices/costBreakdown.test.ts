@@ -381,6 +381,9 @@ describe("describeMismatch", () => {
     expect(describeMismatch(["audio", "reasoning", "audio"])).toBe(
       "The breakdown may not add up exactly: this model may bill audio tokens or reasoning tokens at rates not shown here.",
     );
+    expect(describeMismatch(["audio", "image"])).toBe(
+      "The breakdown may not add up exactly: this model may bill audio tokens or image tokens at rates not shown here.",
+    );
     expect(describeMismatch([])).toBe(
       "The breakdown may not add up exactly: this model may bill some tokens at rates not shown here.",
     );
