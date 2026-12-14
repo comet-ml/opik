@@ -25,8 +25,6 @@ from opik_optimizer import (
 )
 
 from ..utils import (
-    E2E_MODEL,
-    E2E_MODEL_PARAMETERS,
     mock_calculator,
     mock_search,
     CALCULATOR_TOOL,
@@ -95,8 +93,7 @@ def test_single_prompt_with_tools(
             "mock_calculator": mock_calculator,
             "mock_search": mock_search,
         },
-        model=E2E_MODEL,
-        model_parameters=dict(E2E_MODEL_PARAMETERS),
+        model="openai/gpt-6-luna",
     )
 
     dataset = tiny_dataset

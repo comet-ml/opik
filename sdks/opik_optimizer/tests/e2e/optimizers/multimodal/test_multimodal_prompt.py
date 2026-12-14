@@ -32,8 +32,6 @@ from opik_optimizer import (
     ParameterOptimizer,
 )
 from ..utils import (
-    E2E_MODEL,
-    E2E_MODEL_PARAMETERS,
     assert_multimodal_structure_preserved,
     create_optimizer_config,
     get_parameter_space,
@@ -81,8 +79,7 @@ def create_multimodal_prompt() -> ChatPrompt:
                 ]
             ),
         ],
-        model=E2E_MODEL,
-        model_parameters=dict(E2E_MODEL_PARAMETERS),
+        model="openai/gpt-6-luna",
     )
 
 

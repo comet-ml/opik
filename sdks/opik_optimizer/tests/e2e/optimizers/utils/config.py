@@ -22,13 +22,6 @@ from opik_optimizer.algorithms.parameter_optimizer.ops.search_ops import (
     ParameterSearchSpace,
 )
 
-# Not the SDK default gpt-6-luna: Python 3.10 installs litellm<1.97, which does
-# not know gpt-6 models, so it forwards temperature and keeps tool calls on
-# /chat/completions, and the API rejects both for gpt-6-luna. That litellm
-# handles gpt-5.6-luna with reasoning off correctly.
-E2E_MODEL = "openai/gpt-5.6-luna"
-E2E_MODEL_PARAMETERS: dict[str, Any] = {"reasoning_effort": "none"}
-
 
 def levenshtein_metric(dataset_item: dict[str, Any], llm_output: str) -> ScoreResult:
     """
@@ -53,14 +46,13 @@ def create_optimizer_config(
     Create minimal optimizer configuration for fast e2e testing.
     """
     model_parameters: dict[str, Any] = {
-        **E2E_MODEL_PARAMETERS,
         "temperature": 0.7,
     }
     if max_tokens is not None:
         model_parameters["max_tokens"] = max_tokens
 
     base_config: dict[str, Any] = {
-        "model": E2E_MODEL,
+        "model": "openai/gpt-6-luna",
         "model_parameters": model_parameters,
         "verbose": verbose,
         "seed": 42,

@@ -5,12 +5,7 @@ import pytest
 
 import opik_optimizer
 from opik import Dataset
-from .utils import (
-    E2E_MODEL,
-    E2E_MODEL_PARAMETERS,
-    dataset_helpers,
-    MultiPromptTestAgent,
-)
+from .utils import dataset_helpers, MultiPromptTestAgent
 
 
 @pytest.fixture(scope="session")
@@ -29,6 +24,6 @@ def tiny_dataset(setup_environment) -> Dataset | None:  # type: ignore
 def multi_prompt_agent() -> MultiPromptTestAgent:
     """Shared agent for running multi-prompt optimizer e2e tests."""
     return MultiPromptTestAgent(
-        model=E2E_MODEL,
-        model_parameters={**E2E_MODEL_PARAMETERS, "temperature": 0.7},
+        model="openai/gpt-6-luna",
+        model_parameters={"temperature": 0.7},
     )
