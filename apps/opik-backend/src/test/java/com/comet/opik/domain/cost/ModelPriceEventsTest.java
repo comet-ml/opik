@@ -98,6 +98,7 @@ class ModelPriceEventsTest {
                         .deleted(List.of(stored(alias(randomName())), stored(fixed(randomName()))))
                         .unchanged(List.of(stored(fixed(randomName()))))
                         .build())
+                .fieldDiff(ModelPriceFieldDiff.NONE)
                 .warnings(List.of(problem(Code.SHADOWS_BUILTIN), problem(Code.NAME_NORMALIZED),
                         problem(Code.SHADOWS_BUILTIN)))
                 .build();

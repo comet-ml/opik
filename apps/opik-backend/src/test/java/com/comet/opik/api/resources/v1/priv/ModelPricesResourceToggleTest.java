@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.modelprice.CustomModelPriceReplace;
+import com.comet.opik.api.modelprice.CustomModelPriceResolveBatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.cost.ModelPriceEvents;
 import com.comet.opik.domain.cost.ModelPriceService;
@@ -38,7 +39,11 @@ class ModelPricesResourceToggleTest {
                 Named.of("history", resource -> resource.findHistory(1, 100)),
                 Named.of("catalog", ModelPricesResource::findCatalog),
                 Named.of("resolve", resource -> resource.resolve(
-                        CustomModelPriceResolveRequest.builder().model("gpt-5-mini").provider("openai").build())));
+                        CustomModelPriceResolveRequest.builder().model("gpt-5-mini").provider("openai").build())),
+                Named.of("resolveBatch", resource -> resource.resolveBatch(CustomModelPriceResolveBatch.builder()
+                        .items(List.of(CustomModelPriceResolveRequest.builder().model("gpt-5-mini").provider("openai")
+                                .build()))
+                        .build())));
     }
 
     @ParameterizedTest
