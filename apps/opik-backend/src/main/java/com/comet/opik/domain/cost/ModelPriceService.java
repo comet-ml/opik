@@ -187,7 +187,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     public Mono<CustomModelPriceCatalog> findCatalog(@NonNull String organizationId) {
         return findRows(organizationId)
-                .flatMap(rows -> Offload.cpu(() -> ModelPriceCatalog.of(organizationId, rows)));
+                .flatMap(rows -> Offload.cpu(() -> ModelPriceCatalog.of(organizationId, rows,
+                        featureFlags.isCustomRatesEnabled(organizationId))));
     }
 
     @Override

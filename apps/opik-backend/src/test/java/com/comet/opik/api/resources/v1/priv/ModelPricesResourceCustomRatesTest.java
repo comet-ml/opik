@@ -1,5 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceField;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
@@ -8,6 +10,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceRate;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
+import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -51,6 +54,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -148,6 +152,24 @@ class ModelPricesResourceCustomRatesTest {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceList.class);
         }
+    }
+
+    private Response getCatalog() {
+        return client.target(URL_TEMPLATE.formatted(baseURI) + "/catalog").request().get();
+    }
+
+    private CustomModelPriceCatalog catalog() {
+        try (var response = getCatalog()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceCatalog.class);
+        }
+    }
+
+    private static List<CustomModelPriceRow> catalogRows(CustomModelPriceCatalog catalog) {
+        return catalog.entries().stream()
+                .map(CustomModelPriceCatalogEntry::row)
+                .filter(Objects::nonNull)
+                .toList();
     }
 
     private CustomModelPriceHistoryPage history(int page, int size) {
@@ -581,5 +603,61 @@ class ModelPricesResourceCustomRatesTest {
                     assertThat(entry.beforeField()).isNull();
                     assertThat(entry.afterField()).isNull();
                 }));
+    }
+
+    @Test
+    void catalogCarriesTheFieldsAndRowRatesTheListDoes() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var list = find();
+
+        var catalog = catalog();
+
+        assertThat(catalog.version()).isEqualTo(list.version());
+        assertThat(catalog.customRatesEnabled()).isTrue();
+        assertThat(catalog.fields()).isEqualTo(list.fields());
+        assertThat(catalog.builtInFields()).isEqualTo(list.builtInFields());
+        assertThat(catalogRows(catalog)).isEqualTo(list.rows());
+        assertThat(catalogRows(catalog)).singleElement().extracting(CustomModelPriceRow::customRates)
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
+    }
+
+    @Test
+    void catalogReadBackAndSentUnchangedAtItsVersionSavesNothing() {
+        replace(List.of(fixedWithRate(randomModel(), "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var catalog = catalog();
+        var body = body(asSent(catalogRows(catalog)), asSent(catalog.fields()));
+        body.put("expected_version", catalog.version());
+
+        try (var response = put(body, false)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceReplaceResult.class).saved()).isFalse();
+        }
+    }
+
+    @Test
+    void catalogLeavesOutFieldsAndRatesWhileCustomRatesAreOff() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        withCustomRatesOff(() -> {
+            JsonNode json;
+            try (var response = getCatalog()) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                json = response.readEntity(JsonNode.class);
+            }
+            var catalog = JsonUtils.treeToValue(json, CustomModelPriceCatalog.class);
+
+            assertThat(json.has("fields")).isFalse();
+            assertThat(json.has("built_in_fields")).isFalse();
+            assertThat(json.get("custom_rates_enabled").asBoolean()).isFalse();
+            assertThat(catalogRows(catalog)).isEqualTo(find().rows());
+            assertThat(catalogRows(catalog)).singleElement()
+                    .satisfies(row -> assertThat(row.customRates()).isNull());
+            assertThat(replace(asSent(catalogRows(catalog)), null).saved()).isFalse();
+        });
+
+        assertThat(find().rows()).singleElement().extracting(CustomModelPriceRow::customRates)
+                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
     }
 }

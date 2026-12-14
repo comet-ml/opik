@@ -3,7 +3,9 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
+import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceRates;
+import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceRowRef;
 import com.comet.opik.domain.cost.ModelPriceResolver.PriceMatch;
 import lombok.Builder;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 @UtilityClass
@@ -74,18 +77,30 @@ public class ModelPriceCatalog {
         return WITHOUT_ORGANIZATION;
     }
 
-    CustomModelPriceCatalog of(@NonNull String organizationId, @NonNull ModelPriceRows rows) {
+    /**
+     * The catalog carries the list's version, fields and rows exactly as the list returns them for the same read, so
+     * custom rates follow the list's toggle rules and a save sends back a version that matches its fields.
+     */
+    CustomModelPriceCatalog of(@NonNull String organizationId, @NonNull ModelPriceRows rows,
+            boolean customRatesEnabled) {
+        CustomModelPriceList list = ModelPriceMapper.INSTANCE.toList(rows, customRatesEnabled);
+        var catalog = WITHOUT_ORGANIZATION.toBuilder()
+                .version(list.version())
+                .fields(list.fields())
+                .builtInFields(list.builtInFields())
+                .customRatesEnabled(list.customRatesEnabled());
         if (rows.rows().isEmpty()) {
-            return WITHOUT_ORGANIZATION.toBuilder().version(rows.version()).build();
+            return catalog.build();
         }
         PriceLayers layers = PriceLayers.of(organizationId, rows.version(),
                 rows.rows().stream().map(ModelPriceRow::price).toList());
-        List<RowEntry> rowEntries = rows.rows().stream().map(row -> rowEntry(row, layers)).toList();
+        List<RowEntry> rowEntries = IntStream.range(0, rows.rows().size())
+                .mapToObj(index -> rowEntry(rows.rows().get(index), list.rows().get(index), layers))
+                .toList();
         Map<BuiltInModelPrice, CustomModelPriceCatalogEntry> takingRows = new HashMap<>();
         rowEntries.forEach(rowEntry -> rowEntry.replaces()
                 .forEach(builtIn -> takingRows.putIfAbsent(builtIn, rowEntry.entry())));
-        return CustomModelPriceCatalog.builder()
-                .version(rows.version())
+        return catalog
                 .entries(Stream.concat(
                         rowEntries.stream().map(RowEntry::entry),
                         DEFAULTS.stream().flatMap(defaultEntry -> listed(defaultEntry,
@@ -123,13 +138,13 @@ public class ModelPriceCatalog {
                 && ModelPriceTable.rowModelName(row.model()).equals(ModelPriceTable.rowModelName(builtIn.modelName()));
     }
 
-    private RowEntry rowEntry(ModelPriceRow row, PriceLayers layers) {
+    private RowEntry rowEntry(ModelPriceRow row, CustomModelPriceRow listedRow, PriceLayers layers) {
         CustomModelPrice price = row.price();
         Optional<PriceMatch> match = ModelPriceResolver.resolve(price.modelName(), price.provider(), layers);
         var entry = CustomModelPriceCatalogEntry.builder()
                 .model(price.modelName())
                 .provider(price.provider())
-                .row(ModelPriceMapper.INSTANCE.toRow(row));
+                .row(listedRow);
         return switch (price.kind()) {
             case FIXED -> {
                 Optional<BuiltInModelPrice> base = match.map(PriceMatch::builtIn);
