@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { detectLLMMessages } from "./detectLLMMessages";
+import { getFormatHintForProvider } from "./providerFormatHint";
 
 // The Anthropic and Bedrock detectors run before OpenAI's; these pin that each payload still lands on its own format.
 describe("detectLLMMessages", () => {
@@ -161,5 +162,50 @@ describe("detectLLMMessages", () => {
       format,
       confidence: "medium",
     });
+  });
+});
+
+describe("detectLLMMessages with a provider format hint", () => {
+  const plainMessages = { messages: [{ role: "user", content: "Hi" }] };
+
+  it("tries the hinted format first", () => {
+    // Valid for both the OpenAI and the LangChain detectors
+    const openaiAndLangchain = {
+      messages: [{ role: "user", type: "human", content: "Hi" }],
+    };
+
+    expect(
+      detectLLMMessages(openaiAndLangchain, { fieldType: "input" }),
+    ).toEqual({ supported: true, format: "openai", confidence: "medium" });
+    expect(
+      detectLLMMessages(
+        openaiAndLangchain,
+        { fieldType: "input" },
+        "langchain",
+      ),
+    ).toEqual({ supported: true, format: "langchain", confidence: "high" });
+  });
+
+  it("falls back to the other formats when the hinted one does not match", () => {
+    // LangChain's ChatAnthropic records provider "anthropic" but logs LangChain messages
+    const langchain = { messages: [{ type: "human", content: "Hi" }] };
+    expect(
+      detectLLMMessages(
+        langchain,
+        { fieldType: "input" },
+        getFormatHintForProvider("anthropic"),
+      ),
+    ).toEqual({ supported: true, format: "langchain", confidence: "low" });
+
+    // A plain text conversation is left to the OpenAI format even for Anthropic spans
+    expect(
+      detectLLMMessages(plainMessages, { fieldType: "input" }, "anthropic"),
+    ).toEqual({ supported: true, format: "openai", confidence: "low" });
+  });
+
+  it("ignores a hint that names an inherited property", () => {
+    expect(
+      detectLLMMessages(plainMessages, { fieldType: "input" }, "__proto__"),
+    ).toEqual({ supported: true, format: "openai", confidence: "low" });
   });
 });

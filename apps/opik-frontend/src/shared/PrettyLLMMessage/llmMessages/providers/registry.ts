@@ -23,6 +23,10 @@ const FORMAT_REGISTRY: Record<
 export const getFormat = (
   format: LLMMessageFormat,
 ): LLMMessageFormatImplementation | null => {
+  // Guard against inherited keys such as "__proto__" or "constructor"
+  if (!Object.prototype.hasOwnProperty.call(FORMAT_REGISTRY, format)) {
+    return null;
+  }
   return FORMAT_REGISTRY[format] || null;
 };
 

@@ -13,6 +13,7 @@ import {
   mapAndCombineMessages,
   LLMMessageDescriptor,
   LLMBlockDescriptor,
+  LLMMessageFormat,
 } from "@/shared/PrettyLLMMessage/llmMessages";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
@@ -33,6 +34,7 @@ type MessagesTabProps = {
   entityId: string;
   transformedInput: object;
   transformedOutput: object;
+  formatHint?: LLMMessageFormat;
   media: UnifiedMediaItem[];
   isLoading: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
@@ -77,13 +79,15 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
   entityId,
   transformedInput,
   transformedOutput,
+  formatHint,
   media,
   isLoading,
   scrollContainerRef,
 }) => {
   const { messages: combinedMessages, usage } = useMemo(
-    () => mapAndCombineMessages(transformedInput, transformedOutput),
-    [transformedInput, transformedOutput],
+    () =>
+      mapAndCombineMessages(transformedInput, transformedOutput, formatHint),
+    [transformedInput, transformedOutput, formatHint],
   );
 
   // Opened thinking blocks live here, not in the blocks: the virtualized list unmounts the rows it scrolls past.
