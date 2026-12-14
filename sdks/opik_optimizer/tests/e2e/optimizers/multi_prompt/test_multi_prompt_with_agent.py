@@ -24,6 +24,8 @@ from opik_optimizer import (
 )
 
 from ..utils import (
+    E2E_MODEL,
+    E2E_MODEL_PARAMETERS,
     MultiPromptTestAgent,
     create_optimizer_config,
     get_parameter_space,
@@ -45,7 +47,8 @@ def create_multi_prompt_dict() -> dict[str, ChatPrompt]:
                 "and identify the main topic from the input."
             ),
             user="{text}",
-            model="openai/gpt-6-luna",
+            model=E2E_MODEL,
+            model_parameters=dict(E2E_MODEL_PARAMETERS),
         ),
         "respond": ChatPrompt(
             name="respond",
@@ -54,7 +57,8 @@ def create_multi_prompt_dict() -> dict[str, ChatPrompt]:
                 "based on the analysis provided."
             ),
             user="Analysis: {analysis}\n\nOriginal question: {text}",
-            model="openai/gpt-6-luna",
+            model=E2E_MODEL,
+            model_parameters=dict(E2E_MODEL_PARAMETERS),
         ),
     }
 
