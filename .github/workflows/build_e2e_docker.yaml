@@ -82,7 +82,7 @@ jobs:
             SERVICES="$SERVICES guardrails-backend"
           fi
 
-          BUILD_REF="${CACHE_REPO}:ci-e2e-cachetest-build-${BUILD_KEY}"
+          BUILD_REF="${CACHE_REPO}:ci-e2e-cachetest2-build-${BUILD_KEY}"
           DEPS_REF="${CACHE_REPO}:ci-e2e-cachetest-deps-${DEPS_KEY}"
           CACHE_FROM=""
           CACHE_TO=""
