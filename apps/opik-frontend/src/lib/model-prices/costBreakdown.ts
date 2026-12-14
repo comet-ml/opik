@@ -355,7 +355,7 @@ export const priceSpan = (
 };
 
 export const needsBuiltInPrices = (resolution: ModelPriceResolution) =>
-  resolution.match?.row?.kind === "fixed";
+  resolution.match?.row?.kind === "fixed" && !resolution.match.type;
 
 export const priceTypeOf = (
   resolution: ModelPriceResolution,
@@ -368,6 +368,9 @@ export const priceTypeOf = (
   if (row.kind === "alias") {
     return { kind: "alias", target: row.alias_of?.model?.trim() ?? "" };
   }
+  // The backend decides it as the Cost center's table does. The bundled price files miss the models it prices per
+  // second or per character, so a row for one would read as custom here.
+  if (match.type) return { kind: "catalog", type: match.type };
   if (!builtIns) return undefined;
   return {
     kind: "catalog",

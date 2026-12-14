@@ -30,7 +30,7 @@ const PriceRowActionsCell: React.FC<CellContext<CatalogEntry, unknown>> = (
       className="justify-center px-0"
       stopClickPropagation
     >
-      {entry.row && (
+      {entry.row && entry.type !== "default" && (
         <>
           <ConfirmDialog
             open={isConfirmOpen}

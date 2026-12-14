@@ -216,6 +216,8 @@ export interface ModelPriceMatch {
   name_form: string;
   row?: ModelPriceRow | null;
   target_row?: ModelPriceRow | null;
+  // How the Cost center lists the row; absent for a built-in price and from older servers.
+  type?: CatalogType | null;
 }
 
 export interface ModelPriceResolution {

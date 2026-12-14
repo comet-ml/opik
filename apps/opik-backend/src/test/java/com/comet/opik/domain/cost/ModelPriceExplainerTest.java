@@ -1,6 +1,7 @@
 package com.comet.opik.domain.cost;
 
 import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceMatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
@@ -92,6 +93,7 @@ class ModelPriceExplainerTest {
                                 .inputPrice("1")
                                 .outputPrice("10")
                                 .build())
+                        .type(CustomModelPriceCatalogType.OVERRIDE)
                         .build())
                 .lines(List.of(
                         line("input", "1", CostSource.ORGANIZATION),
@@ -135,6 +137,7 @@ class ModelPriceExplainerTest {
                                 .inputPrice("1")
                                 .outputPrice("4")
                                 .build())
+                        .type(CustomModelPriceCatalogType.ALIAS)
                         .build())
                 .lines(List.of(
                         line("input", "1", CostSource.ORGANIZATION),
@@ -162,6 +165,7 @@ class ModelPriceExplainerTest {
                         .provider(GATEWAY_HOST)
                         .nameForm("exact")
                         .row(ModelPriceMapper.INSTANCE.toRow(aliasRow))
+                        .type(CustomModelPriceCatalogType.ALIAS)
                         .build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -209,6 +213,7 @@ class ModelPriceExplainerTest {
                         .provider("openai")
                         .nameForm("exact")
                         .row(ModelPriceMapper.INSTANCE.toRow(row))
+                        .type(CustomModelPriceCatalogType.OVERRIDE)
                         .build())
                 .lines(List.of(
                         line("input", "0", CostSource.ORGANIZATION),
@@ -251,6 +256,7 @@ class ModelPriceExplainerTest {
                         .provider("openai")
                         .nameForm("exact")
                         .row(ModelPriceMapper.INSTANCE.toRow(row))
+                        .type(CustomModelPriceCatalogType.OVERRIDE)
                         .build())
                 .lines(List.of(
                         line("input", "1", CostSource.ORGANIZATION),
