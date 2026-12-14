@@ -12,16 +12,21 @@ type CostBreakdownHoverCardProps = {
   children: React.ReactElement;
 };
 
+export const useHasCostBreakdown = (target?: CostBreakdownTarget) => {
+  const isModelPricesEnabled = useIsFeatureEnabled(
+    FeatureToggleKeys.MODEL_PRICES_ENABLED,
+  );
+  return isModelPricesEnabled && !!target && costOfTarget(target) > 0;
+};
+
 const CostBreakdownHoverCard: React.FC<CostBreakdownHoverCardProps> = ({
   target,
   tooltip,
   children,
 }) => {
-  const isModelPricesEnabled = useIsFeatureEnabled(
-    FeatureToggleKeys.MODEL_PRICES_ENABLED,
-  );
+  const hasBreakdown = useHasCostBreakdown(target);
 
-  if (!isModelPricesEnabled || !target || costOfTarget(target) <= 0) {
+  if (!target || !hasBreakdown) {
     return <TooltipWrapper content={tooltip}>{children}</TooltipWrapper>;
   }
 

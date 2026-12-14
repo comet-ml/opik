@@ -39,6 +39,7 @@ const PlaygroundPage = lazy(
   () => import("@/v2/pages/PlaygroundPage/PlaygroundPage"),
 );
 import useAppStore from "@/store/AppStore";
+import Loader from "@/shared/Loader/Loader";
 import ConfigurationPage from "@/v2/pages/ConfigurationPage/ConfigurationPage";
 import NewQuickstart from "@/v2/pages/GetStartedPage/NewQuickstart";
 import AutomationLogsPage from "@/v2/pages/AutomationLogsPage/AutomationLogsPage";
@@ -81,6 +82,7 @@ import {
   redirectLegacyDashboardLink,
   redirectOldTemplateLink,
 } from "@/v2/pages/ProjectDashboardsPage/projectDashboardRedirects";
+import { installBrowserBackGuard } from "@/lib/browserBackGuard";
 
 const TanStackRouterDevtools =
   process.env.NODE_ENV === "production"
@@ -350,6 +352,7 @@ const compareExperimentsRoute = createRoute({
   path: "/$datasetId/compare",
   getParentRoute: () => experimentsRoute,
   component: CompareExperimentsPage,
+  pendingComponent: Loader,
   staticData: {
     param: "compare",
     paramValue: "Compare",
@@ -457,6 +460,7 @@ const playgroundIndexRoute = createRoute({
   path: "/",
   getParentRoute: () => playgroundRoute,
   component: PlaygroundPage,
+  pendingComponent: Loader,
 });
 
 // ----------- optimizations (project-scoped)
@@ -672,6 +676,7 @@ const homeSMERoute = createRoute({
   path: "/$workspaceName/sme",
   getParentRoute: () => workspaceGuardSMELayoutRoute,
   component: lazy(() => import("@/v2/pages/SMEFlowPage/SMEFlowPage")),
+  pendingComponent: Loader,
 });
 
 // ----------- Automation logs
@@ -773,6 +778,8 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
+
+installBrowserBackGuard();
 
 export const router = createRouter({
   basepath: import.meta.env.VITE_BASE_URL || "/",

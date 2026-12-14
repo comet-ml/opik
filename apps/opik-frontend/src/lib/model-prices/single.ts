@@ -107,6 +107,7 @@ export const rebaseValues = (
 export interface BatchSave {
   request: ModelPriceReplace;
   positions: number[];
+  changedPositions: number[];
   duplicates: string[];
 }
 
@@ -120,6 +121,7 @@ export const upsertMany = (
   const byKey = new Map<string, ModelPriceRow>();
   list.rows.forEach((row) => byKey.set(priceKeyOf(row), row));
   const uploaded = new Map<string, ModelPriceRow>();
+  const unchanged = new Set<string>();
   const duplicated = new Map<string, string>();
   incoming.forEach((row) => {
     const key = priceKeyOf(row);
@@ -134,18 +136,25 @@ export const upsertMany = (
       return;
     }
     const saved = byKey.get(key);
-    byKey.set(key, saved ? { ...saved, ...row } : row);
+    const merged = saved ? { ...saved, ...row } : row;
+    if (saved && isSameRow(saved, merged)) unchanged.add(key);
+    byKey.set(key, merged);
     uploaded.set(key, row);
   });
   const keys = Array.from(byKey.keys());
+  const positionsWhere = (isWanted: (key: string) => boolean) =>
+    keys
+      .map((key, position) => (isWanted(key) ? position : -1))
+      .filter((position) => position >= 0);
   return {
     request: {
       rows: Array.from(byKey.values()).map(toEditableRow),
       expected_version: list.version,
     },
-    positions: keys
-      .map((key, position) => (uploaded.has(key) ? position : -1))
-      .filter((position) => position >= 0),
+    positions: positionsWhere((key) => uploaded.has(key)),
+    changedPositions: positionsWhere(
+      (key) => uploaded.has(key) && !unchanged.has(key),
+    ),
     duplicates: Array.from(duplicated.values()),
   };
 };
@@ -164,18 +173,30 @@ export const describeRowLimit = (
   )} saved now and ${format(total - list.rows.length)} new.`;
 };
 
-export const problemsForRows = (
-  problems: ModelPriceProblem[],
+export const isOnRowOutside = (
+  problem: ModelPriceProblem,
   positions: number[],
-): ModelPriceProblem[] => {
-  const wanted = new Set(positions);
-  return problems.filter(
-    (problem) =>
-      problem.row === null ||
-      problem.row === undefined ||
-      wanted.has(problem.row),
+) =>
+  problem.row !== null &&
+  problem.row !== undefined &&
+  !positions.includes(problem.row);
+
+// A re-uploaded export would repeat the warnings of every row it leaves as it is, so those are left out. Yet a
+// changed row can raise a warning on one it leaves as it is, such as an alias whose target the upload now prices
+// under a second provider, so a warning there stays when the saved list didn't have it. An upload keeps the saved
+// rows at their positions, so a row's warnings before and after share its position.
+export const warningsOfUpload = (
+  warnings: ModelPriceProblem[],
+  savedWarnings: ModelPriceProblem[],
+  changedPositions: number[],
+): ModelPriceProblem[] =>
+  warnings.filter(
+    (warning) =>
+      !isOnRowOutside(warning, changedPositions) ||
+      !savedWarnings.some(
+        (saved) => saved.row === warning.row && saved.code === warning.code,
+      ),
   );
-};
 
 export const describePerToken = (
   value: string | undefined,

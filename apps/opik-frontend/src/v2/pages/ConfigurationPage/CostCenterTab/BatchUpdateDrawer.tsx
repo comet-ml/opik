@@ -8,7 +8,7 @@ import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
-import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
@@ -23,11 +23,13 @@ import {
   describeReplaceResult,
   describeRowLimit,
   isInformational,
+  isOnRowOutside,
   parsePriceUpload,
   PRICE_FIELDS,
-  problemsForRows,
+  priceColumnOf,
   summarizeBatch,
   upsertMany,
+  warningsOfUpload,
 } from "@/lib/model-prices";
 import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
@@ -66,7 +68,7 @@ const JSON_KEYS = [
 const CSV_COLUMNS = [
   "model",
   "provider",
-  ...PRICE_FIELDS.map((field) => `${field}_per_1m`),
+  ...PRICE_FIELDS.map(priceColumnOf),
   "priced_like",
   "note",
 ];
@@ -123,17 +125,23 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
-  const [isDiscardOpen, setIsDiscardOpen] = useState(false);
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
 
-  const requestClose = () => {
-    if (text.trim()) {
-      setIsDiscardOpen(true);
-      return;
-    }
-    setOpen(false);
-  };
+  const hasText = Boolean(text.trim());
+  const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
+    {
+      condition: hasText,
+      title: "Discard this update?",
+      description: "The prices you pasted or uploaded here aren't saved yet.",
+      confirmText: "Discard",
+      cancelText: "Keep editing",
+      onLeave: () => setOpen(false),
+      blockBrowserHistory: true,
+    },
+  );
+
+  const requestClose = () => (hasText ? confirmLeave() : setOpen(false));
 
   const changeText = useCallback((value: string) => {
     setText(value);
@@ -157,22 +165,40 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     reader.readAsText(file);
   };
 
+  const savedWarningsFor = async (
+    warnings: ModelPriceProblem[],
+    changedPositions: number[],
+  ) => {
+    if (!warnings.some((warning) => isOnRowOutside(warning, changedPositions)))
+      return [];
+    const saved = await send(upsertMany(list, []).request, true);
+    return saved.kind === "previewed" ? saved.result.warnings : [];
+  };
+
   const previewChanges = async () => {
     setSaveFailure(undefined);
     const upload = parsePriceUpload(text);
-    if (upload.errors.length) {
-      setParseErrors(upload.errors);
-      return;
-    }
-    const { request, positions, duplicates } = upsertMany(list, upload.rows);
+    const { request, positions, changedPositions, duplicates } = upsertMany(
+      list,
+      upload.rows,
+    );
     const rowLimit = describeRowLimit(list, request);
-    if (duplicates.length || rowLimit) {
-      setParseErrors(rowLimit ? [...duplicates, rowLimit] : duplicates);
+    const problems = [
+      ...upload.errors,
+      ...duplicates,
+      ...(rowLimit ? [rowLimit] : []),
+    ];
+    if (problems.length) {
+      setParseErrors(problems);
       return;
     }
     const outcome = await send(request, true);
     if (outcome.kind === "previewed") {
-      const warnings = problemsForRows(outcome.result.warnings, positions);
+      const warnings = warningsOfUpload(
+        outcome.result.warnings,
+        await savedWarningsFor(outcome.result.warnings, changedPositions),
+        changedPositions,
+      );
       const describeProblem = (problem: ModelPriceProblem) =>
         describeBatchProblem(problem, request.rows);
       setPreview({
@@ -440,23 +466,14 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
               <Button
                 size="sm"
                 onClick={previewChanges}
-                disabled={isSaving || !text.trim()}
+                disabled={isSaving || !hasText}
               >
                 Preview changes
               </Button>
             ))}
         </div>
       </SheetContent>
-      <ConfirmDialog
-        open={isDiscardOpen}
-        setOpen={setIsDiscardOpen}
-        onConfirm={() => setOpen(false)}
-        title="Discard this update?"
-        description="The prices you pasted or uploaded here aren't saved yet."
-        confirmText="Discard"
-        cancelText="Keep editing"
-        confirmButtonVariant="destructive"
-      />
+      {discardDialog}
     </Sheet>
   );
 };

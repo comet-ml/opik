@@ -13,8 +13,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * A query Ollie pinned to a chart. An {@code ollie_chart} dashboard widget references it by id and runs it over the
- * dashboard's date range, through {@code {{window_start}}} / {@code {{window_end}}}.
+ * A chart query saved by Ollie or a member. An {@code ollie_chart} dashboard widget or a view input references it by
+ * id and runs it over the dashboard's date range, through {@code {{window_start}}} / {@code {{window_end}}}.
  */
 @Builder(toBuilder = true)
 @JsonIgnoreProperties(ignoreUnknown = true)

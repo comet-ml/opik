@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -206,13 +207,28 @@ class CostServicePriceTest {
         assertPriced(priced, new PricedCost(builtIn.cost(), CostSource.ORGANIZATION));
     }
 
-    @Test
-    void priceOfAnAnyProviderAliasIsNothingUnderAProviderWithoutTheTarget() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"anthropic", "llm-gateway.example.com"})
+    void priceOfAnAnyProviderAliasUsesTheTargetsOnlyProviderUnderAProviderWithoutTheTarget(String spanProvider) {
         String aliasName = customName();
+        var openai = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null, PriceLayers.BUILT_IN_ONLY);
 
-        var priced = CostService.price(aliasName, "anthropic", usage(1000, 0, 500), null,
+        var priced = CostService.price(aliasName, spanProvider, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
                         CustomModelPrice.SPAN_PROVIDER)));
+
+        assertPriced(priced, new PricedCost(openai.cost(), CostSource.ORGANIZATION));
+    }
+
+    @Test
+    void priceOfAnAnyProviderAliasIsNothingWhenSeveralProvidersPriceTheTarget() {
+        String aliasName = customName();
+        String target = customName();
+
+        var priced = CostService.price(aliasName, null, usage(1000, 0, 500), null,
+                layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, target, CustomModelPrice.SPAN_PROVIDER),
+                        fixed(target, "vllm", "1.00", "2.00"), fixed(target, "ollama:local", "3.00", "4.00")));
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }

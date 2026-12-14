@@ -1,5 +1,5 @@
 from .guardrail import Guardrail
-from .rules import Topic, PII, LLMJudge, PromptInjection
+from .rules import Topic, PII, LLMJudge, PromptInjection, CustomClassifier
 
 __all__ = [
     "Guardrail",
@@ -7,4 +7,5 @@ __all__ = [
     "PII",
     "LLMJudge",
     "PromptInjection",
+    "CustomClassifier",
 ]

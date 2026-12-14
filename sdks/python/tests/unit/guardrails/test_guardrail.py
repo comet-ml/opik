@@ -3,7 +3,14 @@ import pytest
 
 import opik
 import opik.exceptions as exceptions
-from opik.guardrails import Guardrail, PII, Topic, rest_api_client, schemas
+from opik.guardrails import (
+    CustomClassifier,
+    Guardrail,
+    PII,
+    Topic,
+    rest_api_client,
+    schemas,
+)
 from opik.guardrails.rules import rule as rule_module
 from opik.message_processing.messages import GuardrailBatchMessage
 from opik.rest_api import core as rest_api_core
@@ -261,4 +268,37 @@ def test_guardrail_validate__rule_produced_results__guardrail_batch_sent(
     assert len(batches) == 1
     assert [item.name for item in batches[0].batch] == [
         schemas.ValidationType.LLM_JUDGE
+    ]
+
+
+def test_guardrail_validate__fine_tuned_model_says_yes__validation_failed_raised(
+    fake_backend, monkeypatch
+):
+    calls = _record_opik_calls(
+        monkeypatch,
+        schemas.ValidationResponse(
+            validation_passed=False,
+            validations=[
+                schemas.ValidationResult(
+                    validation_passed=False,
+                    type=schemas.ValidationType.CUSTOM_CLASSIFIER,
+                    validation_config={"model_id": "model-1"},
+                    validation_details={"score": 0.99},
+                )
+            ],
+        ),
+    )
+    guardrail = Guardrail(rules=[CustomClassifier(model_id="model-1")])
+
+    with pytest.raises(exceptions.GuardrailValidationFailed) as exception_info:
+        guardrail.validate("I'll refund the full amount to your card today.")
+
+    assert calls[0]["validations"] == [
+        {
+            "type": schemas.ValidationType.CUSTOM_CLASSIFIER,
+            "config": {"model_id": "model-1"},
+        }
+    ]
+    assert [failed.type for failed in exception_info.value.failed_validations] == [
+        schemas.ValidationType.CUSTOM_CLASSIFIER
     ]

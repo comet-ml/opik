@@ -9,6 +9,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +19,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Finds the price for a model name and provider. The organization's rows come first: every spelling of the name under
@@ -228,16 +230,39 @@ class ModelPriceResolver {
     }
 
     // The target is looked up with alias rows ignored: one hop, so an alias can never reach another alias or itself.
+    // Built-in prices are filed per provider, so a target without a provider found nothing for a span with none, or on
+    // one that doesn't price it: then the one provider that prices the target under its exact name stands in.
     private Optional<PriceMatch> resolveAliasTarget(CustomModelPrice alias, Optional<String> spanProvider,
             PriceLayers layers) {
         String targetModel = alias.aliasModelName();
         if (StringUtils.isBlank(targetModel)) {
             return Optional.empty();
         }
-        Optional<String> targetProvider = StringUtils.isBlank(alias.aliasProvider())
-                ? spanProvider
-                : ProviderRegistry.resolve(alias.aliasProvider(), targetModel);
-        return findPrice(targetModel, targetProvider, layers, false);
+        if (StringUtils.isNotBlank(alias.aliasProvider())) {
+            return findPrice(targetModel, ProviderRegistry.resolve(alias.aliasProvider(), targetModel), layers, false);
+        }
+        return findPrice(targetModel, spanProvider, layers, false)
+                .or(() -> onlyProviderPricing(targetModel, layers)
+                        .flatMap(provider -> findPrice(targetModel, ProviderRegistry.resolve(provider, targetModel),
+                                layers, false)));
+    }
+
+    /**
+     * The provider that prices {@code modelName} under exactly that name, as the catalog lists it, when only one does:
+     * through a built-in price or an organization's fixed row filed under it. {@code azure/gpt-4o} is another name, so
+     * only openai prices {@code gpt-4o}.
+     */
+    private Optional<String> onlyProviderPricing(@NonNull String modelName, @NonNull PriceLayers layers) {
+        String name = modelName.trim();
+        String key = ModelPriceTable.parseModelName(name);
+        Set<String> providers = new HashSet<>(layers.fixedRowProvidersNamed(name));
+        Stream.of(key, key.toLowerCase(Locale.ROOT))
+                .distinct()
+                .flatMap(spelling -> ModelPriceTable.providersOf(spelling).stream()
+                        .filter(provider -> name.equalsIgnoreCase(ModelPriceTable.get(spelling, provider).modelName())))
+                .map(provider -> provider.toLowerCase(Locale.ROOT))
+                .forEach(providers::add);
+        return providers.size() == 1 ? providers.stream().findFirst() : Optional.empty();
     }
 
     private Optional<CustomMatch> findCustom(PriceLayers layers, List<String> lookupOrder,
