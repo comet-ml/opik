@@ -151,6 +151,29 @@ describe("custom rates in an upload", () => {
     expect(upload.rows[1]).not.toHaveProperty("custom_rates");
   });
 
+  it("adds a field from another organization's JSON export at the scale it was quoted in", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        {
+          model: "acme",
+          input_price_per_1m: "1",
+          custom_rates: [
+            { field_key: "web_fetch_requests", rate: "10", rate_per: 1000 },
+          ],
+        },
+      ]),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.newFields).toEqual([
+      expect.objectContaining({
+        field_key: "web_fetch_requests",
+        rate_per: 1000,
+      }),
+    ]);
+  });
+
   it("reads custom_rates under a key with spaces around it, like the other fields", () => {
     const upload = parsePriceUpload(
       JSON.stringify([

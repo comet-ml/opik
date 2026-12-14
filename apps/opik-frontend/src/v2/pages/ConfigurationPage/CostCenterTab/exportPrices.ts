@@ -51,21 +51,36 @@ const columnsOf = (entry: CatalogEntry): Record<string, string> => {
   );
 };
 
+type ExportedRate = ModelPriceRate & { rate_per?: number };
+
+const ratePerOf = (fields: ModelPriceFieldDef[]) =>
+  new Map(fields.map((field) => [field.field_key, field.rate_per]));
+
 const ratesOf = (entry: CatalogEntry): ModelPriceRate[] =>
   (entry.row?.custom_rates ?? []).map((rate) => ({
     field_key: rate.field_key,
     rate: rate.rate,
   }));
 
+// With what each rate is quoted per, so a file taken to another organization adds its fields at the same scale.
 export const toExportRows = (
   entries: CatalogEntry[],
   customRatesEnabled: boolean,
-): Record<string, string | ModelPriceRate[]>[] =>
-  entries.map((entry) =>
+  fields: ModelPriceFieldDef[] = [],
+): Record<string, string | ExportedRate[]>[] => {
+  const ratePer = ratePerOf(fields);
+  return entries.map((entry) =>
     customRatesEnabled
-      ? { ...columnsOf(entry), custom_rates: ratesOf(entry) }
+      ? {
+          ...columnsOf(entry),
+          custom_rates: ratesOf(entry).map((rate) => {
+            const per = ratePer.get(rate.field_key);
+            return per === undefined ? rate : { ...rate, rate_per: per };
+          }),
+        }
       : columnsOf(entry),
   );
+};
 
 // One cell per row, like "web_search_requests=10/1000; image_count=0.04/1": USD per the units after the slash.
 export const toCsvExportRows = (
@@ -73,9 +88,7 @@ export const toCsvExportRows = (
   fields: ModelPriceFieldDef[],
   customRatesEnabled: boolean,
 ): Record<string, string>[] => {
-  const ratePer = new Map(
-    fields.map((field) => [field.field_key, field.rate_per]),
-  );
+  const ratePer = ratePerOf(fields);
   const rows = customRatesEnabled
     ? entries.map((entry) => ({
         ...columnsOf(entry),

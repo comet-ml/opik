@@ -5014,7 +5014,7 @@ describe("CostCenterTab", () => {
 
       const preview = await screen.findByTestId("batch-preview");
       expect(preview).toHaveTextContent(
-        "Added field Platform fee (platform_fee)",
+        "Added field Platform fee (platform_fee), quoted per unit",
       );
       expect(preview).toHaveTextContent("rate platform_fee not set → 0.5");
       const { request } = mutateAsync.mock.lastCall![0];

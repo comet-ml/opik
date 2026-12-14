@@ -300,9 +300,16 @@ describe("custom rates in an export", () => {
     );
   });
 
-  it("writes each row's rates as the API has them to JSON", () => {
-    const rows = toExportRows(ratedCatalog, true);
+  it("writes each row's rates as the API has them to JSON, with what each is quoted per", () => {
+    const rows = toExportRows(ratedCatalog, true, FIELDS);
     expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
+      { field_key: "web_search_requests", rate: "10.00", rate_per: 1000 },
+      { field_key: "video_duration_seconds", rate: "0.5", rate_per: 1 },
+    ]);
+    expect(
+      toExportRows(ratedCatalog, true).find((row) => row.model === "gpt-4o")!
+        .custom_rates,
+    ).toEqual([
       { field_key: "web_search_requests", rate: "10.00" },
       { field_key: "video_duration_seconds", rate: "0.5" },
     ]);

@@ -8,6 +8,7 @@ import type {
 import { PRICE_FIELDS } from "./types";
 import { inheritedPrice, isSameRow, toEditableRow } from "./rows";
 import { describeFieldChanges, describeRawRate, fieldLabel } from "./fields";
+import { describeRatePer } from "./units";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
   input_price: "Input",
@@ -269,7 +270,13 @@ export const describeReplaceResult = (
     }`;
   }),
   deleted: result.deleted.map((row) => rowLabel(row)),
-  fieldsCreated: (result.fields_created ?? []).map(fieldLabel),
+  fieldsCreated: (result.fields_created ?? []).map(
+    (field) =>
+      `${fieldLabel(field)}, quoted per ${describeRatePer(
+        field.rate_per,
+        field.unit,
+      )}`,
+  ),
   fieldsUpdated: (result.fields_updated ?? []).map((change) => {
     const changes = describeFieldChanges(change.before, change.after);
     return `${fieldLabel(change.after)}: ${
