@@ -22,8 +22,8 @@ Both are small language models that Opik hosts, so with a short question a custo
 
 <Note>
   Custom classifier rules are checked by Opik itself, like the PII, Topic, and prompt injection rules, and are available
-  on the Enterprise plan of Opik Cloud. Fine-tuning is rolling out gradually: if the Guardrails page has no **Models**
-  tab, fine-tuning is not enabled for your deployment yet, and custom classifiers use Opik's model.
+  on the Enterprise plan of Opik Cloud, fine-tuning included. Use a recent Python SDK: older versions refuse a policy
+  that holds a custom classifier rule.
 </Note>
 
 ## Add a custom classifier to a policy
@@ -42,7 +42,13 @@ Both are small language models that Opik hosts, so with a short question a custo
   </Step>
 </Steps>
 
+<Frame>
+  <img src="/img/guardrails/custom-classifier-model.png" />
+</Frame>
+
 A good question asks one thing, says what counts and what does not, and can carry a few examples of each. It takes up to 10,000 characters, but keep it short: the model reads the whole question on every check, so every example you add to it makes every check slower. When the edges of your policy take more than a few examples to explain, [fine-tune a model](#fine-tune-a-model) instead.
+
+Longer is not always better, either. A question that spells out every case can make the model react to the words it lists, such as "ignore" or "fraud team", rather than to what the text is trying to do.
 
 A policy holds at most one rule of each type, so it has at most one custom classifier. To run several, put each in its own policy and build the guardrail from all of them:
 
@@ -86,6 +92,17 @@ A self-hosted deployment can change these limits with the backend's `GUARDRAILS_
 
 Open **Guardrails**, switch to the **Models** tab, and choose **Fine-tune a model**.
 
+<video
+  src="/img/guardrails/fine-tune-model.mp4"
+  width="854"
+  height="480"
+  autoPlay
+  muted
+  loop
+  playsInline
+  preload="auto"
+/>
+
 <Steps>
   <Step title="Name it">
     Up to 255 characters, unique in the workspace ignoring case.
@@ -95,7 +112,9 @@ Open **Guardrails**, switch to the **Models** tab, and choose **Fine-tune a mode
     </Warning>
   </Step>
   <Step title="Write what the model should flag">
-    The yes-or-no question the model is trained with and asked with, where "yes" fails the check, as for a rule judged by Opik's model. Examples are welcome.
+    The yes-or-no question the model is trained with and asked with, where "yes" fails the check, as for a rule judged by Opik's model.
+
+    The question still matters after fine-tuning: the model starts from what it says. Name what to block and what is fine, as briefly as you would for Opik's model, and leave the edge cases to the training data.
   </Step>
   <Step title="Add a description">
     Optional: a note for your team about what the model is for. The model never sees it.
@@ -107,9 +126,13 @@ Open **Guardrails**, switch to the **Models** tab, and choose **Fine-tune a mode
 
 ### Follow the training
 
-A training run goes from **Queued** to **Training** and ends as **Completed**, **Failed**, or **Cancelled**. Once a run has completed, the model is **Active**: only an active model can be picked in a rule.
+A training run goes from **Queued** to **Training** and ends as **Completed**, **Failed**, or **Cancelled**. Once a run has completed, the model is **Ready**: only a ready model can be picked in a rule.
 
 Opening a model shows its question, its description, the run that serves its checks, every training run, and the policy rules that use it. Each run says why it failed or was cancelled, and **Download dataset** gets the exact file it trained on.
+
+<Frame>
+  <img src="/img/guardrails/model-panel.png" />
+</Frame>
 
 - **Cancel training** stops a run that is queued or training.
 - A run that fails for a temporary reason is retried once, as a new attempt on the same data.
@@ -165,7 +188,7 @@ curl -X POST "https://www.comet.com/opik/api/v1/private/guardrails/models" \
 | Endpoint | What it does |
 | --- | --- |
 | `POST /v1/private/guardrails/models` | Create a model and start its first training run (multipart: `name`, `config`, `file`, optional `description`) |
-| `GET /v1/private/guardrails/models` | List models; `usable_only=true` keeps the active ones |
+| `GET /v1/private/guardrails/models` | List models; `usable_only=true` keeps the ready ones |
 | `GET /v1/private/guardrails/models/{id}` | Get a model, with its serving run and latest run |
 | `PATCH /v1/private/guardrails/models/{id}` | Change its description or question, with no retraining |
 | `POST /v1/private/guardrails/models/{id}/runs` | Retrain from a new file (multipart: `file`) |
