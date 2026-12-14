@@ -3,8 +3,10 @@ package com.comet.opik.domain.cost;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
+import com.comet.opik.api.modelprice.CustomModelPriceRate;
 import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
@@ -191,6 +193,17 @@ class ModelPriceCustomRatesTest {
                 .outputPrice("10")
                 .cacheReadPrice("1.25")
                 .build();
+        var listedRow = CustomModelPriceRow.builder()
+                .id(ratesOnly.id())
+                .model("gpt-4o")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(CustomModelPriceRate.builder().fieldKey("web_search_requests").rate("10").build()))
+                .createdAt(NOW)
+                .createdBy("admin")
+                .lastUpdatedAt(NOW)
+                .lastUpdatedBy("admin")
+                .build();
         var override = CustomModelPriceCatalogEntry.builder()
                 .model("gpt-4o")
                 .provider("openai")
@@ -198,7 +211,7 @@ class ModelPriceCustomRatesTest {
                 .mode("chat")
                 .builtIn(gpt4oRates)
                 .prices(gpt4oRates)
-                .row(ModelPriceMapper.INSTANCE.toRow(ratesOnly))
+                .row(listedRow)
                 .build();
 
         var on = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, true), "gpt-4o");
@@ -207,7 +220,7 @@ class ModelPriceCustomRatesTest {
         assertThat(on).isEqualTo(override);
         assertThat(off).isEqualTo(override.toBuilder()
                 .type(CustomModelPriceCatalogType.DEFAULT)
-                .row(ModelPriceMapper.INSTANCE.toRow(ratesOnly).toBuilder().customRates(null).build())
+                .row(listedRow.toBuilder().customRates(null).build())
                 .build());
     }
 
