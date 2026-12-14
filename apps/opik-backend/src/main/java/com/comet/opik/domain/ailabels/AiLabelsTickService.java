@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.inference.BatchSubmitResponse;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
+import com.comet.opik.infrastructure.inference.ItemResult;
 import com.comet.opik.infrastructure.inference.JobView;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
@@ -177,6 +178,8 @@ public class AiLabelsTickService {
     private final LongCounter tracesRendered;
     private final LongCounter tracesAdmitted;
     private final LongHistogram renderedBytes;
+    private final LongHistogram inputTokens;
+    private final LongHistogram outputTokens;
     private final LongHistogram historyTurns;
     private final LongHistogram historyBytes;
     private final DoubleHistogram jobAge;
@@ -285,6 +288,12 @@ public class AiLabelsTickService {
                 .setDescription("Rendered traces admitted to the budget")
                 .build();
         this.renderedBytes = meter.histogramBuilder("ai_labels.render.bytes").ofLongs().setUnit("By").build();
+        this.inputTokens = meter.histogramBuilder("ai_labels.items.input_tokens").ofLongs().setUnit("{token}")
+                .setDescription("Input tokens opik-inference ran per item, cache hits excluded")
+                .build();
+        this.outputTokens = meter.histogramBuilder("ai_labels.items.output_tokens").ofLongs().setUnit("{token}")
+                .setDescription("Output tokens opik-inference generated per item, cache hits excluded")
+                .build();
         this.historyTurns = meter.histogramBuilder("ai_labels.render.history_turns").ofLongs()
                 .setDescription("Earlier turns left in a fitted history")
                 .build();
@@ -581,6 +590,7 @@ public class AiLabelsTickService {
                     continue;
                 }
                 var mapped = resultMapper.map(result, item.plan(), item.items());
+                recordUsage(job, result);
                 labels.addAll(mapped.labels());
                 statuses.addAll(mapped.statuses());
             }
@@ -906,7 +916,8 @@ public class AiLabelsTickService {
                         AiLabelStatus.Status.SKIPPED, skipped.reason().getValue(), false, ""));
                 case RenderOutcome.Rendered rendered -> {
                     compactionLevels.add(1, Attributes.of(stringKey("level"), levelOf(rendered.compactionLevel())));
-                    renderedBytes.record(rendered.bytes());
+                    renderedBytes.record(rendered.bytes(),
+                            Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
                     if (rendered.withHistory()) {
                         historyTurns.record(rendered.history().size());
                         historyBytes.record(AiLabelJson.sizeOf(rendered.history()));
@@ -1249,6 +1260,18 @@ public class AiLabelsTickService {
                         .compactionLevel(compactionLevel)
                         .build())
                 .toList();
+    }
+
+    /** A cache hit is left out: it took no GPU time. */
+    private void recordUsage(AiLabelJob job, ItemResult result) {
+        var response = result.response();
+        if (response == null || response.cacheHit()) {
+            return;
+        }
+        var attributes = Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, job.workspaceId(),
+                stringKey("endpoint"), job.endpoint().getValue());
+        inputTokens.record(response.usage().inputTokens(), attributes);
+        outputTokens.record(response.usage().outputTokens(), attributes);
     }
 
     /**

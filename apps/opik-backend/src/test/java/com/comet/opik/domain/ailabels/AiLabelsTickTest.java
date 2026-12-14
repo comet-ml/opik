@@ -935,6 +935,44 @@ class AiLabelsTickTest {
     }
 
     @Test
+    @DisplayName("rendered bytes and each item's tokens are recorded per workspace")
+    void sizeAndTokensAreRecordedPerWorkspace() {
+        var reader = InMemoryMetricReader.create();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder()
+                .setMeterProvider(SdkMeterProvider.builder().registerMetricReader(reader).build()).build());
+        try {
+            var workspaceId = enabledWorkspace();
+            var traceId = trace(workspaceId, UUID.randomUUID(), 1);
+            var service = tickService(template, statusDAO);
+            tick(service);
+            completeJobs(workspaceId);
+
+            tick(service);
+
+            var workspace = entry(AttributeKey.stringKey("workspace_id"), workspaceId);
+            var metrics = reader.collectAllMetrics();
+            assertThat(metrics).filteredOn(metric -> metric.getName().equals("ai_labels.render.bytes"))
+                    .singleElement()
+                    .satisfies(metric -> assertThat(metric.getHistogramData().getPoints())
+                            .allSatisfy(point -> assertThat(point.getAttributes().asMap()).containsOnly(workspace)));
+            for (var name : List.of("ai_labels.items.input_tokens", "ai_labels.items.output_tokens")) {
+                long perItem = name.endsWith("input_tokens") ? 100 : 10;
+                assertThat(metrics).filteredOn(metric -> metric.getName().equals(name))
+                        .singleElement()
+                        .satisfies(metric -> assertThat(metric.getHistogramData().getPoints())
+                                .extracting(point -> point.getAttributes().asMap().get(AttributeKey.stringKey(
+                                        "endpoint")), point -> point.getCount(), point -> point.getSum())
+                                .as("%s of trace '%s'", name, traceId)
+                                .containsExactlyInAnyOrder(tuple("decide", 1L, (double) perItem),
+                                        tuple("generate", 1L, (double) perItem)));
+            }
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    @Test
     @DisplayName("a pod that stops ticking stops reporting its tick's gauges, so the oldest open job's age can't grow")
     void gaugesStopWhenThePodStopsTicking() {
         var reader = InMemoryMetricReader.create();
