@@ -2894,8 +2894,8 @@ class OpenTelemetryResourceTest {
 
             // Stored, the blob content is a reference to its attachment
             var expectedStrippedSpan = expectedSpan.toBuilder()
-                    .input(blobMessages("user", question, "image/png", "[" + spanAttachments.getFirst() + "]"))
-                    .output(blobMessages("assistant", null, "image/gif", "[" + spanAttachments.getLast() + "]"))
+                    .input(blobMessages("user", question, "image/png", "[%s]".formatted(spanAttachments.getFirst())))
+                    .output(blobMessages("assistant", null, "image/gif", "[%s]".formatted(spanAttachments.getLast())))
                     .build();
             SpanAssertions.assertSpan(
                     spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey,
@@ -2907,8 +2907,8 @@ class OpenTelemetryResourceTest {
                     .name(expectedSpan.name())
                     .startTime(expectedSpan.startTime())
                     .endTime(expectedSpan.endTime())
-                    .input(blobMessages("user", question, "image/png", "[" + traceAttachments.getFirst() + "]"))
-                    .output(blobMessages("assistant", null, "image/gif", "[" + traceAttachments.getLast() + "]"))
+                    .input(blobMessages("user", question, "image/png", "[%s]".formatted(traceAttachments.getFirst())))
+                    .output(blobMessages("assistant", null, "image/gif", "[%s]".formatted(traceAttachments.getLast())))
                     .metadata(expectedSpan.metadata())
                     .tags(expectedSpan.tags())
                     .errorInfo(expectedSpan.errorInfo())
@@ -2937,15 +2937,19 @@ class OpenTelemetryResourceTest {
                         assertThat(attachments.get()).hasSize(2);
                     });
 
-            var inputFile = fileNameMatching(attachments.get(), "input-attachment-1-\\d+\\.png");
-            var outputFile = fileNameMatching(attachments.get(), "output-attachment-1-\\d+\\.gif");
+            var inputFileRegex = "input-attachment-1-\\d+\\.png";
+            var outputFileRegex = "output-attachment-1-\\d+\\.gif";
             assertThat(attachments.get())
-                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("link")
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("link", "fileName")
                     .containsExactlyInAnyOrder(
-                            Attachment.builder().fileName(inputFile).fileSize(pngSize).mimeType("image/png").build(),
-                            Attachment.builder().fileName(outputFile).fileSize(gifSize).mimeType("image/gif")
-                                    .build());
-            return List.of(inputFile, outputFile);
+                            Attachment.builder().fileSize(pngSize).mimeType("image/png").build(),
+                            Attachment.builder().fileSize(gifSize).mimeType("image/gif").build());
+            // The file names carry an upload timestamp: every attachment's name must match one of the two patterns
+            assertThat(attachments.get()).satisfiesExactlyInAnyOrder(
+                    attachment -> assertThat(attachment.fileName()).matches(inputFileRegex),
+                    attachment -> assertThat(attachment.fileName()).matches(outputFileRegex));
+            return List.of(fileNameMatching(attachments.get(), inputFileRegex),
+                    fileNameMatching(attachments.get(), outputFileRegex));
         }
 
         private String fileNameMatching(List<Attachment> attachments, String regex) {
