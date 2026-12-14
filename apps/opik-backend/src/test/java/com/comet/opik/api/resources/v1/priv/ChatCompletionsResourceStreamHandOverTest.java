@@ -61,7 +61,7 @@ class ChatCompletionsResourceStreamHandOverTest {
         var llmProviderFactory = mock(LlmProviderFactory.class);
         var asyncResponse = mock(AsyncResponse.class);
         var handlers = new AtomicReference<ChunkedOutputHandlers>();
-        var providerCallResult = new AtomicReference<Future<?>>();
+        var providerCallFuture = new AtomicReference<Future<?>>();
         when(llmProviderFactory.getResolvedModelInfo(request.model())).thenReturn(
                 new LlmProviderFactory.ResolvedModelInfo(request.model(),
                         RandomStringUtils.secure().nextAlphanumeric(32)));
@@ -74,10 +74,10 @@ class ChatCompletionsResourceStreamHandOverTest {
                 () -> RequestContext.builder().workspaceId(workspaceId).build(), chatCompletionService,
                 llmProviderFactory);
 
-        try (var providerThread = Executors.newSingleThreadExecutor()) {
+        try (var providerExecutor = Executors.newSingleThreadExecutor()) {
             when(asyncResponse.resume(any(Response.class))).thenAnswer(invocation -> {
-                var result = providerThread.submit(() -> providerCall.accept(handlers.get()));
-                providerCallResult.set(result);
+                var result = providerExecutor.submit(() -> providerCall.accept(handlers.get()));
+                providerCallFuture.set(result);
                 assertThatThrownBy(() -> result.get(PROVIDER_CALL_HELD_BACK.toMillis(), TimeUnit.MILLISECONDS))
                         .isExactlyInstanceOf(TimeoutException.class);
                 return true;
@@ -85,8 +85,8 @@ class ChatCompletionsResourceStreamHandOverTest {
 
             resource.create(request, asyncResponse);
 
-            assertThat(providerCallResult.get()).isNotNull();
-            providerCallResult.get().get(5, TimeUnit.SECONDS);
+            assertThat(providerCallFuture.get()).isNotNull();
+            providerCallFuture.get().get(5, TimeUnit.SECONDS);
         }
     }
 }
