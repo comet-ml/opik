@@ -53,8 +53,8 @@ class ModelPricesResourceCatalogTest {
             .thenComparing(CustomModelPriceCatalogEntry::model, String.CASE_INSENSITIVE_ORDER);
 
     // LiteLLM's gpt-4o on openai, which has no cache write rate.
-    private static final CustomModelPriceRates GPT_4O_RATES = rates("2.5", "10", "1.25", null);
-    private static final CustomModelPriceCatalogEntry GPT_4O_DEFAULT = CustomModelPriceCatalogEntry.builder()
+    static final CustomModelPriceRates GPT_4O_RATES = rates("2.5", "10", "1.25", null);
+    static final CustomModelPriceCatalogEntry GPT_4O_DEFAULT = CustomModelPriceCatalogEntry.builder()
             .model("gpt-4o")
             .provider("openai")
             .type(CustomModelPriceCatalogType.DEFAULT)
