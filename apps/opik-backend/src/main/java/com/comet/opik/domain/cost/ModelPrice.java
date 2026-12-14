@@ -5,9 +5,11 @@ import lombok.Builder;
 import lombok.NonNull;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -24,7 +26,25 @@ public record ModelPrice(
         @NonNull BigDecimal outputAudioTokenPrice,
         @NonNull BigDecimal outputReasoningTokenPrice,
         @NonNull BiFunction<ModelPrice, SpanUsage, BigDecimal> calculator,
-        @NonNull List<PromptTier> promptTiers) {
+        @NonNull List<PromptTier> promptTiers,
+        @NonNull List<UnitRate> unitRates,
+        Set<String> customBuiltInRates) {
+
+    /**
+     * {@code customBuiltInRates} holds the built-in keys ({@link BuiltInPricedField}) whose rate an organization's
+     * custom rate set. Such a rate is flat: unlike the built-in audio and reasoning rates, it doesn't follow prompt tiers.
+     */
+    public ModelPrice {
+        unitRates = List.copyOf(unitRates);
+        var fieldKeys = new HashSet<String>();
+        for (UnitRate rate : unitRates) {
+            if (!fieldKeys.add(rate.fieldKey())) {
+                throw new IllegalArgumentException(
+                        "Two unit rates bill the same usage key: '%s'".formatted(rate.fieldKey()));
+            }
+        }
+        customBuiltInRates = customBuiltInRates == null ? Set.of() : Set.copyOf(customBuiltInRates);
+    }
 
     /**
      * A whole-prompt tier threshold of the {@code *_above_NNNk_tokens} rates published by LiteLLM. When the total
@@ -74,7 +94,9 @@ public record ModelPrice(
                 .outputAudioTokenPrice(BigDecimal.ZERO)
                 .outputReasoningTokenPrice(BigDecimal.ZERO)
                 .calculator(SpanCostCalculator.DEFAULT_COST_CALCULATOR)
-                .promptTiers(List.of());
+                .promptTiers(List.of())
+                .unitRates(List.of())
+                .customBuiltInRates(Set.of());
     }
 
     public static ModelPrice empty() {
@@ -97,6 +119,10 @@ public record ModelPrice(
     public boolean isPricedPerUnit() {
         return calculator == SpanCostCalculator.AUDIO_SPEECH_CALCULATOR
                 || calculator == SpanCostCalculator.VIDEO_GENERATION_CALCULATOR;
+    }
+
+    public boolean hasUnitRates() {
+        return !unitRates.isEmpty();
     }
 
     public boolean hasTokenPrices() {

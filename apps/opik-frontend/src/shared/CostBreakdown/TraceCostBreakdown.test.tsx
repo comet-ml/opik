@@ -88,6 +88,13 @@ describe("TraceCostBreakdown unpriced spans", () => {
     expect(section.queryByRole("listitem")).toBeNull();
   });
 
+  it("leaves the Cost center link to the card's footer", () => {
+    renderBreakdown([span({ model: "stg-test-unknown-xyz" })]);
+
+    expect(unpricedSection()).toBeTruthy();
+    expect(screen.queryByText("Add a price in the Cost center")).toBeNull();
+  });
+
   it("adds nothing when every LLM span has a cost or the spans aren't loaded", () => {
     const { unmount } = renderBreakdown([
       span({ model: "gpt-4o-mini", total_estimated_cost: 0.0005 }),

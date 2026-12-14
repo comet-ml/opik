@@ -25,6 +25,10 @@ vi.mock("@/contexts/feature-toggles-provider", () => ({
   useIsFeatureEnabled: () => isEnabled(),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+}));
+
 const VALUE = "0.4213";
 
 const trace = {

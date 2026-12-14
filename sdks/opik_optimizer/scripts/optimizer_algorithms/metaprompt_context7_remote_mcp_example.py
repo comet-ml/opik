@@ -109,7 +109,7 @@ for name, description in sorted(before_descriptions.items()):
     logger.debug("- %s: %s", name, description[:140])
 
 optimizer = MetaPromptOptimizer(
-    model="openai/gpt-5-nano",
+    model="openai/gpt-6-luna",
     prompts_per_round=4,
     n_threads=1,
     verbose=1,

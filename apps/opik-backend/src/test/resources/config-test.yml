@@ -1094,6 +1094,7 @@ workspaceFeatures:
 
 inference:
   # Same values as config.yml's inference block; see it for what each key means.
+  tokenFileRefreshInterval: 1m
   connectTimeout: 5s
   readTimeout: 30s
   maxConcurrentDecides: 48
@@ -1373,6 +1374,12 @@ serviceToggles:
   # Default: false
   # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
   modelPricesEnabled: "false"
+  # Default: false
+  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
+  customRatesEnabled: "false"
+  # Default: empty
+  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
+  customRatesOrganizations: ""
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: "true"

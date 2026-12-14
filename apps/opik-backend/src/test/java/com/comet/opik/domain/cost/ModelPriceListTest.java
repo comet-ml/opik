@@ -39,6 +39,6 @@ class ModelPriceListTest {
         assertThat(cached).usingRecursiveComparison()
                 .withComparatorForType(Comparator.naturalOrder(), BigDecimal.class)
                 .isEqualTo(list);
-        assertThat(cached.toLayers().find("team-mini", CustomModelPrice.ANY_PROVIDER)).isNotNull();
+        assertThat(cached.toLayers(true).find("team-mini", CustomModelPrice.ANY_PROVIDER)).isNotNull();
     }
 }
