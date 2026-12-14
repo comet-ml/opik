@@ -24,6 +24,7 @@ import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceHistoryAction;
+import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
@@ -121,7 +122,23 @@ class ModelPricesResourceTest {
     }
 
     private static List<CustomModelPriceValidator.Problem> warningsOf(List<? extends JsonNode> rows) {
-        return CustomModelPriceValidator.validate(new ArrayList<>(rows)).warnings();
+        return CustomModelPriceValidator.validate(new ArrayList<>(rows), null, true).warnings();
+    }
+
+    private static CustomModelPriceValidator.Problem problem(int row, String field,
+            CustomModelPriceValidator.Code code, String message) {
+        return CustomModelPriceValidator.Problem.builder().row(row).field(field).code(code).message(message).build();
+    }
+
+    private static CustomModelPriceValidator.Problem providerUnpriced(int row, String provider) {
+        return problem(row, "provider", CustomModelPriceValidator.Code.PROVIDER_UNPRICED,
+                "No built-in price is filed under '%s', so only these rows price its spans".formatted(provider));
+    }
+
+    private static CustomModelPriceValidator.Problem noBase(int row, String model, String provider) {
+        return problem(row, "model", CustomModelPriceValidator.Code.NO_BASE, """
+                No built-in price for '%s' on '%s': rates left unset bill nothing, and cached tokens bill at the \
+                input price""".formatted(model, provider));
     }
 
     private static CustomModelPriceRow listedFixed(String model, String provider, String inputPrice,
@@ -151,6 +168,7 @@ class ModelPricesResourceTest {
                 .listVersion(listVersion)
                 .rowId(rowId)
                 .action(action)
+                .entity(ModelPriceHistoryEntity.PRICE)
                 .createdAt(Instant.EPOCH)
                 .createdBy(ProjectService.DEFAULT_USER);
     }
@@ -276,6 +294,37 @@ class ModelPricesResourceTest {
     }
 
     @Test
+    void rowsWithASlashInTheirNameCanBeSentBackUnchanged() {
+        String model = "custom-llm/local/%s".formatted(randomModel());
+        replace(List.of(fixed(model, "ollama:local", "2.00", "8.00")));
+        var list = find();
+        assertThat(list).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceList.builder()
+                        .version(list.version())
+                        .rows(List.of(listedFixed(model, "ollama:local", "2", "8")))
+                        .build());
+
+        var warnings = List.of(providerUnpriced(0, "ollama:local"), noBase(0, model, "ollama:local"));
+        List<JsonNode> readBack = new ArrayList<>(list.rows().stream().map(JsonUtils::valueToTree).toList());
+        for (boolean dryRun : List.of(true, false)) {
+            try (var response = put(body(readBack, list.version()), dryRun)) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                        .isEqualTo(CustomModelPriceReplaceResult.builder()
+                                .version(list.version())
+                                .saved(false)
+                                .created(List.of())
+                                .updated(List.of())
+                                .deleted(List.of())
+                                .unchanged(1)
+                                .warnings(warnings)
+                                .build());
+            }
+        }
+        assertThat(find()).isEqualTo(list);
+    }
+
+    @Test
     void dryRunReturnsTheDiffAndSavesNothing() {
         String model = randomModel();
         String added = randomModel();
@@ -301,6 +350,71 @@ class ModelPricesResourceTest {
                             .build());
         }
         assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void dryRunWarnsThatAnAnyProviderAliasToATargetSeveralProvidersPricePricesNoSpanWithoutAProvider() {
+        replace(List.of());
+        var before = find();
+        String alias = randomModel();
+        String target = randomModel();
+        var rows = List.of(alias(alias, "", target, ""), fixed(target, "vllm", "1.00", "4.00"),
+                fixed(target, "ollama:local", "3.00", "4.00"));
+
+        try (var response = put(body(rows, before.version()), true)) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.readEntity(CustomModelPriceReplaceResult.class))
+                    .usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                    .ignoringCollectionOrder()
+                    .isEqualTo(CustomModelPriceReplaceResult.builder()
+                            .version(before.version())
+                            .saved(false)
+                            .created(sorted(listedAlias(alias, "", target, ""),
+                                    listedFixed(target, "vllm", "1", "4"),
+                                    listedFixed(target, "ollama:local", "3", "4")))
+                            .updated(List.of())
+                            .deleted(List.of())
+                            .unchanged(0)
+                            .warnings(List.of(
+                                    problem(0, "alias_of.provider",
+                                            CustomModelPriceValidator.Code.ALIAS_TARGET_NEEDS_PROVIDER, """
+                                                    Spans with no provider, or on one that doesn't price '%s', get \
+                                                    no price from this alias, as no single provider prices it under \
+                                                    that name. Pick the provider to price it like\
+                                                    """.formatted(target)),
+                                    providerUnpriced(1, "vllm"),
+                                    noBase(1, target, "vllm"),
+                                    providerUnpriced(2, "ollama:local"),
+                                    noBase(2, target, "ollama:local")))
+                            .build());
+        }
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void replaceWithARowRetypedWithItsProviderPrefixUpdatesTheRowInPlace() {
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "2.00", "8.00")));
+        var before = find();
+        var stored = before.rows().getFirst();
+        var rows = List.of(fixed("openai/" + model, "openai", "2.00", "8.00"));
+
+        var result = replace(rows);
+
+        var retyped = stored.toBuilder().model("openai/" + model).build();
+        assertThat(result).usingRecursiveComparison(IGNORING_SERVER_SET_FIELDS)
+                .isEqualTo(CustomModelPriceReplaceResult.builder()
+                        .version(before.version() + 1)
+                        .saved(true)
+                        .created(List.of())
+                        .updated(List.of(CustomModelPriceChange.builder().before(stored).after(retyped).build()))
+                        .deleted(List.of())
+                        .unchanged(0)
+                        .warnings(warningsOf(rows))
+                        .build());
+        assertThat(find().rows())
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("lastUpdatedAt", "lastUpdatedBy")
+                .containsExactly(retyped);
     }
 
     @Test
@@ -340,6 +454,29 @@ class ModelPricesResourceTest {
                             tuple(2, "organization_id", CustomModelPriceValidator.Code.UNKNOWN_FIELD));
         }
         assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
+    void customRatesAreRefusedWhileTheirToggleIsOff() {
+        replace(List.of());
+        var before = find();
+        var row = fixed(randomModel(), "openai", "1.00", "4.00");
+        row.putArray("custom_rates").addObject().put("field_key", "audio_input_tokens").put("rate", "40");
+        var field = JsonUtils.createObjectNode().put("field_key", "web_search_requests").put("label", "Web searches")
+                .put("unit", "request");
+
+        try (var response = put(Map.of("rows", List.of(row), "fields", List.of(field), "expected_version",
+                before.version()), false)) {
+            assertThat(response.getStatus()).isEqualTo(422);
+            assertThat(response.readEntity(CustomModelPriceProblems.class).errors())
+                    .extracting(CustomModelPriceValidator.Problem::field, CustomModelPriceValidator.Problem::code)
+                    .containsExactlyInAnyOrder(
+                            tuple("fields", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED),
+                            tuple("custom_rates", CustomModelPriceValidator.Code.CUSTOM_RATES_DISABLED));
+        }
+        assertThat(find()).isEqualTo(before);
+        assertThat(before.customRatesEnabled()).isFalse();
+        assertThat(before.fields()).isNull();
     }
 
     @Test
@@ -443,14 +580,14 @@ class ModelPricesResourceTest {
                 expected.remove(List.of("id", "created_at", "created_by", "last_updated_at", "last_updated_by"));
                 assertThat(afterByRowId.get(row.id().toString())).isEqualTo(expected);
             });
-            // The alias was sent with a bifrost/ prefix under no provider and is saved the way a span with that name
-            // looks it up: the prefix becomes the provider.
+            // The alias was sent with a bifrost/ prefix under no provider: the name is kept as typed, and its prefix
+            // becomes the provider, the way a span with that name is looked up.
             assertThat(afterByRowId.values()).containsExactlyInAnyOrder(
                     JsonUtils.getJsonNodeFromString("""
                             {"model": "%s", "provider": "openai", "kind": "fixed",
                              "input_price": "0.0000000001", "output_price": "8"}""".formatted(model)),
                     JsonUtils.getJsonNodeFromString("""
-                            {"model": "%s", "provider": "bifrost", "kind": "alias",
+                            {"model": "bifrost/%s", "provider": "bifrost", "kind": "alias",
                              "alias_of": {"model": "%s", "provider": "openai"}}""".formatted(model, model)));
         }
     }

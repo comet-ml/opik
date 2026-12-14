@@ -36,7 +36,7 @@ import { ORGANIZATION_ROLE_TYPE } from "./types";
 import useOrganizations from "./useOrganizations";
 import useUser from "./useUser";
 import useUserPermissions from "./useUserPermissions";
-import { buildUrl } from "./utils";
+import { buildUrl, getLogoutRedirectUrl } from "./utils";
 
 import useAllWorkspaces from "@/plugins/comet/useAllWorkspaces";
 import InviteUsersPopover from "@/plugins/comet/InviteUsersPopover";
@@ -250,13 +250,13 @@ const UserMenu = () => {
           <DropdownMenuItem
             className="cursor-pointer"
             onClick={async () => {
-              await api.get("auth/logout");
+              const { data } = await api.get<unknown>("auth/logout");
               const randomCacheNumber = Math.floor(1e8 * Math.random());
-              window.location.href = buildUrl(
-                "",
-                "",
-                `&cache=${randomCacheNumber}`,
-              );
+              // logoutRedirectUrl ends the identity provider session too; loggedOut keeps
+              // an SSO-only deployment from signing the user straight back in
+              window.location.href =
+                getLogoutRedirectUrl(data) ||
+                buildUrl("", "", `&loggedOut=true&cache=${randomCacheNumber}`);
             }}
           >
             <LogOut className="mr-2 size-4" />

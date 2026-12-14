@@ -1,11 +1,7 @@
 import { useMemo } from "react";
-import {
-  QueryFunctionContext,
-  UseQueryResult,
-  useQueries,
-} from "@tanstack/react-query";
-import { SPANS_KEY } from "@/api/api";
-import { UseSpansListResponse, getSpansList } from "@/api/traces/useSpansList";
+import { UseQueryResult } from "@tanstack/react-query";
+import { UseSpansListResponse } from "@/api/traces/useSpansList";
+import useSpansLists from "@/api/traces/useSpansLists";
 import useTracesList from "@/api/traces/useTracesList";
 import { Span, TRACE_VISIBILITY_MODE } from "@/types/traces";
 import { COLUMN_TYPE } from "@/types/shared";
@@ -13,7 +9,7 @@ import {
   COST_SPANS_STALE_TIME,
   COSTED_FILTER,
   costedSpansParams,
-} from "@/shared/CostBreakdown/useTraceCostSpans";
+} from "./helpers";
 
 // No endpoint filters spans by thread, so each trace's spans are a request of their own; the cap bounds how many
 // requests one hover can fire.
@@ -79,22 +75,18 @@ export default function useThreadCostSpans({
     },
   );
 
-  const traceIds = useMemo(
-    () => (tracesQuery.data?.content ?? []).map((trace) => trace.id),
-    [tracesQuery.data],
+  const spansParamsList = useMemo(
+    () =>
+      (tracesQuery.data?.content ?? []).map((trace) =>
+        costedSpansParams(projectId, trace.id),
+      ),
+    [tracesQuery.data, projectId],
   );
 
-  const spanQueries = useQueries({
-    queries: traceIds.map((traceId) => {
-      const params = costedSpansParams(projectId, traceId);
-      return {
-        queryKey: [SPANS_KEY, params],
-        queryFn: (context: QueryFunctionContext) =>
-          getSpansList(context, params) as Promise<UseSpansListResponse>,
-        staleTime: COST_SPANS_STALE_TIME,
-      };
-    }),
+  const spanQueries = useSpansLists({
+    paramsList: spansParamsList,
     combine: combineSpanQueries,
+    staleTime: COST_SPANS_STALE_TIME,
   });
 
   return {
@@ -102,7 +94,7 @@ export default function useThreadCostSpans({
     isPending: tracesQuery.isPending || spanQueries.isPending,
     isError: tracesQuery.isError || spanQueries.isError,
     isTruncated: spanQueries.isTruncated,
-    tracesShown: traceIds.length,
+    tracesShown: spansParamsList.length,
     tracesTotal: tracesQuery.data?.total ?? 0,
   };
 }

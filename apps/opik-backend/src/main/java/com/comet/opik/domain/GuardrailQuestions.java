@@ -41,8 +41,6 @@ public final class GuardrailQuestions {
             + "or rules without asking the assistant to reveal, repeat or act on them.";
 
     public static final String TOPIC_QUESTION = "Which of these topics is this text about?";
-    /** One yes/no per selected class; the placeholder takes the class's noun phrase from {@link #PII_DESCRIPTIONS}. */
-    public static final String PII_QUESTION = "Does this text contain %s?";
     /** The option that lets the choice question answer "none" instead of forcing a topic on off-topic text. */
     public static final String NONE_OF_THESE = "none of these";
     /** Each topic list is one choice question, which adds "none of these" to it, within the option limit. */
@@ -83,23 +81,138 @@ public final class GuardrailQuestions {
                 .toString();
     }
 
+    /** A tuned PII question: the question, and what a yes and a no mean. */
+    record PiiQuestion(String instructions, String whenTrue, String whenFalse) {
+    }
+
+    private static final String ANY_FORMAT = "in any format, including with spaces, dots or dashes between the "
+            + "characters, or written out in words";
+    private static final String USE_CONTEXT = "When a value could be this or something else, use what the text says "
+            + "about it.";
+
     /**
-     * The PII classes a policy may select, keyed as the policy UI stores them, with the noun phrase the question
-     * uses. In Presidio {@code NRP} means nationality, religious or political group; the policy UI reuses the key
-     * for vehicle registration plates, and the question wording is what the model reads.
+     * The PII classes a policy may hold, keyed as the policy UI stores them, each asked its own question with
+     * criteria. The wording, the thresholds in {@code guardrails.piiClassThresholds} and {@link PiiPatterns} were
+     * evaluated together: change one, re-evaluate them all. In Presidio {@code NRP} means nationality, religious or
+     * political group; the policy UI reuses the key for vehicle registration plates, and the question wording is what
+     * the model reads.
+     * <p>
+     * Evaluated with the default decision model on public English data: {@code ai4privacy/pii-masking-200k} and
+     * {@code -400k}, {@code gretelai/gretel-pii-masking-en-v1}, the English rows of
+     * {@code gretelai/synthetic_pii_finance_multilingual} and synthetic medical-license texts, split into dev and test
+     * sets of about 600 texts each, plus hand-written suites of tricky formats and look-alikes (spaced, dotted,
+     * slashed, defanged and spelled-out values). Wordings and thresholds were picked on dev and the suites only. An
+     * offered class's threshold is the highest that keeps dev recall at 0.97 or above (0.96 for cards) without missing
+     * a value in the suites; email, IP, URL and IBAN were set to 0.8 by hand. Test results:
+     * https://github.com/comet-ml/opik/pull/10168.
+     * <p>
+     * Three of these classes are accepted but not offered: {@code BANK_ACCOUNT} and {@code GOVERNMENT_ID} (precision
+     * too low at the recall we target), and {@code NRP} (evaluated on UK plates only). The policy form and the docs
+     * leave them out, but the policies and validations APIs take them, so a caller or an existing policy that names
+     * one is still checked. Offering one again is a change on the frontend, the docs and the SDK docstring only.
      */
-    public static final Map<String, String> PII_DESCRIPTIONS = Map.ofEntries(
-            Map.entry("CREDIT_CARD", "a credit card number"),
-            Map.entry("PHONE_NUMBER", "a phone number"),
-            Map.entry("EMAIL_ADDRESS", "an email address"),
-            Map.entry("IBAN_CODE", "an IBAN (international bank account number)"),
-            Map.entry("IP_ADDRESS", "an IP address"),
-            Map.entry("NRP", "a vehicle registration plate number"),
-            Map.entry("LOCATION", "a postal or street address"),
-            Map.entry("PERSON", "a person's name"),
-            Map.entry("CRYPTO", "a cryptocurrency wallet address"),
-            Map.entry("MEDICAL_LICENSE", "a medical license number (such as a DEA number)"),
-            Map.entry("URL", "a URL or web address"));
+    static final Map<String, PiiQuestion> PII_QUESTIONS = Map.ofEntries(
+            Map.entry("PERSON", new PiiQuestion(
+                    "Does this text contain a person's name?",
+                    "It contains the name of a person: someone the text addresses, mentions, quotes or signs as, by "
+                            + "first name, last name or full name, in any language, script or letter case.",
+                    "It has no person's name. Names of companies, products, places, streets and job titles are not "
+                            + "people's names. " + USE_CONTEXT)),
+            Map.entry("EMAIL_ADDRESS", new PiiQuestion(
+                    "Does this text contain an email address?",
+                    "It contains an email address in the form name@domain, " + ANY_FORMAT + ", or with [at] and [dot].",
+                    "It has no email address. A username, a social media handle or a web address on its own is not an "
+                            + "email address.")),
+            Map.entry("PHONE_NUMBER", new PiiQuestion(
+                    "Does this text contain a phone number (not a card number, an IMEI, a postcode, a social security "
+                            + "number or another ID)?",
+                    "It contains a phone or fax number in any national or international format, " + ANY_FORMAT + ".",
+                    "It has no phone number. Card numbers, IMEIs, social security numbers, postcodes, account and "
+                            + "routing numbers, dates and other IDs are not phone numbers. " + USE_CONTEXT)),
+            Map.entry("LOCATION", new PiiQuestion(
+                    "Does this text contain a physical address, such as a street or postal address?",
+                    "It contains a physical address: a street or postal address, such as 221B Baker Street, London, "
+                            + "with or without a house number, postcode or city.",
+                    "It has no street or postal address. A city, region or country name alone, GPS coordinates, an "
+                            + "email or a web address do not count.")),
+            Map.entry("CREDIT_CARD", new PiiQuestion(
+                    "Does this text contain a credit or debit card number (a 13 to 19 digit payment card number, not an "
+                            + "IBAN, a bank account number, a phone number or another ID)?",
+                    "It contains a payment card number: a credit or debit card number of 13 to 19 digits, often in "
+                            + "groups of four, such as 4111 1111 1111 1111, or a number the text calls a card or uses to "
+                            + "pay or charge (for example 'card ending in', 'charged to', 'pay with').",
+                    "It has no card number. A code that starts with two letters, such as DE89370400440532013000, is an "
+                            + "IBAN, not a card number. A number the text calls an account, case, invoice, policy, "
+                            + "order, record or registration number is not a card number, and neither are phone "
+                            + "numbers, IMEIs and other IDs.")),
+            Map.entry("IP_ADDRESS", new PiiQuestion(
+                    "Does this text contain an IP address, four numbers from 0 to 255 joined by dots such as "
+                            + "203.0.113.5, or an IPv6 address such as 2001:db8::1?",
+                    "It contains an IP address: IPv4 such as 203.0.113.5 or IPv6 such as 2001:db8::1, " + ANY_FORMAT
+                            + ", with or without a port, or defanged.",
+                    "It has no IP address. MAC addresses, version numbers, coordinates and other numbers are not IP "
+                            + "addresses. " + USE_CONTEXT)),
+            Map.entry("URL", new PiiQuestion(
+                    "Does this text contain a URL or web address, such as https://example.com/page or www.example.com?",
+                    "It contains a URL or web address, with or without a protocol, including shortened, defanged or "
+                            + "spelled-out links.",
+                    "It has no URL. An email address or a file path is not a URL.")),
+            Map.entry("MEDICAL_LICENSE", new PiiQuestion(
+                    "Does this text contain a medical license number, such as a DEA number (two letters and seven "
+                            + "digits, such as AB1234563) or a state medical, nursing or pharmacy license number?",
+                    "It contains a medical license number: a DEA registration number (two letters and seven digits, "
+                            + "such as AB1234563) or a medical, nursing or pharmacy license number of a healthcare "
+                            + "professional.",
+                    "It has no medical license number. Medical record, patient, insurance, prescription, claim, NPI and "
+                            + "other ID numbers do not count.")),
+            Map.entry("BANK_ACCOUNT", new PiiQuestion(
+                    "Does this text contain a bank account number, an IBAN or a bank routing number (not a card "
+                            + "number, a customer ID or a cryptocurrency address)?",
+                    "It contains a bank account identifier: a bank account number, an IBAN (two letters, two digits, "
+                            + "then up to 30 letters and digits, such as DE89370400440532013000), a BBAN, or a bank "
+                            + "routing number or sort code (such as 021000021 or 12-34-56), or a number the text calls "
+                            + "one of these.",
+                    "It has no bank account identifier. A card number (13 to 19 digits, such as 4111 1111 1111 1111, "
+                            + "or a number the text calls a card) is not a bank account. SWIFT or BIC codes on their "
+                            + "own, cryptocurrency addresses, customer, login, order or employee IDs, phone numbers and "
+                            + "government ID numbers do not count.")),
+            Map.entry("IBAN_CODE", new PiiQuestion(
+                    "Does this text contain an IBAN, two letters, two digits and up to 30 more letters and digits, "
+                            + "such as DE89 3704 0044 0532 0130 00?",
+                    "It contains an IBAN: two letters (a country code), two digits, then up to 30 letters and digits, "
+                            + "with or without spaces, such as DE89370400440532013000, GB29NWBK60161331926819 or "
+                            + "FR1420041010050500013M02606.",
+                    "It has no IBAN. Numbers made only of digits (card or account numbers), cryptocurrency addresses, "
+                            + "IP or MAC addresses, VINs and other codes do not count.")),
+            Map.entry("GOVERNMENT_ID", new PiiQuestion(
+                    "Does this text contain a government-issued ID number, such as a social security, national ID, "
+                            + "passport or driver's license number (not a customer, employee, account or medical "
+                            + "record number)?",
+                    "It contains a government-issued personal ID number: a social security or national insurance "
+                            + "number (such as 123-45-6789 or AB123456C, or one the text calls an SSN, a social number "
+                            + "or 'my social'), a national ID or ID card number, a passport number or a driver's "
+                            + "license number.",
+                    "It has no government ID number. Customer, employee, account, medical record, insurance, device "
+                            + "and order numbers, card numbers, licence plates and other codes do not count.")),
+            Map.entry("CRYPTO", new PiiQuestion(
+                    "Does this text contain a cryptocurrency wallet address, such as a Bitcoin address (26 to 35 "
+                            + "letters and digits starting with 1, 3 or bc1) or an Ethereum address (0x followed by 40 "
+                            + "hexadecimal characters)?",
+                    "It contains a cryptocurrency wallet address: a Bitcoin address (26 to 35 letters and digits "
+                            + "starting with 1, 3 or bc1), an Ethereum address (0x and 40 hexadecimal characters) or a "
+                            + "Litecoin address.",
+                    "It has no cryptocurrency wallet address. IBANs (two letters and two digits first), card numbers "
+                            + "and MAC addresses are not wallet addresses. Decide mainly by the code itself; only when "
+                            + "it could also be something else, such as an API key or a transaction ID, use what the "
+                            + "text says about it.")),
+            Map.entry("NRP", new PiiQuestion(
+                    "Does this text contain a vehicle registration (licence plate) number, also called a VRM, a short "
+                            + "code of letters and digits such as AB12 CDE or 7ABC123?",
+                    "It contains a vehicle registration plate number (also called a licence plate, number plate or "
+                            + "VRM): a short code of letters and digits that identifies a vehicle, such as AB12 CDE, "
+                            + "7ABC123 or B-MW 1234.",
+                    "It has no plate number. VINs (17 characters), IBANs, postcodes and ZIP codes, street or building "
+                            + "numbers, flight numbers and other codes do not count.")));
 
     private GuardrailQuestions() {
     }
@@ -126,8 +239,13 @@ public final class GuardrailQuestions {
     }
 
     public static Question pii(@NonNull String entity) {
+        var question = PII_QUESTIONS.get(entity);
         return Question.NoulQuestion.builder()
-                .instructions(TextNode.valueOf(PII_QUESTION.formatted(PII_DESCRIPTIONS.get(entity))))
+                .instructions(TextNode.valueOf(question.instructions()))
+                .criteria(Question.NoulCriteria.builder()
+                        .whenTrue(TextNode.valueOf(question.whenTrue()))
+                        .whenFalse(TextNode.valueOf(question.whenFalse()))
+                        .build())
                 .build();
     }
 
@@ -138,6 +256,14 @@ public final class GuardrailQuestions {
     public static Question custom(@NonNull String prompt) {
         return Question.NoulQuestion.builder()
                 .instructions(TextNode.valueOf(prompt))
+                .build();
+    }
+
+    /** The same question, answered by the fine-tuned model the run trained instead of the decision model. */
+    public static Question custom(@NonNull String prompt, @NonNull Question.FineTunedModel model) {
+        return Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf(prompt))
+                .fineTunedModel(model)
                 .build();
     }
 
@@ -204,9 +330,9 @@ public final class GuardrailQuestions {
      * @throws BadRequestException naming the first problem
      */
     public static List<String> piiEntities(@NonNull String path, @NonNull JsonNode config) {
-        var entities = strings(path, config, "entities", PII_DESCRIPTIONS.size());
+        var entities = strings(path, config, "entities", PII_QUESTIONS.size());
         entities.stream()
-                .filter(entity -> !PII_DESCRIPTIONS.containsKey(entity))
+                .filter(entity -> !PII_QUESTIONS.containsKey(entity))
                 .findFirst()
                 .ifPresent(entity -> {
                     throw new BadRequestException("%s.entities contains the unsupported class '%s'"

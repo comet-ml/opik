@@ -4,97 +4,59 @@ import {
   CostedSpan,
   ModelPriceResolution,
   billedCostOf,
-  describeMismatch,
-  describeVersionChange,
-  needsBuiltInPrices,
   priceSpan,
-  priceTypeOf,
   spanCostOrigin,
   spanModelOf,
   usageRequestOf,
-  visibleLines,
 } from "@/lib/model-prices";
-import { formatExactCost } from "@/lib/money";
-import { Skeleton } from "@/ui/skeleton";
 import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
-import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import CostCard, { CostNote } from "./CostCard";
-import CostLinesTable from "./CostLinesTable";
-import PriceTypeBadge from "./PriceTypeBadge";
-
-const STATUS_LABELS = {
-  current: "Still current",
-  changed: "Changed since it ran",
-  unrecorded: "Not recorded when it ran",
-};
-
-export const CostLinesSkeleton: React.FC = () => (
-  <div className="flex flex-col gap-2">
-    <Skeleton className="h-4 w-2/3" />
-    <Skeleton className="h-4 w-full" />
-    <Skeleton className="h-4 w-full" />
-  </div>
-);
+import CostCard, {
+  CostLinesSkeleton,
+  CostModelTitle,
+  CostNote,
+  CostSection,
+} from "./CostCard";
+import PriceDetails from "./PriceDetails";
 
 type SpanPricesProps = {
   span: CostedSpan;
   origin: CostOrigin;
   resolution: ModelPriceResolution;
+  title: React.ReactNode;
 };
 
 const SpanPrices: React.FC<SpanPricesProps> = ({
   span,
   origin,
   resolution,
+  title,
 }) => {
-  const { data: builtIns } = useBuiltInPrices({
-    enabled: needsBuiltInPrices(resolution),
-  });
   const breakdown = priceSpan(span, resolution);
   const { status, fromVersions } = breakdown.freshness;
-  const isRecorded = origin.kind !== "unrecorded";
-  const today = formatExactCost(breakdown.today);
-  const versionChange = describeVersionChange(fromVersions, resolution);
-  const hasPrice = resolution.cost_source !== "none";
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {status === "current" && isRecorded
-            ? "Prices used when this span ran"
-            : "Today's prices"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">· {STATUS_LABELS[status]}</span>
-      </div>
-      {origin.kind === "load_failed" && (
-        <CostNote>
-          Your organization&apos;s prices couldn&apos;t be loaded when this span
-          ran, so Opik used the built-in prices.
-        </CostNote>
-      )}
-      {status === "changed" && (
-        <CostNote variant="warning">
-          {`Prices changed since this span ran${
-            versionChange ? ` (${versionChange})` : ""
-          }. The rates below are today's: this span would cost ${today} now.`}
-        </CostNote>
-      )}
-      {status === "unrecorded" && (
-        <CostNote variant="warning">
-          {`Opik didn't record which prices this span used. The rates below are today's: this span would cost ${today} now.`}
-        </CostNote>
-      )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(breakdown.lines)} />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
-      {hasPrice && !breakdown.addsUp && (
-        <CostNote>{describeMismatch(breakdown.hints)}</CostNote>
-      )}
-    </div>
+    <PriceDetails
+      title={title}
+      resolution={resolution}
+      lines={breakdown.lines}
+      today={breakdown.today}
+      spans={{
+        total: 1,
+        changed: status === "changed" ? 1 : 0,
+        unrecorded: status === "unrecorded" ? 1 : 0,
+      }}
+      fromVersions={fromVersions}
+      showsPricesUsed={status === "current" && origin.kind !== "unrecorded"}
+      mismatch={breakdown.addsUp ? undefined : breakdown.hints}
+      notice={
+        origin.kind === "load_failed" && (
+          <CostNote>
+            Your organization&apos;s prices couldn&apos;t be loaded when this
+            span ran, so Opik used the built-in prices.
+          </CostNote>
+        )
+      }
+    />
   );
 };
 
@@ -109,6 +71,7 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
   const {
     data: resolution,
     isPending,
+    isRevalidating,
     isError,
   } = useModelPriceResolve(
     {
@@ -119,36 +82,51 @@ const SpanCostBreakdown: React.FC<SpanCostBreakdownProps> = ({ span }) => {
     { enabled: isEstimated },
   );
 
+  const title = model ? (
+    <CostModelTitle model={model} provider={span.provider || undefined} />
+  ) : null;
+
+  const renderNote = (note: React.ReactNode) => (
+    <CostSection>
+      {title}
+      {note}
+    </CostSection>
+  );
+
   const renderBody = () => {
     if (origin.kind === "client") {
-      return (
+      return renderNote(
         <CostNote>
           Cost sent by your app; Opik didn&apos;t estimate it.
-        </CostNote>
+        </CostNote>,
       );
     }
     if (!model) {
-      return (
+      return renderNote(
         <CostNote>
           This span has no model, so there are no prices to show.
-        </CostNote>
+        </CostNote>,
       );
     }
     if (isError) {
-      return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
+      return renderNote(
+        <CostNote>Couldn&apos;t load the prices for this model.</CostNote>,
+      );
     }
-    if (isPending || !resolution) return <CostLinesSkeleton />;
-    return <SpanPrices span={span} origin={origin} resolution={resolution} />;
+    if (isPending || isRevalidating || !resolution) {
+      return renderNote(<CostLinesSkeleton />);
+    }
+    return (
+      <SpanPrices
+        span={span}
+        origin={origin}
+        resolution={resolution}
+        title={title}
+      />
+    );
   };
 
-  return (
-    <CostCard
-      total={billedCostOf(span)}
-      subtitle={[model, span.provider].filter(Boolean).join(" · ")}
-    >
-      {renderBody()}
-    </CostCard>
-  );
+  return <CostCard total={billedCostOf(span)}>{renderBody()}</CostCard>;
 };
 
 export default SpanCostBreakdown;

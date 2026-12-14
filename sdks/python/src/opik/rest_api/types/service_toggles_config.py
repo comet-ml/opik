@@ -21,7 +21,9 @@ class ServiceTogglesConfig(UniversalBaseModel):
     guardrails_validations_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="guardrailsValidationsEnabled")
     ]
-    guardrails_training_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="guardrailsTrainingEnabled")]
+    guardrails_fine_tuning_enabled: typing_extensions.Annotated[
+        bool, FieldMetadata(alias="guardrailsFineTuningEnabled")
+    ]
     opik_ai_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="opikAIEnabled")]
     alerts_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="alertsEnabled")]
     welcome_wizard_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="welcomeWizardEnabled")]

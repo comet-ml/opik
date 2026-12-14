@@ -306,7 +306,11 @@ class OpikCallback(dspy_callback.BaseCallback):
     ) -> None:
         span_data = self._collect_common_span_data(instance, inputs)
 
-        provider, model = instance.model.split(r"/", 1)
+        if "/" in instance.model:
+            provider, model = instance.model.split("/", 1)
+        else:
+            # Same default as dspy.LM._provider_name: no prefix means OpenAI.
+            provider, model = "openai", instance.model
 
         span_data.update(
             provider=provider,

@@ -17,7 +17,6 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ChunkedOutput;
 import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -44,17 +43,18 @@ public class Streamer {
 
     public <T> ChunkedOutput<JsonNode> getOutputStream(@NonNull Flux<T> flux, Runnable onCompleted) {
         var outputStream = new ChunkedOutput<JsonNode>(JsonNode.class, "\r\n");
-        // Resolved here, while still on the request thread: the items below are built and written on a
-        // scheduler thread, where neither the request scope nor the writer interceptor's thread-local exists.
+        // Resolved here, while still on the request thread: the items below are built and written on the
+        // request scheduler, where neither the request scope nor the writer interceptor's thread-local exists.
         var rules = resolveRules();
-        Schedulers.boundedElastic()
-                .schedule(() -> flux.doOnNext(item -> sendItem(item, outputStream, rules))
-                        .onErrorResume(throwable -> handleError(throwable, outputStream))
-                        .doFinally(signalType -> {
-                            close(outputStream);
-                            onCompleted.run();
-                        })
-                        .subscribe());
+        // The resource's flux starts on the request scheduler (Offload.subscribeOnOriginal) and writes each item
+        // there (Offload.resumeOriginal), so subscribing returns at once and no item is written on a client thread
+        flux.doOnNext(item -> sendItem(item, outputStream, rules))
+                .onErrorResume(throwable -> handleError(throwable, outputStream))
+                .doFinally(signalType -> {
+                    close(outputStream);
+                    onCompleted.run();
+                })
+                .subscribe();
         return outputStream;
     }
 

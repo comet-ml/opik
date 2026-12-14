@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailPolicy;
 import com.comet.opik.api.GuardrailPolicy.GuardrailPolicyPage;
@@ -47,6 +48,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -443,7 +445,7 @@ class GuardrailPoliciesResourceTest {
                 Arguments.of(List.of(rule(GuardrailType.PROMPT_INJECTION, "{\"threshold\":0.5}")),
                         "rules[0].config.threshold is not accepted: thresholds are set by the server"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[]}")),
-                        "rules[0].config.entities must be a list of 1 to 11 strings"),
+                        "rules[0].config.entities must be a list of 1 to 13 strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\" \"]}")),
                         "rules[0].config.entities must contain only non-blank strings"),
                 Arguments.of(List.of(rule(GuardrailType.PII, "{\"entities\":[\"PERSON\",\"PERSON \"]}")),
@@ -686,5 +688,29 @@ class GuardrailPoliciesResourceTest {
             assertThat(response.readEntity(ErrorMessage.class).getMessage())
                     .isEqualTo("Invalid query param names 'support-bot'");
         }
+    }
+
+    @Test
+    @DisplayName("Deleting policies by id removes the workspace's, with their rules, and leaves the rest alone")
+    void deleteBatch() {
+        var workspace = newWorkspace();
+        var otherWorkspace = newWorkspace();
+        var first = create(workspace, piiPolicy("first"));
+        var second = create(workspace, piiPolicy("second"));
+        var kept = create(workspace, piiPolicy("kept"));
+        var elsewhere = create(otherWorkspace, piiPolicy("first"));
+
+        try (var response = request(workspace, "/delete")
+                .post(Entity.json(new BatchDelete(Set.of(first.id(), second.id(), elsewhere.id(), randomUUID()))))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+
+        assertThat(getStatus(workspace, first.id())).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, second.id())).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        assertThat(getStatus(workspace, kept.id())).isEqualTo(HttpStatus.SC_OK);
+        assertThat(get(otherWorkspace, elsewhere.id())).isEqualTo(elsewhere);
+        // Their names are free again: the rules went with them.
+        create(workspace, piiPolicy("first"));
+        create(workspace, piiPolicy("second"));
     }
 }

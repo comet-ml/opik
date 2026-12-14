@@ -9,6 +9,7 @@ These tests pin the behaviour export_experiment_by_id already has: the error
 propagates and the caller records it.
 """
 
+import csv
 import json
 from pathlib import Path
 from typing import Optional
@@ -113,6 +114,49 @@ class TestExportSingleDatasetErrors:
 
         assert result == 0
         dataset.get_items.assert_not_called()
+
+    def test_export_single_dataset__csv_items_with_different_keys__every_column_written(
+        self, tmp_path
+    ):
+        from opik.cli.exports.dataset import export_single_dataset
+
+        dataset = _make_dataset()
+        dataset.get_items.return_value = [
+            {"id": "item-1", "question": "2+2?", "answer": "4"},
+            {"id": "item-2", "question": "France?", "answer": "Paris", "ctx": "geo"},
+        ]
+
+        result = export_single_dataset(dataset, tmp_path, None, True, False, "csv")
+
+        assert result == 1
+        with open(tmp_path / "dataset_id-golden-set.csv", newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert [row["item_answer"] for row in rows] == ["4", "Paris"]
+        assert [row["item_ctx"] for row in rows] == ["", "geo"]
+
+
+class TestWriteCsvData:
+    def test_write_csv_data__spans_with_different_keys__every_span_written(
+        self, tmp_path
+    ):
+        from opik.cli.exports import utils
+
+        trace_data = {
+            "trace": {"id": "trace-1", "name": "agent"},
+            "spans": [
+                {"id": "span-1", "input": {"query": "hi"}},
+                {"id": "span-2", "input": {"messages": []}, "usage": {"tokens": 3}},
+            ],
+        }
+        file_path = tmp_path / "trace.csv"
+
+        utils.write_csv_data(trace_data, file_path, utils.trace_to_csv_rows)
+
+        with open(file_path, newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert [row["span_id"] for row in rows] == ["span-1", "span-2"]
+        assert [row["span_input_query"] for row in rows] == ["hi", ""]
+        assert [row["span_usage_tokens"] for row in rows] == ["", "3"]
 
 
 class TestExportDatasetByNameErrors:

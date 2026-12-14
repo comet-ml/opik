@@ -18,6 +18,7 @@ import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -77,6 +78,7 @@ public class WorkspacesResource {
         log.info("Retrieve workspace metrics summary for projectIds '{}', on workspace_id '{}'", request.projectIds(),
                 workspaceId);
         WorkspaceMetricsSummaryResponse response = workspaceMetricsService.getWorkspaceFeedbackScoresSummary(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace metrics summary for projectIds '{}', on workspace_id '{}'", request.projectIds(),
@@ -101,6 +103,7 @@ public class WorkspacesResource {
                 request.projectIds(),
                 workspaceId);
         WorkspaceMetricResponse response = workspaceMetricsService.getWorkspaceFeedbackScores(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace metric data by days for projectIds '{}', on workspace_id '{}'",
@@ -124,6 +127,7 @@ public class WorkspacesResource {
         log.info("Retrieve workspace costs summary for projectIds '{}', on workspace_id '{}'", request.projectIds(),
                 workspaceId);
         var response = workspaceMetricsService.getWorkspaceCostsSummary(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace costs summary for projectIds '{}', on workspace_id '{}'", request.projectIds(),
@@ -148,6 +152,7 @@ public class WorkspacesResource {
                 workspaceId);
         request = request.toBuilder().name("cost").build();
         WorkspaceMetricResponse response = workspaceMetricsService.getWorkspaceCosts(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace cost data by days for projectIds '{}', on workspace_id '{}'",
@@ -184,6 +189,7 @@ public class WorkspacesResource {
         log.info("Retrieve workspace span metric '{}' for projectIds '{}', on workspace_id '{}'", request.metricType(),
                 request.projectIds(), workspaceId);
         WorkspaceMetricResponse response = workspaceMetricsService.getWorkspaceSpanMetric(validatedRequest)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace span metric '{}' for projectIds '{}', on workspace_id '{}'", request.metricType(),
@@ -207,6 +213,7 @@ public class WorkspacesResource {
         log.info("Retrieve workspace token usage names for projectIds '{}', on workspace_id '{}'", request.projectIds(),
                 workspaceId);
         List<String> tokenUsageNames = workspaceMetricsService.getWorkspaceTokenUsageNames(request.projectIds())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved workspace token usage names '{}' for projectIds '{}', on workspace_id '{}'",
@@ -231,6 +238,7 @@ public class WorkspacesResource {
                     log.info("No workspace configuration found for workspace '{}'", workspaceId);
                     return Mono.error(new NotFoundException("No workspace configuration found for workspace"));
                 }))
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -255,6 +263,7 @@ public class WorkspacesResource {
         log.info("Upserting workspace configuration for workspace_id '{}'", workspaceId);
 
         workspaceConfigurationService.upsertConfiguration(configuration)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -276,6 +285,7 @@ public class WorkspacesResource {
         log.info("Deleting workspace configuration for workspace_id '{}'", workspaceId);
 
         workspaceConfigurationService.deleteConfiguration()
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

@@ -141,12 +141,15 @@ export const resolveUsageProvider = (
   return undefined;
 };
 
-const countsOf = (usage: unknown): Counts => {
+export const numbersOf = (
+  value: unknown,
+  keeps: (count: number) => boolean,
+): Counts => {
   const counts: Counts = {};
-  if (typeof usage !== "object" || usage === null) return counts;
-  Object.entries(usage).forEach(([key, value]) => {
-    if (typeof value === "number" && Number.isFinite(value)) {
-      counts[key] = value;
+  if (typeof value !== "object" || value === null) return counts;
+  Object.entries(value).forEach(([key, item]) => {
+    if (typeof item === "number" && keeps(item)) {
+      counts[key] = item;
     }
   });
   return counts;
@@ -1094,7 +1097,7 @@ export const readSpanUsage = (
   provider?: string | null,
   model?: string | null,
 ): UsageReading => {
-  const original = originalUsageOf(countsOf(usage));
+  const original = originalUsageOf(numbersOf(usage, Number.isFinite));
   const resolvedProvider = resolveUsageProvider(provider, model);
   if (!resolvedProvider || !Object.keys(original.keys).length) {
     return toReading(fromClientTotals(original));

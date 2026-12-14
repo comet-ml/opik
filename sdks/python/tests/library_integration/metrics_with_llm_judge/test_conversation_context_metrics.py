@@ -28,7 +28,7 @@ def test_conversational_coherence__with_documents__grounded_answers(
     grounded_conversation,
 ):
     """Integration test with a real model."""
-    metric = ConversationalCoherenceMetric(track=False, reasoning_effort="minimal")
+    metric = ConversationalCoherenceMetric(track=False, reasoning_effort="none")
     result = metric.score(grounded_conversation)
 
     assert not isinstance(result, list)
@@ -45,7 +45,7 @@ def test_conversational_coherence__without_documents__unchanged_behaviour(
         {key: value for key, value in message.items() if key != "context"}
         for message in grounded_conversation
     ]
-    metric = ConversationalCoherenceMetric(track=False, reasoning_effort="minimal")
+    metric = ConversationalCoherenceMetric(track=False, reasoning_effort="none")
     result = metric.score(plain)
 
     assert not isinstance(result, list)

@@ -8,6 +8,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -65,6 +66,7 @@ public class ManualEvaluationResource {
                 request.entityIds().size(), request.ruleIds().size(), request.projectId(), workspaceId, userName);
 
         var response = manualEvaluationService.evaluate(request, request.projectId(), workspaceId, userName)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -95,6 +97,7 @@ public class ManualEvaluationResource {
                 request.entityIds().size(), request.ruleIds().size(), request.projectId(), workspaceId, userName);
 
         var response = manualEvaluationService.evaluate(request, request.projectId(), workspaceId, userName)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -125,6 +128,7 @@ public class ManualEvaluationResource {
                 request.entityIds().size(), request.ruleIds().size(), request.projectId(), workspaceId, userName);
 
         var response = manualEvaluationService.evaluate(request, request.projectId(), workspaceId, userName)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

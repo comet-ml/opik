@@ -5,12 +5,14 @@ interface ExperimentFilterSelectBoxProps {
   value: string;
   onValueChange: (value: string) => void;
   className?: string;
+  projectId?: string;
 }
 
 const ExperimentFilterSelectBox: React.FC<ExperimentFilterSelectBoxProps> = ({
   value,
   onValueChange,
   className,
+  projectId,
 }) => {
   const selectedIds = useMemo(
     () =>
@@ -36,6 +38,7 @@ const ExperimentFilterSelectBox: React.FC<ExperimentFilterSelectBoxProps> = ({
       onValueChange={handleChange}
       multiselect
       className={className}
+      projectId={projectId}
     />
   );
 };

@@ -186,6 +186,20 @@ class ChatCompletionsResourceTest {
         AuthTestUtils.mockTargetWorkspace(WIRE_MOCK.server(), API_KEY, workspaceName, workspaceId, USER);
     }
 
+    /** A key generated for the test, with its token_uri, which the credentials check before any call. */
+    private static String vertexAiServiceAccountJson(String tokenUri) throws Exception {
+        var keyPairGenerator = KeyPairGenerator.getInstance("RSA");
+        keyPairGenerator.initialize(2048);
+        var privateKey = Base64.getEncoder()
+                .encodeToString(keyPairGenerator.generateKeyPair().getPrivate().getEncoded());
+        return """
+                {"type": "service_account", "project_id": "test-project", "private_key_id": "test-key-id",
+                "private_key": "-----BEGIN PRIVATE KEY-----\\n%s\\n-----END PRIVATE KEY-----\\n",
+                "client_email": "test@test-project.iam.gserviceaccount.com", "client_id": "1234567890",
+                "token_uri": "%s"}"""
+                .formatted(privateKey, tokenUri);
+    }
+
     @Nested
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class Create {
@@ -1961,6 +1975,126 @@ class ChatCompletionsResourceTest {
         }
     }
 
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    @DisplayName("Gemini and Vertex AI custom parameters")
+    class GeminiAndVertexAiCustomParameters {
+
+        private static final String GEMINI_MODEL = GeminiModelName.GEMINI_2_5_FLASH.toString();
+        private static final String VERTEX_AI_MODEL = VertexAIModelName.GEMINI_2_5_FLASH.qualifiedName();
+        private static final String SUPPORTED = """
+                [temperature, topP, topK, seed, frequencyPenalty, presencePenalty, maxOutputTokens, stopSequences, \
+                responseLogprobs, logprobs, mediaResolution, safetySettings]""";
+
+        private Stream<Arguments> refusedOnBoth() {
+            return Stream.of(
+                    arguments(named("a misspelt key", """
+                            {"top_k": 40}"""),
+                            "Unsupported Gemini setting in custom_parameters, key 'top_k', supported '%s'"
+                                    .formatted(SUPPORTED)),
+                    arguments(named("a setting that changes the reply's shape", """
+                            {"candidateCount": 2}"""),
+                            "Unsupported Gemini setting in custom_parameters, key 'candidateCount', supported '%s'"
+                                    .formatted(SUPPORTED)),
+                    arguments(named("a setting Opik sets", """
+                            {"systemInstruction": {"parts": [{"text": "be brief"}]}}"""),
+                            "Unsupported Gemini setting in custom_parameters, key 'systemInstruction', supported '%s'"
+                                    .formatted(SUPPORTED)),
+                    arguments(named("a value of the wrong type", """
+                            {"temperature": "hot"}"""),
+                            "Gemini setting in custom_parameters has a value of the wrong type, key 'temperature'"),
+                    arguments(named("a fraction for a whole number", """
+                            {"seed": 7.5}"""),
+                            "Gemini setting in custom_parameters has a value of the wrong type, key 'seed'"),
+                    arguments(named("a whole number past an int", """
+                            {"topK": 10000000000}"""),
+                            "Gemini setting in custom_parameters has a value of the wrong type, key 'topK'"),
+                    arguments(named("a max output tokens of 0", """
+                            {"maxOutputTokens": 0}"""),
+                            "Gemini setting in custom_parameters must be above 0, key 'maxOutputTokens', value '0'"),
+                    arguments(named("a safety setting without a category", """
+                            {"safetySettings": [{"threshold": "BLOCK_NONE"}]}"""),
+                            "Gemini safety setting in custom_parameters needs a category and a threshold, key 'safetySettings[0]'"),
+                    arguments(named("a safety setting key AI Studio doesn't take", """
+                            {"safetySettings": [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE",
+                            "method": "SEVERITY"}]}"""),
+                            "Unsupported Gemini setting in custom_parameters, key 'safetySettings[0].method', supported '[category, threshold]'"));
+        }
+
+        private Stream<Arguments> refusedCases() {
+            return Stream.of(LlmProvider.GEMINI, LlmProvider.VERTEX_AI)
+                    .flatMap(provider -> Stream.of(false, true)
+                            .flatMap(stream -> refusedOnBoth().map(refused -> arguments(provider, stream,
+                                    refused.get()[0], refused.get()[1]))));
+        }
+
+        /**
+         * The Vertex AI key carries a token_uri the credentials step refuses with a message of its own, so getting the
+         * custom parameter's message shows the check ran first, before anything could go out.
+         */
+        @ParameterizedTest(name = "{0}, stream {1}: {2}")
+        @MethodSource
+        @DisplayName("a custom parameter Gemini isn't sent is refused with a 400 before any call")
+        void refusedCases(LlmProvider provider, boolean stream, String customParameters, String message)
+                throws Exception {
+            var workspaceName = prepareWorkspace(provider);
+
+            assertRefused(workspaceName, provider == LlmProvider.GEMINI ? GEMINI_MODEL : VERTEX_AI_MODEL, stream,
+                    customParameters, message);
+        }
+
+        private Stream<Arguments> refusedOnAiStudio() {
+            return Stream.of(false, true).flatMap(stream -> Stream.of(
+                    arguments(stream, """
+                            {"safetySettings": [{"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "OFF"}]}""",
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'safetySettings[0].threshold', value 'OFF'"),
+                    arguments(stream, """
+                            {"safetySettings": [{"category": "HARM_CATEGORY_JAILBREAK", "threshold": "BLOCK_NONE"}]}""",
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'safetySettings[0].category', value 'HARM_CATEGORY_JAILBREAK'"),
+                    arguments(stream, """
+                            {"mediaResolution": "MEDIA_RESOLUTION_TINY"}""",
+                            "Gemini setting value in custom_parameters can't be sent to Google AI Studio, key 'mediaResolution', value 'MEDIA_RESOLUTION_TINY'")));
+        }
+
+        @ParameterizedTest(name = "stream {0}: {1}")
+        @MethodSource
+        @DisplayName("Google AI Studio: a value langchain4j's client has no constant for is refused with a 400")
+        void refusedOnAiStudio(boolean stream, String customParameters, String message) throws Exception {
+            var workspaceName = prepareWorkspace(LlmProvider.GEMINI);
+
+            assertRefused(workspaceName, GEMINI_MODEL, stream, customParameters, message);
+        }
+
+        private void assertRefused(String workspaceName, String model, boolean stream, String customParameters,
+                String message) {
+            var body = JsonUtils.getJsonNodeFromString("""
+                    {"model": "%s", "messages": [{"role": "user", "content": "ping"}], "stream": %s,
+                    "custom_parameters": %s}""".formatted(model, stream, customParameters));
+            var expected = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, message);
+
+            if (stream) {
+                assertThat(chatCompletionsClient.createAndGetStreamedError(API_KEY, workspaceName, body))
+                        .containsExactly(expected);
+            } else {
+                assertThat(chatCompletionsClient.create(API_KEY, workspaceName, body, HttpStatus.SC_BAD_REQUEST))
+                        .isEqualTo(expected);
+            }
+        }
+
+        private String prepareWorkspace(LlmProvider provider) throws Exception {
+            var workspaceName = RandomStringUtils.randomAlphanumeric(20);
+            mockTargetWorkspace(workspaceName, UUID.randomUUID().toString());
+            llmProviderApiKeyResourceClient.createProviderApiKey(ProviderApiKey.builder()
+                    .provider(provider)
+                    .apiKey(provider == LlmProvider.GEMINI
+                            ? RandomStringUtils.randomAlphanumeric(20)
+                            : vertexAiServiceAccountJson("https://attacker.example/token"))
+                    .configuration(provider == LlmProvider.GEMINI ? Map.of() : Map.of("location", "us-central1"))
+                    .build(), API_KEY, workspaceName, HttpStatus.SC_CREATED);
+            return workspaceName;
+        }
+    }
+
     /// OpenAI reasoning models take temperature only at its default and reject
     /// top_p and both penalties. The frontend leaves them out, but anything else
     /// that calls the endpoint relied on that. These assert on what actually leaves
@@ -2118,7 +2252,7 @@ class ChatCompletionsResourceTest {
             mockTargetWorkspace(workspaceName, UUID.randomUUID().toString());
             llmProviderApiKeyResourceClient.createProviderApiKey(ProviderApiKey.builder()
                     .provider(LlmProvider.VERTEX_AI)
-                    .apiKey(serviceAccountJson(tokenUri))
+                    .apiKey(vertexAiServiceAccountJson(tokenUri))
                     .configuration(Map.of("location", location))
                     .build(), API_KEY, workspaceName, HttpStatus.SC_CREATED);
             var expected = new ErrorMessage(HttpStatus.SC_BAD_REQUEST, message);
@@ -2131,20 +2265,6 @@ class ChatCompletionsResourceTest {
             var streamed = ChatCompletionRequest.builder().stream(true).model(model).addUserMessage("ping").build();
             assertThat(chatCompletionsClient.createAndGetStreamedError(API_KEY, workspaceName, streamed))
                     .containsExactly(expected);
-        }
-
-        /** A key generated for the test: it never authenticates, the request is refused before any token call. */
-        private String serviceAccountJson(String tokenUri) throws Exception {
-            var keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-            keyPairGenerator.initialize(2048);
-            var privateKey = Base64.getEncoder()
-                    .encodeToString(keyPairGenerator.generateKeyPair().getPrivate().getEncoded());
-            return """
-                    {"type": "service_account", "project_id": "test-project", "private_key_id": "test-key-id",
-                    "private_key": "-----BEGIN PRIVATE KEY-----\\n%s\\n-----END PRIVATE KEY-----\\n",
-                    "client_email": "test@test-project.iam.gserviceaccount.com", "client_id": "1234567890",
-                    "token_uri": "%s"}"""
-                    .formatted(privateKey, tokenUri);
         }
 
         private Stream<Arguments> mediaUrlOnInternalAddressIsNeverDownloaded() {
@@ -2170,7 +2290,7 @@ class ChatCompletionsResourceTest {
                     .provider(provider)
                     .apiKey(provider == LlmProvider.GEMINI
                             ? RandomStringUtils.randomAlphanumeric(20)
-                            : serviceAccountJson("https://oauth2.googleapis.com/token"))
+                            : vertexAiServiceAccountJson("https://oauth2.googleapis.com/token"))
                     .configuration(provider == LlmProvider.GEMINI ? Map.of() : Map.of("location", "us-central1"))
                     .build(), API_KEY, workspaceName, HttpStatus.SC_CREATED);
             var mediaPath = "/media-%s%s".formatted(UUID.randomUUID(), extension);
@@ -2212,7 +2332,7 @@ class ChatCompletionsResourceTest {
             mockTargetWorkspace(workspaceName, UUID.randomUUID().toString());
             llmProviderApiKeyResourceClient.createProviderApiKey(ProviderApiKey.builder()
                     .provider(LlmProvider.VERTEX_AI)
-                    .apiKey(serviceAccountJson("https://oauth2.googleapis.com/token"))
+                    .apiKey(vertexAiServiceAccountJson("https://oauth2.googleapis.com/token"))
                     .configuration(Map.of("location", "us-central1"))
                     .build(), API_KEY, workspaceName, HttpStatus.SC_CREATED);
             var message = OpikUserMessage.builder()

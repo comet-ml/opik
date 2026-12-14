@@ -47,8 +47,9 @@ describe("useModelPriceResolve", () => {
 
     const { result } = renderResolve(queryClient);
 
-    expect(result.current.isPending).toBe(true);
-    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(result.current.isPending).toBe(false);
+    expect(result.current.isRevalidating).toBe(true);
+    await waitFor(() => expect(result.current.isRevalidating).toBe(false));
     expect(result.current.data).toEqual(resolution(8));
   });
 
@@ -65,6 +66,7 @@ describe("useModelPriceResolve", () => {
     const { result } = renderResolve(queryClient);
 
     expect(result.current.isPending).toBe(false);
+    expect(result.current.isRevalidating).toBe(false);
     expect(result.current.data).toEqual(resolution(7));
     expect(post).not.toHaveBeenCalled();
   });

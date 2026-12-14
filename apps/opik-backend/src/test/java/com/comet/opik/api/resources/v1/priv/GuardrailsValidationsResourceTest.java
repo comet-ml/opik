@@ -228,10 +228,11 @@ class GuardrailsValidationsResourceTest {
     }
 
     @Test
-    @DisplayName("a custom classifier model rule needs a trained model of the workspace, and fails closed until opik-inference serves it")
+    @DisplayName("a custom classifier model rule asks the model's prompt through its serving run, and fails closed with the reason when the cell refuses it")
     void validate__customClassifierModel() {
-        var queued = model(GuardrailTrainingRunStatus.QUEUED);
-        var completed = model(GuardrailTrainingRunStatus.COMPLETED);
+        var queued = model(GuardrailTrainingRunStatus.QUEUED, idGenerator.generateId());
+        var runId = idGenerator.generateId();
+        var completed = model(GuardrailTrainingRunStatus.COMPLETED, runId);
 
         try (var response = guardrailsResourceClient.validate(request(modelDescriptor(randomUUID())), API_KEY,
                 TEST_WORKSPACE)) {
@@ -246,13 +247,42 @@ class GuardrailsValidationsResourceTest {
                     .isEqualTo(
                             "Guardrail model has no completed training run yet, field 'validations[0].config.model_id'");
         }
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
+
+        // A usable model: its prompt, answered by its serving run, named as the fine-tuned model of the question.
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(okJson(
+                "{\"request_id\":\"req_4\",\"cache_hit\":false,\"latency_ms\":10,"
+                        + "\"result\":{\"answers\":{\"0.custom\":{\"type\":\"noul\",\"noul\":0.97}}}}")));
+        try (var response = guardrailsResourceClient.validate(request(modelDescriptor(completed)), API_KEY,
+                TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            var actual = response.readEntity(GuardrailsValidationResponse.class);
+            assertThat(actual.validationPassed()).isFalse();
+            var custom = actual.validations().getFirst();
+            assertThat(custom.type()).isEqualTo(GuardrailType.CUSTOM_CLASSIFIER);
+            assertThat(custom.validationDetails().path("score").asDouble()).isEqualTo(0.97);
+            assertThat(custom.validationDetails().path("run_id").asText()).isEqualTo(runId.toString());
+        }
+        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(DECIDE_PATH))
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].type", equalTo("noul")))
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions",
+                        equalTo("Does the text promise a refund?")))
+                // The run id is all that names a trained model: the adapter is opik-inference's.
+                .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.run_id",
+                        equalTo(runId.toString())))
+                .withRequestBody(notMatching(".*output_uri.*")));
+
+        // A cell that serves no fine-tuned models refuses the question: fail closed, with that reason.
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(aResponse().withStatus(400)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":\"invalid_request\",\"message\":\"questions.0.custom.fine_tuned_model: "
+                        + "this cell does not serve fine-tuned models yet\",\"retryable\":false}}")));
         try (var response = guardrailsResourceClient.validate(request(modelDescriptor(completed)), API_KEY,
                 TEST_WORKSPACE)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
                     .isEqualTo("Checks with a fine-tuned model are not served yet");
         }
-        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
     }
 
     @Test
@@ -264,6 +294,24 @@ class GuardrailsValidationsResourceTest {
         try (var response = guardrailsResourceClient.validate(request, API_KEY, TEST_WORKSPACE)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
             // The cause stays in the backend log: the caller gets a stable message, not the upstream status or host.
+            assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
+                    .isEqualTo("Guardrail checks are unavailable, retry later");
+        }
+    }
+
+    @Test
+    @DisplayName("a decide that gets no answer in time fails closed as an outage: 503, retry later")
+    void validate__whenInferenceIsSlow__thenRetryLater() {
+        // Longer than the realtime decide deadline (5s here): the client gives up before this answer arrives.
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(aResponse().withStatus(200)
+                .withFixedDelay(15_000)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{}")));
+        var request = request(descriptor(GuardrailType.PROMPT_INJECTION, "{}"));
+
+        try (var response = guardrailsResourceClient.validate(request, API_KEY, TEST_WORKSPACE)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+            // Out of time is this side's verdict, not a refusal by opik-inference: a retry may well help.
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
                     .isEqualTo("Guardrail checks are unavailable, retry later");
         }
@@ -421,10 +469,13 @@ class GuardrailsValidationsResourceTest {
         return descriptor(GuardrailType.CUSTOM_CLASSIFIER, "{\"model_id\":\"%s\"}".formatted(modelId));
     }
 
-    /** A guardrail model of the test workspace with one run in the status, written directly: a check only reads it. */
     private UUID model(GuardrailTrainingRunStatus status) {
+        return model(status, idGenerator.generateId());
+    }
+
+    /** A guardrail model of the test workspace with one run in the status, written directly: a check only reads it. */
+    private UUID model(GuardrailTrainingRunStatus status, UUID runId) {
         var modelId = idGenerator.generateId();
-        var runId = idGenerator.generateId();
         template.inTransaction(WRITE, handle -> {
             handle.createUpdate("""
                     INSERT INTO guardrail_models(id, workspace_id, name, config, created_by, last_updated_by)
