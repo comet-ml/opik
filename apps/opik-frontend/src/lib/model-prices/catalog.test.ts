@@ -11,7 +11,7 @@ import {
   matchingNames,
   organizationListOf,
   providersOf,
-  soleBuiltInProviderOf,
+  soleProviderOf,
   sortCatalog,
 } from "./catalog";
 import {
@@ -23,7 +23,7 @@ import {
   followInheritedCache,
   overrideFields,
   problemsForRow,
-  problemsForRows,
+  warningsOfUpload,
   replaceOne,
   upsertMany,
 } from "./single";
@@ -759,6 +759,16 @@ describe("saving one model", () => {
     expect(positions).toEqual([0]);
   });
 
+  it("tells the rows an upload changes from the ones it leaves as saved", () => {
+    const { positions, changedPositions } = upsertMany(list, [
+      { ...rows[0] },
+      { ...rows[1], input_price: "0.5" },
+      { model: "fresh", provider: "x", kind: "fixed", input_price: "1" },
+    ]);
+    expect(positions).toEqual([0, 1, 3]);
+    expect(changedPositions).toEqual([1, 3]);
+  });
+
   it("reports two spellings of one model in the same upload", () => {
     const { duplicates } = upsertMany(list, [
       { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "1" },
@@ -804,16 +814,25 @@ describe("saving one model", () => {
     ).toBeUndefined();
   });
 
-  it("keeps only the warnings about the uploaded rows or the whole list", () => {
+  it("keeps the warnings of changed rows, of the whole list, and the new ones of rows left as saved", () => {
     const warnings = [
-      { row: 1, field: "provider", code: "a", message: "existing row" },
-      { row: 3, field: "provider", code: "b", message: "uploaded row" },
+      { row: 1, field: "provider", code: "a", message: "saved row, as before" },
+      {
+        row: 2,
+        field: "alias_of.provider",
+        code: "b",
+        message: "saved row, new",
+      },
+      { row: 3, field: "provider", code: "a", message: "changed row" },
       { row: null, field: null, code: "c", message: "list" },
     ];
-    expect(problemsForRows(warnings, [0, 3]).map((p) => p.message)).toEqual([
-      "uploaded row",
-      "list",
-    ]);
+    const savedWarnings = [
+      { row: 1, field: "provider", code: "a", message: "saved row, as before" },
+      { row: 3, field: "provider", code: "a", message: "changed row" },
+    ];
+    expect(
+      warningsOfUpload(warnings, savedWarnings, [0, 3]).map((p) => p.message),
+    ).toEqual(["saved row, new", "changed row", "list"]);
   });
 
   it("shows the built-in per-token price when a field falls back to it", () => {
@@ -1032,24 +1051,26 @@ describe("builtInLookup", () => {
   });
 });
 
-describe("soleBuiltInProviderOf", () => {
-  const builtIns = [
-    { model: "gpt-4o-mini", provider: "openai", input_price: "0.15" },
-    { model: "gemini-2.5-flash", provider: "gemini", input_price: "0.3" },
-    {
-      model: "gemini-2.5-flash",
-      provider: "vertex_ai-language-models",
-      input_price: "0.3",
-    },
+describe("soleProviderOf", () => {
+  const prices = [
+    { model: "gpt-4o-mini", provider: "openai" },
+    { model: "gemini-2.5-flash", provider: "gemini" },
+    { model: "gemini-2.5-flash", provider: "vertex_ai-language-models" },
+    { model: "acme-finetune-v3", provider: "vllm" },
+    { model: "acme-finetune-v3", provider: "" },
   ];
 
-  it("names the one provider that files a built-in price for the model, ignoring case and spaces", () => {
-    expect(soleBuiltInProviderOf(builtIns, " GPT-4o-Mini ")).toBe("openai");
+  it("names the one provider that prices the model, ignoring case and spaces", () => {
+    expect(soleProviderOf(prices, " GPT-4o-Mini ")).toBe("openai");
+  });
+
+  it("leaves out a price without a provider", () => {
+    expect(soleProviderOf(prices, "acme-finetune-v3")).toBe("vllm");
   });
 
   it("names none for a model priced under several providers, or under none", () => {
-    expect(soleBuiltInProviderOf(builtIns, "gemini-2.5-flash")).toBeUndefined();
-    expect(soleBuiltInProviderOf(builtIns, "acme-finetune-v3")).toBeUndefined();
+    expect(soleProviderOf(prices, "gemini-2.5-flash")).toBeUndefined();
+    expect(soleProviderOf(prices, "acme-unlisted")).toBeUndefined();
   });
 });
 

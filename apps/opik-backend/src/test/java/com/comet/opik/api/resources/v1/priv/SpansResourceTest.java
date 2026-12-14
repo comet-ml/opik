@@ -30,6 +30,7 @@ import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.DurationUtils;
+import com.comet.opik.api.resources.utils.ExpectContinueUpload;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
@@ -74,7 +75,6 @@ import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.HttpMethod;
 import jakarta.ws.rs.NotFoundException;
-import jakarta.ws.rs.client.ClientBuilder;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -86,10 +86,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.awaitility.Awaitility;
-import org.glassfish.jersey.client.ClientConfig;
-import org.glassfish.jersey.client.ClientProperties;
-import org.glassfish.jersey.client.RequestEntityProcessing;
-import org.glassfish.jersey.grizzly.connector.GrizzlyConnectorProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -114,6 +110,8 @@ import uk.co.jemos.podam.api.PodamUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -4995,34 +4993,22 @@ class SpansResourceTest {
         @Test
         @DisplayName("Create span request whose Content-Length exceeds maxRequestSizeBytes - should return 413")
         void createSpan__whenRequestContentLengthExceedsLimit__thenReject413() {
-            // The default test client (GrizzlyConnectorProvider) streams chunked and never sends a
-            // Content-Length, so it bypasses RequestSizeLimitFilter. A BUFFERED client sets
-            // Content-Length, exercising the pre-parse 413 guard (OPIK-7333) end-to-end.
+            // The default test client streams chunked and never sends a Content-Length, so it bypasses
+            // RequestSizeLimitFilter. This request sends one, exercising the pre-parse 413 guard end to end.
             String oversizedJson = "\"" + "a".repeat(51 * 1024 * 1024) + "\""; // 51MB, over the request cap; valid JSON
 
-            // Grizzly connector + Expect: 100-continue so the server can reject on the Content-Length
-            // header before the body is sent. (BUFFERED makes a real Content-Length be sent; without
-            // Expect-continue the JDK connector throws "error writing to server" when the server 413s
-            // mid-upload.)
-            var config = new ClientConfig();
-            config.connectorProvider(new GrizzlyConnectorProvider());
-            config.property(ClientProperties.REQUEST_ENTITY_PROCESSING, RequestEntityProcessing.BUFFERED);
-            config.property(ClientProperties.EXPECT_100_CONTINUE, true);
+            var response = ExpectContinueUpload.post(
+                    URI.create("%s/v1/private/spans".formatted(baseURI)),
+                    Map.of(HttpHeaders.AUTHORIZATION, API_KEY,
+                            WORKSPACE_HEADER, TEST_WORKSPACE,
+                            HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON),
+                    oversizedJson.getBytes(StandardCharsets.UTF_8));
 
-            try (var bufferedClient = ClientBuilder.newClient(config)) {
-                try (Response response = bufferedClient.target("%s/v1/private/spans".formatted(baseURI))
-                        .request()
-                        .header(HttpHeaders.AUTHORIZATION, API_KEY)
-                        .header(WORKSPACE_HEADER, TEST_WORKSPACE)
-                        .post(Entity.json(oversizedJson))) {
-
-                    assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG); // 413
-                    var body = response.readEntity(JsonNode.class);
-                    assertThat(body.path("code").asInt()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
-                    assertThat(body.path("message").asText())
-                            .containsIgnoringCase("exceeds the maximum allowed size");
-                }
-            }
+            var expectedError = new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_REQUEST_TOO_LONG,
+                    "Request body exceeds the maximum allowed size of 52428800 bytes");
+            assertThat(response.statusCode()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG); // 413
+            assertThat(JsonUtils.readValue(response.body(), io.dropwizard.jersey.errors.ErrorMessage.class))
+                    .isEqualTo(expectedError);
         }
     }
 

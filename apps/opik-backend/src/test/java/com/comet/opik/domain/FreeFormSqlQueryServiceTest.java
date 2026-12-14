@@ -7,6 +7,11 @@ import com.comet.opik.infrastructure.DatabaseAnalyticsReadOnlyFreeFormSqlConfig;
 import com.comet.opik.infrastructure.FreeFormSqlPostRunCheckConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.WebApplicationException;
@@ -441,6 +446,67 @@ class FreeFormSqlQueryServiceTest {
                         .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SCALAR_SUBQUERY_MESSAGE
                                 .formatted("spans")))));
         verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("validate runs the parse and resolve checks, with the project bound, and never executes")
+    void validateChecksWithoutExecuting() {
+        givenClickHouseReturnsOneRow();
+        var projectId = UUID.randomUUID();
+
+        service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, projectId, QUERY).join();
+
+        verify(dao).explainAst(FreeFormSqlAccount.EXTENDED, QUERY);
+        verify(dao).explainQueryTree(FreeFormSqlAccount.EXTENDED, WORKSPACE, projectId.toString(), QUERY);
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+        verify(dao, never()).explainPlan(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("validate rejects what a run rejects, with the same 400 and message")
+    void validateRejectsLikeRun() {
+        givenClickHouseReturnsOneRow();
+        givenScalarReadOfSpans();
+
+        assertThatThrownBy(() -> service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join())
+                .cause().isExactlyInstanceOf(BadRequestException.class)
+                .satisfies(error -> assertThat(((WebApplicationException) error).getResponse().getEntity())
+                        .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SCALAR_SUBQUERY_MESSAGE
+                                .formatted("spans")))));
+        verify(dao).explainQueryTree(FreeFormSqlAccount.EXTENDED, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY);
+    }
+
+    @Test
+    @DisplayName("the duration histogram tags runs as operation=run and save checks, accepted or rejected, as operation=save")
+    void durationTaggedByOperation() {
+        var reader = InMemoryMetricReader.create();
+        var meterProvider = SdkMeterProvider.builder().registerMetricReader(reader).build();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setMeterProvider(meterProvider).build());
+        try {
+            givenClickHouseReturnsOneRow();
+            // The instruments bind to the global meter when the service is built, so build it after the swap.
+            inMode(FreeFormSqlPostRunCheckConfig.Mode.ENFORCE);
+
+            service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join();
+            service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join();
+            givenScalarReadOfSpans();
+            assertThatThrownBy(() -> service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join())
+                    .cause().isExactlyInstanceOf(BadRequestException.class);
+
+            assertThat(reader.collectAllMetrics().stream()
+                    .filter(metric -> metric.getName()
+                            .equals(FreeFormSqlQueryService.METRIC_NAMESPACE + ".duration"))
+                    .flatMap(metric -> metric.getHistogramData().getPoints().stream())
+                    .map(point -> List.of(point.getAttributes().get(AttributeKey.stringKey("operation")),
+                            point.getAttributes().get(AttributeKey.stringKey("result")),
+                            String.valueOf(point.getCount()))))
+                    .containsExactlyInAnyOrder(List.of("run", "success", "1"), List.of("save", "success", "1"),
+                            List.of("save", "rejected", "1"));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+            meterProvider.close();
+        }
     }
 
     @Test
