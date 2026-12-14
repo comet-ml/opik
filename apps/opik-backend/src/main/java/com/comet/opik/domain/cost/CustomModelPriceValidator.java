@@ -27,8 +27,9 @@ import java.util.stream.Stream;
 
 /**
  * Checks an organization's price rows as sent, before any is saved: every problem of every row is reported at once,
- * like a form shows each invalid field. Rows are normalized the way span names are looked up, so a saved row matches
- * the spans it is meant for. Warnings flag rows that save but likely don't do what was meant.
+ * like a form shows each invalid field. A row keeps its model name as typed and is matched by the key
+ * {@link ModelPriceTable#rowModelName} derives from it, so saving the returned rows again changes nothing. Providers
+ * are saved the way span providers are looked up. Warnings flag rows that save but likely don't do what was meant.
  */
 @UtilityClass
 public class CustomModelPriceValidator {
@@ -88,6 +89,7 @@ public class CustomModelPriceValidator {
         ALIAS_TARGET_UNPRICED,
         NAME_NORMALIZED,
         PROVIDER_UNPRICED,
+        ALIAS_TARGET_NEEDS_PROVIDER,
         SHADOWS_BUILTIN,
         NO_BASE,
         PRICED_PER_UNIT,
@@ -120,8 +122,8 @@ public class CustomModelPriceValidator {
     }
 
     /**
-     * {@code rows} holds the normalized rows to save, and only when there are no errors. {@code fields} holds the
-     * fields to save, or null when the request left the saved fields as they are.
+     * {@code rows} holds the rows to save, and only when there are no errors. {@code fields} holds the fields to save,
+     * or null when the request left the saved fields as they are.
      */
     @Builder(toBuilder = true)
     public record Result(@NonNull List<ModelPriceDraft> rows, @NonNull List<Problem> errors,
@@ -133,7 +135,7 @@ public class CustomModelPriceValidator {
     }
 
     @Builder(toBuilder = true)
-    private record ParsedRow(int index, @NonNull String sentModel, @NonNull CustomModelPrice price, String note,
+    private record ParsedRow(int index, @NonNull CustomModelPrice price, String note,
             @NonNull List<Problem> normalized, boolean customRatesOmitted) {
     }
 
@@ -163,23 +165,22 @@ public class CustomModelPriceValidator {
                 : PricedFieldChecks.parseFields(fields, customRatesEnabled, errors);
         var parsedRows = new ArrayList<ParsedRow>();
         Set<String> invalidRowNames = new HashSet<>();
-        Map<RowKey, Integer> firstIndexByKey = new HashMap<>();
+        Map<RowKey, ParsedRow> firstRowByKey = new HashMap<>();
         for (int index = 0; index < rows.size(); index++) {
             Optional<ParsedRow> parsed = parse(index, rows.get(index), customRatesEnabled, invalidRowNames, errors);
             if (parsed.isEmpty()) {
                 continue;
             }
-            CustomModelPrice price = parsed.get().price();
-            Integer firstIndex = firstIndexByKey.putIfAbsent(keyOf(price), index);
-            if (firstIndex != null) {
-                errors.add(problem(index, MODEL, Code.DUPLICATE_ROW, "Row %d already prices '%s' on %s"
-                        .formatted(firstIndex + 1, price.modelName(), describeProvider(price.provider()))));
+            RowKey key = keyOf(parsed.get().price());
+            ParsedRow first = firstRowByKey.putIfAbsent(key, parsed.get());
+            if (first != null) {
+                errors.add(duplicateRow(index, first, parsed.get().price().modelName(), key));
                 continue;
             }
             parsedRows.add(parsed.get());
         }
         checkAliasTargets(parsedRows, invalidRowNames, errors);
-        var warnings = warnings(parsedRows);
+        var warnings = warnings(parsedRows, errors);
         List<ModelPriceDraft> drafts = errors.isEmpty()
                 ? parsedRows.stream()
                         .map(row -> ModelPriceDraft.builder()
@@ -219,6 +220,15 @@ public class CustomModelPriceValidator {
         return List.copyOf(errors);
     }
 
+    private Problem duplicateRow(int index, ParsedRow first, String modelName, RowKey key) {
+        String clashReason = first.price().modelName().equals(modelName)
+                ? ""
+                : "; both match spans whose model, without the part before its first '/', is '%s'"
+                        .formatted(key.modelName());
+        return problem(index, MODEL, Code.DUPLICATE_ROW, "Row %d already prices '%s' on %s%s".formatted(
+                first.index() + 1, first.price().modelName(), describeProvider(key.provider()), clashReason));
+    }
+
     private Optional<ParsedRow> parse(int index, JsonNode node, boolean customRatesEnabled,
             Set<String> invalidRowNames, List<Problem> errors) {
         if (node == null || !node.isObject()) {
@@ -235,10 +245,10 @@ public class CustomModelPriceValidator {
 
         Optional<String> sentModel = text(index, node, MODEL, MODEL, errors);
         Optional<String> model = sentModel.flatMap(sent -> name(index, MODEL, sent, errors));
-        String modelName = model.map(ModelPriceTable::rowModelName).orElse("");
+        String lookupName = model.map(ModelPriceTable::rowModelName).orElse("");
         if (!isSet(node, MODEL) || model.filter(String::isEmpty).isPresent()) {
             errors.add(problem(index, MODEL, Code.MISSING_MODEL, "Every row needs a model"));
-        } else if (model.isPresent() && modelName.isEmpty()) {
+        } else if (model.isPresent() && lookupName.isEmpty()) {
             errors.add(problem(index, MODEL, Code.MISSING_MODEL, "The model has no name after its provider"));
         }
         Optional<String> sentProvider = text(index, node, PROVIDER, PROVIDER, errors);
@@ -247,7 +257,12 @@ public class CustomModelPriceValidator {
 
         Optional<CustomModelPrice.Kind> kind = kind(index, node, errors);
         Map<String, BigDecimal> prices = new HashMap<>();
-        PRICE_FIELDS.forEach(field -> price(index, node, field, errors).ifPresent(price -> prices.put(field, price)));
+        price(index, node, INPUT_PRICE, false, errors).ifPresent(price -> prices.put(INPUT_PRICE, price));
+        boolean freeInput = prices.containsKey(INPUT_PRICE) && prices.get(INPUT_PRICE).signum() == 0;
+        PRICE_FIELDS.stream()
+                .filter(field -> !INPUT_PRICE.equals(field))
+                .forEach(field -> price(index, node, field, freeInput, errors)
+                        .ifPresent(price -> prices.put(field, price)));
         PricedFieldChecks.ParsedRates rates = PricedFieldChecks.parseRates(index, node, customRatesEnabled, errors);
         Optional<String> note = text(index, node, NOTE, NOTE, errors);
         note.filter(text -> text.length() > MAX_NOTE_LENGTH).ifPresent(text -> errors.add(problem(index, NOTE,
@@ -255,7 +270,7 @@ public class CustomModelPriceValidator {
                         MAX_NOTE_LENGTH))));
 
         var priceBuilder = CustomModelPrice.builder()
-                .modelName(modelName)
+                .modelName(model.orElse(""))
                 .provider(rowProvider)
                 .kind(kind.orElse(CustomModelPrice.Kind.FIXED))
                 .inputPerMillion(prices.get(INPUT_PRICE))
@@ -264,8 +279,8 @@ public class CustomModelPriceValidator {
                 .cacheWritePerMillion(prices.get(CACHE_WRITE_PRICE))
                 .customRates(rates.rates());
         var normalized = new ArrayList<Problem>();
-        normalized(index, MODEL, sentModel, modelName).ifPresent(normalized::add);
-        normalized(index, PROVIDER, sentProvider, rowProvider).ifPresent(normalized::add);
+        model.flatMap(saved -> nameNotice(index, MODEL, sentModel, saved)).ifPresent(normalized::add);
+        providerNotice(index, PROVIDER, sentProvider, rowProvider).ifPresent(normalized::add);
         kind.ifPresent(rowKind -> {
             if (rowKind == CustomModelPrice.Kind.FIXED) {
                 checkFixed(index, node, sendsRates(node) || rates.omitted(), errors);
@@ -274,14 +289,13 @@ public class CustomModelPriceValidator {
             }
         });
         if (errors.size() != errorsBefore) {
-            if (!modelName.isEmpty()) {
-                invalidRowNames.add(modelName);
+            if (!lookupName.isEmpty()) {
+                invalidRowNames.add(lookupName);
             }
             return Optional.empty();
         }
         return Optional.of(ParsedRow.builder()
                 .index(index)
-                .sentModel(model.orElse(""))
                 .price(priceBuilder.build())
                 .note(note.orElse(null))
                 .normalized(List.copyOf(normalized))
@@ -352,22 +366,30 @@ public class CustomModelPriceValidator {
         if (target.isEmpty()) {
             return;
         }
-        String targetName = target.get().toLowerCase(Locale.ROOT);
         String aliasProvider = ProviderRegistry.resolve(targetProvider.orElse(null), target.get())
                 .orElse(CustomModelPrice.SPAN_PROVIDER);
-        priceBuilder.aliasModelName(targetName).aliasProvider(aliasProvider);
-        normalized(index, ALIAS_OF_MODEL, sentTarget, targetName).ifPresent(normalized::add);
-        normalized(index, ALIAS_OF_PROVIDER, sentTargetProvider, aliasProvider).ifPresent(normalized::add);
+        priceBuilder.aliasModelName(target.get()).aliasProvider(aliasProvider);
+        nameNotice(index, ALIAS_OF_MODEL, sentTarget, target.get()).ifPresent(normalized::add);
+        providerNotice(index, ALIAS_OF_PROVIDER, sentTargetProvider, aliasProvider).ifPresent(normalized::add);
     }
 
-    private Optional<Problem> normalized(int index, String field, Optional<String> sent, String saved) {
+    // Only when the saved name differs from the sent one: clients read name_normalized as "use the saved form
+    // instead", so a note on a name kept as typed would have them retype it.
+    private Optional<Problem> nameNotice(int index, String field, Optional<String> sent, String saved) {
+        if (sent.orElse("").equals(saved)) {
+            return Optional.empty();
+        }
+        return Optional.of(problem(index, field, Code.NAME_NORMALIZED,
+                "Saved as '%s', without the spaces or invisible characters at its ends".formatted(saved)));
+    }
+
+    private Optional<Problem> providerNotice(int index, String field, Optional<String> sent, String saved) {
         if (sent.orElse("").equals(saved)) {
             return Optional.empty();
         }
         String savedAs = switch (field) {
             case PROVIDER -> describeProvider(saved);
-            case ALIAS_OF_PROVIDER -> saved.isEmpty() ? "the span's own provider" : "'%s'".formatted(saved);
-            default -> "'%s'".formatted(saved);
+            default -> saved.isEmpty() ? "the span's own provider" : "'%s'".formatted(saved);
         };
         return Optional.of(problem(index, field, Code.NAME_NORMALIZED,
                 "Saved as %s, the form spans are looked up in".formatted(savedAs)));
@@ -421,8 +443,13 @@ public class CustomModelPriceValidator {
         return Optional.empty();
     }
 
-    private List<Problem> warnings(List<ParsedRow> rows) {
+    private List<Problem> warnings(List<ParsedRow> rows, List<Problem> errors) {
         var warnings = new ArrayList<Problem>();
+        Set<Integer> rowsWithErrors = errors.stream()
+                .map(Problem::row)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        PriceLayers layers = PriceLayers.of("validation", 0, rows.stream().map(ParsedRow::price).toList());
         for (ParsedRow row : rows) {
             CustomModelPrice price = row.price();
             warnings.addAll(row.normalized());
@@ -431,9 +458,12 @@ public class CustomModelPriceValidator {
                         "No built-in price is filed under '%s', so only these rows price its spans"
                                 .formatted(price.provider())));
             }
-            List<ModelPrice> bases = builtInBases(row);
+            List<ModelPrice> bases = builtInBases(price);
             if (price.kind() == CustomModelPrice.Kind.ALIAS) {
                 warnings.addAll(aliasRowWarnings(row.index(), price, bases));
+                if (!rowsWithErrors.contains(row.index())) {
+                    aliasTargetProviderWarning(row.index(), price, layers).ifPresent(warnings::add);
+                }
             } else {
                 warnings.addAll(fixedRowWarnings(row.index(), price, bases));
                 warnings.addAll(unreportedSliceWarnings(row.index(), price));
@@ -457,6 +487,25 @@ public class CustomModelPriceValidator {
                                 ModelPriceField.builtIn(key).map(BuiltInPricedField::label).orElse(key)
                                         .toLowerCase(Locale.ROOT))))
                 .toList();
+    }
+
+    // An any-provider alias without a target provider prices spans with no provider, or on one that doesn't price the
+    // target, only through the single provider pricing the target under its exact name, as the resolver does.
+    private Optional<Problem> aliasTargetProviderWarning(int index, CustomModelPrice alias, PriceLayers layers) {
+        if (!alias.provider().isEmpty() || !CustomModelPrice.SPAN_PROVIDER.equals(alias.aliasProvider())) {
+            return Optional.empty();
+        }
+        boolean pricesSpansWithoutProvider = ModelPriceResolver.resolve(alias.modelName(), null, layers)
+                .map(ModelPriceResolver.PriceMatch::customRow)
+                .filter(alias::equals)
+                .isPresent();
+        if (pricesSpansWithoutProvider) {
+            return Optional.empty();
+        }
+        return Optional.of(problem(index, ALIAS_OF_PROVIDER, Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                ("Spans with no provider, or on one that doesn't price '%s', get no price from this alias, as no single"
+                        + " provider prices it under that name. Pick the provider to price it like")
+                        .formatted(alias.aliasModelName())));
     }
 
     // Spans of a model priced per unit keep their built-in price when the alias target is priced per token, as token
@@ -486,20 +535,19 @@ public class CustomModelPriceValidator {
                 .isPresent();
     }
 
-    // The built-in prices the row's spans would get without it. Saving strips a vendor prefix that spans keep: a span
-    // named openai/gpt-4o-mini on OpenRouter finds a built-in price through it, so each spelling such a span could
-    // have is looked up. An any-provider row applies under every provider that prices the model.
-    private List<ModelPrice> builtInBases(ParsedRow row) {
-        CustomModelPrice price = row.price();
-        Stream<String> names = Stream.of(price.modelName(), row.sentModel()).distinct();
+    // The built-in prices the row's spans would get without it. The typed name is looked up as a span with that name
+    // is, never the lookup key, which would lose one more segment. A span can also carry a vendor prefix the row's
+    // name lacks: a span named openai/gpt-4o-mini on OpenRouter finds a built-in price through it, so each spelling
+    // such a span could have is looked up. An any-provider row applies under every provider that prices the model.
+    private List<ModelPrice> builtInBases(CustomModelPrice price) {
         if (price.provider().isEmpty()) {
-            return names
-                    .flatMap(name -> ModelPriceResolver.builtInMatchesUnderEveryProvider(name).stream())
+            return ModelPriceResolver.builtInMatchesUnderEveryProvider(price.modelName()).stream()
                     .map(ModelPriceResolver.PriceMatch::price)
                     .distinct()
                     .toList();
         }
-        return Stream.concat(names, ModelPriceTable.prefixedModelNames(price.modelName(), price.provider()).stream())
+        return Stream.concat(Stream.of(price.modelName()), ModelPriceTable.prefixedModelNames(
+                ModelPriceTable.rowModelName(price.modelName()), price.provider()).stream())
                 .map(name -> ModelPriceResolver.resolve(name, price.provider()))
                 .flatMap(Optional::stream)
                 .map(ModelPriceResolver.PriceMatch::price)
@@ -593,7 +641,8 @@ public class CustomModelPriceValidator {
         });
     }
 
-    private Optional<BigDecimal> price(int index, JsonNode node, String field, List<Problem> errors) {
+    private Optional<BigDecimal> price(int index, JsonNode node, String field, boolean freeInput,
+            List<Problem> errors) {
         JsonNode value = node.get(field);
         if (value == null || value.isNull()) {
             return Optional.empty();
@@ -626,9 +675,10 @@ public class CustomModelPriceValidator {
                     "%s is over %s per 1M tokens".formatted(field, MAX_PRICE_PER_MILLION.toPlainString())));
         }
         boolean cachePrice = CACHE_READ_PRICE.equals(field) || CACHE_WRITE_PRICE.equals(field);
-        // The calculator bills cached tokens at the input price when the cache price isn't above 0, so 0 can't mean
-        // free here: leave the field out to inherit the built-in cache price.
-        if (cachePrice && price.signum() <= 0) {
+        // The calculator bills cached tokens at the input price when the cache price isn't above 0, so 0 means free
+        // only with a free input, where it bills the same as leaving the field out. With any other input, leave the
+        // field out to inherit the built-in cache price.
+        if (cachePrice && !freeInput && price.signum() <= 0) {
             errors.add(problem(index, field, Code.CACHE_PRICE_NOT_POSITIVE,
                     "%s must be above 0; leave it out to keep the built-in cache price".formatted(field)));
         } else if (price.signum() < 0) {
@@ -659,9 +709,9 @@ public class CustomModelPriceValidator {
                     "%s is %d characters, at most %d".formatted(field, stripped.length(), MAX_NAME_LENGTH)));
             return Optional.empty();
         }
-        // Names are saved lower-cased, which can make them longer: 'İ' lower-cases to two characters.
+        // Providers are saved lower-cased, which can make them longer: 'İ' lower-cases to two characters.
         int savedLength = stripped.toLowerCase(Locale.ROOT).length();
-        if (savedLength > MAX_NAME_LENGTH) {
+        if (isProvider(field) && savedLength > MAX_NAME_LENGTH) {
             errors.add(problem(index, field, Code.NAME_TOO_LONG, "%s is %d characters once lower-cased, at most %d"
                     .formatted(field, savedLength, MAX_NAME_LENGTH)));
             return Optional.empty();
@@ -694,13 +744,20 @@ public class CustomModelPriceValidator {
         return Character.isISOControl(codePoint) || Character.getType(codePoint) == Character.FORMAT;
     }
 
+    private boolean isProvider(String field) {
+        return PROVIDER.equals(field) || ALIAS_OF_PROVIDER.equals(field);
+    }
+
     private boolean isSet(JsonNode node, String field) {
         JsonNode value = node.get(field);
         return value != null && !value.isNull();
     }
 
     private RowKey keyOf(CustomModelPrice price) {
-        return RowKey.builder().modelName(price.modelName()).provider(price.provider()).build();
+        return RowKey.builder()
+                .modelName(ModelPriceTable.rowModelName(price.modelName()))
+                .provider(price.provider())
+                .build();
     }
 
     private String describeProvider(String provider) {

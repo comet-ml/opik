@@ -1,4 +1,4 @@
-import type { ModelPriceAliasOf, ModelPriceRow } from "./types";
+import type { ModelPriceAliasOf, ModelPriceRow, PriceField } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
 import {
@@ -72,8 +72,92 @@ const describeSkippedDefaults = (count: number) =>
     CATALOG_TYPE_LABELS.override
   }.`;
 
+export const priceColumnOf = (field: PriceField) => `${field}_per_1m`;
+
+export const PRICE_FILE_COLUMNS = [
+  "model",
+  "provider",
+  "type",
+  "priced_like",
+  ...PRICE_FIELDS.map(priceColumnOf),
+  "note",
+  "last_updated_at",
+];
+
+// Only an export with custom rates on writes it, and the upload reads it just to say the rates aren't imported.
+const CUSTOM_RATES_COLUMN = "custom_rates";
+
 const SKIPPED_RATES_NOTE =
   "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
+
+const MAX_TYPO_DISTANCE = 2;
+
+const uniq = (names: string[]) => Array.from(new Set(names));
+
+const looseName = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const editDistance = (from: string, to: string) => {
+  let previous = Array.from({ length: to.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= from.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= to.length; j += 1) {
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (from[i - 1] === to[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[to.length];
+};
+
+const closestColumn = (name: string) =>
+  PRICE_FILE_COLUMNS.map((column) => ({
+    column,
+    distance:
+      looseName(column) === looseName(name)
+        ? 0
+        : editDistance(column, name.toLowerCase()),
+  }))
+    .filter(({ distance }) => distance <= MAX_TYPO_DISTANCE)
+    .sort((left, right) => left.distance - right.distance)[0]?.column;
+
+// A column the upload doesn't know would otherwise be dropped like a column the file leaves out, so a typo
+// such as "ouput_price_per_1m" kept the saved output price and the preview said nothing.
+const describeUnknownColumns = (
+  names: string[],
+  noun: "column" | "field",
+): string[] => {
+  const guesses = uniq(
+    names.filter(
+      (name) =>
+        name &&
+        name !== CUSTOM_RATES_COLUMN &&
+        !PRICE_FILE_COLUMNS.includes(name),
+    ),
+  ).map((name) => ({ name, column: closestColumn(name) }));
+  const suggested = guesses.flatMap(({ name, column }) =>
+    column ? [`Unknown ${noun} "${name}". Did you mean "${column}"?`] : [],
+  );
+  const rest = guesses.filter(({ column }) => !column).map(({ name }) => name);
+  if (!rest.length) return suggested;
+  const many = rest.length > 1;
+  return [
+    ...suggested,
+    `Unknown ${noun}${many ? "s" : ""} ${rest
+      .map((name) => `"${name}"`)
+      .join(", ")}. Remove ${many ? "them" : "it"} or rename ${
+      many ? "them" : "it"
+    } to one of: ${PRICE_FILE_COLUMNS.join(", ")}.`,
+  ];
+};
+
+const describeRepeatedColumns = (names: string[]): string[] =>
+  uniq(names.filter((name, i) => name && names.indexOf(name) !== i)).map(
+    (name) => `Column "${name}" appears more than once. Keep one.`,
+  );
 
 type CsvRecord = { values: string[]; line: number };
 
@@ -153,7 +237,15 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
       columns.map((name, i) => [name, unescapeCsvFormula(values[i] ?? "")]),
     ),
   );
-  return parseRecords(records, (index) => `Line ${lines[index].line}`);
+  const upload = parseRecords(records, (index) => `Line ${lines[index].line}`);
+  return {
+    ...upload,
+    errors: [
+      ...describeUnknownColumns(columns, "column"),
+      ...describeRepeatedColumns(columns),
+      ...upload.errors,
+    ],
+  };
 };
 
 const parseRecords = (
@@ -188,12 +280,14 @@ const parseRecords = (
       return;
     }
 
-    const hasRates = Boolean(cell(record, "custom_rates"));
+    const where = `${lineOf(index)} (${model})`;
+    const hasRates = Boolean(cell(record, CUSTOM_RATES_COLUMN));
     if (hasRates) skippedRates = true;
     const row: ModelPriceRow = { model, provider, kind: "fixed" };
     let priced = false;
+    let invalid = false;
     PRICE_FIELDS.forEach((field) => {
-      const column = `${field}_per_1m`;
+      const column = priceColumnOf(field);
       const raw = cell(record, column);
       if (!raw) {
         const value = cleared(record, column);
@@ -203,19 +297,21 @@ const parseRecords = (
       const value = canonicalPrice(withoutExponent(raw));
       if (!isDecimal(value) || value.startsWith("-")) {
         errors.push(
-          `${model}: ${field}_per_1m must be a number of dollars per 1M tokens, 0 or more.`,
+          `${where}: ${column} must be a number of dollars per 1M tokens, 0 or more.`,
         );
+        invalid = true;
         return;
       }
       row[field] = value;
       priced = true;
     });
     if (note !== undefined) row.note = note;
+    if (invalid) return;
     // A row with only custom rates still goes through, so a saved model keeps its rates when the file comes back.
     if (priced || hasRates) {
       rows.push(row);
     } else {
-      errors.push(`${model}: no price columns found.`);
+      errors.push(`${where}: no price columns found.`);
     }
   });
   return {
@@ -253,12 +349,19 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
   const records = parsed.map((record) =>
     Object.fromEntries(
       Object.entries(record).map(([name, value]) => [
-        name,
+        name.trim(),
         value === null || value === undefined ? "" : String(value),
       ]),
     ),
   );
-  return parseRecords(records, (index) => `Row ${index + 1}`);
+  const upload = parseRecords(records, (index) => `Row ${index + 1}`);
+  return {
+    ...upload,
+    errors: [
+      ...describeUnknownColumns(records.flatMap(Object.keys), "field"),
+      ...upload.errors,
+    ],
+  };
 };
 
 export const parsePriceUpload = (text: string): LiteLlmUpload => {

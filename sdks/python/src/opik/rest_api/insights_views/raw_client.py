@@ -22,6 +22,7 @@ from ..types.dashboard_update_public_type import DashboardUpdatePublicType
 from ..types.dashboard_write_type import DashboardWriteType
 from ..types.json_node_public import JsonNodePublic
 from ..types.json_node_write import JsonNodeWrite
+from ..types.pinned_insights_views import PinnedInsightsViews
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -38,6 +39,7 @@ class RawInsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -54,6 +56,8 @@ class RawInsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -75,6 +79,7 @@ class RawInsightsViewsClient:
                 "size": size,
                 "name": name,
                 "project_id": project_id,
+                "insights_view_ids": insights_view_ids,
                 "sorting": sorting,
                 "filters": filters,
             },
@@ -90,6 +95,17 @@ class RawInsightsViewsClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -122,6 +138,7 @@ class RawInsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -264,6 +281,7 @@ class RawInsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -350,6 +368,76 @@ class RawInsightsViewsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return HttpResponse(response=_response, data=None)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def find_pinned_insights_views(
+        self,
+        *,
+        project_id: str,
+        insights_view_ids: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[PinnedInsightsViews]:
+        """
+        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+
+        Parameters
+        ----------
+        project_id : str
+
+        insights_view_ids : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[PinnedInsightsViews]
+            Pinned and default insights views
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "v1/private/insights-views/pinned",
+            method="GET",
+            params={
+                "project_id": project_id,
+                "insights_view_ids": insights_view_ids,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PinnedInsightsViews,
+                    parse_obj_as(
+                        type_=PinnedInsightsViews,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -492,6 +580,7 @@ class AsyncRawInsightsViewsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        insights_view_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -508,6 +597,8 @@ class AsyncRawInsightsViewsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        insights_view_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -529,6 +620,7 @@ class AsyncRawInsightsViewsClient:
                 "size": size,
                 "name": name,
                 "project_id": project_id,
+                "insights_view_ids": insights_view_ids,
                 "sorting": sorting,
                 "filters": filters,
             },
@@ -544,6 +636,17 @@ class AsyncRawInsightsViewsClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -576,6 +679,7 @@ class AsyncRawInsightsViewsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -718,6 +822,7 @@ class AsyncRawInsightsViewsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -804,6 +909,76 @@ class AsyncRawInsightsViewsClient:
         try:
             if 200 <= _response.status_code < 300:
                 return AsyncHttpResponse(response=_response, data=None)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def find_pinned_insights_views(
+        self,
+        *,
+        project_id: str,
+        insights_view_ids: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[PinnedInsightsViews]:
+        """
+        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+
+        Parameters
+        ----------
+        project_id : str
+
+        insights_view_ids : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[PinnedInsightsViews]
+            Pinned and default insights views
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "v1/private/insights-views/pinned",
+            method="GET",
+            params={
+                "project_id": project_id,
+                "insights_view_ids": insights_view_ids,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    PinnedInsightsViews,
+                    parse_obj_as(
+                        type_=PinnedInsightsViews,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)

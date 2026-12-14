@@ -42,8 +42,8 @@ You can create evaluators in the UI or with the [REST API](/reference/rest-api/o
 
 The panel has two columns:
 
-- **Left:** the evaluator **Name** and the prompt or code editor.
-- **Right:** the **Scope**, the **Filtering and sampling** card, the scores, and the **Cost limit (USD)** for LLM-as-a-Judge.
+- **Left:** the evaluator **Name** and the prompt, questions or code.
+- **Right:** the **Scope** and the **Filtering and sampling** card. LLM-as-a-Judge adds the scores and the **Cost limit (USD)**, and a decision model adds the model and the text to judge.
 
 Use the **Enabled** toggle in the footer to create the evaluator in a paused state.
 
@@ -75,7 +75,7 @@ Put the variable for the whole item in your prompt. The judge receives the item,
 | `{{span}}`    | Spans   | The full span                             |
 | `{{context}}` | Threads | The conversation, see [Threads](#threads) |
 
-A new judge starts with a choice: pick a [template](#templates), or click **Type your prompt** to write your own. The templates already use the variable for the selected scope.
+A new judge starts with a choice: pick a [template](#templates), or click the **Prompt** tab to write your own. The templates already use the variable for the selected scope.
 
 With a model that supports tool calling, the judge can inspect the item with these tools before it scores:
 
@@ -93,7 +93,7 @@ You don't need to describe the output format. Opik adds the JSON format for your
 
 ### Templates
 
-A new judge shows the templates as cards. After that, click **Templates** in the prompt header to load one. Picking a template replaces the prompt and scores, and sets the evaluator name.
+A new judge shows the templates as cards. To load another one later, click the **Templates** tab at the top of the prompt card, or click **Prompt** to go back to your prompt. Picking a template replaces the prompt and scores. On a new evaluator, it also sets the name, unless you already changed it. To undo it, press Ctrl+Z (Cmd+Z on Mac). Undo works across the whole panel, for your typing and for template and tab changes.
 
 | Scope   | Templates                                                                       |
 | ------- | ------------------------------------------------------------------------------- |
@@ -103,13 +103,9 @@ A new judge shows the templates as cards. After that, click **Templates** in the
 
 All templates return a Boolean score. Trace templates read the trace with `{{trace}}`, thread templates read the conversation with `{{context}}`, and the span template reads the span with `{{span}}`.
 
-<Frame>
-  <img src="/img/production/online_evaluation_judge_templates.png" alt="The Templates menu in the prompt header" />
-</Frame>
-
 ### Model
 
-Pick the judge model in the prompt header. The settings icon next to it opens the model settings, such as temperature, when the model supports them. To judge images, audio or video, pick a model that supports them.
+Pick the judge model in the prompt header. The settings icon next to it opens the model settings, such as temperature or reasoning effort, when the model supports them. To judge images, audio or video, pick a model that supports them.
 
 ### Scores
 
@@ -144,22 +140,25 @@ Field variables are not available on thread scope, where the prompt uses only `{
 
 ## Decision models
 
-A decision model answers yes or no questions about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks. Opik supports [Jev](/integrations/typesafe), TypeSafe AI's classifier, through OpenRouter: `~typesafe/jev-latest` or a pinned version such as `typesafe/jev-1.13`.
+A decision model answers yes or no questions about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks. Decision model evaluators run on one of these models:
+
+- [Jev](/integrations/typesafe), TypeSafe AI's classifier, through OpenRouter: `~typesafe/jev-latest` or a pinned version such as `typesafe/jev-1.13`.
+- GPT 6 Luna, through OpenAI's Decisions API.
 
 <Frame>
   <img src="/img/production/online_evaluation_decision_model.png" alt="The rule editor panel for a decision model evaluator" />
 </Frame>
 
-To create one, click **Evaluator** > **Decision model**, then pick a template or click **Write your own**. After that, click **Templates** in the text card header to load another template. The templates are Task completion, Hallucination, Answer relevance, Moderation, Compliance risk and Support reply. Support reply asks three questions in one call: whether the reply solves the problem, whether its tone is polite, and whether it escalates.
+To create one, click **Evaluator** > **Decision model**, then pick a template or click the **Questions** tab to write your own. To load another template later, click the **Templates** tab at the top of the questions card. The templates are Task completion, Hallucination, Answer relevance, Moderation, Compliance risk and Support reply. Support reply asks three questions in one call: whether the reply solves the problem, whether its tone is polite, and whether it escalates.
 
 The form has two parts:
 
-- **The text to judge.** Put only the data here, using `{{` to insert fields, for example `{{input}}` and `{{output}}`. Instructions like "You are an impartial judge" only add noise.
-- **Questions.** Each question is one Boolean score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Phrase each question so that "yes" is the outcome you score as true.
+- **Questions**, in the left column. Each question is one Boolean score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Phrase each question so that "yes" is the outcome you score as true.
+- **Text to judge**, in the right column, with the model picker in its header. It appears once you pick a template or open the **Questions** tab. Put only the data here, using `{{` to insert fields, for example `{{input}}` and `{{output}}`. Instructions like "You are an impartial judge" only add noise.
 
 Opik stores `1` when the probability is `0.5` or higher and `0` below it. The reason shows the probability, for example `Probability: 0.93`. All questions are answered in a single call, so extra questions barely change latency or cost.
 
-Decision models need the OpenRouter provider. If it is not connected, click **Connect OpenRouter** in the header of the text card. You can also add it under **Configuration** > **AI Providers**.
+Jev needs the OpenRouter provider, and GPT 6 Luna needs the OpenAI provider. If the provider of the selected model is not connected, click **Connect OpenRouter** or **Connect OpenAI** next to the model picker. You can also add it under **Configuration** > **AI Providers**.
 
 Compared with LLM-as-a-Judge, decision models do not support:
 
@@ -168,7 +167,7 @@ Compared with LLM-as-a-Judge, decision models do not support:
 - Integer and Number scores
 - Model settings, media and a cost limit
 
-Jev has a 32,000 token context for the text and the questions together. Evaluations over that limit are skipped, and the reason is recorded in the evaluator logs. Point the text at narrower fields if this happens. Each call is logged as an LLM span with its token usage and cost, so decision models appear in [cost tracking](/tracing/advanced/cost_tracking).
+Jev has a 32,000 token context for the text and the questions together, and GPT 6 Luna takes much longer inputs. Evaluations over the model's limit are skipped, and the reason is recorded in the evaluator logs. If this happens, point the text at narrower fields or switch to GPT 6 Luna. Each call is logged as an LLM span with its token usage and cost, so decision models appear in [cost tracking](/tracing/advanced/cost_tracking).
 
 ## Code evaluators
 

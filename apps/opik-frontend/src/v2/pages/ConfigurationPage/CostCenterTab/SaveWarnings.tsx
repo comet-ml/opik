@@ -1,5 +1,5 @@
 import React from "react";
-import WarningCallout from "./WarningCallout";
+import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 
 type SaveWarningsProps = React.HTMLAttributes<HTMLDivElement> & {
   warnings: string[];

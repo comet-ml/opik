@@ -42,12 +42,17 @@ public class MinIOContainerUtils {
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(MINIO_USER, MINIO_PASSWORD)))
                 .build()) {
-            if (!doesBucketExist(s3, MINIO_BUCKET)) {
-                s3.createBucket(CreateBucketRequest.builder().bucket(MINIO_BUCKET).build());
-            }
+            createBucketIfMissing(s3, MINIO_BUCKET);
         }
         System.setProperty("aws.accessKeyId", MINIO_USER);
         System.setProperty("aws.secretAccessKey", MINIO_PASSWORD);
+    }
+
+    /** The container is reused between test classes and reruns, so a bucket can already be there. */
+    public static void createBucketIfMissing(S3Client s3, String bucketName) {
+        if (!doesBucketExist(s3, bucketName)) {
+            s3.createBucket(CreateBucketRequest.builder().bucket(bucketName).build());
+        }
     }
 
     private static boolean doesBucketExist(S3Client s3Client, String bucketName) {

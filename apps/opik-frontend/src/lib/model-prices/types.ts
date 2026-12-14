@@ -102,6 +102,36 @@ export interface ModelPriceList {
   custom_rates_enabled?: boolean;
 }
 
+export type CatalogType = "default" | "override" | "custom" | "alias";
+
+export type ModelPriceRates = Record<PriceField, string | null>;
+
+export interface ModelPriceCatalogEntry {
+  model: string;
+  provider: string;
+  type: CatalogType;
+  mode: string | null;
+  built_in: ModelPriceRates | null;
+  prices: ModelPriceRates;
+  alias_prices: ModelPriceRates | null;
+  row: ModelPriceRow | null;
+  priced_by?: ModelPriceRowRef | null;
+}
+
+export interface ModelPriceRowRef {
+  model: string;
+  provider: string;
+}
+
+export interface ModelPriceCatalog {
+  version: number;
+  entries: ModelPriceCatalogEntry[];
+  // As on ModelPriceList: absent when custom rates are off for the organization.
+  fields?: ModelPriceFieldDef[] | null;
+  built_in_fields?: ModelPriceFieldDef[] | null;
+  custom_rates_enabled?: boolean;
+}
+
 export interface ModelPriceReplace {
   rows: ModelPriceRow[];
   // The whole list of fields after the change; absent keeps the saved fields, empty deletes them.

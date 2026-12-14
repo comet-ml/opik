@@ -56,7 +56,7 @@ async function sweepWorkspace(apiKey: string | null, workspaceName: string | nul
   await sweepWithPrefix('alerts', prefix, (p) => backend.listAlertsWithPrefix(p), (id) => backend.deleteAlertsBatch([id]));
   await sweepWithPrefix('optimizations', prefix, (p) => backend.listOptimizationsWithPrefix(p), (id) => backend.deleteOptimizationsBatch([id]));
   await sweepWithPrefix('datasets', prefix, (p) => backend.listDatasetsWithPrefix(p), (id) => backend.deleteDataset(id));
-  await sweepWithPrefix('projects', prefix, (p) => backend.listProjectsWithPrefix(p), (id) => backend.deleteProject(id));
+  await sweepWithPrefix('projects', prefix, (p) => backend.listProjectsWithPrefix(p), (id) => backend.deleteProjectWithInsightsViews(id));
 }
 
 async function globalTeardown() {

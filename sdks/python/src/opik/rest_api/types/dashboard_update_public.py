@@ -10,7 +10,11 @@ from .json_node_public import JsonNodePublic
 
 class DashboardUpdatePublic(UniversalBaseModel):
     name: typing.Optional[str] = None
-    type: typing.Optional[DashboardUpdatePublicType] = None
+    type: typing.Optional[DashboardUpdatePublicType] = pydantic.Field(default=None)
+    """
+    Deprecated: the dashboard type will be removed and dashboards will accept any widget type
+    """
+
     description: typing.Optional[str] = None
     config: typing.Optional[JsonNodePublic] = None
 

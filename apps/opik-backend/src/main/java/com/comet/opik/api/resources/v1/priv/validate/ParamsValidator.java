@@ -23,7 +23,11 @@ public class ParamsValidator {
     };
 
     public static Set<UUID> getIds(String idsQueryParam) {
-        var message = "Invalid query param ids '%s'".formatted(idsQueryParam);
+        return getIds(idsQueryParam, "ids");
+    }
+
+    private static Set<UUID> getIds(String idsQueryParam, String paramName) {
+        var message = "Invalid query param %s '%s'".formatted(paramName, idsQueryParam);
         try {
             return JsonUtils.readValue(idsQueryParam, LIST_UUID_TYPE_REFERENCE)
                     .stream()
@@ -32,6 +36,15 @@ public class ParamsValidator {
             log.warn(message, exception);
             throw new BadRequestException(message, exception);
         }
+    }
+
+    public static Set<UUID> getIds(String idsQueryParam, int maxSize, @NonNull String paramName) {
+        var ids = getIds(idsQueryParam, paramName);
+        if (ids.size() > maxSize) {
+            throw new BadRequestException(
+                    "Query param %s accepts at most '%d' ids, got '%d'".formatted(paramName, maxSize, ids.size()));
+        }
+        return ids;
     }
 
     public static <T> Set<T> get(String listParamValue, @NonNull Class<T> clazz, @NonNull String paramName) {

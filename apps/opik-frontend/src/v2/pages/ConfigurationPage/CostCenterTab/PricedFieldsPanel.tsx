@@ -5,7 +5,7 @@ import { Tag } from "@/ui/tag";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import { useToast } from "@/ui/use-toast";
-import useModelPrices from "@/api/model-prices/useModelPrices";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import {
   MAX_FIELDS,
   ModelPriceFieldDef,
@@ -17,6 +17,7 @@ import {
   describeRatePer,
   fieldsOf,
   isFieldInUseProblem,
+  organizationListOf,
   replaceFields,
   rowLabel,
   rowsRating,
@@ -118,7 +119,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
   const [dialog, setDialog] = useState<DialogTarget>();
   const [removing, setRemoving] = useState<ModelPriceFieldDef>();
   const { send } = useSaveModelPrices({ subject: "Priced fields" });
-  const { refetch } = useModelPrices();
+  const { refetch } = useModelPriceCatalog();
   const { toast } = useToast();
 
   // A dry run first, as the model drawer does, so a removal the backend refuses never half-saves.
@@ -132,7 +133,10 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
       let rows = rowsRating(request.rows, field.field_key);
       if (!rows.length) {
         const latest = await refetch();
-        rows = rowsRating(latest?.data?.rows ?? [], field.field_key);
+        rows = rowsRating(
+          latest?.data ? organizationListOf(latest.data).rows : [],
+          field.field_key,
+        );
       }
       return rows.length
         ? `${field.label} is still rated on ${modelNames(rows)}. Remove its rates from those models first.`

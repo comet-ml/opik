@@ -10,9 +10,8 @@ import {
   priceTypeOf,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
-import { cn } from "@/lib/utils";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import { CostNote } from "./CostCard";
+import { CostNote, CostSection } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
 import PriceTypeBadge from "./PriceTypeBadge";
 
@@ -44,7 +43,7 @@ type PriceDetailsProps = {
   showsPricesUsed: boolean;
   mismatch?: UsageHint[];
   notice?: React.ReactNode;
-  className?: string;
+  title?: React.ReactNode;
 };
 
 const PriceDetails: React.FC<PriceDetailsProps> = ({
@@ -57,7 +56,7 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
   showsPricesUsed,
   mismatch,
   notice,
-  className,
+  title,
 }) => {
   const { data: builtIns } = useBuiltInPrices({
     enabled: needsBuiltInPrices(resolution),
@@ -68,17 +67,14 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
     spans,
   )} would cost ${formatExactCost(today)} now.`;
 
-  return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {showsPricesUsed
-            ? `Prices used when ${spansText(spans)} ran`
-            : "Today's prices"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">· {statusText(spans)}</span>
-      </div>
+  const status = `${
+    showsPricesUsed
+      ? `Prices used when ${spansText(spans)} ran`
+      : "Today's prices"
+  }. ${statusText(spans)}.`;
+  const tag = priceTypeOf(resolution, builtIns);
+  const notes = (
+    <>
       {notice}
       {spans.changed > 0 && (
         <CostNote variant="warning">
@@ -95,10 +91,41 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
           )} used. ${todayNote}`}
         </CostNote>
       )}
+    </>
+  );
+  const lineItems = (
+    <>
       <CostLinesTable resolution={resolution} breakdown={{ lines, units }} />
       {hasPrice && mismatch && (
         <CostNote>{describeMismatch(mismatch)}</CostNote>
       )}
+    </>
+  );
+
+  if (title) {
+    return (
+      <>
+        <CostSection>
+          <div className="flex items-center justify-between gap-3">
+            {title}
+            <PriceTypeBadge tag={tag} size="md" />
+          </div>
+          <span className="comet-body-s text-muted-slate">{status}</span>
+          {notes}
+        </CostSection>
+        <CostSection>{lineItems}</CostSection>
+      </>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PriceTypeBadge tag={tag} />
+        <span className="text-muted-slate">{status}</span>
+      </div>
+      {notes}
+      {lineItems}
     </div>
   );
 };

@@ -267,9 +267,9 @@ class GuardrailsValidationsResourceTest {
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].type", equalTo("noul")))
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].instructions",
                         equalTo("Does the text promise a refund?")))
+                // The run id is all that names a trained model: the adapter is opik-inference's.
                 .withRequestBody(matchingJsonPath("$.questions['0.custom'].fine_tuned_model.run_id",
                         equalTo(runId.toString())))
-                // Where the adapter is lives with opik-inference: the run id is all that names the model.
                 .withRequestBody(notMatching(".*output_uri.*")));
 
         // A cell that serves no fine-tuned models refuses the question: fail closed, with that reason.

@@ -12,7 +12,6 @@ import {
 } from "@/store/DashboardStore";
 import PageBodyStickyContainer from "@/shared/PageBodyStickyContainer/PageBodyStickyContainer";
 import { EXPERIMENT_COMPARISON_TEMPLATE } from "@/lib/dashboard/templates";
-import { DASHBOARD_TYPE } from "@/types/dashboard";
 import { cn } from "@/lib/utils";
 
 interface ExperimentInsightsTabProps {
@@ -49,7 +48,6 @@ const ExperimentInsightsTab: React.FunctionComponent<
   useEffect(() => {
     setRuntimeConfig({
       experimentIds: experimentsIds,
-      dashboardType: DASHBOARD_TYPE.EXPERIMENTS,
     });
 
     return () => {

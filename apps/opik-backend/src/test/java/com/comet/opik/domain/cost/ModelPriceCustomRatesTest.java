@@ -82,6 +82,19 @@ class ModelPriceCustomRatesTest {
     }
 
     @Test
+    void rowSentWithoutRatesKeepsTheRatesOfTheStoredRowItUpdates() {
+        var spelledAsRequested = stored(fixed("gpt-5-mini", "1", rate("web_search_requests", "10")));
+        var withPrefix = stored(fixed("openai/gpt-5-mini", "1", rate("web_search_requests", "20")));
+        var omitted = ModelPriceDraft.builder().price(fixed("gpt-5-mini", "2")).customRatesOmitted(true).build();
+
+        var kept = ModelPriceDiff.keepOmittedRates(List.of(spelledAsRequested, withPrefix), List.of(omitted));
+        var diff = ModelPriceDiff.of(List.of(spelledAsRequested, withPrefix), kept);
+
+        assertThat(kept.getFirst().price().customRates()).isEqualTo(spelledAsRequested.price().customRates());
+        assertThat(diff.updated().getFirst().before()).isEqualTo(spelledAsRequested);
+    }
+
+    @Test
     void rateChangeIsAnUpdateButTheSameRateWithMoreDigitsIsNot() {
         var saved = stored(fixed("gpt-5-mini", "1", rate("web_search_requests", "10.0000000000")));
 

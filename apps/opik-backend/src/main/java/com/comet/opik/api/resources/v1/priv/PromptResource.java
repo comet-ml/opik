@@ -26,6 +26,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.ValidationUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
@@ -65,6 +66,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.UUID;
+
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 @Path("/v1/private/prompts")
 @Produces(MediaType.APPLICATION_JSON)
@@ -310,7 +313,10 @@ public class PromptResource {
         log.info("Creating prompt version commit '{}' on workspace_id '{}'", promptVersion.version().commit(),
                 workspaceId);
 
-        var createdVersion = promptService.createPromptVersion(promptVersion).block();
+        var createdVersion = promptService.createPromptVersion(promptVersion)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
 
         log.info("Created prompt version commit '{}'  with id '{}' on workspace_id '{}'",
                 promptVersion.version().commit(), createdVersion.id(), workspaceId);

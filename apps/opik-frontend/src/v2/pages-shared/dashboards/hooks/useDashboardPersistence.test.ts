@@ -2,12 +2,7 @@ import { renderHook, act } from "@testing-library/react";
 import { type Mock } from "vitest";
 
 import { useDashboardPersistence } from "./useDashboardPersistence";
-import {
-  Dashboard,
-  DashboardState,
-  DASHBOARD_TYPE,
-  DASHBOARD_SCOPE,
-} from "@/types/dashboard";
+import { Dashboard, DashboardState, DASHBOARD_SCOPE } from "@/types/dashboard";
 
 import useDashboardById from "@/api/dashboards/useDashboardById";
 import useDashboardUpdateMutation from "@/api/dashboards/useDashboardUpdateMutation";
@@ -58,7 +53,6 @@ const makeDashboard = (overrides?: Partial<Dashboard>): Dashboard => ({
   description: "",
   workspace_id: "ws-1",
   config: makeConfig(),
-  type: DASHBOARD_TYPE.MULTI_PROJECT,
   scope: DASHBOARD_SCOPE.INSIGHTS,
   created_at: "2025-01-01T00:00:00Z",
   last_updated_at: "2025-01-01T00:00:00Z",

@@ -44,10 +44,12 @@ def get_project_url_by_workspace(
     ui_url = get_ui_url()
 
     project_path = urllib.parse.quote(
-        f"{workspace}/redirect/projects?name={project_name}",
-        safe=ALLOWED_URL_CHARACTERS,
+        f"{workspace}/redirect/projects", safe=ALLOWED_URL_CHARACTERS
     )
-    return urllib.parse.urljoin(ui_url, project_path)
+    # Encode the whole name: an "&" left as is would end it, so "R&D" would be
+    # read as name=R.
+    query = urllib.parse.urlencode({"name": project_name}, quote_via=urllib.parse.quote)
+    return urllib.parse.urljoin(ui_url, f"{project_path}?{query}")
 
 
 def get_project_url_by_trace_id(trace_id: str, url_override: str) -> str:
