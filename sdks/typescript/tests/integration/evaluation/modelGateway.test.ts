@@ -69,14 +69,14 @@ describe.skipIf(!shouldRunApiTests)("Model Gateway Integration", () => {
       expect(result.testResults[0].testCase.taskOutput.output).toBeDefined();
     }, 60000);
 
-    it.skipIf(!hasOpenAiApiKey())("should work with modelId string (gpt-5.4-mini)", async () => {
+    it.skipIf(!hasOpenAiApiKey())("should work with modelId string (gpt-4o)", async () => {
       const dataset = await createQADataset(client);
       createdDatasetNames.push(dataset.name);
 
       const result = await evaluatePrompt({
         dataset,
         messages: [{ role: "user", content: "{{question}}" }],
-        model: "gpt-5.4-mini",
+        model: "gpt-4o",
         nbSamples: 1,
       });
 
