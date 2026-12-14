@@ -54,6 +54,13 @@ data:
       keepalive 16;
     }
     {{- end }}
+    {{- $mcp := index .Values "opik-mcp" }}
+    {{- if and (kindIs "bool" $mcp.enabled) $mcp.enabled }}
+    upstream opik-mcp {
+      server opik-mcp:8080;
+      keepalive 16;
+    }
+    {{- end }}
     {{- if .Values.localFE }}
     upstream local-fe {
       server {{ .Values.localFEAddress }};
@@ -244,6 +251,22 @@ data:
         location {{ $rootPath }}/api/ {
           try_files /dev/null @api;
         }
+        {{- if and (kindIs "bool" $mcp.enabled) $mcp.enabled }}
+
+        # MCP server (Streamable HTTP, no auth). The server always listens on
+        # /api/v1/mcp; X-Forwarded-Prefix tells it where the UI lives for links.
+        location = {{ $rootPath }}/api/v1/mcp {
+            rewrite ^.*$ /api/v1/mcp break;
+            proxy_pass http://opik-mcp;
+            # Host keeps its port; a proxy in front passes X-Forwarded-Host/Proto through.
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Prefix "{{ $rootPath }}";
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 3600;
+        }
+        {{- end }}
         {{- if .Values.mcpOAuth.enabled }}
 
         # MCP OAuth — issuer at {{ $rootPath | default "/" }}.

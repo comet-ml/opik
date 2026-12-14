@@ -29,6 +29,10 @@ $OPIK_CONTAINERS = @(
     "opik-frontend-1"
 )
 
+$MCP_CONTAINERS = @(
+    "opik-opik-mcp-1"
+)
+
 $GUARDRAILS_CONTAINERS = @(
     "opik-guardrails-backend-1"
 )
@@ -56,6 +60,9 @@ function Get-Containers {
     } else {
         # Full Opik (default)
         $containers = $INFRA_CONTAINERS + $BACKEND_CONTAINERS + $OPIK_CONTAINERS
+        if ($MCP_ENABLED) {
+            $containers += $MCP_CONTAINERS
+        }
     }
     
     # Add guardrails containers if enabled
@@ -112,6 +119,9 @@ function Get-DockerComposeCommand {
     } else {
         # Full Opik (default) - includes all dependencies
         $dockerArgs += "--profile", "opik"
+        if ($MCP_ENABLED) {
+            $dockerArgs += "--profile", "mcp"
+        }
     }
     
     # Always add guardrails profile if enabled
@@ -204,6 +214,7 @@ function Show-Usage {
     Write-Host '  --local-be        Start all services EXCEPT backend (for local backend development)'
     Write-Host '  --local-be-fe     Start only infrastructure + Python backend (for local backend + frontend development)'
     Write-Host '  --guardrails      Enable guardrails profile (can be combined with other flags)'
+    Write-Host '  --no-mcp          Don''t start the MCP server (served at /api/v1/mcp with the full suite)'
     Write-Host '  --help            Show this help message'
     Write-Host ''
     Write-Host 'If no option is passed, the script will start missing containers and then show the system status.'
@@ -663,6 +674,11 @@ function Show-Banner {
         Write-Host '║  🛠️  Install the Python SDK:                                     ║'
         Write-Host '║    - Be sure Python 3.x is installed and available via PATH     ║'
         Write-Host '║    - `pip install opik` # (or `py -m pip install opik`)         ║'
+        if ($MCP_ENABLED) {
+            Write-Host '║                                                                 ║'
+            Write-Host '║  🔌 Connect an MCP client:                                      ║'
+            Write-Host "║     $uiUrl/api/v1/mcp                            ║"
+        }
     }
     Write-Host '║                                                                 ║'
     Write-Host '║  📚 Documentation: https://www.comet.com/docs/opik/             ║'
@@ -696,6 +712,9 @@ function Get-StartCommand {
     if ($GUARDRAILS_ENABLED) {
         $cmd += " --guardrails"
     }
+    if (-not $MCP_ENABLED) {
+        $cmd += " --no-mcp"
+    }
 
     return $cmd
 }
@@ -715,6 +734,9 @@ function Get-VerifyCommand {
     if ($GUARDRAILS_ENABLED) {
         $cmd += " --guardrails"
     }
+    if (-not $MCP_ENABLED) {
+        $cmd += " --no-mcp"
+    }
 
     return "$cmd --verify"
 }
@@ -723,6 +745,7 @@ $BUILD_MODE = $false
 $DEBUG_MODE = $false
 $PORT_MAPPING = $false
 $GUARDRAILS_ENABLED = $false
+$MCP_ENABLED = $true
 # PowerShell persists environment variables across script runs, so we need to reset them
 $env:OPIK_REVERSE_PROXY_URL = ""
 $env:OPIK_FRONTEND_FLAVOR = "default"
@@ -787,6 +810,11 @@ if ($options -contains '--guardrails') {
     $options = $options | Where-Object { $_ -ne '--guardrails' }
 }
 
+if ($options -contains '--no-mcp') {
+    $MCP_ENABLED = $false
+    $options = $options | Where-Object { $_ -ne '--no-mcp' }
+}
+
 # Count active partial profiles
 $PROFILE_COUNT = 0
 if ($INFRA) { $PROFILE_COUNT++ }
@@ -826,10 +854,13 @@ switch ($option) {
         }
     }
     '--stop' {
+        # Include the MCP server even with --no-mcp, so it never outlives the stack.
+        $MCP_ENABLED = $true
         Stop-Containers
         exit $LASTEXITCODE
     }
     '--clean' {
+        $MCP_ENABLED = $true
         Remove-OpikData
         exit $LASTEXITCODE
     }

@@ -50,3 +50,18 @@ No personally identifiable information is collected and no user data is sent to 
   }
 }
 ```
+
+## MCP server
+
+When the deployment runs the [MCP server](/self-host/configure/mcp-server), it
+reports how its tools are used: which tool and operation ran, whether it failed and
+how, how long it took and how large the answer was, the server version and the name
+of the agent app. It also sends a random install ID, a hash of the machine ID and
+the workspace name, which is `default` in open-source Opik. It never sends trace,
+span or prompt content.
+
+The server follows `OPIK_USAGE_REPORT_ENABLED`: with `./opik.sh`, setting it to
+`false` turns off both. In the Helm chart, also set
+`opik-mcp.env.OPIK_MCP_ANALYTICS_ENABLED` and `opik-mcp.env.OPIK_MCP_SENTRY_ENABLED`
+to `"false"`. The second one turns off error reports, which carry the error type
+and stack trace.

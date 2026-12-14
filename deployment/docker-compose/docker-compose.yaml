@@ -495,6 +495,35 @@ services:
       # NGINX_EXTRA_ACCESS_LOG: access_log syslog:server=otel-collector:5140 logger-json;
       # NGINX_EXTRA_ERROR_LOG: error_log syslog:server=otel-collector:5140 error;
 
+  opik-mcp:
+    # Bump together with the opik-mcp chart and image tag in the Helm chart.
+    image: ghcr.io/comet-ml/opik-mcp:${OPIK_MCP_VERSION:-3.0.16}
+    pull_policy: ${OPIK_MCP_PULL_POLICY:-missing}
+    profiles:
+      - mcp
+    hostname: opik-mcp
+    environment:
+      OPIK_URL: http://backend:8080
+      OPIK_MCP_AUTH: none
+      OPIK_MCP_HOST: 0.0.0.0
+      OPIK_MCP_PORT: 8080
+      OPIK_MCP_HTTP_PATH: /api/v1/mcp
+      OPIK_MCP_PUBLIC_UI_URL: ${OPIK_MCP_PUBLIC_UI_URL:-}
+      OPIK_MCP_DEPLOYMENT: oss-hosted
+      OPIK_MCP_ANALYTICS_SOURCE: ""
+      # Follows the backend's anonymous usage statistics switch.
+      OPIK_MCP_ANALYTICS_ENABLED: ${OPIK_USAGE_REPORT_ENABLED:-true}
+      OPIK_MCP_SENTRY_ENABLED: ${OPIK_USAGE_REPORT_ENABLED:-true}
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
   # Jaeger - receives traces via OTLP
   jaeger:
     image: jaegertracing/all-in-one:latest

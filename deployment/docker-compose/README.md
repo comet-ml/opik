@@ -66,6 +66,7 @@ Instead of running `docker compose` directly, you can use the `opik.sh` script (
 | `--infra`      | Start only the infrastructure services (MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.) |
 | `--backend`    | Start the infrastructure and backend services                                            |
 | `--guardrails` | Enable guardrails, can be combined with the other start options                          |
+| `--no-mcp`     | Don't start the MCP server at `/api/v1/mcp`                                              |
 | `--build`      | Build the containers from source before starting                                         |
 | `--verify`     | Check that all containers are healthy                                                    |
 | `--stop`       | Stop all containers                                                                      |

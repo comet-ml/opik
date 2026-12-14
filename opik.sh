@@ -10,6 +10,7 @@ init_worktree_ports
 INFRA_CONTAINERS=("${COMPOSE_PROJECT_NAME}-clickhouse-1" "${COMPOSE_PROJECT_NAME}-mysql-1" "${COMPOSE_PROJECT_NAME}-redis-1" "${COMPOSE_PROJECT_NAME}-minio-1" "${COMPOSE_PROJECT_NAME}-zookeeper-1")
 BACKEND_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1" "${COMPOSE_PROJECT_NAME}-backend-1")
 OPIK_CONTAINERS=("${COMPOSE_PROJECT_NAME}-frontend-1")
+MCP_CONTAINER="${COMPOSE_PROJECT_NAME}-opik-mcp-1"
 LOCAL_BE_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1" "${COMPOSE_PROJECT_NAME}-frontend-1")
 LOCAL_BE_FE_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1")
 
@@ -44,6 +45,9 @@ set_containers_for_profile() {
   else
     # Full Opik (default)
     CONTAINERS=("${INFRA_CONTAINERS[@]}" "${BACKEND_CONTAINERS[@]}" "${OPIK_CONTAINERS[@]}")
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      CONTAINERS+=("$MCP_CONTAINER")
+    fi
   fi
   
   # Add guardrails containers if enabled
@@ -66,6 +70,9 @@ get_verify_cmd() {
   fi
   if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
     cmd="$cmd $(guardrails_flag)"
+  fi
+  if [[ "$MCP_ENABLED" != "true" ]]; then
+    cmd="$cmd --no-mcp"
   fi
   echo "$cmd --verify"
 }
@@ -92,6 +99,9 @@ get_start_cmd() {
   fi
   if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
     cmd="$cmd $(guardrails_flag)"
+  fi
+  if [[ "$MCP_ENABLED" != "true" ]]; then
+    cmd="$cmd --no-mcp"
   fi
   echo "$cmd"
 }
@@ -251,6 +261,9 @@ get_docker_compose_cmd() {
   else
     # Full Opik (default) - includes all dependencies
     cmd="$cmd --profile opik"
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      cmd="$cmd --profile mcp"
+    fi
   fi
 
   # Always add guardrails profile if enabled
@@ -305,6 +318,7 @@ print_usage() {
   echo "  --local-be-fe   Start only infrastructure + Python backend (for local backend + frontend development)"
   echo "  --guardrails    Enable guardrails (GPU image; runs on CPU when no GPU is present)"
   echo "  --guardrails-cpu  Enable guardrails using the CPU-only image built from source (no GPU required)"
+  echo "  --no-mcp        Don't start the MCP server (served at /api/v1/mcp with the full suite)"
   echo "  --help          Show this help message"
   echo ""
   echo "If no option is passed, the script will start missing containers and then show the system status."
@@ -602,6 +616,11 @@ print_banner() {
     echo "║  🛠️  Install the Python SDK:                                     ║"
     echo "║     \$ python --version                                          ║"
     echo "║     \$ pip install opik                                          ║"
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      echo "║                                                                 ║"
+      echo "║  🔌 Connect an MCP client:                                      ║"
+      echo "║     $ui_url/api/v1/mcp                            ║"
+    fi
   fi
   echo "║                                                                 ║"
   echo "║  📚 Documentation: https://www.comet.com/docs/opik/             ║"
@@ -729,6 +748,8 @@ GUARDRAILS_ENABLED=false
 GUARDRAILS_MODE=gpu
 export TOGGLE_GUARDRAILS_ENABLED=false
 export OPIK_FRONTEND_FLAVOR=default
+# Default: MCP server on (full suite only)
+MCP_ENABLED=true
 # Default: full opik (all profiles)
 INFRA=false
 BACKEND=false
@@ -832,6 +853,12 @@ elif [[ "$*" == *"--guardrails"* ]]; then
   set -- "${REMAINING_ARGS[@]}"
 fi
 
+if [[ "$*" == *"--no-mcp"* ]]; then
+  MCP_ENABLED=false
+  remove_flag --no-mcp "$@"
+  set -- "${REMAINING_ARGS[@]}"
+fi
+
 # Count active partial profiles
 PROFILE_COUNT=0
 [[ "$INFRA" == "true" ]] && ((PROFILE_COUNT++))
@@ -872,10 +899,13 @@ case "$1" in
     fi
     ;;
   --stop)
+    # Include the MCP server even with --no-mcp, so it never outlives the stack.
+    MCP_ENABLED=true
     stop_containers
     exit $?
     ;;
   --clean)
+    MCP_ENABLED=true
     clean_data
     exit $?
     ;;

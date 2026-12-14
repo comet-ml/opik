@@ -1,0 +1,66 @@
+---
+title: MCP server
+headline: MCP server | Opik Documentation
+og:title: MCP server — Opik
+og:description: Serve Opik's MCP server from your open-source Opik deployment so coding agents connect with a URL and no local install.
+og:site_name: Opik Documentation
+subtitle: Let coding agents connect to your deployment with a URL
+---
+
+[Opik's MCP server](/mcp-server) lets a coding agent such as Claude Code, Cursor or
+VS Code read your traces, score them and manage prompts. Open-source Opik can serve
+it next to the UI, at `<your Opik URL>/api/v1/mcp`. Agents connect to that URL and
+need nothing installed on their machine.
+
+Like the rest of open-source Opik, the server has no sign-in. Anyone who can open
+your Opik UI can also connect an agent to it.
+
+## Docker Compose
+
+`./opik.sh` starts the MCP server with the full suite. The banner prints its URL,
+for example `http://localhost:5173/api/v1/mcp`.
+
+To run Opik without it, start with `--no-mcp`:
+
+```bash
+./opik.sh --no-mcp
+```
+
+The URL then answers `404`.
+
+## Kubernetes
+
+The Helm chart ships the server off. Turn it on with `opik-mcp.enabled`:
+
+```bash
+helm upgrade --install opik -n opik opik/opik -f <your-values>.yaml --set opik-mcp.enabled=true
+```
+
+Pass your values file rather than `--reuse-values`, which skips the chart's defaults for the
+new server.
+
+The frontend then routes `<rootPath>/api/v1/mcp` to it. If you set `nameOverride`,
+point `opik-mcp.env.OPIK_URL` at your backend service.
+
+## Connect an agent
+
+Add the URL as a remote MCP server. For Claude Code:
+
+```bash
+claude mcp add --transport http opik http://localhost:5173/api/v1/mcp
+```
+
+Other clients take the same URL. See
+[Advanced setup](/mcp-server/advanced-setup#open-source-opik).
+
+## Links in answers
+
+The server links each trace, span and project to your Opik UI. It builds the links
+from the address the agent connected to. If agents reach Opik through an address
+other than the one people open in the browser, set `OPIK_MCP_PUBLIC_UI_URL` on the
+server to the browser address, such as `https://opik.example.com`.
+
+## Usage statistics
+
+The server sends anonymous usage statistics, as the backend does. It stops when you
+turn the backend's off. See [Anonymous usage statistics](/self-host/configure/anonymous_usage_statistics#mcp-server).
