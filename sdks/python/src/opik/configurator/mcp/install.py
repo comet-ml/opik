@@ -128,15 +128,23 @@ def setup_mcp_server(
     # fall back to the local `uvx opik-mcp` server. The probe — not the
     # deployment type — drives the choice, so a deployment that gains the hosted
     # server later is picked up with no code change.
-    if force_local_server:
-        hosted_mcp_url = None
-    else:
+    hosted_mcp_url: Optional[str] = None
+    hosted_needs_sign_in = False
+    if not force_local_server:
         with display.step("Looking for a hosted Opik MCP server"):
-            hosted_mcp_url = mcp_detection.detect_hosted_mcp_server(
-                base_url=base_url,
-                api_url=api_url,
-                check_tls_certificate=check_tls_certificate,
-            )
+            if not use_local:
+                hosted_mcp_url = mcp_detection.detect_hosted_mcp_server(
+                    base_url=base_url,
+                    api_url=api_url,
+                    check_tls_certificate=check_tls_certificate,
+                )
+                hosted_needs_sign_in = hosted_mcp_url is not None
+            # Open-source Opik has no sign-in to advertise. Probed after the OAuth
+            # one too: under a `/opik` root path it looks like a Comet deployment.
+            if hosted_mcp_url is None:
+                hosted_mcp_url = mcp_detection.detect_open_source_mcp_server(
+                    api_url=api_url, check_tls_certificate=check_tls_certificate
+                )
     if hosted_mcp_url is not None:
         connection_mode = mcp_spec.McpConnectionMode.REMOTE
     else:
@@ -145,6 +153,7 @@ def setup_mcp_server(
     server_spec, unavailable_reason = _create_server_spec(
         connection_mode=connection_mode,
         hosted_mcp_url=hosted_mcp_url,
+        hosted_needs_sign_in=hosted_needs_sign_in,
         api_key=api_key,
         workspace=workspace,
         base_url=base_url,
@@ -210,7 +219,7 @@ def setup_mcp_server(
         # told to look never finds out why it went quiet. The view carries this
         # to its closing block, which `cli.assistants` prints after the skill
         # pack — by then the spec is out of scope.
-        needs_sign_in=isinstance(server_spec, mcp_spec.RemoteServerSpec),
+        needs_sign_in=server_spec.needs_sign_in,
     )
 
     confirmation = _confirm_targets(candidates, host_keys, assume_confirmed, display)
@@ -322,7 +331,7 @@ def setup_mcp_server(
         stale_tool=stale_tool,
         next_steps=tuple(
             mcp_view.next_steps(
-                isinstance(server_spec, mcp_spec.RemoteServerSpec),
+                server_spec.needs_sign_in,
                 [pair for pair in zip(selected_targets, results) if pair[1].succeeded],
             )
         ),
@@ -369,8 +378,10 @@ def _deployment_label(
 
 
 def _transport_label(server_spec: mcp_spec.McpServerSpec) -> str:
-    if isinstance(server_spec, mcp_spec.RemoteServerSpec):
+    if server_spec.needs_sign_in:
         return "Hosted server, browser sign-in on first connect"
+    if isinstance(server_spec, mcp_spec.RemoteServerSpec):
+        return "Hosted server, no sign-in"
     return "Local server via uvx, credentials in the host config"
 
 
@@ -535,6 +546,11 @@ def _verify(
     check_tls_certificate: bool,
 ) -> mcp_verification.VerificationResult:
     if isinstance(server_spec, mcp_spec.RemoteServerSpec):
+        if not server_spec.needs_sign_in:
+            return mcp_verification.verify_open_endpoint(
+                mcp_url=server_spec.url,
+                check_tls_certificate=check_tls_certificate,
+            )
         return mcp_verification.verify_hosted_endpoint(
             mcp_url=server_spec.url,
             check_tls_certificate=check_tls_certificate,
@@ -650,6 +666,7 @@ def _uv_install_hint() -> str:
 def _create_server_spec(
     connection_mode: mcp_spec.McpConnectionMode,
     hosted_mcp_url: Optional[str],
+    hosted_needs_sign_in: bool,
     api_key: Optional[str],
     workspace: Optional[str],
     base_url: str,
@@ -665,7 +682,12 @@ def _create_server_spec(
     """
     if connection_mode is mcp_spec.McpConnectionMode.REMOTE:
         assert hosted_mcp_url is not None  # guaranteed by the caller's probe
-        return mcp_spec.RemoteServerSpec(url=hosted_mcp_url), None
+        return (
+            mcp_spec.RemoteServerSpec(
+                url=hosted_mcp_url, needs_sign_in=hosted_needs_sign_in
+            ),
+            None,
+        )
 
     if connection_mode is mcp_spec.McpConnectionMode.LOCAL_STDIO:
         uvx_executable = shutil.which("uvx")
