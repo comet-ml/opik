@@ -85,6 +85,7 @@ describe("OpikCostCenterLink", () => {
 
     render(<OpikCostCenterLink label={LABEL} />);
 
+    expect(screen.getByText(LABEL)).toBeVisible();
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
