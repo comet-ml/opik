@@ -24,7 +24,7 @@ import {
   UsageKeyRead,
   usageKeysRead,
 } from "@/lib/model-prices";
-import PricedFieldDialog from "./PricedFieldDialog";
+import PricedFieldSheet from "./PricedFieldSheet";
 import useSaveModelPrices, { SaveOutcome } from "./useSaveModelPrices";
 
 type PricedFieldsPanelProps = {
@@ -32,7 +32,7 @@ type PricedFieldsPanelProps = {
   canEdit: boolean;
 };
 
-type DialogTarget = { field?: ModelPriceFieldDef };
+type EditorTarget = { field?: ModelPriceFieldDef };
 
 const SHOWN_MODELS = 3;
 
@@ -116,7 +116,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
 }) => {
   const fields = fieldsOf(list);
   const atFieldLimit = (list.fields?.length ?? 0) >= MAX_FIELDS;
-  const [dialog, setDialog] = useState<DialogTarget>();
+  const [editor, setEditor] = useState<EditorTarget>();
   const [removing, setRemoving] = useState<ModelPriceFieldDef>();
   const { send } = useSaveModelPrices({ subject: "Priced fields" });
   const { refetch } = useModelPriceCatalog();
@@ -169,10 +169,11 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
     <div className="flex flex-col gap-3" data-testid="priced-fields-panel">
       <div className="flex items-start justify-between gap-4">
         <p className="comet-body-s max-w-[720px] text-muted-slate">
-          Fields Opik reads from each span&apos;s usage besides tokens. Set a
-          rate for one on a model to bill it there. Without a rate, a built-in
-          field bills at Opik&apos;s built-in price, and your own fields cost
-          nothing.
+          Fields Opik reads from each span&apos;s usage besides tokens. A field
+          is usually added from a model&apos;s prices, by typing its usage key;
+          here you can rename it or change how it&apos;s counted. Without a
+          rate, a built-in field bills at Opik&apos;s built-in price, and your
+          own fields cost nothing.
         </p>
         {canEdit && (
           <TooltipWrapper content={atFieldLimit ? ADD_BLOCKED_REASON : null}>
@@ -182,7 +183,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
               aria-disabled={atFieldLimit || undefined}
               aria-describedby={atFieldLimit ? ADD_BLOCKED_ID : undefined}
               className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-              onClick={() => !atFieldLimit && setDialog({})}
+              onClick={() => !atFieldLimit && setEditor({})}
             >
               <Plus className="mr-1 size-4" />
               Add field
@@ -250,7 +251,7 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
                           variant="ghost"
                           size="icon-sm"
                           aria-label={`Edit ${field.label}`}
-                          onClick={() => setDialog({ field })}
+                          onClick={() => setEditor({ field })}
                         >
                           <Pencil className="size-3.5" />
                         </Button>
@@ -286,12 +287,12 @@ const PricedFieldsPanel: React.FC<PricedFieldsPanelProps> = ({
         </table>
       </div>
 
-      {dialog && (
-        <PricedFieldDialog
-          open={Boolean(dialog)}
-          setOpen={(open) => !open && setDialog(undefined)}
+      {editor && (
+        <PricedFieldSheet
+          open={Boolean(editor)}
+          setOpen={(open) => !open && setEditor(undefined)}
           list={list}
-          field={dialog.field}
+          field={editor.field}
         />
       )}
       {removing && (

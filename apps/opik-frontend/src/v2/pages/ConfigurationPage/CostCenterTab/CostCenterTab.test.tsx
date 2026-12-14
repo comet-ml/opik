@@ -4039,7 +4039,9 @@ describe("CostCenterTab", () => {
       withRates(false);
       renderTab(ADMIN);
 
-      expect(screen.queryByText("Priced fields")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Manage fields" }),
+      ).toBeNull();
       expect(
         screen.queryByRole("columnheader", { name: /Custom rates/ }),
       ).toBeNull();
@@ -4507,11 +4509,40 @@ describe("CostCenterTab", () => {
       expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
     });
 
+    it("opens Manage fields from the prices and goes back to them", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
+      expect(screen.getByTestId("priced-fields-panel")).toBeInTheDocument();
+      expect(screen.queryByText("gpt-4o-mini")).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Back to model prices" }),
+      );
+      expect(screen.queryByTestId("priced-fields-panel")).toBeNull();
+      expect(rowOf("gpt-4o")).toBeInTheDocument();
+    });
+
+    it("edits a field in a side panel, not a centered dialog", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit Web searches" }),
+      );
+
+      const panel = screen.getByRole("dialog", { name: "Edit priced field" });
+      expect(panel).toHaveClass("inset-y-0", "right-0");
+      expect(within(panel).getByLabelText("Name")).toHaveValue("Web searches");
+    });
+
     it("lists built-in and organization fields, and won't remove one a model rates", () => {
       withRates();
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       const panel = screen.getByTestId("priced-fields-panel");
       expect(within(panel).getByText("Audio input tokens")).toBeInTheDocument();
       expect(within(panel).getByText("Built-in")).toBeInTheDocument();
@@ -4546,7 +4577,7 @@ describe("CostCenterTab", () => {
       });
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       const add = screen.getByRole("button", { name: "Add field" });
       expect(add).toHaveAttribute("aria-disabled", "true");
       expect(add).toHaveAccessibleDescription(
@@ -4563,7 +4594,7 @@ describe("CostCenterTab", () => {
       );
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
       fireEvent.change(screen.getByLabelText("Usage key"), {
         target: { value: "original_usage.audio_seconds" },
@@ -4609,7 +4640,7 @@ describe("CostCenterTab", () => {
       );
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
       fireEvent.change(screen.getByLabelText("Usage key"), {
         target: { value: "audio_seconds" },
@@ -4626,7 +4657,7 @@ describe("CostCenterTab", () => {
       withRates();
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
       const dialog = screen.getByRole("dialog");
 
@@ -4646,7 +4677,7 @@ describe("CostCenterTab", () => {
       withRates();
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
       fireEvent.keyDown(screen.getByLabelText("Usage key"), { key: "Escape" });
       await waitFor(() =>
@@ -4679,7 +4710,7 @@ describe("CostCenterTab", () => {
     };
     const openFields = () => {
       renderTab(ADMIN);
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       return screen.getByTestId("priced-fields-panel");
     };
     const refuse = (code: string, message: string) =>
@@ -5021,7 +5052,7 @@ describe("CostCenterTab", () => {
       withRates();
       renderTab(ADMIN);
 
-      fireEvent.click(screen.getByText("Priced fields"));
+      fireEvent.click(screen.getByRole("button", { name: "Manage fields" }));
       fireEvent.click(screen.getByRole("button", { name: "Add field" }));
       fireEvent.change(screen.getByLabelText("Usage key"), {
         target: { value: "promptTokens" },

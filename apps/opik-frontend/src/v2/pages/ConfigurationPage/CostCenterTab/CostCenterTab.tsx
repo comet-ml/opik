@@ -8,7 +8,13 @@ import React, {
 import useLocalStorageState from "use-local-storage-state";
 import { JsonParam } from "use-query-params";
 import { ColumnSort, OnChangeFn } from "@tanstack/react-table";
-import { History as HistoryIcon, Layers, Plus } from "lucide-react";
+import {
+  ArrowLeft,
+  History as HistoryIcon,
+  Layers,
+  Plus,
+  Settings2,
+} from "lucide-react";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
 import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
@@ -62,7 +68,6 @@ import ModelPriceDrawer, {
 } from "./ModelPriceDrawer";
 import BatchUpdateDrawer from "./BatchUpdateDrawer";
 import PricedFieldsPanel from "./PricedFieldsPanel";
-import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import PriceColumnsButton from "./PriceColumnsButton";
 
 const HISTORY_PAGE = { size: 1000 };
@@ -458,27 +463,21 @@ const CostCenterTab: React.FC = () => {
         {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
       />
 
-      {customRatesEnabled && (
-        <ToggleGroup
-          type="single"
-          value={view}
-          onValueChange={(value) =>
-            value && setView(value as "prices" | "fields")
-          }
-          variant="secondary"
-          className="mb-4 w-fit"
-        >
-          <ToggleGroupItem value="prices" size="sm">
-            Model prices
-          </ToggleGroupItem>
-          <ToggleGroupItem value="fields" size="sm">
-            Priced fields
-          </ToggleGroupItem>
-        </ToggleGroup>
-      )}
-
       {customRatesEnabled && view === "fields" ? (
-        <PricedFieldsPanel list={list} canEdit={canEdit} />
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Back to model prices"
+              onClick={() => setView("prices")}
+            >
+              <ArrowLeft className="size-4" />
+            </Button>
+            <h3 className="comet-title-xs">Manage fields</h3>
+          </div>
+          <PricedFieldsPanel list={list} canEdit={canEdit} />
+        </div>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-start gap-1.5">
@@ -524,6 +523,16 @@ const CostCenterTab: React.FC = () => {
                 order={columnsOrder}
                 onOrderChange={setColumnsOrder}
               />
+              {customRatesEnabled && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setView("fields")}
+                >
+                  <Settings2 className="mr-1.5 size-3.5" />
+                  Manage fields
+                </Button>
+              )}
               {historyEntries.length > 0 && (
                 <TooltipWrapper content="History">
                   <Button

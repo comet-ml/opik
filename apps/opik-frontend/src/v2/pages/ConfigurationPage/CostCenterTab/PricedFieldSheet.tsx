@@ -1,15 +1,7 @@
 import React, { useState } from "react";
 import isEqual from "lodash/isEqual";
 import { Button } from "@/ui/button";
-import {
-  Dialog,
-  DialogAutoScrollBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetTopBar } from "@/ui/sheet";
 import { Input } from "@/ui/input";
 import { Label } from "@/ui/label";
 import { Textarea } from "@/ui/textarea";
@@ -38,7 +30,7 @@ import {
 } from "@/lib/model-prices";
 import useSaveModelPrices, { failureMessageOf } from "./useSaveModelPrices";
 
-type PricedFieldDialogProps = {
+type PricedFieldSheetProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   list: ModelPriceList;
@@ -64,7 +56,7 @@ const errorIdOf = (name: string) => `priced-field-${name}-error`;
 const matchesField = (problem: ModelPriceProblem, name: string) =>
   problem.field === name || Boolean(problem.field?.endsWith(`.${name}`));
 
-const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
+const PricedFieldSheet: React.FC<PricedFieldSheetProps> = ({
   open,
   setOpen,
   list,
@@ -202,22 +194,26 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
       : undefined;
 
   return (
-    <Dialog
+    <Sheet
       open={open}
       onOpenChange={(isOpen) => (isOpen ? setOpen(true) : requestClose())}
     >
-      <DialogContent className="max-w-lg sm:max-w-[560px]">
-        <DialogHeader>
-          <DialogTitle>
-            {isNew ? "Add priced field" : "Edit priced field"}
-          </DialogTitle>
-          <DialogDescription>
+      <SheetContent
+        side="right"
+        className="flex w-full max-w-none flex-col p-0 sm:max-w-[560px]"
+        header={
+          <SheetTopBar
+            variant="form"
+            title={isNew ? "Add priced field" : "Edit priced field"}
+          />
+        }
+      >
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6">
+          <SheetDescription className="comet-body-s text-muted-slate">
             A priced field reads a number from each span&apos;s usage. Models
             bill it at the rate they set for it, and a model without a rate
             bills nothing for it.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogAutoScrollBody>
+          </SheetDescription>
           <form
             id={FORM_ID}
             className="flex flex-col gap-4"
@@ -355,15 +351,15 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
               <p className="comet-body-xs text-destructive">{failure}</p>
             )}
           </form>
-        </DialogAutoScrollBody>
-        <DialogFooter>
-          <Button variant="outline" onClick={requestClose}>
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t px-6 py-3">
+          <Button size="sm" variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          <Button type="submit" form={FORM_ID} disabled={isSaving}>
+          <Button size="sm" type="submit" form={FORM_ID} disabled={isSaving}>
             {isNew ? "Add field" : "Save field"}
           </Button>
-        </DialogFooter>
+        </div>
         <ConfirmDialog
           open={isConfirmingDiscard}
           setOpen={setIsConfirmingDiscard}
@@ -374,9 +370,9 @@ const PricedFieldDialog: React.FC<PricedFieldDialogProps> = ({
           cancelText="Keep editing"
           confirmButtonVariant="destructive"
         />
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 };
 
-export default PricedFieldDialog;
+export default PricedFieldSheet;
