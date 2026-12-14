@@ -16,11 +16,23 @@ const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {
   const isInsideComet = usePluginsStore((state) =>
     Boolean(state.CollaboratorsTab),
   );
+  const OpikCostCenterLink = usePluginsStore(
+    (state) => state.OpikCostCenterLink,
+  );
 
   if (isInsideComet) {
+    const adminPath = `An organization admin can ${action} in Admin → Organization → `;
     return (
       <p className="comet-body-xs text-muted-slate">
-        {`An organization admin can ${action} in Admin → Organization → Opik cost center.`}
+        {OpikCostCenterLink ? (
+          <>
+            <span>{adminPath}</span>
+            <OpikCostCenterLink label="Opik cost center" />
+            <span>.</span>
+          </>
+        ) : (
+          `${adminPath}Opik cost center.`
+        )}
       </p>
     );
   }

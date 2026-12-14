@@ -2,12 +2,17 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/ui/tooltip";
+import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
+import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
 import { CostBreakdownTarget } from "./types";
 
 const { isEnabled, plugin, navigate } = vi.hoisted(() => ({
   isEnabled: vi.fn(),
-  plugin: { CollaboratorsTab: null as unknown },
+  plugin: {
+    CollaboratorsTab: null as unknown,
+    OpikCostCenterLink: null as unknown,
+  },
   navigate: vi.fn(),
 }));
 
@@ -17,11 +22,30 @@ vi.mock("@/contexts/feature-toggles-provider", () => ({
 
 vi.mock("@/store/PluginsStore", () => ({
   default: (selector: (state: Record<string, unknown>) => unknown) =>
-    selector({ CollaboratorsTab: plugin.CollaboratorsTab }),
+    selector({
+      CollaboratorsTab: plugin.CollaboratorsTab,
+      OpikCostCenterLink: plugin.OpikCostCenterLink,
+    }),
 }));
 
 vi.mock("@/store/AppStore", () => ({
   useActiveWorkspaceName: () => "my-workspace",
+}));
+
+vi.mock("@/plugins/comet/useUser", () => ({
+  default: () => ({ data: { loggedIn: true } }),
+}));
+
+vi.mock("@/plugins/comet/useAllWorkspaces", () => ({
+  default: () => ({
+    data: [{ workspaceName: "my-workspace", organizationId: "org-1" }],
+  }),
+}));
+
+vi.mock("@/plugins/comet/useOrganizations", () => ({
+  default: () => ({
+    data: [{ id: "org-1", role: ORGANIZATION_ROLE_TYPE.admin }],
+  }),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -97,6 +121,7 @@ describe("CostBreakdownContent Cost center footer", () => {
   beforeEach(() => {
     isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
+    plugin.OpikCostCenterLink = null;
     navigate.mockReset();
   });
 
@@ -133,13 +158,30 @@ describe("CostBreakdownContent Cost center footer", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
-  it("points to EM's admin page inside Comet, with no Opik link", async () => {
+  it("names EM's admin page as text inside Comet when the plugin has no EM link", async () => {
     plugin.CollaboratorsTab = () => null;
     renderCost();
 
     hoverCost();
 
     expect(await screen.findByText(ADMIN_TEXT)).toBeTruthy();
+    expect(screen.queryByTestId("link")).toBeNull();
+  });
+
+  it("links an admin inside Comet to EM's model prices page, with no Opik link", async () => {
+    plugin.CollaboratorsTab = () => null;
+    plugin.OpikCostCenterLink = OpikCostCenterLink;
+    renderCost();
+
+    hoverCost();
+
+    const emLink = await screen.findByRole("link", {
+      name: "Opik cost center",
+    });
+    expect(emLink.getAttribute("href")).toContain(
+      "organizations/org-1/model-prices",
+    );
+    expect(emLink.closest("p")!.textContent).toBe(ADMIN_TEXT);
     expect(screen.queryByTestId("link")).toBeNull();
   });
 
