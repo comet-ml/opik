@@ -4125,7 +4125,7 @@ describe("CostCenterTab", () => {
         /Tout\s*output tokens · built-in price/,
       );
       expect(formula).toHaveTextContent(
-        /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price/,
+        /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price, counted where the provider reports them on their own/,
       );
       expect(formula).toHaveTextContent(
         /N2\s*Web searches \(web_search_requests\) · added on top of the token cost/,

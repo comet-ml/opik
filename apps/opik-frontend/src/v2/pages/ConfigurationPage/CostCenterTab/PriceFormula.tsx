@@ -90,6 +90,13 @@ const SOURCES: Record<string, string> = {
   "no price": "no price set",
 };
 
+const rateBillingOf = (field: ModelPriceFieldDef) => {
+  if (!field.built_in) return "added on top of the token cost";
+  return SLICES[field.field_key]
+    ? "instead of Opik's built-in price, counted where the provider reports them on their own"
+    : "instead of Opik's built-in price";
+};
+
 const rateTermsOf = (rates: FormulaRate[]) =>
   rates
     .filter(({ rate }) => isDecimal(canonicalPrice(rate)))
@@ -178,7 +185,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
               <Variable letter="T" sub={sub} />
             </math>
             <span>
-              {tokens}
+              <span>{tokens}</span>
               {source && <span>{` · ${SOURCES[source]}`}</span>}
             </span>
           </React.Fragment>
@@ -189,11 +196,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
               <Variable letter="N" sub={sub} />
             </math>
             <span>
-              {`${field.label} (${field.field_key}) · ${
-                field.built_in
-                  ? "instead of Opik's built-in price"
-                  : "added on top of the token cost"
-              }`}
+              {`${field.label} (${field.field_key}) · ${rateBillingOf(field)}`}
             </span>
           </React.Fragment>
         ))}
