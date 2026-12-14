@@ -153,6 +153,7 @@ def test_haystack__happyflow(
                     "original_usage.completion_tokens_details.rejected_prediction_tokens": ANY_BUT_NONE,
                     "original_usage.prompt_tokens_details.audio_tokens": ANY_BUT_NONE,
                     "original_usage.prompt_tokens_details.cached_tokens": ANY_BUT_NONE,
+                    "original_usage.prompt_tokens_details.cache_write_tokens": ANY_BUT_NONE,
                 },
                 model=ANY_STRING.starting_with(MODEL_NAME),
                 provider="openai",

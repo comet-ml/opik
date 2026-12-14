@@ -36,8 +36,16 @@ OPENAI_DECISIONS = "gpt-6-luna"
 # gpt-4o-mini.
 OPENAI_GPT_4O_MINI = "gpt-4o-mini"
 
+# gpt-5.6-luna for suites whose Python 3.10 job installs library releases that
+# predate gpt-6: litellm<1.97 (setup.py's 3.10 cap) and
+# llama-index-llms-openai 0.7.x only treat gpt-5.x names as reasoning models.
+# For gpt-6-luna litellm rejects reasoning_effort and sends max_tokens, which
+# the API refuses, and llama-index rejects the model name outright.
+OPENAI_GPT_5_LUNA = "gpt-5.6-luna"
+
 LITELLM_OPENAI_GPT_LUNA = f"openai/{OPENAI_GPT_LUNA}"
 LITELLM_OPENAI_GPT_4O_MINI = f"openai/{OPENAI_GPT_4O_MINI}"
+LITELLM_OPENAI_GPT_5_LUNA = f"openai/{OPENAI_GPT_5_LUNA}"
 AISUITE_OPENAI_GPT_LUNA = f"openai:{OPENAI_GPT_LUNA}"
 
 # gpt-5 / gpt-6 family members are reasoning models — they spend `max_tokens`
