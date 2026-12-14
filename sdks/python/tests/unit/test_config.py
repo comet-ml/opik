@@ -295,3 +295,20 @@ def test_save_to_file__non_ascii_value__read_back_unchanged(tmp_path, monkeypatc
     with patch("builtins.open", wraps=io.open):
         OpikConfig(project_name="café").save_to_file()
         assert OpikConfig().project_name == "café"
+
+
+def test_read_config_file__legacy_ansi_encoding__values_are_read(tmp_path, monkeypatch):
+    # A file hand-edited in an ANSI editor is not valid UTF-8. It loaded before the
+    # switch to "utf-8-sig", so it must not start crashing OpikConfig().
+    config_path = tmp_path / "opik.config"
+    config_path.write_bytes(b"[opik]\r\nproject_name = caf\xe9\r\n")
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.delenv("OPIK_PROJECT_NAME", raising=False)
+
+    with (
+        patch("builtins.open", wraps=io.open),
+        patch("locale.getpreferredencoding", return_value="cp1252"),
+    ):
+        config = OpikConfig()
+
+    assert config.project_name == "café"
