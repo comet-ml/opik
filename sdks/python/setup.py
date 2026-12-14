@@ -109,21 +109,28 @@ setup(
         "uuid6<=2025.0.1",
         # Optional accelerator for JSON encoding; see opik/json_helpers.py. Guarded
         # twice -- this marker keeps pip from attempting a source build where no
-        # wheel exists, and the import there is optional, so a missing orjson costs
+        # wheel exists, and the import there is optional, so a missing meteorjson costs
         # speed rather than breaking anything.
-        # An allowlist rather than a denylist: orjson publishes CPython wheels for
+        # An allowlist rather than a denylist: meteorjson publishes CPython wheels for
         # these architectures only, and a denylist would let a future architecture
         # through to a source build. armv7l is left out entirely because a marker
         # cannot tell glibc (wheel exists) from musl (none).
+        # This replaced `orjson`, which writes past its output buffer on deeply nested
+        # arrays in every release from 3.10.6 to 3.13.0 and has no fixed release; see
+        # opik/json_helpers.py. meteorjson is the maintained fork carrying the fix, and
+        # its maintenance window ends 2027-05-31 -- revisit this dependency before then.
+        # Alone among these requirements it carries no `name<=X` cooldown cap: this is
+        # the one dependency held for its security fixes, so a patch release has to
+        # reach users as soon as it ships rather than waiting for Renovate to move a
+        # cap. `<4` is the fork's own supported range, and it promises semver.
         (
-            "orjson>=3.9.10;"
+            "meteorjson>=3.13.0,<4;"
             " platform_python_implementation == 'CPython'"
             " and platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64 i686 x86'"
             " and (sys_platform != 'win32'"
             " or platform_machine != 'ARM64'"
             " or python_version >= '3.11')"
         ),
-        "orjson<=3.13.0; platform_python_implementation == 'CPython' and platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64 i686 x86' and (sys_platform != 'win32' or platform_machine != 'ARM64' or python_version >= '3.11')",
         "jinja2",
         "jinja2<=3.1.6",
         "watchfiles>=1.0.0,<2.0.0",
