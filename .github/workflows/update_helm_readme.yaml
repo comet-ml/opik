@@ -43,7 +43,11 @@ jobs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
-        if [ -z "$(git status --porcelain)" ]; then
+        # Only each chart's own README counts, as in the helm-docs action, so nothing else is committed
+        outputs=$(find deployment/helm_chart/opik -name Chart.yaml -not -path '*/.git/*' -printf '%h/README.md\n')
+        mapfile -t outputs <<< "$outputs"
+        changed=$(git ls-files --modified --others --exclude-standard -- "${outputs[@]}")
+        if [ -z "$changed" ]; then
           echo "Helm docs are up to date."
           exit 0
         fi
@@ -52,7 +56,8 @@ jobs:
           echo "::notice::PR is $state; not pushing helm docs."
           exit 0
         fi
-        git add deployment/helm_chart/opik
+        mapfile -t changed <<< "$changed"
+        git add -- "${changed[@]}"
         git -c user.name="CometActions" -c user.email="github-actions@comet.com" commit -q -m "Update Helm documentation"
         # The lease makes the push a server-side compare-and-swap: it is rejected if the branch
         # was deleted or moved since this event, so it can never recreate a deleted branch
