@@ -27,8 +27,12 @@ public record ModelPriceList(@NonNull String organizationId, long version, @NonN
             return PriceLayers.of(organizationId, version, rows, fields);
         }
         return PriceLayers.of(organizationId, version, rows.stream()
-                .filter(row -> row.kind() != CustomModelPrice.Kind.FIXED || row.hasTokenPrices())
+                .filter(row -> isLayered(row, false))
                 .map(row -> row.hasCustomRates() ? row.toBuilder().customRates(List.of()).build() : row)
                 .toList(), List.of());
+    }
+
+    static boolean isLayered(@NonNull CustomModelPrice row, boolean customRatesEnabled) {
+        return customRatesEnabled || row.kind() != CustomModelPrice.Kind.FIXED || row.hasTokenPrices();
     }
 }

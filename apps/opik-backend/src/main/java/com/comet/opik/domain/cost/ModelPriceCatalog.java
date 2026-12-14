@@ -92,10 +92,15 @@ public class ModelPriceCatalog {
         if (rows.rows().isEmpty()) {
             return catalog.build();
         }
-        PriceLayers layers = PriceLayers.of(organizationId, rows.version(),
-                rows.rows().stream().map(ModelPriceRow::price).toList());
+        PriceLayers layers = ModelPriceList.builder()
+                .organizationId(organizationId)
+                .version(rows.version())
+                .rows(rows.rows().stream().map(ModelPriceRow::price).toList())
+                .build()
+                .toLayers(customRatesEnabled);
         List<RowEntry> rowEntries = IntStream.range(0, rows.rows().size())
-                .mapToObj(index -> rowEntry(rows.rows().get(index), list.rows().get(index), layers))
+                .mapToObj(index -> rowEntry(rows.rows().get(index), list.rows().get(index), layers,
+                        customRatesEnabled))
                 .toList();
         Map<BuiltInModelPrice, CustomModelPriceCatalogEntry> takingRows = new HashMap<>();
         rowEntries.forEach(rowEntry -> rowEntry.replaces()
@@ -134,11 +139,25 @@ public class ModelPriceCatalog {
     }
 
     private boolean isNamedLike(CustomModelPriceCatalogEntry row, BuiltInModelPrice builtIn) {
-        return row.provider().equalsIgnoreCase(builtIn.provider())
-                && ModelPriceTable.rowModelName(row.model()).equals(ModelPriceTable.rowModelName(builtIn.modelName()));
+        return isNamedLike(row.model(), row.provider(), builtIn);
     }
 
-    private RowEntry rowEntry(ModelPriceRow row, CustomModelPriceRow listedRow, PriceLayers layers) {
+    private boolean isNamedLike(String model, String provider, BuiltInModelPrice builtIn) {
+        return provider.equalsIgnoreCase(builtIn.provider())
+                && ModelPriceTable.rowModelName(model).equals(ModelPriceTable.rowModelName(builtIn.modelName()));
+    }
+
+    // Spans skip a row the toggle sets aside, but the pages still list it and send it back on a save, so it stands in
+    // for the default of its own name: the pages key both by model and provider and would list that model twice.
+    private List<BuiltInModelPrice> namesakesOf(CustomModelPrice row) {
+        return DEFAULTS.stream()
+                .map(Default::builtIn)
+                .filter(builtIn -> isNamedLike(row.modelName(), row.provider(), builtIn))
+                .toList();
+    }
+
+    private RowEntry rowEntry(ModelPriceRow row, CustomModelPriceRow listedRow, PriceLayers layers,
+            boolean customRatesEnabled) {
         CustomModelPrice price = row.price();
         Optional<PriceMatch> match = ModelPriceResolver.resolve(price.modelName(), price.provider(), layers);
         var entry = CustomModelPriceCatalogEntry.builder()
@@ -156,7 +175,9 @@ public class ModelPriceCatalog {
                                 .builtIn(base.map(ModelPriceCatalog::builtInRates).orElse(null))
                                 .prices(match.map(ModelPriceCatalog::pricesOf).orElse(CustomModelPriceRates.NONE))
                                 .build())
-                        .replaces(replacedBy(price, base, layers))
+                        .replaces(ModelPriceList.isLayered(price, customRatesEnabled)
+                                ? replacedBy(price, base, layers)
+                                : namesakesOf(price))
                         .build();
             }
             case ALIAS -> {
