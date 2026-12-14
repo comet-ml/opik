@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class ModelPriceEventsTest {
@@ -46,6 +47,24 @@ class ModelPriceEventsTest {
                 .rowCount(3)
                 .dryRun(dryRun)
                 .build();
+    }
+
+    @Test
+    void eventRefusesAMissingWorkspaceUserOrClient() {
+        var builder = replace(false).toBuilder();
+
+        assertThatThrownBy(() -> builder.workspaceId(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("workspaceId");
+        assertThatThrownBy(() -> builder.userName(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("userName");
+        assertThatThrownBy(() -> builder.client(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("client");
+        assertThatThrownBy(() -> new ModelPriceReplaceEvent(null, "someone", ModelPriceEventClient.API, 1, false))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("workspaceId");
     }
 
     private static CustomModelPrice fixed(String model) {

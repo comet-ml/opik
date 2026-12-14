@@ -109,8 +109,7 @@ public class ModelPriceEvents {
         var properties = new HashMap<String, String>();
         properties.put("workspace_id", replace.workspaceId());
         properties.put("organization_id", organizationId);
-        properties.put("client",
-                replace.client() == null ? ModelPriceEventClient.API.getValue() : replace.client().getValue());
+        properties.put("client", replace.client().getValue());
         properties.put("row_count", String.valueOf(replace.rowCount()));
         return properties;
     }
