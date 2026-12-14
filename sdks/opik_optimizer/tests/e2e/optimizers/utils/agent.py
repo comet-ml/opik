@@ -15,6 +15,8 @@ from opik.integrations.litellm import track_completion
 
 from opik_optimizer import ChatPrompt, OptimizableAgent
 
+from .config import E2E_MODEL, E2E_MODEL_PARAMETERS
+
 
 class MultiPromptTestAgent(OptimizableAgent):
     """
@@ -27,12 +29,14 @@ class MultiPromptTestAgent(OptimizableAgent):
 
     def __init__(
         self,
-        model: str = "openai/gpt-6-luna",
+        model: str = E2E_MODEL,
         model_parameters: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         self.model = model
-        self.model_parameters = model_parameters or {}
+        self.model_parameters = (
+            dict(E2E_MODEL_PARAMETERS) if model_parameters is None else model_parameters
+        )
 
     def invoke_agent(
         self,
