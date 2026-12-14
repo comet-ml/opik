@@ -56,7 +56,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Predicate;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -546,19 +545,18 @@ class ModelPricesResourceCustomRatesTest {
 
     @Test
     void rateOnlyRowStandsInForItsDefaultAndPricesNoOtherWhileCustomRatesAreOff() {
-        Predicate<CustomModelPriceCatalogEntry> isGpt4o = entry -> entry.model().equals("gpt-4o")
-                && entry.provider().equals("openai");
-        var builtInGpt4o = catalog().entries().stream().filter(isGpt4o).findFirst().orElseThrow();
         replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
         assertThat(catalog().entries()).filteredOn(entry -> entry.pricedBy() != null).isNotEmpty();
 
         withCustomRatesOff(() -> {
             var entries = catalog().entries();
 
-            assertThat(entries).filteredOn(isGpt4o).containsExactly(builtInGpt4o.toBuilder()
-                    .type(CustomModelPriceCatalogType.OVERRIDE)
-                    .row(find().rows().getFirst())
-                    .build());
+            assertThat(entries)
+                    .filteredOn(entry -> entry.model().equals("gpt-4o") && entry.provider().equals("openai"))
+                    .containsExactly(ModelPricesResourceCatalogTest.GPT_4O_DEFAULT.toBuilder()
+                            .type(CustomModelPriceCatalogType.OVERRIDE)
+                            .row(find().rows().getFirst())
+                            .build());
             assertThat(entries).filteredOn(entry -> entry.pricedBy() != null).isEmpty();
         });
     }
