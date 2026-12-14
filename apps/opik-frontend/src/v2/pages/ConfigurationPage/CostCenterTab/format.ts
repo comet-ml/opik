@@ -1,4 +1,9 @@
-import { CatalogType } from "@/lib/model-prices";
+import {
+  CatalogEntry,
+  CatalogType,
+  describePricedBy,
+  isCatalogType,
+} from "@/lib/model-prices";
 import { PROVIDERS } from "@/constants/providers";
 import { PROVIDER_TYPE } from "@/types/providers";
 
@@ -25,4 +30,12 @@ export const TYPE_DESCRIPTIONS: Record<CatalogType, string> = {
   override: "Custom price for an existing model",
   custom: "Custom model added by your organization",
   alias: "Uses another model's price",
+};
+
+export const typeDescriptionOf = ({
+  type,
+  pricedBy,
+}: Pick<CatalogEntry, "type" | "pricedBy">) => {
+  if (pricedBy) return describePricedBy(pricedBy);
+  return isCatalogType(type) ? TYPE_DESCRIPTIONS[type] : undefined;
 };

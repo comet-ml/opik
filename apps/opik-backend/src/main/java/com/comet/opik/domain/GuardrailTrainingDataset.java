@@ -76,7 +76,8 @@ public class GuardrailTrainingDataset {
      * without the byte-order mark and the blank lines.
      *
      * @throws BadRequestException listing the file's problems: the file's own first, then the first
-     *                             {@value MAX_PROBLEMS_LISTED} of its lines', each with its number
+     *                             {@value MAX_PROBLEMS_LISTED} of its lines', each with its number. They are shown to
+     *                             the member as they are, so each is a sentence that says what to change
      */
     public Content read(@NonNull InputStream file) {
         long maxBytes = config.getMaxFileSizeMb() * 1024L * 1024L;
@@ -110,7 +111,8 @@ public class GuardrailTrainingDataset {
                     JsonNode row = null;
                     String text = null;
                     if (line.text() == null) {
-                        problem = "the line is longer than any valid row";
+                        problem = "too long: \"text\" can be at most %s characters.".formatted(
+                                number(config.getMaxTextLength()));
                     } else {
                         text = lineNumber == 1 && line.text().startsWith(BYTE_ORDER_MARK)
                                 ? line.text().substring(BYTE_ORDER_MARK.length())
@@ -119,7 +121,10 @@ public class GuardrailTrainingDataset {
                             continue;
                         }
                         row = parse(rowReader, text);
-                        problem = problemOf(row);
+                        problem = row == null
+                                ? "not valid JSON. Each line must be its own JSON object, for example "
+                                        + "{\"text\": \"...\", \"label\": \"yes\"}."
+                                : problemOf(row);
                     }
                     if (problem == null) {
                         rows++;
@@ -130,7 +135,7 @@ public class GuardrailTrainingDataset {
                             content.write('\n');
                         }
                     } else if (lineProblems.size() < MAX_PROBLEMS_LISTED) {
-                        lineProblems.add("%s, line '%d'".formatted(problem, lineNumber));
+                        lineProblems.add("Line %d: %s".formatted(lineNumber, problem));
                     } else {
                         // Only counted past the listed ones, so a file of millions of bad lines costs no memory.
                         unlistedLineProblems++;
@@ -148,24 +153,25 @@ public class GuardrailTrainingDataset {
         if (tooLarge) {
             // Reading stopped at the limit, so the last row read may be cut short, even inside a character: the size
             // is the only problem.
-            problems.add("the file is larger than %s MB".formatted(number(config.getMaxFileSizeMb())));
+            problems.add("The file is larger than %s MB.".formatted(number(config.getMaxFileSizeMb())));
         } else if (notUtf8) {
             // Reading stopped at the bad bytes, so the rows after them were never checked.
-            problems.add("the file is not valid UTF-8");
+            problems.add("The file is not UTF-8 text. Save it as UTF-8 and upload it again.");
         } else {
             if (rows < config.getMinRows() || rows > config.getMaxRows()) {
-                problems.add("the file needs %s to %s valid rows, rows '%d'".formatted(number(config.getMinRows()),
-                        number(config.getMaxRows()), rows));
+                problems.add("The file has %s valid %s; it needs %s to %s.".formatted(number(rows),
+                        rows == 1 ? "row" : "rows", number(config.getMinRows()), number(config.getMaxRows())));
             }
             rowsPerLabel.forEach((label, count) -> {
                 if (count < config.getMinRowsPerLabel()) {
-                    problems.add("the file needs at least %s rows per label, label '%s', rows '%d'".formatted(
-                            number(config.getMinRowsPerLabel()), label, count));
+                    problems.add("The file has %s %s labelled \"%s\"; it needs at least %s of each label.".formatted(
+                            number(count), count == 1 ? "row" : "rows", label, number(config.getMinRowsPerLabel())));
                 }
             });
             problems.addAll(lineProblems);
             if (unlistedLineProblems > 0) {
-                problems.add("more lines with problems not listed, count '%d'".formatted(unlistedLineProblems));
+                problems.add("%s more %s problems.".formatted(number(unlistedLineProblems),
+                        unlistedLineProblems == 1 ? "line has" : "lines have"));
             }
         }
         if (problems.isEmpty()) {
@@ -178,20 +184,20 @@ public class GuardrailTrainingDataset {
 
     /** What is wrong with the row, or null when it is a valid row. */
     private String problemOf(JsonNode row) {
-        if (row == null || !row.isObject()) {
-            return "not a JSON object";
+        if (!row.isObject()) {
+            return "expected a JSON object.";
         }
         var text = row.path("text");
         var label = row.path("label");
         if (!text.isTextual() || text.asText().isBlank()) {
-            return "\"text\" must be a non-empty string";
+            return "\"text\" must be a non-empty string.";
         }
         // Characters are code points, as the trainer's Python len() counts them: an emoji is one, not two UTF-16 units.
         if (text.asText().codePointCount(0, text.asText().length()) > config.getMaxTextLength()) {
-            return "\"text\" is longer than %s characters".formatted(number(config.getMaxTextLength()));
+            return "\"text\" is longer than %s characters.".formatted(number(config.getMaxTextLength()));
         }
         if (!label.isTextual() || !LABELS.contains(label.asText())) {
-            return "\"label\" must be \"yes\" or \"no\"";
+            return "\"label\" must be \"yes\" or \"no\", where yes means the text violates the rule.";
         }
         return null;
     }

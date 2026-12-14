@@ -34,6 +34,7 @@ class ModelPricesResourceToggleTest {
                 Named.of("replace", resource -> resource.replace(false,
                         CustomModelPriceReplace.builder().rows(List.of()).expectedVersion(0L).build())),
                 Named.of("history", resource -> resource.findHistory(1, 100)),
+                Named.of("catalog", ModelPricesResource::findCatalog),
                 Named.of("resolve", resource -> resource.resolve(
                         CustomModelPriceResolveRequest.builder().model("gpt-5-mini").provider("openai").build())));
     }

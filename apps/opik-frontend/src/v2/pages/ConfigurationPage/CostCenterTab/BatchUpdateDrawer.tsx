@@ -8,11 +8,12 @@ import CodeMirror from "@/shared/CodeMirrorEditor/CodeMirrorEditor";
 import { useCodemirrorTheme } from "@/hooks/useCodemirrorTheme";
 import CodeSnippet from "@/shared/CodeSnippet/CodeSnippet";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";
-import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import UploadField from "@/shared/UploadField/UploadField";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
   BuiltInPrice,
+  LITELLM_KEYS,
   ModelPriceList,
   ModelPriceProblem,
   ModelPriceReplace,
@@ -22,10 +23,13 @@ import {
   describeReplaceResult,
   describeRowLimit,
   isInformational,
+  isOnRowOutside,
   parsePriceUpload,
-  problemsForRows,
+  PRICE_FIELDS,
+  priceColumnOf,
   summarizeBatch,
   upsertMany,
+  warningsOfUpload,
 } from "@/lib/model-prices";
 import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
@@ -54,6 +58,28 @@ const EXAMPLE = `{
     "output_cost_per_token": 0.000008
   }
 }`;
+
+const JSON_KEYS = [
+  "litellm_provider",
+  ...PRICE_FIELDS.map((field) => LITELLM_KEYS[field]),
+  "note",
+];
+
+const CSV_COLUMNS = [
+  "model",
+  "provider",
+  ...PRICE_FIELDS.map(priceColumnOf),
+  "priced_like",
+  "note",
+];
+
+const FormatKeys: React.FC<{ keys: string[] }> = ({ keys }) => (
+  <p className="flex flex-wrap gap-x-2 gap-y-1">
+    {keys.map((key) => (
+      <code key={key}>{key}</code>
+    ))}
+  </p>
+);
 
 const EDITOR_BASIC_SETUP = {
   lineNumbers: false,
@@ -99,17 +125,23 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
-  const [isDiscardOpen, setIsDiscardOpen] = useState(false);
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
 
-  const requestClose = () => {
-    if (text.trim()) {
-      setIsDiscardOpen(true);
-      return;
-    }
-    setOpen(false);
-  };
+  const hasText = Boolean(text.trim());
+  const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
+    {
+      condition: hasText,
+      title: "Discard this update?",
+      description: "The prices you pasted or uploaded here aren't saved yet.",
+      confirmText: "Discard",
+      cancelText: "Keep editing",
+      onLeave: () => setOpen(false),
+      blockBrowserHistory: true,
+    },
+  );
+
+  const requestClose = () => (hasText ? confirmLeave() : setOpen(false));
 
   const changeText = useCallback((value: string) => {
     setText(value);
@@ -133,22 +165,40 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     reader.readAsText(file);
   };
 
+  const savedWarningsFor = async (
+    warnings: ModelPriceProblem[],
+    changedPositions: number[],
+  ) => {
+    if (!warnings.some((warning) => isOnRowOutside(warning, changedPositions)))
+      return [];
+    const saved = await send(upsertMany(list, []).request, true);
+    return saved.kind === "previewed" ? saved.result.warnings : [];
+  };
+
   const previewChanges = async () => {
     setSaveFailure(undefined);
     const upload = parsePriceUpload(text);
-    if (upload.errors.length) {
-      setParseErrors(upload.errors);
-      return;
-    }
-    const { request, positions, duplicates } = upsertMany(list, upload.rows);
+    const { request, positions, changedPositions, duplicates } = upsertMany(
+      list,
+      upload.rows,
+    );
     const rowLimit = describeRowLimit(list, request);
-    if (duplicates.length || rowLimit) {
-      setParseErrors(rowLimit ? [...duplicates, rowLimit] : duplicates);
+    const problems = [
+      ...upload.errors,
+      ...duplicates,
+      ...(rowLimit ? [rowLimit] : []),
+    ];
+    if (problems.length) {
+      setParseErrors(problems);
       return;
     }
     const outcome = await send(request, true);
     if (outcome.kind === "previewed") {
-      const warnings = problemsForRows(outcome.result.warnings, positions);
+      const warnings = warningsOfUpload(
+        outcome.result.warnings,
+        await savedWarningsFor(outcome.result.warnings, changedPositions),
+        changedPositions,
+      );
       const describeProblem = (problem: ModelPriceProblem) =>
         describeBatchProblem(problem, request.rows);
       setPreview({
@@ -263,35 +313,35 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
-              <ExpandableHint label="File format">
-                <p>
-                  An object keyed by model name, in LiteLLM&apos;s format.
-                  Prices are dollars per token:{" "}
-                  <code>input_cost_per_token</code>,{" "}
-                  <code>output_cost_per_token</code>,{" "}
-                  <code>cache_read_input_token_cost</code> and{" "}
-                  <code>cache_creation_input_token_cost</code>. Add{" "}
-                  <code>litellm_provider</code> for the provider (leave it out
-                  for any provider) and an optional <code>note</code>. A model
-                  that already has an organization price is updated; others are
-                  added.
-                  <br />
-                  <br />
-                  Or a CSV with a <code>model</code> column, like the one Export
-                  as CSV writes: <code>provider</code> (leave it empty for any
-                  provider), prices in dollars per 1M tokens in{" "}
-                  <code>input_price_per_1m</code>,{" "}
-                  <code>output_price_per_1m</code>,{" "}
-                  <code>cache_read_price_per_1m</code> and{" "}
-                  <code>cache_write_price_per_1m</code>, and{" "}
-                  <code>priced_like</code> for an alias, like{" "}
-                  <code>gpt-4o on openai</code>, and an optional{" "}
-                  <code>note</code>. Rows whose <code>type</code> is Default are
-                  skipped, because they use the built-in price. An empty cell
-                  clears that price or note of a saved model, and a column left
-                  out keeps it. Other columns are ignored. The file Export as
-                  JSON writes works the same way.
-                </p>
+              <ExpandableHint
+                label="File format"
+                contentTestId="batch-update-format"
+              >
+                <div className="space-y-4 [&_code]:rounded [&_code]:bg-background [&_code]:px-1 [&_code]:py-px [&_code]:font-code [&_code]:text-chart-burgundy">
+                  <div className="space-y-1">
+                    <p>
+                      JSON: LiteLLM format, keyed by model name, prices per
+                      token
+                    </p>
+                    <FormatKeys keys={JSON_KEYS} />
+                  </div>
+                  <div className="space-y-1">
+                    <p>CSV: one row per model, prices per 1M tokens</p>
+                    <FormatKeys keys={CSV_COLUMNS} />
+                  </div>
+                  <ul className="list-disc space-y-1 pl-4">
+                    <li>Files from Export (CSV or JSON) work as they are.</li>
+                    <li>Leave the provider out for any provider.</li>
+                    <li>
+                      For an alias, set <code>priced_like</code>, e.g.{" "}
+                      <code>gpt-4o on openai</code>.
+                    </li>
+                    <li>
+                      In a CSV, an empty cell clears that value and a missing
+                      column keeps it. Default rows are skipped.
+                    </li>
+                  </ul>
+                </div>
               </ExpandableHint>
               {parseErrors.length > 0 && (
                 <Alert variant="destructive" size="sm">
@@ -416,23 +466,14 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
               <Button
                 size="sm"
                 onClick={previewChanges}
-                disabled={isSaving || !text.trim()}
+                disabled={isSaving || !hasText}
               >
                 Preview changes
               </Button>
             ))}
         </div>
       </SheetContent>
-      <ConfirmDialog
-        open={isDiscardOpen}
-        setOpen={setIsDiscardOpen}
-        onConfirm={() => setOpen(false)}
-        title="Discard this update?"
-        description="The prices you pasted or uploaded here aren't saved yet."
-        confirmText="Discard"
-        cancelText="Keep editing"
-        confirmButtonVariant="destructive"
-      />
+      {discardDialog}
     </Sheet>
   );
 };

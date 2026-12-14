@@ -20,7 +20,6 @@ import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import {
   DASHBOARD_EXTERNAL_UPDATE_EVENT,
   isDashboardChanged,
-  isTemplateId,
 } from "@/lib/dashboard/utils";
 import {
   loadLocal,
@@ -63,18 +62,13 @@ const publishSavedWidgets = (config: DashboardState | null) =>
         : null,
     );
 
-export const trackDashboardOpened = (
-  dashboard: Dashboard,
-  config: DashboardState,
-) => {
+const trackDashboardOpened = (dashboard: Dashboard, config: DashboardState) => {
   const widgets = config.sections.flatMap((section) => section.widgets);
   trackEvent(OpikEvent.DASHBOARD_OPENED, {
     dashboard_id: dashboard.id,
-    dashboard_type: dashboard.type,
     dashboard_scope: dashboard.scope,
     project_id: dashboard.project_id,
     dashboard_created_at: dashboard.created_at || null,
-    is_template: isTemplateId(dashboard.id),
     section_count: config.sections.length,
     widget_count: widgets.length,
     ...Object.fromEntries(

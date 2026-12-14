@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.google.common.base.Suppliers;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -8,18 +9,24 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Finds the price for a model name and provider. The organization's rows come first: every spelling of the name under
- * the provider, its siblings, then {@link CustomModelPrice#ANY_PROVIDER}. Then the built-in rows: the provider and the
- * providers LiteLLM files the same vendor's other models under, each tried with every spelling, and last the provider a
- * model-name prefix names.
+ * the provider and then its siblings, each followed by the spellings that keep a vendor prefix, which only a row named
+ * the way LiteLLM files a gateway's models matches, then {@link CustomModelPrice#ANY_PROVIDER}. Then the built-in
+ * rows: the provider and the providers LiteLLM files the same vendor's other models under, each tried with every
+ * spelling, and last the provider a model-name prefix names.
  */
 @Slf4j
 @UtilityClass
@@ -46,15 +53,23 @@ class ModelPriceResolver {
 
     /**
      * The price to bill, and the row the span matched: the organization's {@code customRow}, else a built-in one. For
-     * an alias, {@code targetRow} is the organization's row it led to, if it led to one.
+     * an alias, {@code targetRow} is the organization's row it led to, if it led to one. {@code builtIn} is the
+     * built-in row under the price: the one matched, or the base an organization row's rates replace.
      */
     @Builder(toBuilder = true)
     record PriceMatch(@NonNull ModelPrice price, @NonNull String provider, @NonNull NameForm nameForm,
-            @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow) {
+            @Nullable CustomModelPrice customRow, @Nullable CustomModelPrice targetRow,
+            @Nullable BuiltInModelPrice builtIn) {
+
+        /** The organization's fixed row whose rates the price carries: the matched row, or the one an alias led to. */
+        @Nullable CustomModelPrice fixedRow() {
+            return customRow != null && customRow.kind() == CustomModelPrice.Kind.FIXED ? customRow : targetRow;
+        }
     }
 
     @Builder(toBuilder = true)
-    private record CustomMatch(@NonNull CustomModelPrice row, @NonNull String provider, @NonNull NameForm nameForm) {
+    private record CustomMatch(@NonNull CustomModelPrice row, @NonNull String provider, @NonNull NameForm nameForm,
+            boolean throughVendorPrefix) {
     }
 
     Optional<PriceMatch> resolve(@Nullable String modelName, @Nullable String provider) {
@@ -104,8 +119,9 @@ class ModelPriceResolver {
             return List.of();
         }
         Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
         return lookupOrders.stream()
-                .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, true))
+                .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, gatewaySpellings, true))
                 .flatMap(Optional::stream)
                 .map(CustomMatch::row)
                 .distinct()
@@ -142,7 +158,8 @@ class ModelPriceResolver {
             }
         }
         Map<String, NameForm> spellings = spellings(name);
-        Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, followAliases);
+        Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
+        Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, gatewaySpellings, followAliases);
         if (custom.isPresent() && custom.get().row().kind() == CustomModelPrice.Kind.ALIAS) {
             CustomMatch alias = custom.get();
             Optional<PriceMatch> target = resolveAliasTarget(alias.row(), resolvedProvider, layers);
@@ -162,7 +179,11 @@ class ModelPriceResolver {
                             .build())
                     .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         }
-        Optional<PriceMatch> builtIn = findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings);
+        // The catalog shows a row picked under a gateway's name over the gateway's own entry, so the rates it leaves
+        // blank come from that entry too, not from the vendor's row the prefix-free spellings reach.
+        Optional<PriceMatch> builtIn = custom.filter(CustomMatch::throughVendorPrefix)
+                .flatMap(gatewayMatch -> findUnder(lookupOrder, gatewaySpellings.get()))
+                .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
         // A fixed row only sets token rates, which a model billed per character or per second never reads.
         if (custom.isEmpty() || builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false)) {
             return builtIn;
@@ -179,6 +200,7 @@ class ModelPriceResolver {
                 .provider(fixed.provider())
                 .nameForm(fixed.nameForm())
                 .customRow(fixed.row())
+                .builtIn(builtIn.map(PriceMatch::builtIn).orElse(null))
                 .build());
     }
 
@@ -186,7 +208,12 @@ class ModelPriceResolver {
     // one most spans hit, so trying it alone first skips building the other spellings on every span insert and update.
     private Optional<PriceMatch> findExact(String name, String provider) {
         return Optional.ofNullable(ModelPriceTable.get(name, provider))
-                .map(price -> PriceMatch.builder().price(price).provider(provider).nameForm(NameForm.EXACT).build());
+                .map(builtIn -> PriceMatch.builder()
+                        .price(builtIn.price())
+                        .provider(provider)
+                        .nameForm(NameForm.EXACT)
+                        .builtIn(builtIn)
+                        .build());
     }
 
     private boolean setsAnyRate(CustomModelPrice row) {
@@ -203,37 +230,64 @@ class ModelPriceResolver {
     }
 
     // The target is looked up with alias rows ignored: one hop, so an alias can never reach another alias or itself.
+    // Built-in prices are filed per provider, so a target without a provider found nothing for a span with none, or on
+    // one that doesn't price it: then the one provider that prices the target under its exact name stands in.
     private Optional<PriceMatch> resolveAliasTarget(CustomModelPrice alias, Optional<String> spanProvider,
             PriceLayers layers) {
         String targetModel = alias.aliasModelName();
         if (StringUtils.isBlank(targetModel)) {
             return Optional.empty();
         }
-        Optional<String> targetProvider = StringUtils.isBlank(alias.aliasProvider())
-                ? spanProvider
-                : ProviderRegistry.resolve(alias.aliasProvider(), targetModel);
-        return findPrice(targetModel, targetProvider, layers, false);
+        if (StringUtils.isNotBlank(alias.aliasProvider())) {
+            return findPrice(targetModel, ProviderRegistry.resolve(alias.aliasProvider(), targetModel), layers, false);
+        }
+        return findPrice(targetModel, spanProvider, layers, false)
+                .or(() -> onlyProviderPricing(targetModel, layers)
+                        .flatMap(provider -> findPrice(targetModel, ProviderRegistry.resolve(provider, targetModel),
+                                layers, false)));
+    }
+
+    /**
+     * The provider that prices {@code modelName} under exactly that name, as the catalog lists it, when only one does:
+     * through a built-in price or an organization's fixed row filed under it. {@code azure/gpt-4o} is another name, so
+     * only openai prices {@code gpt-4o}.
+     */
+    private Optional<String> onlyProviderPricing(@NonNull String modelName, @NonNull PriceLayers layers) {
+        String name = modelName.trim();
+        String key = ModelPriceTable.parseModelName(name);
+        Set<String> providers = new HashSet<>(layers.fixedRowProvidersNamed(name));
+        Stream.of(key, key.toLowerCase(Locale.ROOT))
+                .distinct()
+                .flatMap(spelling -> ModelPriceTable.providersOf(spelling).stream()
+                        .filter(provider -> name.equalsIgnoreCase(ModelPriceTable.get(spelling, provider).modelName())))
+                .map(provider -> provider.toLowerCase(Locale.ROOT))
+                .forEach(providers::add);
+        return providers.size() == 1 ? providers.stream().findFirst() : Optional.empty();
     }
 
     private Optional<CustomMatch> findCustom(PriceLayers layers, List<String> lookupOrder,
-            Map<String, NameForm> spellings, boolean followAliases) {
+            Map<String, NameForm> spellings, Supplier<Map<String, NameForm>> gatewaySpellings, boolean followAliases) {
         if (!layers.hasRows()) {
             return Optional.empty();
         }
         for (String candidateProvider : lookupOrder) {
-            Optional<CustomMatch> match = findCustomUnder(layers, candidateProvider, spellings, followAliases);
+            Optional<CustomMatch> match = findCustomUnder(layers, candidateProvider, spellings, followAliases,
+                    row -> true)
+                    .or(() -> findCustomUnder(layers, candidateProvider, gatewaySpellings.get(), followAliases,
+                            ModelPriceResolver::isNamedUnderItsProvider)
+                            .map(found -> found.toBuilder().throughVendorPrefix(true).build()));
             if (match.isPresent()) {
                 return match;
             }
         }
-        return findCustomUnder(layers, CustomModelPrice.ANY_PROVIDER, spellings, followAliases);
+        return findCustomUnder(layers, CustomModelPrice.ANY_PROVIDER, spellings, followAliases, row -> true);
     }
 
     private Optional<CustomMatch> findCustomUnder(PriceLayers layers, String provider,
-            Map<String, NameForm> spellings, boolean followAliases) {
+            Map<String, NameForm> spellings, boolean followAliases, Predicate<CustomModelPrice> accepts) {
         for (Map.Entry<String, NameForm> spelling : spellings.entrySet()) {
             CustomModelPrice row = layers.find(spelling.getKey(), provider);
-            if (row != null && (followAliases || row.kind() == CustomModelPrice.Kind.FIXED)) {
+            if (row != null && (followAliases || row.kind() == CustomModelPrice.Kind.FIXED) && accepts.test(row)) {
                 return Optional.of(CustomMatch.builder()
                         .row(row)
                         .provider(provider)
@@ -249,6 +303,10 @@ class ModelPriceResolver {
     // strip helpers lower-case too, so a spelling that only changed case is labelled LOWER_CASED wherever it first
     // appears: "GPT-5.2" misses as sent and normalized, then its date strip removes nothing and finds "gpt-5.2". The
     // label never changes the order spellings are tried in.
+    static Set<String> spellingsOf(@NonNull String modelName) {
+        return spellings(ModelPriceTable.parseModelName(modelName)).keySet();
+    }
+
     private Map<String, NameForm> spellings(String modelName) {
         String lowerCased = modelName.toLowerCase(Locale.ROOT);
         String normalized = normalize(modelName);
@@ -262,6 +320,28 @@ class ModelPriceResolver {
         return spellings;
     }
 
+    private Supplier<Map<String, NameForm>> lazyGatewaySpellings(String modelName, Map<String, NameForm> spellings) {
+        return Suppliers.memoize(() -> gatewaySpellings(modelName, spellings));
+    }
+
+    // LiteLLM files a gateway's models as <gateway>/<vendor>/<model>, so a row picked from the built-in list is keyed
+    // by <vendor>/<model>, while the gateway's own API names its spans <vendor>/<model> and every spelling above drops
+    // the vendor. They are tried last, and only against rows named under their own provider, so custom-llm/local/x on
+    // ollama:local still prices only spans named <anything>/local/x.
+    private Map<String, NameForm> gatewaySpellings(String modelName, Map<String, NameForm> spellings) {
+        if (ModelPriceTable.parseModelName(modelName).equals(modelName)) {
+            return Map.of();
+        }
+        Map<String, NameForm> gatewaySpellings = new LinkedHashMap<>(spellings(modelName));
+        gatewaySpellings.keySet().removeAll(spellings.keySet());
+        return gatewaySpellings;
+    }
+
+    private boolean isNamedUnderItsProvider(CustomModelPrice row) {
+        int prefixEnd = row.modelName().indexOf('/');
+        return prefixEnd > 0 && row.modelName().substring(0, prefixEnd).trim().equalsIgnoreCase(row.provider());
+    }
+
     private void add(Map<String, NameForm> spellings, String spelling, String lowerCased, NameForm form) {
         spellings.putIfAbsent(spelling, spelling.equals(lowerCased) ? NameForm.LOWER_CASED : form);
     }
@@ -269,12 +349,13 @@ class ModelPriceResolver {
     private Optional<PriceMatch> findUnder(List<String> providers, Map<String, NameForm> spellings) {
         for (String candidateProvider : providers) {
             for (Map.Entry<String, NameForm> spelling : spellings.entrySet()) {
-                ModelPrice price = ModelPriceTable.get(spelling.getKey(), candidateProvider);
-                if (price != null) {
+                BuiltInModelPrice builtIn = ModelPriceTable.get(spelling.getKey(), candidateProvider);
+                if (builtIn != null) {
                     return Optional.of(PriceMatch.builder()
-                            .price(price)
+                            .price(builtIn.price())
                             .provider(candidateProvider)
                             .nameForm(spelling.getValue())
+                            .builtIn(builtIn)
                             .build());
                 }
             }

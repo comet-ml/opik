@@ -3,8 +3,10 @@ package com.comet.opik.domain.token_usage.format;
 import com.comet.opik.domain.token_usage.model.NativeUsage;
 import com.comet.opik.domain.token_usage.model.OriginalUsage;
 import com.comet.opik.domain.token_usage.model.UsageWarning;
+import jakarta.annotation.Nullable;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -13,7 +15,8 @@ import java.util.Set;
 
 /**
  * The official usage formats, picked by provider. Providers are LiteLLM provider names, as {@code ProviderRegistry}
- * returns them. Providers without a format of their own get OpenAI's, since most serve OpenAI-compatible APIs.
+ * returns them. Providers without a format of their own get OpenAI's, since most serve OpenAI-compatible APIs, and so
+ * does a span that names no provider.
  */
 @UtilityClass
 public class UsageFormats {
@@ -39,13 +42,14 @@ public class UsageFormats {
      * The provider's native usage, from the first input variant of its format that matches the usage, or empty when
      * none does. The SDK keeps whatever provider keys it received under {@code original_usage.*}, which can be only a
      * few details (cached or audio tokens) next to its own OpenAI-style totals; when its format can't read those, the
-     * two are read together as OpenAI usage.
+     * two are read together as OpenAI usage. A blank provider is none, and the native record names it as empty.
      */
-    public Optional<NativeUsage> normalize(@NonNull String provider, @NonNull OriginalUsage original,
+    public Optional<NativeUsage> normalize(@Nullable String provider, @NonNull OriginalUsage original,
             @NonNull List<UsageWarning> warnings) {
-        return forProvider(provider).normalize(provider, original, warnings)
+        String name = StringUtils.defaultIfBlank(provider, "");
+        return forProvider(name).normalize(name, original, warnings)
                 .or(() -> original.nested()
-                        ? OPENAI.normalize(provider, original.withOuterKeys(), warnings)
+                        ? OPENAI.normalize(name, original.withOuterKeys(), warnings)
                         : Optional.empty());
     }
 

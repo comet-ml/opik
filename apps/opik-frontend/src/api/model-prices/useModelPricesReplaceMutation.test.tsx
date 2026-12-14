@@ -4,9 +4,9 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import useModelPricesReplaceMutation from "./useModelPricesReplaceMutation";
 import {
+  MODEL_PRICE_CATALOG_KEY,
   MODEL_PRICE_HISTORY_KEY,
   MODEL_PRICE_RESOLVE_KEY,
-  MODEL_PRICES_KEY,
 } from "@/api/api";
 
 const { put } = vi.hoisted(() => ({ put: vi.fn() }));
@@ -38,14 +38,14 @@ const invalidatedKeys = (invalidate: { mock: { calls: unknown[][] } }) =>
   );
 
 describe("useModelPricesReplaceMutation", () => {
-  it("refreshes the list, the history and the explained prices after a save", async () => {
+  it("refreshes the catalog, the history and the explained prices after a save", async () => {
     put.mockResolvedValueOnce({ data: { saved: true, version: 3 } });
     const { result, invalidate } = setup();
 
     await act(() => result.current.mutateAsync({ request, dryRun: false }));
 
     expect(invalidatedKeys(invalidate)).toEqual([
-      MODEL_PRICES_KEY,
+      MODEL_PRICE_CATALOG_KEY,
       MODEL_PRICE_HISTORY_KEY,
       MODEL_PRICE_RESOLVE_KEY,
     ]);

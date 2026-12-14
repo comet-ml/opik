@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -206,13 +207,28 @@ class CostServicePriceTest {
         assertPriced(priced, new PricedCost(builtIn.cost(), CostSource.ORGANIZATION));
     }
 
-    @Test
-    void priceOfAnAnyProviderAliasIsNothingUnderAProviderWithoutTheTarget() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"anthropic", "llm-gateway.example.com"})
+    void priceOfAnAnyProviderAliasUsesTheTargetsOnlyProviderUnderAProviderWithoutTheTarget(String spanProvider) {
         String aliasName = customName();
+        var openai = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null, PriceLayers.BUILT_IN_ONLY);
 
-        var priced = CostService.price(aliasName, "anthropic", usage(1000, 0, 500), null,
+        var priced = CostService.price(aliasName, spanProvider, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
                         CustomModelPrice.SPAN_PROVIDER)));
+
+        assertPriced(priced, new PricedCost(openai.cost(), CostSource.ORGANIZATION));
+    }
+
+    @Test
+    void priceOfAnAnyProviderAliasIsNothingWhenSeveralProvidersPriceTheTarget() {
+        String aliasName = customName();
+        String target = customName();
+
+        var priced = CostService.price(aliasName, null, usage(1000, 0, 500), null,
+                layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, target, CustomModelPrice.SPAN_PROVIDER),
+                        fixed(target, "vllm", "1.00", "2.00"), fixed(target, "ollama:local", "3.00", "4.00")));
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
@@ -304,5 +320,43 @@ class CostServicePriceTest {
 
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.NONE);
+    }
+
+    private static Stream<Arguments> cacheUsageWithoutAProvider() {
+        return Stream.of(
+                Arguments.of("OpenAI cached tokens", null,
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 400,
+                                "completion_tokens", 100),
+                        "20"),
+                Arguments.of("Anthropic-style cache read and write", null,
+                        Map.of("prompt_tokens", 1000, "cache_read_input_tokens", 200,
+                                "cache_creation_input_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("OpenRouter's cache read and write in the prompt details", "",
+                        Map.of("prompt_tokens", 1000, "prompt_tokens_details.cached_tokens", 200,
+                                "prompt_tokens_details.cache_write_tokens", 300, "completion_tokens", 100),
+                        "25"),
+                Arguments.of("no cache", null, Map.of("prompt_tokens", 1000, "completion_tokens", 100), "12"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cacheUsageWithoutAProvider")
+    void priceOfASpanWithoutAProviderBillsItsCacheAtTheRowsCacheRates(String description, String provider,
+            Map<String, Integer> usage, String expectedCost) {
+        String model = customName();
+        var row = CustomModelPrice.builder()
+                .modelName(model)
+                .provider(CustomModelPrice.ANY_PROVIDER)
+                .kind(CustomModelPrice.Kind.FIXED)
+                .inputPerMillion(new BigDecimal("10000"))
+                .outputPerMillion(new BigDecimal("20000"))
+                .cacheReadPerMillion(new BigDecimal("30000"))
+                .cacheWritePerMillion(new BigDecimal("40000"))
+                .build();
+
+        var priced = CostService.price(model, provider, usage, null, layers(row));
+
+        assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
+        assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
     }
 }

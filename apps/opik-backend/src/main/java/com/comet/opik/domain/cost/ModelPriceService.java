@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.IdGenerator;
@@ -48,6 +49,8 @@ public interface ModelPriceService {
     Mono<ModelPriceRows> findRows(String organizationId);
 
     Mono<ModelPriceHistoryPage> findHistory(String organizationId, int page, int size);
+
+    Mono<CustomModelPriceCatalog> findCatalog(String organizationId);
 
     /**
      * The price layers the current workspace's spans are priced with: its organization's rows, or built-in only.
@@ -171,6 +174,12 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceHistoryPage> findHistory(@NonNull String organizationId, int page, int size) {
         return Offload.blocking(() -> transactionTemplate.inTransaction(READ_ONLY,
                 handle -> store.findHistory(handle, organizationId, page, size)));
+    }
+
+    @Override
+    public Mono<CustomModelPriceCatalog> findCatalog(@NonNull String organizationId) {
+        return findRows(organizationId)
+                .flatMap(rows -> Offload.cpu(() -> ModelPriceCatalog.of(organizationId, rows)));
     }
 
     @Override

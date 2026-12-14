@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import reactor.core.publisher.Flux;
@@ -139,7 +140,16 @@ class RateLimitInterceptor implements MethodInterceptor {
         if (StringUtils.isNoneBlank(cipxDeviceId)) {
             return cipxDeviceId;
         }
-        return requestContext.get().getApiKey();
+        return getApiKeyDigest();
+    }
+
+    /**
+     * Bucket names carry a SHA-256 digest of the caller's credential: equal credentials still share a bucket.
+     * A caller without one keeps the bucket it had before.
+     */
+    private String getApiKeyDigest() {
+        String apiKey = requestContext.get().getApiKey();
+        return apiKey == null ? null : DigestUtils.sha256Hex(apiKey);
     }
 
     private String replaceLimitVariables(String limit) {
@@ -148,7 +158,7 @@ class RateLimitInterceptor implements MethodInterceptor {
             result = result.replace(WORKSPACE_ID_PLACEHOLDER, requestContext.get().getWorkspaceId());
         }
         if (result.contains(API_KEY_PLACEHOLDER)) {
-            result = result.replace(API_KEY_PLACEHOLDER, requestContext.get().getApiKey());
+            result = result.replace(API_KEY_PLACEHOLDER, getApiKeyDigest());
         }
         if (result.contains(CLIENT_IP_PLACEHOLDER)) {
             result = result.replace(CLIENT_IP_PLACEHOLDER, getClientIp());

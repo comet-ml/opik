@@ -1,9 +1,13 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceMatch;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
@@ -219,6 +223,31 @@ class ModelPricesResourceCometTest {
     }
 
     @Test
+    void catalogWithAnUnknownOrganizationListsOnlyTheBuiltInPricesAtVersionZero() {
+        var gpt4oRates = CustomModelPriceRates.builder()
+                .inputPrice("2.5")
+                .outputPrice("10")
+                .cacheReadPrice("1.25")
+                .build();
+
+        try (var response = request("/catalog").get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            var catalog = response.readEntity(CustomModelPriceCatalog.class);
+            assertThat(catalog.version()).isZero();
+            assertThat(catalog.entries())
+                    .contains(CustomModelPriceCatalogEntry.builder()
+                            .model("gpt-4o")
+                            .provider("openai")
+                            .type(CustomModelPriceCatalogType.DEFAULT)
+                            .mode("chat")
+                            .builtIn(gpt4oRates)
+                            .prices(gpt4oRates)
+                            .build())
+                    .allSatisfy(entry -> assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT));
+        }
+    }
+
+    @Test
     void replaceWithAnUnknownOrganizationIsRefusedAndSavesNothing() {
         var row = JsonUtils.createObjectNode().put("model", "gpt-4o").put("provider", "openai").put("kind", "fixed")
                 .put("input_price", "2.00");
@@ -303,6 +332,18 @@ class ModelPricesResourceCometTest {
         try (var response = resolve(workspace, "gpt-5-mini")) {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cometFailures")
+    void catalogAnswers503WhenTheOrganizationLookupFails(String name, ResponseDefinitionBuilder failure) {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(failure);
+
+        try (var response = request("/catalog", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(
+                    new ErrorMessage(503, "Could not find the organization of this workspace, please try again"));
         }
     }
 

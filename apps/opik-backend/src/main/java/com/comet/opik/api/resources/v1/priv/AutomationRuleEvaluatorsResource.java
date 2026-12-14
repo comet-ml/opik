@@ -23,6 +23,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -282,6 +283,7 @@ public class AutomationRuleEvaluatorsResource {
                         .orElse(null))
                 .build();
         LogPage logs = service.getLogs(criteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found {} logs for automated evaluator: id '{}' on workspace_id '{}'", logs.size(),
@@ -297,7 +299,10 @@ public class AutomationRuleEvaluatorsResource {
     })
     public Response getScoringStatuses(@PathParam("trace_id") UUID traceId) {
         String workspaceId = requestContext.get().getWorkspaceId();
-        var statuses = scoringStatusService.find(workspaceId, traceId).block();
+        var statuses = scoringStatusService.find(workspaceId, traceId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
         return Response.ok(OnlineScoringStatusList.builder().content(statuses).build()).build();
     }
 }

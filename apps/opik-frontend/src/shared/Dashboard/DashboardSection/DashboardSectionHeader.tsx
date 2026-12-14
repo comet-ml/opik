@@ -52,10 +52,6 @@ const DashboardSectionHeader: React.FunctionComponent<
   const onAddEditWidgetCallback = useDashboardStore(
     (state) => state.onAddEditWidgetCallback,
   );
-  // A built-in template stays read-only, but adding a widget to it makes an editable copy.
-  const canAddToTemplate = useDashboardStore((state) =>
-    Boolean(state.onAddWidgetToTemplate),
-  );
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -90,18 +86,14 @@ const DashboardSectionHeader: React.FunctionComponent<
         <DashboardSectionTitle title={title} onChange={onUpdateTitle} />
       )}
 
-      {(!readOnly || canAddToTemplate) && (
+      {!readOnly && (
         <div
           className={cn(
             "flex items-center gap-2",
             !expanded && !menuOpen && "hidden group-hover:flex",
           )}
         >
-          <AddWidgetButton
-            sectionId={sectionId}
-            onAddWidget={handleAddWidget}
-            onMenuOpenChange={setMenuOpen}
-          />
+          <AddWidgetButton onAddWidget={handleAddWidget} />
 
           {!readOnly && (
             <>

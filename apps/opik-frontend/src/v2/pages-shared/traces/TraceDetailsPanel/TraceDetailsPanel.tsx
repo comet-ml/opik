@@ -319,6 +319,8 @@ const TraceDetailsPanel: React.FunctionComponent<TraceDetailsPanelProps> = ({
   );
   const displayedSpans = useVisibleSpans(allSpans);
   // Past the panel's span cap the list is partial, so the cost card loads the trace's costed spans itself.
+  // That query returns only spans with a cost, so on these traces the No price chip and the unpriced list
+  // don't show (a known limit).
   const costSpans =
     spansData && spansData.total <= spansData.content.length
       ? allSpans

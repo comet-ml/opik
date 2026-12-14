@@ -111,7 +111,9 @@ def write_csv_data(
         if not csv_rows:
             raise ValueError(f"CSV row converter returned empty list for {file_path}")
         with open(file_path, "w", newline="", encoding="utf-8") as csv_file_handle:
-            csv_fieldnames = list(csv_rows[0].keys())
+            # Rows can have different keys (dataset items, span input/metadata),
+            # so the header is the union of all keys in first-seen order.
+            csv_fieldnames = list(dict.fromkeys(key for row in csv_rows for key in row))
             csv_writer = csv.DictWriter(csv_file_handle, fieldnames=csv_fieldnames)
             csv_writer.writeheader()
             csv_writer.writerows(csv_rows)

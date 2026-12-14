@@ -137,6 +137,32 @@ class GuardrailPoliciesClient:
         )
         return _response.data
 
+    def delete_guardrail_policies(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail policies by id, with their rules. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.guardrail_policies.delete_guardrail_policies(ids=['ids'], )
+        """
+        _response = self._raw_client.delete_guardrail_policies(ids=ids, request_options=request_options)
+        return _response.data
+
     def get_guardrail_policy_by_id(
         self, id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> GuardrailPolicyPublic:
@@ -373,6 +399,35 @@ class AsyncGuardrailPoliciesClient:
             execution_scope=execution_scope,
             request_options=request_options,
         )
+        return _response.data
+
+    async def delete_guardrail_policies(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail policies by id, with their rules. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.guardrail_policies.delete_guardrail_policies(ids=['ids'], )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.delete_guardrail_policies(ids=ids, request_options=request_options)
         return _response.data
 
     async def get_guardrail_policy_by_id(

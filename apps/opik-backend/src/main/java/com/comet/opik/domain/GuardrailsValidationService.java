@@ -86,7 +86,8 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     public Mono<GuardrailsValidationResponse> validate(@NonNull GuardrailsValidationRequest request) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            // Parsed here, where the workspace is known: a model rule reads the workspace's models. A problem with
+            // Parsed here, where the workspace is known: a model rule reads the workspace's models, on the subscribing
+            // thread, the resource's, which blocks for the answer, so that read holds up no event loop. A problem with
             // the checks is the caller's error, thrown before anything is sent, outside the fail-closed mapping below.
             var rules = parseRules(workspaceId, request.text(), request.validations());
             // The limit counts every question, asked or not, so whether a request is accepted doesn't depend on its
@@ -196,7 +197,7 @@ class GuardrailsValidationServiceImpl implements GuardrailsValidationService {
     /**
      * A prompt rule needs nothing beyond its prompt. A model rule is asked with the model's current prompt and answered
      * by its serving run, named to opik-inference as the question's fine-tuned model by the run id this side submitted
-     * it under; where the adapter's files are is opik-inference's own.
+     * it under: the adapter, and where it is, are opik-inference's own.
      */
     private Rule customRule(String workspaceId, int index, ValidationDescriptor descriptor) {
         var classifier = GuardrailQuestions.customClassifier(path(index), descriptor.config());

@@ -129,7 +129,7 @@ export const test = baseTest.extend<ProjectScopedDashboardFixtures>({
           }
         }
         try {
-          await backendClient.deleteProject(otherProject.id);
+          await backendClient.deleteProjectWithInsightsViews(otherProject.id);
         } catch (err) {
           console.warn(
             `[projectScopedDashboard fixture] delete warning for ${otherProjectName}:`,
