@@ -393,6 +393,7 @@ class BaseTrackDecorator(abc.ABC):
         async def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
                 return await func(*args, **kwargs)
+            has_parent_trace = context_storage.get_trace_data() is not None
             should_process_span_data = self._before_call(
                 func=func,
                 track_options=track_options,
@@ -405,8 +406,21 @@ class BaseTrackDecorator(abc.ABC):
             try:
                 result = await func(*args, **kwargs)
             except asyncio.CancelledError as exception:
+                # A caller without a duplicate root span can catch cancellation
+                # and continue. End only this call's span in that case.
+                cancelled_span = None
+                if has_parent_trace:
+                    if not should_process_span_data:
+                        raise
+                    cancelled_span = context_storage.pop_span_data()
+                    if cancelled_span is None:
+                        raise
+                    context_storage.release_context_project_name_if_owner(
+                        cancelled_span.id
+                    )
                 self._after_call(
                     output=None,
+                    generators_span_to_end=cancelled_span,
                     error_info=error_info_collector.collect(exception),
                     capture_output=track_options.capture_output,
                     flush=track_options.flush,

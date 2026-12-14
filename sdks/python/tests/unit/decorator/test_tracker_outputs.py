@@ -3120,6 +3120,42 @@ async def test_track__async_task_cancelled__ends_trace_and_restores_context(
         assert cancelled.spans[0].error_info["exception_type"] == "CancelledError"
 
 
+@pytest.mark.asyncio
+async def test_track__cancelled_child__preserves_parent_without_duplicate_span(
+    fake_backend,
+):
+    @tracker.track
+    async def child():
+        task = asyncio.current_task()
+        assert task is not None
+        asyncio.get_running_loop().call_soon(task.cancel, "deadline")
+        await asyncio.Event().wait()
+
+    @tracker.track(create_duplicate_root_span=False)
+    async def parent():
+        before = opik_context.get_current_trace_data()
+        assert before is not None
+        with pytest.raises(asyncio.CancelledError, match="deadline"):
+            await child()
+
+        after = opik_context.get_current_trace_data()
+        assert after is not None and after.id == before.id
+        assert after.end_time is None
+        assert opik_context.get_current_span_data() is None
+        return "recovered"
+
+    assert await parent() == "recovered"
+    assert opik_context.get_current_trace_data() is None
+    tracker.flush_tracker()
+    (trace,) = fake_backend.trace_trees
+    assert trace.name == "parent"
+    assert trace.end_time is not None
+    assert trace.error_info is None
+    (cancelled,) = trace.spans
+    assert cancelled.name == "child"
+    assert cancelled.error_info["exception_type"] == "CancelledError"
+
+
 def test_track__generator_still_alive_at_exit__closed_by_exit_hook(fake_backend):
     # `__del__` does not run for objects alive at interpreter exit, so the atexit
     # hook has to end these spans before the client's own exit-time flush.
