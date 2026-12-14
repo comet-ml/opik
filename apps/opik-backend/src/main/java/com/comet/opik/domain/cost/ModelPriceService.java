@@ -30,6 +30,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
@@ -132,7 +133,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 var result = store.replaceAll(handle, organizationId, validation.rows(), validation.fields(),
                         request.expectedVersion(), userName);
                 return SavedList.builder()
-                        .result(result.toBuilder().warnings(validation.warnings()).build())
+                        .result(withWarnings(result, validation, request))
                         .list(store.load(handle, organizationId))
                         .build();
             });
@@ -164,11 +165,9 @@ class ModelPriceServiceImpl implements ModelPriceService {
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
             var validation = validate(organizationId, request);
-            return transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
-                    organizationId, validation.rows(), validation.fields(), request.expectedVersion()))
-                    .toBuilder()
-                    .warnings(validation.warnings())
-                    .build();
+            return withWarnings(transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
+                    organizationId, validation.rows(), validation.fields(), request.expectedVersion())), validation,
+                    request);
         });
     }
 
@@ -240,6 +239,15 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     public boolean isCustomRatesEnabled(@NonNull String organizationId) {
         return featureFlags.isCustomRatesEnabled(organizationId);
+    }
+
+    private static ModelPriceReplaceResult withWarnings(ModelPriceReplaceResult result,
+            CustomModelPriceValidator.Result validation, ModelPriceReplaceRequest request) {
+        var savedPriceWarnings = CustomModelPriceValidator.savedPriceWarnings(request.rows(), validation.rows(),
+                result.diff().updated());
+        return result.toBuilder()
+                .warnings(Stream.concat(validation.warnings().stream(), savedPriceWarnings.stream()).toList())
+                .build();
     }
 
     private CustomModelPriceValidator.Result validate(String organizationId, ModelPriceReplaceRequest request) {

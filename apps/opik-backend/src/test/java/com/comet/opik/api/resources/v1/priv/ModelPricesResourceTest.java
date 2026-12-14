@@ -657,4 +657,26 @@ class ModelPricesResourceTest {
                         line("cache_write", "0", CostSource.NONE)))
                 .build());
     }
+
+    @Test
+    void replaceWarnsOnAPriceFarFromTheSavedOneOnDryRunAndSave() {
+        String model = randomModel();
+        replace(List.of(fixed(model, "openai", "0.12", "0.48")));
+        var rows = List.of(fixed(model, "openai", "1.2", "0.48"));
+        var farFromSaved = problem(0, "input_price", CustomModelPriceValidator.Code.FAR_FROM_SAVED,
+                "Input price changed from 0.12 to 1.2 per 1M tokens, over 3 times the saved price");
+        var expected = new ArrayList<>(warningsOf(rows));
+        expected.add(farFromSaved);
+
+        for (boolean dryRun : List.of(true, false)) {
+            try (var response = put(body(rows, find().version()), dryRun)) {
+                assertThat(response.getStatus()).isEqualTo(200);
+                var result = response.readEntity(CustomModelPriceReplaceResult.class);
+                assertThat(result.saved()).isEqualTo(!dryRun);
+                assertThat(result.warnings()).isEqualTo(expected);
+            }
+        }
+
+        assertThat(replace(rows).warnings()).isEqualTo(warningsOf(rows));
+    }
 }
