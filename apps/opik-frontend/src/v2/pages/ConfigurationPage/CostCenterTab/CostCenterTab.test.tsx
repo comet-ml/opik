@@ -4119,6 +4119,12 @@ describe("CostCenterTab", () => {
         "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000+N1·$401,000,000+N2·$101,000",
       );
       expect(formula).toHaveTextContent(
+        /Tin\s*input tokens, not cached or audio\s*T/,
+      );
+      expect(formula).toHaveTextContent(
+        /Tout\s*output tokens · built-in price/,
+      );
+      expect(formula).toHaveTextContent(
         /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price/,
       );
       expect(formula).toHaveTextContent(

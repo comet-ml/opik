@@ -15,11 +15,22 @@ import {
 import { formatExactPrice, formatPrice } from "@/shared/CostBreakdown/format";
 import ExpandableHint from "./ExpandableHint";
 
-const TERM_LABELS: Record<PriceField, { sub: string; tokens: string }> = {
-  input_price: { sub: "in", tokens: "input tokens, not cached" },
-  output_price: { sub: "out", tokens: "output tokens" },
-  cache_read_price: { sub: "cr", tokens: "cache read tokens" },
-  cache_write_price: { sub: "cw", tokens: "cache write tokens" },
+const TERM_LABELS: Record<
+  PriceField,
+  { sub: string; tokens: string; excluded: string[] }
+> = {
+  input_price: { sub: "in", tokens: "input tokens", excluded: ["cached"] },
+  output_price: { sub: "out", tokens: "output tokens", excluded: [] },
+  cache_read_price: { sub: "cr", tokens: "cache read tokens", excluded: [] },
+  cache_write_price: { sub: "cw", tokens: "cache write tokens", excluded: [] },
+};
+
+// A rate on one of these slices bills its tokens apart, so the backend takes them out of the text tokens they're
+// part of.
+const SLICES: Record<string, { field: PriceField; name: string }> = {
+  audio_input_tokens: { field: "input_price", name: "audio" },
+  audio_output_tokens: { field: "output_price", name: "audio" },
+  reasoning_tokens: { field: "output_price", name: "reasoning" },
 };
 
 type Prices = Partial<Record<PriceField, string>>;
@@ -95,12 +106,23 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
   rates = [],
 }) => {
   const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
-  const terms = PRICE_FIELDS.map((field) => ({
-    field,
-    ...TERM_LABELS[field],
-    ...termOf(field, saved, builtIn),
-  }));
   const rateTerms = rateTermsOf(rates);
+  const terms = PRICE_FIELDS.map((field) => {
+    const { sub, tokens, excluded } = TERM_LABELS[field];
+    const slicedOut = rateTerms.flatMap(({ field: rated, rate }) => {
+      const slice = SLICES[rated.field_key];
+      return slice?.field === field && Number(rate) > 0 ? [slice.name] : [];
+    });
+    const notCounted = [...excluded, ...slicedOut];
+    return {
+      field,
+      sub,
+      tokens: notCounted.length
+        ? `${tokens}, not ${notCounted.join(" or ")}`
+        : tokens,
+      ...termOf(field, saved, builtIn),
+    };
+  });
 
   return (
     <ExpandableHint
