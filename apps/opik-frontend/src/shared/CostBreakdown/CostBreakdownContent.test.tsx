@@ -1,6 +1,6 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/ui/tooltip";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
@@ -118,6 +118,10 @@ const hoverCost = () =>
   fireEvent.pointerEnter(screen.getByText("$0.42"), { pointerType: "mouse" });
 
 describe("CostBreakdownContent Cost center footer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
@@ -185,12 +189,15 @@ describe("CostBreakdownContent Cost center footer", () => {
     expect(screen.queryByTestId("link")).toBeNull();
   });
 
-  it("shows no link when model prices are off and the breakdown never opens", async () => {
+  it("shows no link when model prices are off and the breakdown never opens", () => {
+    vi.useFakeTimers();
     isEnabled.mockReturnValue(false);
     renderCost();
 
     hoverCost();
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
 
     expect(screen.queryByText("span breakdown")).toBeNull();
     expect(screen.queryByTestId("link")).toBeNull();
