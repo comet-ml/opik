@@ -24,6 +24,6 @@ def tiny_dataset(setup_environment) -> Dataset | None:  # type: ignore
 def multi_prompt_agent() -> MultiPromptTestAgent:
     """Shared agent for running multi-prompt optimizer e2e tests."""
     return MultiPromptTestAgent(
-        model="openai/gpt-5-nano",
+        model="openai/gpt-6-luna",
         model_parameters={"temperature": 0.7},
     )

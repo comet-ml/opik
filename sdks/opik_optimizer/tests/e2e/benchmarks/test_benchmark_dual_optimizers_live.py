@@ -86,7 +86,7 @@ def _patch_benchmark_config(monkeypatch: pytest.MonkeyPatch) -> None:
             ),
         },
     )
-    monkeypatch.setattr(benchmark_config, "MODELS", ["openai/gpt-5-nano"])
+    monkeypatch.setattr(benchmark_config, "MODELS", ["openai/gpt-6-luna"])
 
 
 def _patch_dataset_loader(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -134,14 +134,14 @@ def test_dual_optimizer_run_live(
         TaskSpec(
             dataset_name="tiny_test",
             optimizer_name="few_shot",
-            model_name="openai/gpt-5-nano",
+            model_name="openai/gpt-6-luna",
             test_mode=True,
             optimizer_prompt_params={"max_trials": 1, "n_samples": 1},
         ),
         TaskSpec(
             dataset_name="tiny_test",
             optimizer_name="evolutionary_optimizer",
-            model_name="openai/gpt-5-nano",
+            model_name="openai/gpt-6-luna",
             test_mode=True,
             optimizer_prompt_params={
                 "max_trials": 1,
@@ -154,7 +154,7 @@ def test_dual_optimizer_run_live(
     runner.run_benchmarks(
         demo_datasets=["tiny_test"],
         optimizers=["few_shot", "evolutionary_optimizer"],
-        models=["openai/gpt-5-nano"],
+        models=["openai/gpt-6-luna"],
         retry_failed_run_id=None,
         resume_run_id=None,
         task_specs=tasks,

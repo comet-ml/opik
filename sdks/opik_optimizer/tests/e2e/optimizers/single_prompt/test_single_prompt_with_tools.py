@@ -93,7 +93,7 @@ def test_single_prompt_with_tools(
             "mock_calculator": mock_calculator,
             "mock_search": mock_search,
         },
-        model="openai/gpt-5-nano",
+        model="openai/gpt-6-luna",
     )
 
     dataset = tiny_dataset

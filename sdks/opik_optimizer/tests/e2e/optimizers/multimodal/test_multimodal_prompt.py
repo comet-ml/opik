@@ -79,7 +79,7 @@ def create_multimodal_prompt() -> ChatPrompt:
                 ]
             ),
         ],
-        model="openai/gpt-5-nano",
+        model="openai/gpt-6-luna",
     )
 
 
