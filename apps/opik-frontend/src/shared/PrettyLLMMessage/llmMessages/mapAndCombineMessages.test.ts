@@ -78,4 +78,35 @@ describe("mapAndCombineMessages", () => {
 
     expect(result.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
+
+  describe("anthropic span logged by the Python SDK", () => {
+    // track_anthropic logs the messages.create arguments as input and only the
+    // response's `content` as output
+    const input = {
+      system: "You are a pirate.",
+      messages: [{ role: "user", content: "Hi" }],
+    };
+    const output = { content: [{ type: "text", text: "Ahoy!" }] };
+
+    it("renders the system prompt and the reply with the provider hint", () => {
+      const result = mapAndCombineMessages(input, output, "anthropic");
+
+      expect(result.messages.map((m) => m.role)).toEqual([
+        "system",
+        "user",
+        "assistant",
+      ]);
+      expect(result.messages.map(textOf)).toEqual([
+        "You are a pirate.",
+        "Hi",
+        "Ahoy!",
+      ]);
+    });
+
+    it("leaves the bare { content } output out without the hint", () => {
+      const result = mapAndCombineMessages(input, output);
+
+      expect(result.messages.map((m) => m.role)).toEqual(["system", "user"]);
+    });
+  });
 });

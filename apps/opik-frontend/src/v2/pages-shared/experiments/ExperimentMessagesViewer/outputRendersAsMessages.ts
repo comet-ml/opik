@@ -27,6 +27,16 @@ const OPENAI_ENVELOPE_KEYS = [
   "service_tier",
 ];
 
+// Envelope metadata of an Anthropic Message, left to the raw view silently.
+const ANTHROPIC_ENVELOPE_KEYS = [
+  "id",
+  "type",
+  "role",
+  "model",
+  "stop_sequence",
+  "container",
+];
+
 // Only the keys each mapper actually renders are treated as shown, so anything
 // else a task returns (e.g. a LangGraph state's final `output` beside its
 // `messages`) is reported as hidden.
@@ -40,6 +50,15 @@ const getUnrenderedOutput = (
     return Array.isArray(output.choices)
       ? omit(output, ["choices", "usage", ...OPENAI_ENVELOPE_KEYS])
       : omit(output, ["text", "usage", "finish_reason"]);
+  }
+
+  if (format === "anthropic") {
+    return omit(output, [
+      "content",
+      "stop_reason",
+      "usage",
+      ...ANTHROPIC_ENVELOPE_KEYS,
+    ]);
   }
 
   if (format === "langchain") {

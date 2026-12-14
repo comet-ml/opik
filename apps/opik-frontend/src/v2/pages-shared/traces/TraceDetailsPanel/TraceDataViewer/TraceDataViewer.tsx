@@ -37,7 +37,10 @@ import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import ExplainerIcon from "@/shared/ExplainerIcon/ExplainerIcon";
 import useTraceFeedbackScoreDeleteMutation from "@/api/traces/useTraceFeedbackScoreDeleteMutation";
 import ConfigurableFeedbackScoreTable from "./FeedbackScoreTable/ConfigurableFeedbackScoreTable";
-import { detectLLMMessages } from "@/shared/PrettyLLMMessage/llmMessages";
+import {
+  detectLLMMessages,
+  getFormatHintForProvider,
+} from "@/shared/PrettyLLMMessage/llmMessages";
 import { useUnifiedMedia } from "@/hooks/useUnifiedMedia";
 import NoPriceChip from "@/shared/CostBreakdown/NoPriceChip";
 import { noPriceSpansOf } from "@/shared/CostBreakdown/unpriced";
@@ -95,12 +98,21 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
 
   const { media, transformedInput, transformedOutput } = useUnifiedMedia(data);
 
+  // The span's provider decides which message format to try first
+  const formatHint = getFormatHintForProvider(get(data, "provider"));
+
   // Show Messages tab when at least one field is supported and neither is invalid
   const canShowMessagesTab = useMemo(() => {
-    const input = detectLLMMessages(transformedInput, { fieldType: "input" });
-    const output = detectLLMMessages(transformedOutput, {
-      fieldType: "output",
-    });
+    const input = detectLLMMessages(
+      transformedInput,
+      { fieldType: "input" },
+      formatHint,
+    );
+    const output = detectLLMMessages(
+      transformedOutput,
+      { fieldType: "output" },
+      formatHint,
+    );
 
     const hasValid = input.supported || output.supported;
     const hasInvalid =
@@ -108,7 +120,7 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
       (!output.supported && !output.empty);
 
     return hasValid && !hasInvalid;
-  }, [transformedInput, transformedOutput]);
+  }, [transformedInput, transformedOutput, formatHint]);
 
   const defaultTab = canShowMessagesTab ? "messages" : "details";
 
@@ -343,6 +355,7 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
               <MessagesTab
                 transformedInput={transformedInput}
                 transformedOutput={transformedOutput}
+                formatHint={formatHint}
                 media={media}
                 isLoading={isSpanInputOutputLoading}
                 scrollContainerRef={rootScrollRef}
