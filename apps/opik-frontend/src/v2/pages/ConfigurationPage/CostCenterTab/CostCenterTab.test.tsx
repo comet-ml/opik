@@ -4011,21 +4011,22 @@ describe("CostCenterTab", () => {
         custom_rates_enabled: enabled,
       });
     };
-    const addRate = (section: HTMLElement, label: string) => {
-      fireEvent.click(
-        within(section).getByRole("button", { name: "Add custom rate" }),
-      );
-      const pickers = within(section).getAllByRole("combobox", {
-        name: "Field",
+    const addPrice = (typed?: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+      const names = screen.getAllByRole("combobox", {
+        name: "Field or usage key",
       });
-      fireEvent.keyDown(pickers[pickers.length - 1], { key: "Enter" });
-      fireEvent.keyDown(
-        screen.getByRole("option", { name: new RegExp(label) }),
-        {
-          key: "Enter",
-        },
-      );
+      const name = names[names.length - 1];
+      fireEvent.focus(name);
+      if (typed) fireEvent.change(name, { target: { value: typed } });
+      return name;
     };
+    const rateInput = (label: string) =>
+      screen.getByRole("textbox", { name: `Rate for ${label}` });
+    const rateLine = (label: string) =>
+      rateInput(label).closest<HTMLElement>(
+        '[data-testid="custom-rate-line"]',
+      )!;
     const saveDrawer = async () => {
       mutateAsync.mockImplementation(async ({ dryRun }) =>
         replaceResult(dryRun),
@@ -4043,7 +4044,7 @@ describe("CostCenterTab", () => {
         screen.queryByRole("columnheader", { name: /Custom rates/ }),
       ).toBeNull();
       openRow("gpt-4o");
-      expect(screen.queryByTestId("custom-rates")).toBeNull();
+      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
     });
 
     it("sends no rates while custom rates are off, so the saved ones are kept", async () => {
@@ -4149,43 +4150,50 @@ describe("CostCenterTab", () => {
       expect(screen.getByTestId("price-formula")).not.toHaveTextContent("N1");
     });
 
-    it("changes a model's rate in its drawer", async () => {
+    it("shows a rate with its unit in the box and what one unit costs under it", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      expect(section).toHaveTextContent(
-        "$ per 1K requests of web_search_requests",
-      );
-      fireEvent.change(
-        within(section).getByRole("textbox", { name: "Rate for Web searches" }),
-        { target: { value: "12.50" } },
-      );
+      const line = rateLine("Web searches");
+      expect(line).toHaveTextContent("/ 1K requests");
+      expect(line).toHaveTextContent("web_search_requests");
+      expect(line).toHaveTextContent("= $0.01 / request");
+      fireEvent.change(rateInput("Web searches"), {
+        target: { value: "12.50" },
+      });
+      expect(line).toHaveTextContent("= $0.0125 / request");
       await saveDrawer();
 
       expect(sentRows()[0].custom_rates).toEqual([
         { field_key: "web_search_requests", rate: "12.5" },
       ]);
+      expect(mutateAsync.mock.lastCall![0].request).not.toHaveProperty(
+        "fields",
+      );
     });
 
-    it("adds a rate on the field picked and says what it's quoted per", async () => {
+    it("adds a built-in field from the price list and says what it's quoted per", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      addRate(section, "Audio input tokens");
-      expect(section).toHaveTextContent(
-        "$ per 1M tokens of audio_input_tokens",
+      const name = addPrice("audio");
+      expect(
+        screen.getByRole("option", { name: /Audio input tokens/ }),
+      ).toHaveTextContent("audio_input_tokens · per 1M tokens");
+      expect(screen.queryByRole("option", { name: /Web searches/ })).toBeNull();
+      fireEvent.click(
+        screen.getByRole("option", { name: /Audio input tokens/ }),
       );
-      expect(section).not.toHaveTextContent("taken out");
-      fireEvent.change(
-        within(section).getByRole("textbox", {
-          name: "Rate for Audio input tokens",
-        }),
-        { target: { value: "40" } },
-      );
+      expect(name).not.toBeInTheDocument();
+      const line = rateLine("Audio input tokens");
+      expect(line).toHaveTextContent("/ 1M tokens");
+      expect(line).toHaveTextContent("= built-in price");
+      expect(rateInput("Audio input tokens")).toHaveFocus();
+      fireEvent.change(rateInput("Audio input tokens"), {
+        target: { value: "40" },
+      });
       await saveDrawer();
 
       expect(sentRows()[0].custom_rates).toEqual([
@@ -4194,52 +4202,233 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("adds a rate with no field picked, and doesn't save it until one is", async () => {
+    it("lists token prices, built-in fields and the organization's fields, and hides those the model has", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      addPrice();
+
+      const list = screen.getByRole("listbox", { name: "Fields to price" });
+      expect(
+        within(list)
+          .getAllByRole("option")
+          .map((option) => option.firstChild?.textContent),
+      ).toEqual([
+        "Cache read",
+        "Cache write",
+        "Audio input tokens",
+        "Web searches",
+      ]);
+      expect(list).toHaveTextContent(
+        "You can type any usage key your spans report.",
+      );
+    });
+
+    it("saves a typed usage key as a new field in the same save as its rate", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      fireEvent.click(
-        within(section).getByRole("button", { name: "Add custom rate" }),
+      const name = addPrice("server_tool_use.web_fetch_requests");
+      expect(
+        screen.getByRole("option", {
+          name: /Add “server_tool_use.web_fetch_requests” as a new field/,
+        }),
+      ).toHaveTextContent("Web fetch requests · per request");
+      expect(screen.getByRole("listbox")).toHaveTextContent(
+        "No matches. You can type any usage key your spans report.",
       );
-      const pickers = within(section).getAllByRole("combobox", {
-        name: "Field",
+      fireEvent.blur(name);
+      fireEvent.change(rateInput("Web fetch requests"), {
+        target: { value: "0.01" },
       });
-      expect(pickers[pickers.length - 1]).toHaveTextContent("Pick a field");
-      fireEvent.change(
-        within(section).getByRole("textbox", { name: "Rate for this field" }),
-        { target: { value: "40" } },
-      );
+      const line = rateLine("Web fetch requests");
+      expect(line).toHaveTextContent("/ request");
+      expect(line).toHaveTextContent("New field: Web fetch requests");
+      await saveDrawer();
+
+      const { request } = mutateAsync.mock.lastCall![0];
+      expect(request.fields).toEqual([
+        {
+          field_key: "web_search_requests",
+          label: "Web searches",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        },
+        {
+          field_key: "server_tool_use.web_fetch_requests",
+          label: "Web fetch requests",
+          category: "request",
+          unit: "request",
+          rate_per: 1,
+        },
+      ]);
+      expect(request.rows[0].custom_rates).toEqual([
+        { field_key: "server_tool_use.web_fetch_requests", rate: "0.01" },
+        { field_key: "web_search_requests", rate: "10" },
+      ]);
+    });
+
+    it("takes a typed key or name as the field it names", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      fireEvent.blur(addPrice("WEB_SEARCH_REQUESTS"));
+      expect(rateLine("Web searches")).toHaveTextContent("web_search_requests");
+
+      fireEvent.blur(addPrice("cache read"));
+      expect(priceInput("Cache read")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Field or usage key" }),
+      ).toBeNull();
+    });
+
+    it("turns a token price picked from the list into its token row", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      addPrice("cache");
+      fireEvent.click(screen.getByRole("option", { name: /Cache write/ }));
+
+      expect(priceInput("Cache write")).toBeInTheDocument();
+      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
+    });
+
+    it("closes the suggestions on Escape and keeps the drawer open", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      const name = addPrice("web");
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      fireEvent.keyDown(name, { key: "Escape" });
+
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+      expect(name).toBeInTheDocument();
+      expect(screen.queryByText("Discard your changes?")).toBeNull();
+    });
+
+    it("refuses a typed key the backend would, before saving", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      addPrice("prompt_tokens");
+      const option = screen.getByRole("option", {
+        name: /Add “prompt_tokens” as a new field/,
+      });
+      expect(option).toHaveAttribute("aria-disabled", "true");
+      expect(option).toHaveTextContent(/already bills this key as tokens/);
+      fireEvent.change(rateInput("Prompt tokens"), { target: { value: "1" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(
-        await within(section).findByText("Pick a field", { selector: "p" }),
-      ).toBeVisible();
+      expect(rateInput("Prompt tokens")).toHaveAccessibleDescription(
+        "Opik already bills this key as tokens, so a field on it would bill them twice",
+      );
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
-    it("shows each new rate's problems once when two have no field picked", async () => {
+    it("says a new key would pass the organization's field limit", () => {
+      withRates();
+      catalogState.current = catalogOfList({
+        ...shownList(),
+        fields: Array.from({ length: 50 }, (_, index) => ({
+          ...WEB_SEARCH,
+          id: `field-${index}`,
+          field_key: index
+            ? `${WEB_SEARCH.field_key}_${index}`
+            : WEB_SEARCH.field_key,
+          label: index ? `Web searches ${index}` : WEB_SEARCH.label,
+        })),
+      });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      addPrice("platform_fee");
+
+      expect(
+        screen.getByRole("option", {
+          name: /Add “platform_fee” as a new field/,
+        }),
+      ).toHaveTextContent(
+        "Your organization has 50 fields of its own, the most allowed. Pick one of them, or remove one in Manage fields.",
+      );
+    });
+
+    it("shows the backend's problem with a new field next to its rate", async () => {
+      withRates();
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: null,
+                field: "fields[1].field_key",
+                code: "reserved_key",
+                message: "'tool_tokens' is already billed as tokens",
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.blur(addPrice("tool_tokens"));
+      fireEvent.change(rateInput("Tool tokens"), { target: { value: "3" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(rateLine("Tool tokens")).findByText(
+          "'tool_tokens' is already billed as tokens",
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getAllByText("'tool_tokens' is already billed as tokens"),
+      ).toHaveLength(1);
+    });
+
+    it("doesn't save a price left empty, and asks for a name on a rate with none", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      const add = within(section).getByRole("button", {
-        name: "Add custom rate",
-      });
-      fireEvent.click(add);
-      fireEvent.click(add);
-      const [first] = within(section).getAllByRole("textbox", {
-        name: "Rate for this field",
-      });
-      fireEvent.change(first, { target: { value: "40" } });
+      addPrice();
+      fireEvent.change(rateInput("Web searches"), { target: { value: "" } });
+      expect(rateLine("Web searches")).toHaveTextContent("= not billed");
+      await saveDrawer();
+      expect(sentRows()[0].custom_rates).toEqual([]);
+
+      mutateAsync.mockClear();
+      openRow("gpt-4o");
+      addPrice();
+      fireEvent.change(rateInput("this price"), { target: { value: "2" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-      expect(
-        await within(section).findAllByText("Pick a field", { selector: "p" }),
-      ).toHaveLength(2);
-      expect(within(section).getAllByText("Enter a rate")).toHaveLength(1);
+      expect(rateInput("this price")).toHaveAccessibleDescription(
+        "Every price needs a name",
+      );
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("refuses a rate of 0", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(rateInput("Web searches")).toHaveAttribute("aria-invalid", "true");
+      expect(rateInput("Web searches")).toHaveAccessibleDescription(
+        "Must be above 0. Leave it empty if this model doesn't charge for it",
+      );
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
@@ -4248,14 +4437,13 @@ describe("CostCenterTab", () => {
       const view = renderTab(ADMIN);
 
       openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      addRate(section, "Audio input tokens");
-      fireEvent.change(
-        within(section).getByRole("textbox", {
-          name: "Rate for Audio input tokens",
-        }),
-        { target: { value: "40" } },
+      addPrice("audio");
+      fireEvent.click(
+        screen.getByRole("option", { name: /Audio input tokens/ }),
       );
+      fireEvent.change(rateInput("Audio input tokens"), {
+        target: { value: "40" },
+      });
       const loaded = shownList();
       catalogState.current = catalogOfList({
         ...loaded,
@@ -4277,34 +4465,46 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("clears a model's rates with an empty list", async () => {
+    it("removes a model's rate", async () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
       fireEvent.click(
-        screen.getByRole("button", { name: "Remove Web searches rate" }),
+        screen.getByRole("button", { name: "Remove Web searches" }),
       );
       await saveDrawer();
 
       expect(sentRows()[0].custom_rates).toEqual([]);
     });
 
-    it("stops a rate with no number before saving", () => {
+    it("links a rate's problem to the rate", () => {
       withRates();
       renderTab(ADMIN);
 
       openRow("gpt-4o");
-      fireEvent.change(
-        screen.getByRole("textbox", { name: "Rate for Web searches" }),
-        { target: { value: "" } },
-      );
+      const rate = rateInput("Web searches");
+      fireEvent.change(rate, { target: { value: "abc" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
+      expect(rate).toHaveAttribute("aria-invalid", "true");
+      expect(rate).toHaveAccessibleDescription(
+        "Type a plain number, like 0.01",
+      );
+    });
+
+    it("adds only token prices, from their own picker, while custom rates are off", () => {
+      withRates(false);
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+
+      expect(priceInput("Cache read")).toBeInTheDocument();
       expect(
-        within(screen.getByTestId("custom-rates")).getByText("Enter a rate"),
-      ).toBeInTheDocument();
-      expect(mutateAsync).not.toHaveBeenCalled();
+        screen.queryByRole("combobox", { name: "Field or usage key" }),
+      ).toBeNull();
+      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
     });
 
     it("lists built-in and organization fields, and won't remove one a model rates", () => {
@@ -4743,25 +4943,6 @@ describe("CostCenterTab", () => {
       const name = screen.getByLabelText("Name");
       expect(name).toHaveAttribute("aria-invalid", "true");
       expect(name).toHaveAccessibleDescription("Enter a name");
-    });
-
-    it("labels a rate's field picker and links its problem to the rate", () => {
-      withRates();
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      const section = screen.getByTestId("custom-rates");
-      expect(
-        within(section).getByRole("combobox", { name: "Field" }),
-      ).toHaveTextContent("Web searches");
-      const rate = within(section).getByRole("textbox", {
-        name: "Rate for Web searches",
-      });
-      fireEvent.change(rate, { target: { value: "" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-      expect(rate).toHaveAttribute("aria-invalid", "true");
-      expect(rate).toHaveAccessibleDescription("Enter a rate");
     });
 
     it("keeps fields and rates out of history while custom rates are off", async () => {

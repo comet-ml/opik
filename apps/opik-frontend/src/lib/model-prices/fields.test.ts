@@ -1,21 +1,28 @@
 import {
   canonicalFieldKey,
   describeBilling,
+  describePerUnit,
+  describeRateUnit,
   describeFieldChanges,
   describeFieldRate,
   describeRates,
   fieldByKey,
   fieldsOf,
+  findField,
   isFieldInUseProblem,
+  labelOfKey,
+  newFieldOf,
   normalizeFieldKey,
   rebaseRates,
   replaceFields,
   rowsRating,
   toEditableField,
+  unitOfKey,
   usageKeysRead,
   validateField,
   validateFieldKey,
   validateRate,
+  validateNewFieldKey,
   validateRates,
 } from "./fields";
 import {
@@ -305,17 +312,43 @@ describe("priced fields", () => {
     ]);
   });
 
-  it("refuses a rate of 0 on built-in token fields only", () => {
+  it("refuses a rate of 0 on every field, as an empty rate is how a model doesn't charge for one", () => {
     const known = fieldByKey(fieldsOf(list()));
     expect(
       validateRates(
         [
           { field_key: "audio_input_tokens", rate: "0" },
-          { field_key: "web_search_requests", rate: "0" },
+          { field_key: "web_search_requests", rate: "0.00" },
         ],
         known,
-      ).map((problem) => [problem.field, problem.code]),
-    ).toEqual([["custom_rates[0]", "rate_not_positive"]]);
+      ).map((problem) => [problem.field, problem.message]),
+    ).toEqual([
+      [
+        "custom_rates[0]",
+        "Must be above 0. Leave it empty to use the built-in price",
+      ],
+      [
+        "custom_rates[1]",
+        "Must be above 0. Leave it empty if this model doesn't charge for it",
+      ],
+    ]);
+  });
+
+  it("names a price with no key and a key listed twice", () => {
+    const known = fieldByKey(fieldsOf(list()));
+    expect(
+      validateRates(
+        [
+          { field_key: "", rate: "1" },
+          { field_key: "web_search_requests", rate: "1" },
+          { field_key: "web_search_requests", rate: "2" },
+        ],
+        known,
+      ).map((problem) => problem.message),
+    ).toEqual([
+      "Every price needs a name",
+      '"web_search_requests" is listed twice',
+    ]);
   });
 
   it("describes rates with what they're quoted per", () => {
@@ -478,5 +511,101 @@ describe("usageKeysRead", () => {
     expect(usageKeysRead({ field_key: "reasoning_tokens" })).toEqual([
       { key: "reasoning_tokens" },
     ]);
+  });
+});
+
+describe("a field typed into a model's prices", () => {
+  it("reads its unit from the key's last word", () => {
+    expect(unitOfKey("web_search_requests")).toBe("request");
+    expect(unitOfKey("server_tool_use.web_search_requests")).toBe("request");
+    expect(unitOfKey("audio_seconds")).toBe("second");
+    expect(unitOfKey("videoDurationMs")).toBe("millisecond");
+    expect(unitOfKey("generated_images")).toBe("image");
+    expect(unitOfKey("image_count")).toBe("image");
+    expect(unitOfKey("tts_input_characters")).toBe("character");
+    expect(unitOfKey("tool_tokens")).toBe("token");
+    expect(unitOfKey("platform_fee")).toBe("unit");
+  });
+
+  it("names it after the key's last part", () => {
+    expect(labelOfKey("web_search_requests")).toBe("Web search requests");
+    expect(
+      labelOfKey("original_usage.server_tool_use.web_search_requests"),
+    ).toBe("Web search requests");
+    expect(labelOfKey("cachedAudioSeconds")).toBe("Cached audio seconds");
+    expect(labelOfKey("___")).toBe("___");
+  });
+
+  it("fills what the backend needs, quoted per one unit and tokens per 1M", () => {
+    expect(newFieldOf(" original_usage.web_search_requests ")).toEqual({
+      field_key: "web_search_requests",
+      label: "Web search requests",
+      category: "request",
+      unit: "request",
+      rate_per: 1,
+    });
+    expect(newFieldOf("frames")).toMatchObject({
+      category: "video",
+      unit: "frame",
+      rate_per: 1,
+    });
+    expect(newFieldOf("generated_images")).toMatchObject({
+      category: "image",
+      unit: "image",
+    });
+    expect(newFieldOf("audio_seconds")).toMatchObject({
+      category: "audio",
+      unit: "second",
+    });
+    expect(newFieldOf("tool_tokens")).toMatchObject({
+      category: "other",
+      unit: "token",
+      rate_per: 1_000_000,
+    });
+    expect(newFieldOf("platform_fee")).toMatchObject({
+      label: "Platform fee",
+      category: "other",
+      unit: "unit",
+      rate_per: 1,
+    });
+  });
+
+  it("finds the field a typed key means, as the backend matches it", () => {
+    const fields = fieldsOf(list());
+    expect(findField(fields, "Web_Search_Requests")).toBe(WEB_SEARCH);
+    expect(findField(fields, "original_usage.web_search_requests")).toBe(
+      WEB_SEARCH,
+    );
+    expect(findField(fields, "audioInputTokens")?.field_key).toBe(
+      "audio_input_tokens",
+    );
+    expect(findField(fields, "webSearchRequests")).toBeUndefined();
+    expect(findField(fields, " ")).toBeUndefined();
+  });
+
+  it("checks a new key like the backend, up to the field limit", () => {
+    expect(validateNewFieldKey("web search", 0)?.code).toBe(
+      "invalid_field_key",
+    );
+    expect(validateNewFieldKey("prompt_tokens", 0)?.code).toBe("reserved_key");
+    expect(validateNewFieldKey("platform_fee", 49)).toBeUndefined();
+    expect(validateNewFieldKey("platform_fee", 50)?.message).toBe(
+      "Your organization has 50 fields of its own, the most allowed. Pick one of them, or remove one in Manage fields.",
+    );
+  });
+
+  it("says what a rate is quoted per, and what it comes to for one unit", () => {
+    expect(describeRateUnit(WEB_SEARCH)).toBe("/ 1K requests");
+    expect(describeRateUnit(AUDIO)).toBe("/ 1M tokens");
+    expect(describePerUnit("2", WEB_SEARCH)).toBe("= $0.002 / request");
+    expect(describePerUnit("40", AUDIO)).toBe("= $0.00004 / token");
+    expect(describePerUnit("0.5", { unit: "second", rate_per: 1 })).toBe(
+      "= $0.5 / second",
+    );
+    expect(describePerUnit("3", { unit: "minute", rate_per: 60 })).toBe(
+      "= $0.05 / minute",
+    );
+    expect(describePerUnit("", WEB_SEARCH)).toBeUndefined();
+    expect(describePerUnit("abc", WEB_SEARCH)).toBeUndefined();
   });
 });

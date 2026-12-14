@@ -14,7 +14,7 @@ export const LITELLM_KEYS: Record<PriceField, string> = {
 export const perTokenToPerMillion = (perToken: number, decimals = 12): string =>
   canonicalPrice(Number((perToken * 1e6).toPrecision(12)).toFixed(decimals));
 
-const shiftLeft = (digits: string, places: number) => {
+export const shiftDecimalLeft = (digits: string, places: number) => {
   const [integer, fraction = ""] = digits.split(".");
   const padded = integer.padStart(places + 1, "0");
   const head = padded.slice(0, padded.length - places);
@@ -27,7 +27,7 @@ export const perMillionToPerToken = (perMillion?: string | null): string => {
   if (!canonical || !isDecimal(canonical) || canonical.startsWith("-")) {
     return "";
   }
-  return shiftLeft(canonical, 6);
+  return shiftDecimalLeft(canonical, 6);
 };
 
 // No model bills less than a tenth of a cent per 1M tokens, while a per-token

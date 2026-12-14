@@ -5,6 +5,8 @@ import type {
   ModelPriceRate,
   ModelPriceReplace,
   ModelPriceRow,
+  PricedFieldCategory,
+  PricedFieldUnit,
 } from "./types";
 import {
   canonicalPrice,
@@ -12,7 +14,8 @@ import {
   isPriceEdited,
   toEditableRow,
 } from "./rows";
-import { describeRatePer } from "./units";
+import { shiftDecimalLeft } from "./litellm";
+import { describeRatePer, unitName } from "./units";
 
 // The backend's limits (PricedFieldChecks). It checks them again on save, so these only catch a mistake early.
 export const MAX_FIELDS = 50;
@@ -229,6 +232,126 @@ export const validateFieldKey = (
   return undefined;
 };
 
+const UNIT_WORDS: Record<string, PricedFieldUnit> = {
+  request: "request",
+  requests: "request",
+  second: "second",
+  seconds: "second",
+  millisecond: "millisecond",
+  milliseconds: "millisecond",
+  ms: "millisecond",
+  minute: "minute",
+  minutes: "minute",
+  character: "character",
+  characters: "character",
+  chars: "character",
+  image: "image",
+  images: "image",
+  frame: "frame",
+  frames: "frame",
+  token: "token",
+  tokens: "token",
+};
+
+const CATEGORY_OF_UNIT: Partial<Record<PricedFieldUnit, PricedFieldCategory>> =
+  {
+    image: "image",
+    frame: "video",
+    request: "request",
+  };
+
+const wordsOf = (key: string) =>
+  (canonicalFieldKey(key).split(".").at(-1) ?? "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean);
+
+export const unitOfKey = (key: string): PricedFieldUnit => {
+  const words = wordsOf(key);
+  // A count, like image_count, is counted in the word before it.
+  const word = words.at(-1) === "count" ? words.at(-2) : words.at(-1);
+  return UNIT_WORDS[word ?? ""] ?? "unit";
+};
+
+export const labelOfKey = (key: string) => {
+  const words = wordsOf(key).join(" ");
+  return words
+    ? `${words[0].toUpperCase()}${words.slice(1)}`
+    : canonicalFieldKey(key);
+};
+
+// A field typed into a model's prices is saved with that save, and the backend needs a label, category, unit and
+// what its rates are quoted per, all read from the key. They can be changed later in Manage fields.
+export const newFieldOf = (key: string): ModelPriceFieldDef => {
+  const fieldKey = canonicalFieldKey(key);
+  const words = wordsOf(fieldKey);
+  const unit = unitOfKey(fieldKey);
+  return {
+    field_key: fieldKey,
+    label: labelOfKey(fieldKey),
+    category:
+      CATEGORY_OF_UNIT[unit] ??
+      (words.includes("video")
+        ? "video"
+        : words.includes("audio")
+          ? "audio"
+          : "other"),
+    unit,
+    rate_per: unit === "token" ? 1_000_000 : 1,
+  };
+};
+
+// The backend refuses a field whose key differs from another's only by case, and one on a built-in key in any
+// spelling, so a key typed that way means that field.
+export const findField = (
+  fields: ModelPriceFieldDef[],
+  typed: string,
+): ModelPriceFieldDef | undefined => {
+  const key = canonicalFieldKey(typed);
+  if (!key) return undefined;
+  return fields.find((field) =>
+    field.built_in
+      ? normalizeFieldKey(field.field_key) === normalizeFieldKey(key)
+      : field.field_key.toLowerCase() === key.toLowerCase(),
+  );
+};
+
+export const describeFieldLimit = () =>
+  `Your organization has ${MAX_FIELDS} fields of its own, the most allowed. Pick one of them, or remove one in Manage fields.`;
+
+export const validateNewFieldKey = (
+  key: string,
+  ownFieldCount: number,
+): ModelPriceProblem | undefined =>
+  validateFieldKey(key, { forField: true }) ??
+  (ownFieldCount >= MAX_FIELDS
+    ? problem("field_key", "too_many_fields", describeFieldLimit())
+    : undefined);
+
+export const describeRateUnit = (
+  field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
+) => `/ ${describeRatePer(field.rate_per, field.unit)}`;
+
+const perUnitRate = (rate: string, ratePer: number) => {
+  const canonical = canonicalPrice(rate);
+  if (!isDecimal(canonical) || canonical.startsWith("-")) return undefined;
+  if (/^10*$/.test(String(ratePer))) {
+    return shiftDecimalLeft(canonical, String(ratePer).length - 1);
+  }
+  return canonicalPrice(
+    Number((Number(canonical) / ratePer).toPrecision(6)).toFixed(12),
+  );
+};
+
+export const describePerUnit = (
+  rate: string,
+  field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
+) => {
+  const perUnit = perUnitRate(rate, field.rate_per);
+  return perUnit ? `= $${perUnit} / ${unitName(field.unit, 1)}` : undefined;
+};
+
 export const validateField = (
   field: ModelPriceFieldDef,
   others: ModelPriceFieldDef[],
@@ -336,9 +459,11 @@ export const validateRates = (
     const path = `custom_rates[${index}]`;
     const key = canonicalFieldKey(rate.field_key);
     if (!key) {
-      problems.push(problem(path, "missing_field", "Pick a field"));
+      problems.push(problem(path, "missing_field", "Every price needs a name"));
     } else if (seen.has(key)) {
-      problems.push(problem(path, "duplicate_rate", "Already rated above"));
+      problems.push(
+        problem(path, "duplicate_rate", `"${key}" is listed twice`),
+      );
     } else if (!known.has(key)) {
       problems.push(
         problem(path, "unknown_rate_field", "No field reads this key"),
@@ -349,17 +474,16 @@ export const validateRates = (
     const field = known.get(key);
     if (found) {
       problems.push({ ...found, field: path });
-    } else if (
-      field?.built_in &&
-      field.unit === "token" &&
-      Number(rate.rate) === 0
-    ) {
-      // As with a cache price, the backend bills audio or reasoning tokens as text at 0, so it refuses 0.
+    } else if (Number(rate.rate) === 0) {
+      // The backend refuses 0 only on audio and reasoning tokens, which it would bill as text at 0. Elsewhere a
+      // model that doesn't charge for a field leaves its rate empty, so 0 is refused on every rate.
       problems.push(
         problem(
           path,
           "rate_not_positive",
-          "Must be above 0; remove the rate to keep the built-in price",
+          field?.built_in
+            ? "Must be above 0. Leave it empty to use the built-in price"
+            : "Must be above 0. Leave it empty if this model doesn't charge for it",
         ),
       );
     }
