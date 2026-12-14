@@ -12,12 +12,13 @@ export type OpikCostCenterLinkProps = {
 
 const OpikCostCenterLink: React.FC<OpikCostCenterLinkProps> = ({ label }) => {
   const activeWorkspaceName = useActiveWorkspaceName();
-  const { data: user } = useUser();
+  const { data: user } = useUser({ staleTime: Infinity });
   const { data: allWorkspaces } = useAllWorkspaces({
     enabled: !!user?.loggedIn,
   });
   const { data: organizations } = useOrganizations({
     enabled: !!user?.loggedIn,
+    staleTime: Infinity,
   });
 
   const workspace = allWorkspaces?.find(

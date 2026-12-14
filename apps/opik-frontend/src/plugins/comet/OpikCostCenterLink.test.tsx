@@ -58,6 +58,17 @@ describe("OpikCostCenterLink", () => {
     expect(link).toHaveAttribute("target", "_blank");
   });
 
+  it("reuses the cached user and organizations, so opening a cost card sends no request", () => {
+    render(<OpikCostCenterLink label={LABEL} />);
+
+    expect(hooks.useUser).toHaveBeenCalledWith(
+      expect.objectContaining({ staleTime: Infinity }),
+    );
+    expect(hooks.useOrganizations).toHaveBeenCalledWith(
+      expect.objectContaining({ staleTime: Infinity }),
+    );
+  });
+
   it.each([
     ["a member", ORGANIZATION_ROLE_TYPE.member],
     ["a view-only member", ORGANIZATION_ROLE_TYPE.viewOnly],
