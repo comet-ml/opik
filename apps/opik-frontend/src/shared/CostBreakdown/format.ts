@@ -5,11 +5,11 @@ import {
   isDecimal,
 } from "@/lib/model-prices";
 import {
+  Building2,
   CircleDashed,
   Link2,
   LucideIcon,
   PackagePlus,
-  User,
 } from "lucide-react";
 import { TagProps } from "@/ui/tag";
 
@@ -57,7 +57,7 @@ export const formatShare = (share: number) => {
 
 export const TYPE_ICON: Record<CatalogType, LucideIcon> = {
   default: CircleDashed,
-  override: User,
+  override: Building2,
   custom: PackagePlus,
   alias: Link2,
 };
