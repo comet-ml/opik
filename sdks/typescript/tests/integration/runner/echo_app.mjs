@@ -5,12 +5,13 @@
  * - echo: basic echo function
  * - echo_config: echo with a configurable greeting (used in mask tests)
  *
- * Runs on plain node against the built SDK (`npm run build`): no tsx download
- * and no transpiling of the SDK sources at startup, so the agents register fast.
+ * Imports the SDK by its package name, as a user does: node resolves it through
+ * the package's `exports` to the build (`npm run build`), so no TypeScript is
+ * transpiled at startup and the agents register fast.
  */
 
 import process from "node:process";
-import { Opik, track } from "../../../dist/index.js";
+import { Opik, track } from "opik";
 
 const echo = track(
   { entrypoint: true, name: "echo", params: [{ name: "message", type: "string" }] },
