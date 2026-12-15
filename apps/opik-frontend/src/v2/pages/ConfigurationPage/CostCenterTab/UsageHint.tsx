@@ -1,6 +1,6 @@
 import React from "react";
 import { Braces } from "lucide-react";
-import { ModelPriceFieldDef } from "@/lib/model-prices";
+import { ModelPriceFieldDef, resolveUsageProvider } from "@/lib/model-prices";
 import CopyButton from "@/shared/CopyButton/CopyButton";
 import ExpandableHint from "./ExpandableHint";
 
@@ -24,6 +24,7 @@ const ANTHROPIC_USAGE = {
 type UsageHintProps = {
   fields: ModelPriceFieldDef[];
   provider: string;
+  model: string;
   hasTokenPrices: boolean;
   hasCacheRead: boolean;
   hasCacheWrite: boolean;
@@ -32,6 +33,7 @@ type UsageHintProps = {
 const UsageHint: React.FC<UsageHintProps> = ({
   fields,
   provider,
+  model,
   hasTokenPrices,
   hasCacheRead,
   hasCacheWrite,
@@ -43,7 +45,9 @@ const UsageHint: React.FC<UsageHintProps> = ({
   );
   if (!sent.length) return null;
 
-  const format = ANTHROPIC_PROVIDERS.includes(provider.trim().toLowerCase())
+  const format = ANTHROPIC_PROVIDERS.includes(
+    resolveUsageProvider(provider, model) ?? "",
+  )
     ? ANTHROPIC_USAGE
     : OPENAI_USAGE;
   const entries: [string, number][] = [
