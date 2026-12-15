@@ -37,15 +37,19 @@ const COMPACT_STEPS: [number, string][] = [
   [1_000, "K"],
 ];
 
+// A token rate reads "1M tok", as the token prices beside it do.
+const rateUnitName = (unit: string, count: number) =>
+  unit === "token" ? "tok" : unitName(unit, count);
+
 export const describeRatePer = (ratePer: number, unit: string) => {
-  if (ratePer === 1) return unitName(unit, 1);
+  if (ratePer === 1) return rateUnitName(unit, 1);
   const step = COMPACT_STEPS.find(
     ([size]) => ratePer >= size && ratePer % size === 0,
   );
   const count = step
     ? `${(ratePer / step[0]).toLocaleString("en-US")}${step[1]}`
     : ratePer.toLocaleString("en-US");
-  return `${count} ${unitName(unit, ratePer)}`;
+  return `${count} ${rateUnitName(unit, ratePer)}`;
 };
 
 export const describeAmount = (amount: number, unit: string) =>
