@@ -1,4 +1,9 @@
-import { QueryFunctionContext, useQueries } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+  QueryFunctionContext,
+  hashKey,
+  useQueries,
+} from "@tanstack/react-query";
 import chunk from "lodash/chunk";
 import api, {
   MODEL_PRICE_RESOLVE_KEY,
@@ -26,6 +31,22 @@ const resolveBatch = async (
   return data.items;
 };
 
+// Many spans share a usage, so each distinct request is asked once, which also keeps two chunks from sharing a
+// query key.
+const dedupe = (requests: ModelPriceResolveRequest[]) => {
+  const positions = new Map<string, number>();
+  const unique: ModelPriceResolveRequest[] = [];
+  const answerAt = requests.map((request) => {
+    const key = hashKey([request]);
+    const known = positions.get(key);
+    if (known !== undefined) return known;
+    positions.set(key, unique.length);
+    unique.push(request);
+    return unique.length - 1;
+  });
+  return { unique, answerAt };
+};
+
 type ResolveBatchOptions = {
   enabled?: boolean;
 };
@@ -35,7 +56,8 @@ export default function useModelPriceResolveBatch(
   requests: ModelPriceResolveRequest[],
   { enabled = true }: ResolveBatchOptions = {},
 ) {
-  const chunks = chunk(requests, RESOLVE_BATCH_SIZE);
+  const { unique, answerAt } = useMemo(() => dedupe(requests), [requests]);
+  const chunks = chunk(unique, RESOLVE_BATCH_SIZE);
   return useQueries({
     queries: chunks.map((items) => ({
       // Under the resolve key, so a saved price list refetches these with the single resolves.
@@ -50,13 +72,15 @@ export default function useModelPriceResolveBatch(
       const isPending = results.some(
         (result) => result.isPending || (result.isFetching && result.isStale),
       );
-      const data =
-        isError || isPending
-          ? undefined
-          : results.flatMap(
-              (result) => result.data ?? ([] as ModelPriceResolution[]),
-            );
-      return { data, isPending, isError };
+      if (isError || isPending) return { data: undefined, isPending, isError };
+      const answers = results.flatMap(
+        (result) => result.data ?? ([] as ModelPriceResolution[]),
+      );
+      return {
+        data: answerAt.map((position) => answers[position]),
+        isPending,
+        isError,
+      };
     },
   });
 }

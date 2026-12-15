@@ -20,8 +20,8 @@ const requests = (count: number) =>
     usage: { prompt_tokens: index },
   }));
 
-const renderBatch = (count: number, enabled = true) =>
-  renderHook(() => useModelPriceResolveBatch(requests(count), { enabled }), {
+const renderRequests = (asked: ReturnType<typeof requests>, enabled = true) =>
+  renderHook(() => useModelPriceResolveBatch(asked, { enabled }), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider
         client={
@@ -32,6 +32,9 @@ const renderBatch = (count: number, enabled = true) =>
       </QueryClientProvider>
     ),
   });
+
+const renderBatch = (count: number, enabled = true) =>
+  renderRequests(requests(count), enabled);
 
 describe("useModelPriceResolveBatch", () => {
   beforeEach(() => {
@@ -57,6 +60,38 @@ describe("useModelPriceResolveBatch", () => {
     expect(result.current.data?.[RESOLVE_BATCH_SIZE]).toEqual({
       usage: { prompt_tokens: RESOLVE_BATCH_SIZE },
     });
+  });
+
+  it("asks once for each distinct usage and answers every span", async () => {
+    const asked = requests(450).map((request, index) => ({
+      ...request,
+      usage: { prompt_tokens: index % 9 },
+    }));
+
+    const { result } = renderRequests(asked);
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1].items).toHaveLength(9);
+    expect(result.current.data).toHaveLength(450);
+    expect(result.current.data?.[0]).toEqual({ usage: { prompt_tokens: 0 } });
+    expect(result.current.data?.[449]).toEqual({
+      usage: { prompt_tokens: 8 },
+    });
+  });
+
+  it("asks once when every span has the same usage", async () => {
+    const asked = requests(250).map((request) => ({
+      ...request,
+      usage: { video_duration_seconds: 8 },
+    }));
+
+    const { result } = renderRequests(asked);
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1].items).toHaveLength(1);
+    expect(result.current.data).toHaveLength(250);
   });
 
   it("asks nothing when it isn't needed", () => {
