@@ -77,6 +77,8 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean agentInsightsGuidanceEnabled;
     @JsonProperty
+    @NotNull boolean evaluationStartersEnabled;
+    @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
@@ -103,6 +105,12 @@ public class ServiceTogglesConfig {
     @JsonIgnore
     public boolean isAgentInsightsActive() {
         return ollieEnabled && agentInsightsEnabled;
+    }
+
+    /** Builds run on Ollie; without it starters still work from the code. */
+    @JsonIgnore
+    public boolean isEvaluationStarterBuildsActive() {
+        return evaluationStartersEnabled && ollieEnabled;
     }
 
     @JsonIgnore

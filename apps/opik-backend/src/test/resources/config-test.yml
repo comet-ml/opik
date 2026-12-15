@@ -1408,6 +1408,9 @@ serviceToggles:
   # Default: false
   # Description: Whether Agent Insights project guidance is enabled, effective only while Agent Insights is active.
   agentInsightsGuidanceEnabled: "false"
+  # Default: false
+  # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
+  evaluationStartersEnabled: "false"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be
@@ -1675,6 +1678,27 @@ optimizationStalledReaper:
   lockDuration: 4m
   batchSize: 100
   candidateScanFactor: 10
+
+# Evaluation starters: ready-made dataset and test suite definitions offered per project
+evaluationStarters:
+  # Default: 10
+  # Description: Traces a project needs before starters are built from its traces; below it cases come from the code
+  minTraces: 10
+  # Default: 7d
+  # Description: How far back traces and spans are counted to decide which starters to suggest
+  signalWindow: 7d
+  # Default: 3
+  # Description: Starters suggested first; the rest are offered on request
+  maxSuggested: 3
+  # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
+  # Description: Platform endpoint that starts a starter build on the Ollie pod
+  triggerUrl: http://localhost:0/opik/ollie/generate-evaluation-starter
+  # Default: 15m
+  # Description: How long a build may stay in progress before it reads as failed
+  buildTimeout: 15m
+  # Default: 15
+  # Description: Cases a build may propose
+  maxCases: 15
 
 # Environment CRUD configuration
 environment:
