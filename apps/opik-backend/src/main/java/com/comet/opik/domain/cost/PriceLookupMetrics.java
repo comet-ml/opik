@@ -84,27 +84,25 @@ class PriceLookupMetrics {
         if (match == null) {
             long start = System.nanoTime();
             match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
-            duration.record((System.nanoTime() - start) / 1e9, sourceOf(match));
+            duration.record((System.nanoTime() - start) / 1e9, attributesOf(match).source());
             matches.put(key, match);
         }
-        lookups.add(1, lookupOf(match));
+        lookups.add(1, attributesOf(match).lookup());
         return match;
     }
 
-    private Attributes sourceOf(Optional<PriceMatch> match) {
+    /** The source a match came from, decided once: the duration's attributes and the counter's, with the name form. */
+    private LookupAttributes attributesOf(Optional<PriceMatch> match) {
         if (match.isEmpty()) {
-            return noPriceSource;
+            return new LookupAttributes(noPriceSource, noPrice);
         }
-        return match.get().customRow() != null ? organizationSource : builtInSource;
+        var nameForm = match.get().nameForm();
+        return match.get().customRow() != null
+                ? new LookupAttributes(organizationSource, organizationMatches.get(nameForm))
+                : new LookupAttributes(builtInSource, builtInMatches.get(nameForm));
     }
 
-    private Attributes lookupOf(Optional<PriceMatch> match) {
-        if (match.isEmpty()) {
-            return noPrice;
-        }
-        return match.get().customRow() != null
-                ? organizationMatches.get(match.get().nameForm())
-                : builtInMatches.get(match.get().nameForm());
+    private record LookupAttributes(Attributes source, Attributes lookup) {
     }
 
     static void publishGauges(@NonNull Meter meter, @NonNull BooleanSupplier modelPricesEnabled) {
