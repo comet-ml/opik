@@ -976,17 +976,13 @@ class PromptServiceImpl implements PromptService {
                         .map(String::strip)
                         .collect(toSet());
 
-        return Offload.blocking(() -> validateVersionEnvironments(workspaceId, versionId, envs))
+        return Offload.blocking(() -> validateAndGetPromptId(workspaceId, versionId, envs))
                 .flatMap(promptId -> promptVersionLock(workspaceId, promptId,
                         () -> replaceVersionEnvironments(workspaceId, userName, promptId, versionId, envs)))
-                .doOnSuccess(ignored -> log.info("Set environments '{}' on prompt version '{}'", envs, versionId))
                 .then();
     }
 
-    /**
-     * @return the id of the prompt the version belongs to
-     */
-    private UUID validateVersionEnvironments(String workspaceId, UUID versionId, Set<String> envs) {
+    private UUID validateAndGetPromptId(String workspaceId, UUID versionId, Set<String> envs) {
         PromptVersion version = getVersionById(workspaceId, versionId);
 
         if (version.versionType() == PromptVersionType.MASK) {
@@ -1090,19 +1086,15 @@ class PromptServiceImpl implements PromptService {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
-        log.info("Restoring prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
-                versionId, promptId, workspaceId);
-
-        return Offload.blocking(() -> getVersionToRestore(workspaceId, promptId, versionId))
-                .flatMap(versionToRestore -> Offload.blocking(() -> findById(workspaceId, promptId, null, null))
-                        .flatMap(prompt -> promptVersionLock(workspaceId, promptId,
-                                () -> restoreVersion(workspaceId, userName, prompt, versionToRestore))))
-                .doOnSuccess(ignored -> log.info(
-                        "Successfully restored prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
-                        versionId, promptId, workspaceId));
+        return Offload.blocking(() -> getRestoreTarget(workspaceId, promptId, versionId))
+                .flatMap(target -> promptVersionLock(workspaceId, promptId,
+                        () -> restoreVersion(workspaceId, userName, target.prompt(), target.versionToRestore())));
     }
 
-    private PromptVersion getVersionToRestore(String workspaceId, UUID promptId, UUID versionId) {
+    private record RestoreTarget(Prompt prompt, PromptVersion versionToRestore) {
+    }
+
+    private RestoreTarget getRestoreTarget(String workspaceId, UUID promptId, UUID versionId) {
         PromptVersion versionToRestore = getVersionById(workspaceId, versionId);
 
         // Verify the version belongs to the specified prompt
@@ -1110,7 +1102,7 @@ class PromptServiceImpl implements PromptService {
             throw new NotFoundException("Prompt version not found for the specified prompt");
         }
 
-        return versionToRestore;
+        return new RestoreTarget(findById(workspaceId, promptId, null, null), versionToRestore);
     }
 
     private PromptVersion restoreVersion(String workspaceId, String userName, Prompt prompt,
