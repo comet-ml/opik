@@ -46,8 +46,8 @@ final class OpenAiUsageFormat implements UsageFormat {
                         "cache_read_input_tokens", "cache_read.input_tokens", "cached_tokens", "cache_read_tokens",
                         "cached_content_token_count"),
                 keys.first("prompt_tokens_details.cache_write_tokens", "prompt_tokens_details.cache_creation_tokens",
-                        "cache_creation_input_tokens", "cache_creation.input_tokens", "cache_write_tokens",
-                        "cache_creation_tokens"));
+                        "cache_creation_input_tokens", "cache_creation.input_tokens", "cache_write.input_tokens",
+                        "cache_write_tokens", "cache_creation_tokens"));
     }
 
     private static NativeUsage chatCompletions(VariantInput input, long cachedTokens, long cacheWriteTokens) {
@@ -76,7 +76,7 @@ final class OpenAiUsageFormat implements UsageFormat {
         long cachedTokens = keys.first("input_tokens_details.cached_tokens", "cache_read.input_tokens",
                 "cache_read_input_tokens", "cached_tokens");
         var cacheWrites = CacheWrites.of(keys,
-                keys.first("cache_creation.input_tokens", "cache_creation_input_tokens"));
+                keys.first("cache_creation.input_tokens", "cache_write.input_tokens", "cache_creation_input_tokens"));
         long promptTokens = input.includingCache(keys.get("input_tokens"), cachedTokens + cacheWrites.total(),
                 keys.get("output_tokens"));
         return builder(input)

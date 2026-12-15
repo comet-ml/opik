@@ -381,6 +381,62 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
         50,
       ),
     ],
+    [
+      "Anthropic through the OTel GenAI standard",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_creation.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "Anthropic through the OTel GenAI standard with the cache_write name",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Chat Completions through OTel ingestion with the cache_write name",
+      "openai",
+      usage(
+        "prompt_tokens",
+        1250,
+        "completion_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Responses through the OTel GenAI standard with the cache_write name",
+      "openai",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
   ])(
     "bills each cache bucket at its rate: %s",
     (_name, provider, spanUsage) => {
@@ -562,6 +618,35 @@ describe("readSpanUsage", () => {
       },
       { name: "cache_write", tokens: 0, source: "" },
       { name: "output", tokens: 100, source: "completion_tokens" },
+    ]);
+  });
+
+  it("names the OTel GenAI cache_write key as the source of the cache writes", () => {
+    const reading = readSpanUsage(
+      usage(
+        "input_tokens",
+        1000,
+        "output_tokens",
+        100,
+        "cache_write.input_tokens",
+        300,
+      ),
+      "anthropic",
+    );
+
+    expect(reading.buckets).toEqual([
+      {
+        name: "input",
+        tokens: 700,
+        source: "input_tokens − cache_write.input_tokens",
+      },
+      { name: "cache_read", tokens: 0, source: "cache_read.input_tokens" },
+      {
+        name: "cache_write",
+        tokens: 300,
+        source: "cache_write.input_tokens",
+      },
+      { name: "output", tokens: 100, source: "output_tokens" },
     ]);
   });
 
