@@ -31,7 +31,7 @@ const statusOf = (spans: PricedSpanCounts, showsPricesUsed: boolean) => {
   const subject = upperFirst(spansText(spans));
   if (showsPricesUsed) {
     return spans.changed
-      ? `${subject} ran at these prices. They've changed since.`
+      ? `${subject} ran at these prices.`
       : `${subject} ran at today's prices.`;
   }
   if (spans.changed) {

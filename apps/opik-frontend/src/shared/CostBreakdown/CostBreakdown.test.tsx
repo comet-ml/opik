@@ -413,6 +413,9 @@ describe("ThreadCostBreakdown", () => {
   });
 });
 
+const renderWithTooltips = (ui: React.ReactElement) =>
+  render(ui, { wrapper: TooltipProvider });
+
 const customRated = (searches: number): ModelPriceResolution => ({
   ...OVERRIDE,
   // 90 input tokens × $0.12 + 1 output × $0.6 per 1M, plus 2 video seconds × $0.1 and searches × $10 per 1K.
@@ -437,7 +440,7 @@ describe("custom rates in the cost breakdown", () => {
   it("shows what each custom rate added to a span on top of its tokens", () => {
     const priced = customRated(3);
     resolve.mockReturnValue({ data: priced, isPending: false });
-    render(
+    renderWithTooltips(
       <SpanCostBreakdown
         span={{ ...span, total_estimated_cost: Number(priced.cost) }}
       />,
@@ -445,7 +448,9 @@ describe("custom rates in the cost breakdown", () => {
 
     expect(screen.getByText("90")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates").parentElement).toHaveClass(
+      "border-t",
+    );
     expect(screen.getByText("Web searches")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
@@ -454,6 +459,34 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("2 seconds")).toBeTruthy();
     expect(screen.getByText("$0.1 / second")).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
+  it("keeps a long custom rate label on one line and shows it in full on hover", async () => {
+    const label =
+      "Seconds of long-form audio the provider transcribed and diarized, billed apart from the tokens";
+    resolve.mockReturnValue({
+      data: {
+        ...customRated(3),
+        unit_lines: [videoLine(2), { ...searchLine(3), label }],
+      },
+      isPending: false,
+    });
+    renderWithTooltips(
+      <SpanCostBreakdown
+        span={{ ...span, total_estimated_cost: Number(customRated(3).cost) }}
+      />,
+    );
+
+    const shown = screen.getByText(label);
+    expect(shown).toHaveClass("truncate");
+    expect(shown.parentElement).toHaveClass(
+      "grid-cols-[minmax(0,1fr)_auto_auto_auto]",
+      "whitespace-nowrap",
+    );
+    fireEvent.pointerMove(shown, { pointerType: "mouse" });
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+    ).toHaveTextContent(label);
   });
 
   it("keeps audio tokens in the token lines and adds a custom rate on top", () => {
@@ -484,7 +517,7 @@ describe("custom rates in the cost breakdown", () => {
       },
       isPending: false,
     });
-    render(
+    renderWithTooltips(
       <SpanCostBreakdown
         span={{
           ...span,
@@ -543,7 +576,7 @@ describe("custom rates in the cost breakdown", () => {
       unit_lines: [videoLine(8)],
     };
     resolve.mockReturnValue({ data: sora, isPending: false });
-    render(
+    renderWithTooltips(
       <SpanCostBreakdown
         span={{
           ...span,
@@ -567,7 +600,9 @@ describe("custom rates in the cost breakdown", () => {
       data: { ...OVERRIDE, cost: "0", cost_source: "none", match: null },
       isPending: false,
     });
-    render(<SpanCostBreakdown span={{ ...span, total_estimated_cost: 0 }} />);
+    renderWithTooltips(
+      <SpanCostBreakdown span={{ ...span, total_estimated_cost: 0 }} />,
+    );
 
     expect(
       screen.getByText("No price applies to this model today."),
@@ -585,13 +620,15 @@ describe("custom rates in the cost breakdown", () => {
       },
       isPending: false,
     });
-    render(
+    renderWithTooltips(
       <SpanCostBreakdown
         span={{ ...span, usage: {}, total_estimated_cost: 0.03 }}
       />,
     );
 
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates").parentElement).not.toHaveClass(
+      "border-t",
+    );
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.queryByText("Rate/1M tok")).toBeNull();
     expect(
@@ -682,13 +719,11 @@ describe("custom rates in the cost breakdown", () => {
     renderThread(Number(customRated(3).cost) + Number(customRated(5).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates")).toBeTruthy();
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
     expect(screen.queryByText("$20 / 1K requests")).toBeNull();
-    expect(
-      screen.getByText("These spans ran at these prices", { exact: false }),
-    ).toBeTruthy();
+    expect(screen.getByText("These spans ran at these prices.")).toBeTruthy();
   });
 
   it("explains a group with today's prices when the billed span prices fail to load", () => {
@@ -707,26 +742,34 @@ describe("custom rates in the cost breakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
   });
 
-  it("shows the group's token lines when each span's prices fail to load", () => {
+  it("says the prices couldn't load, not that they changed, when today's span prices fail to load", () => {
     resolve.mockReturnValue({ data: customRated(3), isPending: false });
-    resolveBatch.mockReturnValue({
-      data: undefined,
-      isPending: false,
-      isError: true,
-    });
-    threadOf([{ ...span, total_estimated_cost: Number(customRated(3).cost) }]);
+    resolveBatch.mockImplementation((requests: { list_version?: number }[]) =>
+      requests[0].list_version === undefined
+        ? { data: undefined, isPending: false, isError: true }
+        : { data: [customRated(3)], isPending: false, isError: false },
+    );
+    threadOf([
+      {
+        ...span,
+        total_estimated_cost: Number(customRated(3).cost),
+        total_estimated_cost_version: "1.1;o1",
+      },
+    ]);
 
     renderThread(Number(customRated(3).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.queryByText(/Couldn't load/)).toBeNull();
-    expect(screen.getByText("Input")).toBeTruthy();
-    expect(screen.queryByText("Priced on its own")).toBeNull();
-    expect(screen.getByText(/may not add up/)).toBeTruthy();
+    expect(
+      screen.getByText("Couldn't load the prices for this model."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Prices changed/)).toBeNull();
+    expect(screen.queryByText(/today's prices/)).toBeNull();
+    expect(screen.queryByText("Input")).toBeNull();
   });
 
   it("doesn't price spans one by one for a row without custom rates", () => {
@@ -737,6 +780,6 @@ describe("custom rates in the cost breakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(resolveBatch).not.toHaveBeenCalled();
-    expect(screen.queryByText("Priced on its own")).toBeNull();
+    expect(screen.queryByText("Custom rates")).toBeNull();
   });
 });
