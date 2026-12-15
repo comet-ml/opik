@@ -172,13 +172,13 @@ const ModelGroupRow: React.FC<ModelGroupRowProps> = ({ group, share }) => {
         type="button"
         className={cn(
           ROW_GRID,
-          "comet-body-s rounded-sm text-left hover:bg-muted",
+          "comet-body-xs rounded-sm text-left hover:bg-muted",
         )}
         onClick={() => setIsExpanded((expanded) => !expanded)}
         aria-expanded={isExpanded}
       >
         <span className="flex min-w-0 items-start gap-1">
-          <ExpandIcon className="mt-[3px] size-3.5 shrink-0 text-muted-slate" />
+          <ExpandIcon className="mt-0.5 size-3 shrink-0 text-muted-slate" />
           <TooltipWrapper
             content={[name, group.provider].filter(Boolean).join(" · ")}
           >
@@ -297,7 +297,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     if (!groups.length) {
       return (
         <CostSection>
-          <span className="comet-body-s text-muted-slate">{summary}</span>
+          <span className="comet-body-xs text-muted-slate">{summary}</span>
           <CostNote>
             {sentByApp.spans === 1
               ? "Cost sent by your app; Opik didn't estimate it."
@@ -311,9 +311,9 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
     return (
       <>
         <CostSection>
-          <span className="comet-body-s text-muted-slate">{summary}</span>
+          <span className="comet-body-xs text-muted-slate">{summary}</span>
           <div
-            className={cn(ROW_GRID, "comet-body-s text-muted-slate")}
+            className={cn(ROW_GRID, "comet-body-xs text-muted-slate")}
             aria-hidden
           >
             <span>Model</span>
@@ -329,7 +329,7 @@ const ModelCostBreakdown: React.FC<ModelCostBreakdownProps> = ({
             />
           ))}
           {sentByApp.spans > 0 && (
-            <div className={cn(ROW_GRID, "comet-body-s")}>
+            <div className={cn(ROW_GRID, "comet-body-xs")}>
               <span className="truncate pl-[18px]">Sent by your app</span>
               <span className="text-right tabular-nums">{sentByApp.spans}</span>
               <span className="text-right text-muted-slate">—</span>

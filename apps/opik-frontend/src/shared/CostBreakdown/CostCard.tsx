@@ -15,8 +15,8 @@ const CostCard: React.FC<CostCardProps> = ({ total, children }) => (
       <span className="flex size-4 shrink-0 items-center justify-center rounded bg-[var(--tag-lime-bg)]">
         <Coins className="size-2.5 text-[var(--tag-lime-text)]" />
       </span>
-      <span className="comet-body-s-accented flex-1">Estimated cost</span>
-      <span className="comet-body-s-accented tabular-nums">
+      <span className="comet-body-xs-accented flex-1">Estimated cost</span>
+      <span className="comet-body-xs-accented tabular-nums">
         {formatExactCost(total)}
       </span>
     </div>
@@ -54,7 +54,7 @@ export const CostModelTitle: React.FC<CostModelTitleProps> = ({
   model,
   provider,
 }) => (
-  <span className="comet-body-s flex min-w-0 items-baseline gap-2">
+  <span className="comet-body-xs flex min-w-0 items-baseline gap-2">
     <span className="truncate">{model}</span>
     {provider && <span className="truncate text-muted-slate">{provider}</span>}
   </span>
