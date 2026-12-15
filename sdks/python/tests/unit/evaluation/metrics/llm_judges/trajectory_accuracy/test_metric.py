@@ -69,7 +69,7 @@ class TestTrajectoryAccuracy:
             '{"score": 0.8, "explanation": {"reason": "some progress"}}',
         ],
     )
-    def test_score_rejects_invalid_verdict_types(
+    def test_score__invalid_verdict_types__raises_metric_computation_error(
         self, trajectory_metric, mock_model, content
     ):
         mock_model.generate_chat_completion.return_value = {
