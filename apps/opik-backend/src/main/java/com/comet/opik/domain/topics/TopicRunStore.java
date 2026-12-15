@@ -193,7 +193,10 @@ class TopicRunStore {
         return moved ? countFailed(workspaceId, projectId, runId, code).thenReturn(true) : Mono.just(false);
     }
 
-    /** Counts a failed run its pod did not end itself. On boundedElastic: the workspace name may be an HTTP call. */
+    /**
+     * Counts a failed run its pod did not end itself, and sends its analytics event. On boundedElastic: the workspace
+     * name may be an HTTP call.
+     */
     private Mono<Void> countFailed(String workspaceId, UUID projectId, UUID runId, RunError code) {
         return Mono.fromRunnable(
                 () -> metrics.run(workspace(workspaceId), TopicProject.RunStatus.FAILED, code.getValue()))
