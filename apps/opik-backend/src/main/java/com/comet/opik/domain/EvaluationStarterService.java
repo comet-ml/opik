@@ -376,6 +376,11 @@ public class EvaluationStarterService {
                 .build(), false);
     }
 
+    // A trace with no recorded source predates the field and was logged by the application.
+    private static boolean isTheApplications(Trace trace) {
+        return trace.source() == null || trace.source() == Source.SDK;
+    }
+
     private Mono<List<Trace>> tracesOf(UUID projectId, Set<UUID> traceIds) {
         return traceService.getByIds(List.copyOf(traceIds))
                 .filter(trace -> projectId.equals(trace.projectId()))
@@ -389,7 +394,7 @@ public class EvaluationStarterService {
                     // A case is something the user's application handled. What an experiment, the playground or
                     // an optimization run logged says nothing about it, as in the offer's counts.
                     long notTheApplications = traces.stream()
-                            .filter(trace -> trace.source() != null && trace.source() != Source.SDK)
+                            .filter(trace -> !isTheApplications(trace))
                             .count();
                     return notTheApplications == 0
                             ? Mono.just(traces)
@@ -424,6 +429,9 @@ public class EvaluationStarterService {
                 .build())
                 .map(page -> page.content().stream()
                         .filter(turn -> byStart.compare(turn, trace) < 0)
+                        // Only what the application logged, as for the cases themselves: a run of an experiment
+                        // on the same thread was never a turn of the user's conversation.
+                        .filter(EvaluationStarterService::isTheApplications)
                         .sorted(byStart)
                         .toList())
                 .map(turns -> turns.subList(Math.max(0, turns.size() - MAX_EARLIER_TURNS), turns.size()));

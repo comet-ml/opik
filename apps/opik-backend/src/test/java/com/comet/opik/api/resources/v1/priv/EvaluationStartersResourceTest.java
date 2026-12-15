@@ -1210,6 +1210,43 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void createFromProposalLeavesOutAnEarlierTurnAnExperimentLogged() {
+            var project = createProject();
+            String threadId = randomText();
+            Instant base = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+            var first = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .startTime(base)
+                    .endTime(base.plusSeconds(5))
+                    .build();
+            var experimentRun = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .source(Source.EXPERIMENT)
+                    .startTime(base.plusSeconds(10))
+                    .endTime(base.plusSeconds(15))
+                    .build();
+            var second = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .startTime(base.plusSeconds(20))
+                    .endTime(base.plusSeconds(25))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(first, experimentRun, second), API_KEY, TEST_WORKSPACE);
+            var cases = List.of(traceCase(second.id()));
+            var readyBuild = readyBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                    readyReport(cases, List.of()));
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .flow(EvaluationStarterFlow.STARTER)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .build();
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(itemOfTrace(items(actualBuild.datasetId()), second).data().get("earlier_turns"))
+                    .isEqualTo(JsonUtils.valueToTree(List.of(turn(first))));
+        }
+
+        @Test
         void createFromProposalKeepsATracesOwnEarlierTurnsField() {
             var project = createProject();
             String threadId = randomText();
