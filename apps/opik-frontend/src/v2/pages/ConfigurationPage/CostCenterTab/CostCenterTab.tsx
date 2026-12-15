@@ -28,7 +28,7 @@ import { Button } from "@/ui/button";
 import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPES,
-  PRICE_FROM_FILTER_LABELS,
+  PRICE_FROM_LABELS,
   CatalogEntry,
   NOT_DEFAULT_LABEL,
   NOT_DEFAULT_TYPE,
@@ -203,11 +203,11 @@ const CostCenterTab: React.FC = () => {
         columnType: COLUMN_TYPE.string,
         operator: "=",
         options: [
-          { value: "default", label: PRICE_FROM_FILTER_LABELS.default },
+          { value: "default", label: PRICE_FROM_LABELS.default },
           { value: NOT_DEFAULT_TYPE, label: NOT_DEFAULT_LABEL },
           ...CATALOG_TYPES.filter((type) => type !== "default").map((type) => ({
             value: type,
-            label: PRICE_FROM_FILTER_LABELS[type],
+            label: PRICE_FROM_LABELS[type],
           })),
         ],
       },

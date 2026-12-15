@@ -41,14 +41,7 @@ export const isCatalogType = (type: string): type is CatalogType =>
 export const PRICE_FROM_LABELS: Record<CatalogType, string> = {
   default: "Opik",
   override: "Your price",
-  custom: "Your price",
-  alias: "Same as another model",
-};
-
-export const PRICE_FROM_FILTER_LABELS: Record<CatalogType, string> = {
-  default: "Opik",
-  override: "Your price, instead of Opik's",
-  custom: "Your price, new model",
+  custom: "Your model",
   alias: "Same as another model",
 };
 
@@ -60,7 +53,7 @@ export const catalogTypeLabel = (type: string): string =>
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Your prices";
+export const NOT_DEFAULT_LABEL = "Set by you";
 
 export interface CatalogEntry {
   key: string;
@@ -289,10 +282,7 @@ const TYPE_BY_LABEL: Record<string, string> = {
   "not default": NOT_DEFAULT_TYPE,
   [NOT_DEFAULT_LABEL.toLowerCase()]: NOT_DEFAULT_TYPE,
   ...Object.fromEntries(
-    CATALOG_TYPES.map((type) => [
-      PRICE_FROM_FILTER_LABELS[type].toLowerCase(),
-      type,
-    ]),
+    CATALOG_TYPES.map((type) => [PRICE_FROM_LABELS[type].toLowerCase(), type]),
   ),
 };
 

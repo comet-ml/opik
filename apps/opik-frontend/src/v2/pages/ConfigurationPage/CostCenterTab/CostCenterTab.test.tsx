@@ -690,7 +690,7 @@ describe("CostCenterTab", () => {
         expect.arrayContaining(["Opik", "$30.00", "$120.00"]),
       );
       expect(shown("acme-llama-70b")).toEqual(
-        expect.arrayContaining(["Your price", "$0.600"]),
+        expect.arrayContaining(["Your model", "$0.600"]),
       );
     });
 
@@ -712,7 +712,7 @@ describe("CostCenterTab", () => {
       ).toHaveLength(2);
       expect(within(rowOf("gpt-4o-mini")).getByText("Opik")).toBeVisible();
       expect(
-        within(rowOf("acme-llama-70b")).getByText("Your price"),
+        within(rowOf("acme-llama-70b")).getByText("Your model"),
       ).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getByText("Any provider"),
@@ -858,7 +858,7 @@ describe("CostCenterTab", () => {
       expect(shownModels()).toEqual(["acme-llama-70b"]);
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your price, new model");
+      ).toHaveTextContent("Your model");
     });
 
     it("starts on Not default when the organization has its own prices", async () => {
@@ -874,7 +874,7 @@ describe("CostCenterTab", () => {
       );
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your prices");
+      ).toHaveTextContent("Set by you");
     });
 
     it("keeps the type filter cleared once the user clears it", async () => {
@@ -931,9 +931,7 @@ describe("CostCenterTab", () => {
         new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
       );
       fireEvent.click(
-        await screen.findByRole("menuitem", {
-          name: "Your price, instead of Opik's",
-        }),
+        await screen.findByRole("menuitem", { name: "Your price" }),
       );
 
       await waitFor(() => expect(shownModels()).toEqual(["gpt-4o"]));

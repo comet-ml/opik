@@ -1,5 +1,5 @@
 import React from "react";
-import { CircleDashed, RotateCcw } from "lucide-react";
+import { CircleDashed } from "lucide-react";
 import { isCatalogType } from "@/lib/model-prices";
 import { Tag, TagProps } from "@/ui/tag";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
@@ -27,9 +27,6 @@ const PriceFromTag: React.FC<PriceFromTagProps> = ({
     <span className="flex min-w-0 items-center gap-1">
       <Icon className="size-3 shrink-0" />
       <span className="truncate">{label}</span>
-      {type === "override" && (
-        <RotateCcw className="size-3 shrink-0" aria-hidden />
-      )}
     </span>
   );
   return (

@@ -152,7 +152,7 @@ describe("catalogTypeLabel", () => {
   it("names the four types in plain words, and a type a newer backend adds by its own name", () => {
     expect(
       ["default", "override", "custom", "alias"].map(catalogTypeLabel),
-    ).toEqual(["Opik", "Your price", "Your price", "Same as another model"]);
+    ).toEqual(["Opik", "Your price", "Your model", "Same as another model"]);
     expect(catalogTypeLabel("shared")).toBe("Shared");
   });
 });
@@ -494,12 +494,12 @@ describe("filtering and sorting the catalog", () => {
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
     expect(
-      filterCatalog(catalog, { filters: [is("type", "Your prices")] }),
+      filterCatalog(catalog, { filters: [is("type", "Set by you")] }),
     ).toHaveLength(3);
     expect(
       models(
         filterCatalog(catalog, {
-          filters: [is("type", "Your price, new model")],
+          filters: [is("type", "Your model")],
         }),
       ),
     ).toEqual(["acme-llama"]);

@@ -24,6 +24,7 @@ import {
 } from "@/shared/DataTable/utils";
 import PriceRowActionsCell, { PriceRowActions } from "./PriceRowActionsCell";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
+import PriceFromHeader from "./PriceFromHeader";
 import { convertColumnDataToColumn } from "@/lib/table";
 import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
@@ -166,6 +167,7 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {
     id: "type",
     label: "Price from",
+    header: PriceFromHeader as never,
     type: COLUMN_TYPE.category,
     accessorFn: (entry) => priceFromLabelOf(entry),
     cell: TypeCell as never,

@@ -30,7 +30,7 @@ export const providerIconOf = (provider: string) => {
 export const TYPE_DESCRIPTIONS: Record<CatalogType, string> = {
   default: "Opik's public price",
   override: "Your price, used instead of Opik's",
-  custom: "Your price. Opik has no price for this model.",
+  custom: "A model Opik has no price for, priced by you",
   alias: "Uses another model's prices",
 };
 

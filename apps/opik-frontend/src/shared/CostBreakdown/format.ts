@@ -4,7 +4,13 @@ import {
   isCatalogType,
   isDecimal,
 } from "@/lib/model-prices";
-import { CircleDashed, Link2, LucideIcon, User } from "lucide-react";
+import {
+  CircleDashed,
+  Link2,
+  LucideIcon,
+  PackagePlus,
+  User,
+} from "lucide-react";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -52,7 +58,7 @@ export const formatShare = (share: number) => {
 export const TYPE_ICON: Record<CatalogType, LucideIcon> = {
   default: CircleDashed,
   override: User,
-  custom: User,
+  custom: PackagePlus,
   alias: Link2,
 };
 

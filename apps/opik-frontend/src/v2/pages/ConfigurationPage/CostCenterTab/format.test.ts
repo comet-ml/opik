@@ -44,7 +44,7 @@ describe("typeDescriptionOf", () => {
       "Your price, used instead of Opik's (input $2.50, output $10.00 per 1M tokens)",
     );
     expect(typeDescriptionOf({ type: "custom" })).toBe(
-      "Your price. Opik has no price for this model.",
+      "A model Opik has no price for, priced by you",
     );
     expect(
       typeDescriptionOf({
