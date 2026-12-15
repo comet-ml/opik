@@ -24,6 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -158,6 +159,61 @@ class DecisionScoringServiceTest {
     }
 
     @Test
+    void categoricalScoreIsAskedAsAChoiceAndStoredAsThePickedCategory() {
+        var schema = List.of(score("resolved", "Is it resolved?"),
+                categorical("topic", "What is it about?", category("billing", "Invoices and refunds"),
+                        category("technical", null), category("other", "")));
+
+        var request = service.buildRequest("m", List.of(UserMessage.from("hi")), schema);
+        var parsed = DecisionScoringService.toFeedbackScores(DecisionsResponse.builder()
+                .answers(Map.of("q0", noul(0.9),
+                        "q1", choice("technical", Map.of("other", 0.1, "billing", 0.2, "technical", 0.7))))
+                .build(), schema);
+
+        // A category without a description is described by its name; order is the user's.
+        assertThat(request.questions().get("q1")).isEqualTo(DecisionsQuestion.choice("What is it about?",
+                new LinkedHashMap<>(Map.of("billing", "Invoices and refunds", "technical", "technical",
+                        "other", "other"))));
+        assertThat(request.questions().get("q1").criteria().keySet())
+                .containsExactly("billing", "technical", "other");
+        assertThat(parsed.scores()).filteredOn(item -> item.name().equals("topic")).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.value()).isEqualByComparingTo("1");
+                    assertThat(item.categoryName()).isEqualTo("technical");
+                    assertThat(item.reason()).isEqualTo("Probabilities: billing=0.2, technical=0.7, other=0.1");
+                });
+    }
+
+    @Test
+    void choiceOutsideTheCategoriesIsUnreadable() {
+        var schema = List.of(categorical("unknown_pick", "?", category("a", null), category("b", null)),
+                categorical("refused", "?", category("a", null), category("b", null)));
+
+        var parsed = DecisionScoringService.toFeedbackScores(DecisionsResponse.builder()
+                .answers(Map.of("q0", choice("c", Map.of()),
+                        "q1", DecisionsResponse.Answer.builder().type("refusal").build()))
+                .build(), schema);
+
+        assertThat(parsed.scores()).isEmpty();
+        assertThat(parsed.unreadableScoreNames()).containsExactly("unknown_pick", "refused");
+    }
+
+    @Test
+    void categoricalScoreWithoutTwoDistinctCategoriesIsNotAsked() {
+        var schema = List.of(score("greets", "?"),
+                categorical("single", "?", category("a", null)),
+                categorical("repeated", "?", category("a", null), category("a", null)),
+                LlmAsJudgeOutputSchema.builder().name("none").type(LlmAsJudgeOutputSchemaType.CATEGORICAL)
+                        .description("?").build());
+
+        var request = service.buildRequest("m", List.of(UserMessage.from("hi")), schema);
+
+        assertThat(request.questions()).containsOnlyKeys("q0");
+        assertThat(DecisionScoringService.unsupportedScoreNames(schema))
+                .containsExactly("single", "repeated", "none");
+    }
+
+    @Test
     void summarizeReplacesControlCharactersInScoreNames() {
         var summary = DecisionScoringService.summarize(DecisionsResponse.builder()
                 .answers(Map.of("q0", noul(0.93)))
@@ -225,6 +281,28 @@ class DecisionScoringServiceTest {
 
     private static DecisionsResponse.Answer noul(Double probability) {
         return DecisionsResponse.Answer.builder().type(DecisionsQuestion.NOUL_TYPE).noul(probability).build();
+    }
+
+    private static DecisionsResponse.Answer choice(String choice, Map<String, Double> probabilities) {
+        return DecisionsResponse.Answer.builder()
+                .type(DecisionsQuestion.CHOICE_TYPE)
+                .choice(choice)
+                .probabilities(probabilities)
+                .build();
+    }
+
+    private static LlmAsJudgeOutputSchema.Category category(String name, String description) {
+        return LlmAsJudgeOutputSchema.Category.builder().name(name).description(description).build();
+    }
+
+    private static LlmAsJudgeOutputSchema categorical(String name, String description,
+            LlmAsJudgeOutputSchema.Category... categories) {
+        return LlmAsJudgeOutputSchema.builder()
+                .name(name)
+                .type(LlmAsJudgeOutputSchemaType.CATEGORICAL)
+                .description(description)
+                .categories(List.of(categories))
+                .build();
     }
 
     private static LlmAsJudgeOutputSchema score(String name, String description) {

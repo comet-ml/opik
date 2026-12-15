@@ -13,6 +13,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import jakarta.ws.rs.BadRequestException;
 import lombok.AccessLevel;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -153,6 +154,10 @@ public class InstructionStrategy implements StructuredOutputStrategy {
                 case DOUBLE :
                     scoreNode.put("score", 1.0);
                     break;
+                case CATEGORICAL :
+                    // Rule validation keeps categorical scores off chat judges.
+                    throw new BadRequestException("Categorical scores need a decisions model, score '%s'"
+                            .formatted(scoreDefinition.name()));
             }
             scoreNode.put("reason", "A brief explanation for the score.");
         }

@@ -48,6 +48,14 @@ const decisionModelDetails = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const categoryQuestion = (names: string[]) => ({
+  name: "topic",
+  type: LLM_SCHEMA_TYPE.CATEGORICAL,
+  description: "What is the question about?",
+  categories: names.map((name) => ({ name })),
+  unsaved: false,
+});
+
 const issueMessages = (result: { success: boolean; error?: unknown }) =>
   result.success
     ? []
@@ -80,7 +88,45 @@ describe("Decision model rule validation", () => {
     );
 
     expect(issueMessages(result)).toContain(
-      "Decision models only support Boolean scores",
+      "Decision models only support Yes / No and category questions",
+    );
+  });
+
+  it("accepts a category question with distinct named categories", () => {
+    const result = LLMJudgeDetailsTraceFormSchema.safeParse(
+      decisionModelDetails({
+        schema: [categoryQuestion(["billing", "other"])],
+      }),
+    );
+
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects category questions without two distinct named categories", () => {
+    const issues = (names: string[]) =>
+      issueMessages(
+        LLMJudgeDetailsTraceFormSchema.safeParse(
+          decisionModelDetails({ schema: [categoryQuestion(names)] }),
+        ),
+      );
+
+    expect(issues(["billing"])).toContain("Add 2 to 50 categories");
+    expect(issues(["billing", " "])).toContain("Name the category");
+    expect(issues(["billing", "billing"])).toContain(
+      "Category names must be unique",
+    );
+  });
+
+  it("rejects category questions on other models", () => {
+    const result = LLMJudgeDetailsTraceFormSchema.safeParse(
+      decisionModelDetails({
+        model: "gpt-4o",
+        schema: [categoryQuestion(["billing", "other"])],
+      }),
+    );
+
+    expect(issueMessages(result)).toContain(
+      "Category scores need a decision model",
     );
   });
 
@@ -239,7 +285,7 @@ describe("Decision model rule validation", () => {
 
     expect(chatJudge.success).toBe(true);
     expect(issueMessages(decisionsJudge)).toContain(
-      "Decision models only support Boolean scores",
+      "Decision models only support Yes / No and category questions",
     );
   });
 });

@@ -104,6 +104,51 @@ class OpenAiDecisionsClientTest {
     }
 
     @Test
+    void sendsChoiceQuestionsWithTheirChoicesAndParsesThePick() {
+        openAi.stubFor(post(urlPathEqualTo(DECISIONS_PATH)).willReturn(json(200, """
+                {
+                  "model": "gpt-6-luna-2026-09-22",
+                  "answers": [
+                    {"type": "choice", "name": "q0", "choice": "billing", "confidence": 0.82,
+                     "probabilities": [{"value": "billing", "probability": 0.82},
+                                       {"value": "other", "probability": 0.18}]}
+                  ],
+                  "usage": {"input_tokens": 40, "input_tokens_details": {"cached_tokens": 0},
+                            "output_tokens": 0, "output_tokens_details": {"reasoning_tokens": 0},
+                            "total_tokens": 40}
+                }
+                """)));
+        var criteria = new LinkedHashMap<String, String>();
+        criteria.put("billing", "Invoices and charges");
+        criteria.put("other", "other");
+        var request = DecisionsRequest.builder()
+                .model("gpt-6-luna")
+                .state("I was charged twice")
+                .questions(Map.of("q0", DecisionsQuestion.choice("What is the topic?", criteria)))
+                .build();
+
+        var response = client.decide(request, config()).block();
+
+        openAi.verify(1, postRequestedFor(urlPathEqualTo(DECISIONS_PATH))
+                .withRequestBody(equalToJson("""
+                        {
+                          "model": "gpt-6-luna",
+                          "input": "I was charged twice",
+                          "questions": [
+                            {"type": "choice", "name": "q0", "instructions": "What is the topic?",
+                             "choices": [{"value": "billing", "description": "Invoices and charges"},
+                                         {"value": "other", "description": "other"}]}
+                          ]
+                        }
+                        """)));
+        assertThat(response.answers()).containsExactly(Map.entry("q0", DecisionsResponse.Answer.builder()
+                .type(DecisionsQuestion.CHOICE_TYPE)
+                .choice("billing")
+                .probabilities(Map.of("billing", 0.82, "other", 0.18))
+                .build()));
+    }
+
+    @Test
     void clientErrorCarriesStatusAndDocumentedMessageWithoutRetry() {
         openAi.stubFor(post(urlPathEqualTo(DECISIONS_PATH)).willReturn(json(400, """
                 {"error": {"message": "Too many questions", "type": "invalid_request_error"}}

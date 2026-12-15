@@ -25,8 +25,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -114,7 +116,19 @@ class DecisionModelRuleValidatorTest {
                         "at least one score"),
                 Arguments.of("numeric score", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
                         List.of(BOOLEAN_SCORE, score("quality", LlmAsJudgeOutputSchemaType.INTEGER))),
-                        "only support Boolean scores, score 'quality'"),
+                        "only support Boolean and categorical scores, score 'quality'"),
+                Arguments.of("one category", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
+                        List.of(categorical("topic", "billing"))), "need 2 to 50 categories, score 'topic'"),
+                Arguments.of("too many categories", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
+                        List.of(categorical("topic", IntStream.rangeClosed(0, DecisionModelRuleValidator.MAX_CATEGORIES)
+                                .mapToObj(i -> "c" + i).toArray(String[]::new)))),
+                        "need 2 to 50 categories, score 'topic'"),
+                Arguments.of("blank category", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
+                        List.of(categorical("topic", "billing", " "))), "must not be blank, score 'topic'"),
+                Arguments.of("repeated category", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
+                        List.of(categorical("topic", "billing", "billing"))), "must be unique, score 'topic'"),
+                Arguments.of("reserved category", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES,
+                        List.of(categorical("topic", "billing", "suite_assertion"))), "is reserved, score 'topic'"),
                 Arguments.of("system message", code(JEV_MODEL, List.of(systemMessage, USER_MESSAGE), VARIABLES,
                         List.of(BOOLEAN_SCORE)), "exactly one user message"),
                 Arguments.of("system message only", code(JEV_MODEL, List.of(systemMessage), VARIABLES,
@@ -125,6 +139,29 @@ class DecisionModelRuleValidatorTest {
                         List.of(BOOLEAN_SCORE)), "'{{trace}}' variable"),
                 Arguments.of("spend budget", code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES, List.of(BOOLEAN_SCORE))
                         .toBuilder().maxCostUsd(new BigDecimal("0.05")).build(), "don't support a spend budget"));
+    }
+
+    @Test
+    void acceptsCategoricalScoresOnDecisionsModelsOnly() {
+        var schema = List.of(BOOLEAN_SCORE, categorical("topic", "billing", "technical", "other"));
+        var chatCode = code("gpt-4o", List.of(USER_MESSAGE), VARIABLES, schema);
+        var chatThreadRule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder()
+                .name("rule")
+                .code(TraceThreadLlmAsJudgeCode.builder()
+                        .model(model("gpt-4o"))
+                        .messages(List.of(USER_MESSAGE))
+                        .schema(schema)
+                        .build())
+                .build();
+
+        assertThatCode(() -> validator.validate(traceRule(code(JEV_MODEL, List.of(USER_MESSAGE), VARIABLES, schema)),
+                WORKSPACE_ID)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validator.validate(traceRule(chatCode), WORKSPACE_ID))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Categorical scores need a decisions model, score 'topic'");
+        assertThatThrownBy(() -> validator.validate(chatThreadRule, WORKSPACE_ID))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Categorical scores need a decisions model, score 'topic'");
     }
 
     @Test
@@ -170,7 +207,7 @@ class DecisionModelRuleValidatorTest {
         assertThatCode(() -> validator.validate(traceRule(chatCode), WORKSPACE_ID)).doesNotThrowAnyException();
         assertThatThrownBy(() -> validator.validate(traceRule(decisionsCode), WORKSPACE_ID))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("only support Boolean scores, score 'quality'");
+                .hasMessageContaining("only support Boolean and categorical scores, score 'quality'");
     }
 
     @Test
@@ -305,6 +342,14 @@ class DecisionModelRuleValidatorTest {
 
     private static LlmAsJudgeModelParameters model(String name) {
         return LlmAsJudgeModelParameters.builder().name(name).build();
+    }
+
+    private static LlmAsJudgeOutputSchema categorical(String name, String... categories) {
+        return score(name, LlmAsJudgeOutputSchemaType.CATEGORICAL).toBuilder()
+                .categories(Arrays.stream(categories)
+                        .map(category -> LlmAsJudgeOutputSchema.Category.builder().name(category).build())
+                        .toList())
+                .build();
     }
 
     private static LlmAsJudgeOutputSchema score(String name, LlmAsJudgeOutputSchemaType type) {

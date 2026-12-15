@@ -45,6 +45,7 @@ import {
   LLM_JUDGE,
   LLM_MESSAGE_ROLE,
   LLM_SCHEMA_TYPE,
+  LLMJudgeSchema,
   LLMMessage,
   ProviderMessageType,
 } from "@/types/llm";
@@ -169,7 +170,39 @@ type LLMJudgeRefineData = {
   messages: LLMMessage[];
   variables: Record<string, string>;
   parsingVariablesError?: boolean;
-  schema: { type: LLM_SCHEMA_TYPE; description?: string }[];
+  schema: LLMJudgeSchema[];
+};
+
+export const MAX_DECISION_MODEL_CATEGORIES = 50;
+
+const refineCategoricalScores = (
+  data: LLMJudgeRefineData,
+  ctx: z.RefinementCtx,
+) => {
+  data.schema.forEach((score, index) => {
+    if (score.type !== LLM_SCHEMA_TYPE.CATEGORICAL) return;
+    const categories = score.categories ?? [];
+    if (
+      categories.length < 2 ||
+      categories.length > MAX_DECISION_MODEL_CATEGORIES
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Add 2 to ${MAX_DECISION_MODEL_CATEGORIES} categories`,
+        path: ["schema", index, "categories"],
+      });
+    }
+    const names = categories.map((category) => category.name.trim());
+    names.forEach((name, categoryIndex) => {
+      if (!name || names.indexOf(name) !== categoryIndex) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: name ? "Category names must be unique" : "Name the category",
+          path: ["schema", index, "categories", categoryIndex, "name"],
+        });
+      }
+    });
+  });
 };
 
 const DECISION_MODEL_FORBIDDEN_VARIABLE_BY_SCOPE: Partial<
@@ -245,12 +278,29 @@ const requirePromptVariable = (
   });
 };
 
+const requireNoCategoricalScore = (
+  data: LLMJudgeRefineData,
+  ctx: z.RefinementCtx,
+) => {
+  if (data.schema.some((score) => score.type === LLM_SCHEMA_TYPE.CATEGORICAL)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Category scores need a decision model",
+      path: ["schema"],
+    });
+  }
+};
+
 const refineDecisionModelRule = (
   data: LLMJudgeRefineData,
   ctx: z.RefinementCtx,
   scope: EVALUATORS_RULE_SCOPE,
 ) => {
-  if (!isDecisionModel(data.model, data.api) || !data.messages.length) {
+  if (!isDecisionModel(data.model, data.api)) {
+    requireNoCategoricalScore(data, ctx);
+    return;
+  }
+  if (!data.messages.length) {
     return;
   }
 
@@ -272,13 +322,21 @@ const refineDecisionModelRule = (
     }
   });
 
-  if (data.schema.some((score) => score.type !== LLM_SCHEMA_TYPE.BOOLEAN)) {
+  if (
+    data.schema.some(
+      (score) =>
+        score.type !== LLM_SCHEMA_TYPE.BOOLEAN &&
+        score.type !== LLM_SCHEMA_TYPE.CATEGORICAL,
+    )
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "Decision models only support Boolean scores",
+      message: "Decision models only support Yes / No and category questions",
       path: ["schema"],
     });
   }
+
+  refineCategoricalScores(data, ctx);
 
   if (!hasSingleUserMessage(data.messages)) {
     ctx.addIssue({
@@ -373,6 +431,14 @@ const LLMJudgeBaseSchema = z.object({
         name: z.string().min(1, { message: "Score name is required" }),
         type: z.nativeEnum(LLM_SCHEMA_TYPE),
         description: z.string(),
+        categories: z
+          .array(
+            z.object({
+              name: z.string(),
+              description: z.string().optional(),
+            }),
+          )
+          .optional(),
         unsaved: z
           .boolean()
           .optional()
@@ -521,6 +587,7 @@ export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
       path: ["model"],
     });
   }
+  requireNoCategoricalScore(data, ctx);
 
   const contextCount = data.messages.filter((m) => {
     const content = getTextFromMessageContent(m.content);

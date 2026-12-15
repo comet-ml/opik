@@ -18,6 +18,8 @@ import com.comet.opik.api.attachment.StartMultipartUploadRequest;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessage;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessageContent;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.filter.SpanFilter;
@@ -54,6 +56,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Pattern;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import uk.co.jemos.podam.api.AttributeMetadata;
 import uk.co.jemos.podam.api.DataProviderStrategy;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -114,6 +117,7 @@ public class PodamFactoryUtils {
         strategy.addOrReplaceTypeManufacturer(SpanFilter.class, getSpanFilterManufacturer());
         strategy.addOrReplaceTypeManufacturer(LlmAsJudgeModelParameters.class,
                 LlmAsJudgeModelParametersManufacturer.INSTANCE);
+        strategy.addOrReplaceTypeManufacturer(LlmAsJudgeOutputSchema.class, getLlmAsJudgeOutputSchemaManufacturer());
         strategy.addOrReplaceTypeManufacturer(Project.Configuration.class,
                 ProjectConfigurationTypeManufacturer.INSTANCE);
         strategy.addOrReplaceTypeManufacturer(LlmAsJudgeMessageContent.class,
@@ -133,6 +137,24 @@ public class PodamFactoryUtils {
             public VisibilityMode getType(DataProviderStrategy dataProviderStrategy,
                     AttributeMetadata attributeMetadata, ManufacturingContext manufacturingContext) {
                 return VisibilityMode.DEFAULT;
+            }
+        };
+    }
+
+    /**
+     * Random rules have random model names, which are chat models, and those reject categorical scores on save. Random
+     * scores are therefore Boolean, Integer or Double, without categories.
+     */
+    private static AbstractTypeManufacturer<LlmAsJudgeOutputSchema> getLlmAsJudgeOutputSchemaManufacturer() {
+        var chatTypes = List.of(LlmAsJudgeOutputSchemaType.BOOLEAN, LlmAsJudgeOutputSchemaType.INTEGER,
+                LlmAsJudgeOutputSchemaType.DOUBLE);
+        return new AbstractTypeManufacturer<>() {
+            @Override
+            public LlmAsJudgeOutputSchema getType(DataProviderStrategy strategy, AttributeMetadata metadata,
+                    ManufacturingContext context) {
+                return new LlmAsJudgeOutputSchema(strategy.getTypeValue(metadata, context, String.class),
+                        chatTypes.get(RandomUtils.secure().randomInt(0, chatTypes.size())),
+                        strategy.getTypeValue(metadata, context, String.class));
             }
         };
     }

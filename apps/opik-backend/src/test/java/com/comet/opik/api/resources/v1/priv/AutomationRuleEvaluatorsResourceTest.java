@@ -944,7 +944,7 @@ class AutomationRuleEvaluatorsResourceTest {
             try (var actualResponse = evaluatorsResourceClient.createEvaluator(
                     invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
                 assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
-                        .contains("Decisions models only support Boolean scores");
+                        .contains("Decisions models only support Boolean and categorical scores");
             }
 
             var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
@@ -954,7 +954,60 @@ class AutomationRuleEvaluatorsResourceTest {
             try (var actualResponse = evaluatorsResourceClient.updateEvaluator(
                     id, WORKSPACE_NAME, invalidUpdate, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
                 assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
-                        .contains("Decisions models only support Boolean scores");
+                        .contains("Decisions models only support Boolean and categorical scores");
+            }
+        }
+
+        @Test
+        @DisplayName("create evaluator: when a decisions model rule has a categorical score, then its categories round-trip")
+        void createEvaluator__whenDecisionModelRuleHasCategoricalScore__thenCategoriesRoundTrip() {
+            var projectId = projectResourceClient.createProject(
+                    "project-" + RandomStringUtils.secure().nextAlphanumeric(36), API_KEY, WORKSPACE_NAME);
+            var topic = LlmAsJudgeOutputSchema.builder()
+                    .name("topic")
+                    .type(LlmAsJudgeOutputSchemaType.CATEGORICAL)
+                    .description("What is the question about?")
+                    .categories(List.of(
+                            LlmAsJudgeOutputSchema.Category.builder().name("billing")
+                                    .description("Invoices and refunds").build(),
+                            LlmAsJudgeOutputSchema.Category.builder().name("other").build()))
+                    .build();
+            var code = jevCode(LlmAsJudgeOutputSchemaType.BOOLEAN);
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .projectIds(Set.of(projectId))
+                    .code(code.toBuilder().schema(List.of(code.schema().getFirst(), topic)).build())
+                    .build();
+
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+
+            try (var response = evaluatorsResourceClient.getEvaluator(
+                    id, projectId, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK)) {
+                var actual = (AutomationRuleEvaluatorLlmAsJudge) response.readEntity(AutomationRuleEvaluator.class);
+                assertThat(actual.getCode().schema()).isEqualTo(evaluator.getCode().schema());
+            }
+        }
+
+        @Test
+        @DisplayName("create evaluator: when a chat model rule has a categorical score, then reject it")
+        void createEvaluator__whenChatModelRuleHasCategoricalScore__thenBadRequest() {
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class);
+            var invalidEvaluator = evaluator.toBuilder()
+                    .code(evaluator.getCode().toBuilder()
+                            .schema(List.of(LlmAsJudgeOutputSchema.builder()
+                                    .name("topic")
+                                    .type(LlmAsJudgeOutputSchemaType.CATEGORICAL)
+                                    .description("What is it about?")
+                                    .categories(List.of(
+                                            LlmAsJudgeOutputSchema.Category.builder().name("a").build(),
+                                            LlmAsJudgeOutputSchema.Category.builder().name("b").build()))
+                                    .build()))
+                            .build())
+                    .build();
+
+            try (var actualResponse = evaluatorsResourceClient.createEvaluator(
+                    invalidEvaluator, WORKSPACE_NAME, API_KEY, HttpStatus.SC_BAD_REQUEST)) {
+                assertThat(actualResponse.readEntity(ErrorMessage.class).getMessage())
+                        .contains("Categorical scores need a decisions model, score 'topic'");
             }
         }
 

@@ -19,11 +19,15 @@ import java.util.Map;
 public record DecisionsResponse(String id, String model, String provider, Map<String, Answer> answers,
         Usage usage) {
 
-    /** Only {@code noul} answers are read; other types carry fields ignored here. */
+    /**
+     * A {@code noul} answer carries {@code noul}, the probability of yes. A {@code choice} answer carries
+     * {@code choice}, the picked option, and may carry {@code probabilities}, each option's probability. Other types
+     * carry fields ignored here.
+     */
     @Builder(toBuilder = true)
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record Answer(String type, Double noul) {
+    public record Answer(String type, Double noul, String choice, Map<String, Double> probabilities) {
     }
 
     /**
