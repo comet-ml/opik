@@ -82,7 +82,21 @@ public interface TraceService {
 
     Mono<UUID> create(Trace trace);
 
+    /**
+     * Creates the trace in a project the caller already resolved, for callers that store many traces of one project.
+     */
+    Mono<UUID> create(Trace trace, Project project);
+
     Mono<Long> create(TraceBatch batch);
+
+    /**
+     * Creates the traces of one project the caller already resolved, for callers that store many batches of one
+     * project.
+     */
+    Mono<Long> create(TraceBatch batch, Project project);
+
+    /** The project of each of the given traces that is stored, in the request's workspace. */
+    Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(Set<UUID> traceIds);
 
     Mono<Void> update(TraceUpdate trace, UUID id);
 
@@ -181,39 +195,71 @@ class TraceServiceImpl implements TraceService {
         String projectName = WorkspaceUtils.getProjectName(trace.projectName());
         UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
 
-        return Mono.deferContextual(ctx -> idGenerator
-                .validateIdAsync(id, TRACE_KEY)
+        return idGenerator.validateIdAsync(id, TRACE_KEY)
                 .then(Mono.defer(() -> projectService.getOrCreate(projectName)))
-                .flatMap(project -> {
-                    String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-                    String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
-                    String cipxDeviceId = ctx.getOrDefault(RequestContext.CIPX_DEVICE_ID, "");
-                    String userName = ctx.get(RequestContext.USER_NAME);
+                .flatMap(project -> createInProject(trace, id, project));
+    }
 
-                    // Strip attachments from the trace with the generated ID and project ID
-                    Trace traceWithId = trace.toBuilder().id(id).projectId(project.id()).build();
-                    return attachmentStripperService.stripAttachments(traceWithId, workspaceId,
-                            userName, projectName)
-                            .flatMap(processedTrace -> lockService.executeWithLock(
-                                    new LockService.Lock(id, TRACE_KEY),
-                                    Mono.defer(() -> insertTrace(processedTrace, project, id)))
-                                    .doOnSuccess(__ -> {
-                                        var savedTrace = processedTrace.toBuilder().projectId(project.id())
-                                                .projectName(projectName).build();
-                                        eventBus.post(TracesCreated.builder()
-                                                .traces(List.of(savedTrace))
-                                                .workspaceId(workspaceId)
-                                                .userName(userName)
-                                                .workspaceName(workspaceName)
-                                                .cipxDeviceId(cipxDeviceId)
-                                                .organizationId(organizationIdLookup(ctx))
-                                                .build());
-                                    }));
-                }));
+    @Override
+    @WithSpan
+    public Mono<UUID> create(@NonNull Trace trace, @NonNull Project project) {
+        UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
+
+        return idGenerator.validateIdAsync(id, TRACE_KEY)
+                .then(Mono.defer(() -> createInProject(trace, id, project)));
+    }
+
+    private Mono<UUID> createInProject(Trace trace, UUID id, Project project) {
+        String projectName = WorkspaceUtils.getProjectName(trace.projectName());
+
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
+            String cipxDeviceId = ctx.getOrDefault(RequestContext.CIPX_DEVICE_ID, "");
+            String userName = ctx.get(RequestContext.USER_NAME);
+
+            // Strip attachments from the trace with the generated ID and project ID
+            Trace traceWithId = trace.toBuilder().id(id).projectId(project.id()).build();
+            return attachmentStripperService.stripAttachments(traceWithId, workspaceId,
+                    userName, projectName)
+                    .flatMap(processedTrace -> lockService.executeWithLock(
+                            new LockService.Lock(id, TRACE_KEY),
+                            Mono.defer(() -> insertTrace(processedTrace, project, id)))
+                            .doOnSuccess(__ -> {
+                                var savedTrace = processedTrace.toBuilder().projectId(project.id())
+                                        .projectName(projectName).build();
+                                eventBus.post(TracesCreated.builder()
+                                        .traces(List.of(savedTrace))
+                                        .workspaceId(workspaceId)
+                                        .userName(userName)
+                                        .workspaceName(workspaceName)
+                                        .cipxDeviceId(cipxDeviceId)
+                                        .organizationId(organizationIdLookup(ctx))
+                                        .build());
+                            }));
+        });
     }
 
     @WithSpan
     public Mono<Long> create(TraceBatch batch) {
+        return create(batch, projectNames -> Flux.fromIterable(projectNames)
+                .flatMap(projectService::getOrCreate)
+                .collectList());
+    }
+
+    @Override
+    public Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(@NonNull Set<UUID> traceIds) {
+        return traceIds.isEmpty() ? Mono.just(Map.of()) : dao.getProjectIdsByTraceIds(List.copyOf(traceIds));
+    }
+
+    @Override
+    @WithSpan
+    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull Project project) {
+        return create(batch, __ -> Mono.just(List.of(project)));
+    }
+
+    private Mono<Long> create(TraceBatch batch,
+            Function<List<String>, Mono<List<Project>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.traces().isEmpty(), "Batch traces cannot be empty");
 
@@ -252,9 +298,7 @@ class TraceServiceImpl implements TraceService {
                     String cipxDeviceId = ctx.getOrDefault(RequestContext.CIPX_DEVICE_ID, "");
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    Mono<List<Trace>> resolveProjects = Flux.fromIterable(projectNames)
-                            .flatMap(projectService::getOrCreate)
-                            .collectList()
+                    Mono<List<Trace>> resolveProjects = projectsByNames.apply(projectNames)
                             .map(projects -> bindTraceToProjectAndId(dedupedTraces, projects))
                             .flatMapMany(Flux::fromIterable)
                             .flatMap(trace -> attachmentStripperService.stripAttachments(trace, workspaceId,

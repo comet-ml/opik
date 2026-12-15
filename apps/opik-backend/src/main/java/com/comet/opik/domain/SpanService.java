@@ -403,6 +403,21 @@ public class SpanService {
 
     @WithSpan
     public Mono<Long> create(@NonNull SpanBatch batch) {
+        return create(batch, projectNames -> Flux.fromIterable(projectNames)
+                .flatMap(projectService::getOrCreate)
+                .collectList());
+    }
+
+    /**
+     * Creates spans of one project the caller already resolved, for callers that store many batches of one project.
+     */
+    @WithSpan
+    public Mono<Long> create(@NonNull SpanBatch batch, @NonNull Project project) {
+        return create(batch, __ -> Mono.just(List.of(project)));
+    }
+
+    private Mono<Long> create(SpanBatch batch,
+            Function<List<String>, Mono<List<Project>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.spans().isEmpty(), "Batch spans must not be empty");
 
@@ -443,9 +458,7 @@ public class SpanService {
                     String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    Mono<List<Span>> resolveProjects = Flux.fromIterable(projectNames)
-                            .flatMap(projectService::getOrCreate)
-                            .collectList()
+                    Mono<List<Span>> resolveProjects = projectsByNames.apply(projectNames)
                             .map(projects -> bindSpanToProjectAndId(dedupedSpans, projects));
 
                     return resolveProjects
