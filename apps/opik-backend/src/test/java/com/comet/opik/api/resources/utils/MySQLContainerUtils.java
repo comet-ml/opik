@@ -3,9 +3,13 @@ package com.comet.opik.api.resources.utils;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.Map;
 
 public class MySQLContainerUtils {
+
+    private static final String DATABASE_NAME = "opik";
 
     public static MySQLContainer newMySQLContainer() {
         return newMySQLContainer(true);
@@ -19,18 +23,88 @@ public class MySQLContainerUtils {
      * session {@code time_zone} to UTC.
      */
     public static MySQLContainer newMySQLContainer(boolean reusable) {
-        return new MySQLContainer(DockerImageName.parse("mysql:8.4.2"))
+        return new ForkAwareMySQLContainer(DockerImageName.parse("mysql:8.4.2"))
                 .withUrlParam("createDatabaseIfNotExist", "true")
                 .withUrlParam("rewriteBatchedStatements", "true")
                 .withUrlParam("connectionTimeZone", "UTC")
                 .withUrlParam("forceConnectionTimeZoneToSession", "true")
-                .withDatabaseName("opik")
+                .withDatabaseName(DATABASE_NAME)
                 .withPassword("opik")
                 .withUsername("opik")
                 .withReuse(reusable);
     }
 
     public static Map<String, String> migrationParameters() {
-        return Map.of("STATE_DB_DATABASE_NAME", "opik");
+        return migrationParameters(DATABASE_NAME);
+    }
+
+    static Map<String, String> migrationParameters(String databaseName) {
+        return Map.of("STATE_DB_DATABASE_NAME", databaseName);
+    }
+
+    /**
+     * With a database for each fork, a reusable server is shared by the test JVMs: it is found or started under their
+     * lock, never stopped, and once started it hands out the database of this JVM in place of the one it was created
+     * with. The server is still created with the same database name in every JVM, or they would not find it for reuse.
+     */
+    private static class ForkAwareMySQLContainer extends MySQLContainer {
+
+        private volatile boolean forkDatabaseCreated;
+
+        ForkAwareMySQLContainer(DockerImageName image) {
+            super(image);
+        }
+
+        private boolean isSharedByForks() {
+            return ForkDatabases.ENABLED && isShouldBeReused();
+        }
+
+        @Override
+        protected void doStart() {
+            if (!isSharedByForks()) {
+                super.doStart();
+                return;
+            }
+            ForkDatabases.locked(() -> {
+                super.doStart();
+                createForkDatabase();
+            });
+            forkDatabaseCreated = true;
+        }
+
+        /** The user of the tests only has rights on the database the server was created with. */
+        private void createForkDatabase() {
+            String url = "jdbc:mysql://%s:%d/".formatted(getHost(), getMappedPort(MYSQL_PORT));
+            try (var connection = DriverManager.getConnection(url, "root", getPassword());
+                    var statement = connection.createStatement()) {
+                statement.execute("CREATE DATABASE IF NOT EXISTS `%s`".formatted(ForkDatabases.databaseName()));
+                statement.execute("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'%%'"
+                        .formatted(ForkDatabases.databaseName(), getUsername()));
+            } catch (SQLException exception) {
+                throw new IllegalStateException(
+                        "Could not create the MySQL database '%s'".formatted(ForkDatabases.databaseName()), exception);
+            }
+        }
+
+        @Override
+        public String getDatabaseName() {
+            return forkDatabaseCreated ? ForkDatabases.databaseName() : super.getDatabaseName();
+        }
+
+        @Override
+        public String getJdbcUrl() {
+            String url = super.getJdbcUrl();
+            return forkDatabaseCreated
+                    ? url.replaceFirst("/%s\\?".formatted(DATABASE_NAME),
+                            "/%s?".formatted(ForkDatabases.databaseName()))
+                    : url;
+        }
+
+        @Override
+        public void stop() {
+            if (!isSharedByForks()) {
+                super.stop();
+            }
+        }
     }
 }

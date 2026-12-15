@@ -129,6 +129,9 @@ jobs:
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
+                # Maven adds these to its command line. The integration groups run in 2 JVMs, each with its own
+                # database on shared servers: the "database-per-fork" profile of the pom.
+                MAVEN_ARGS: ${{ startsWith(matrix.name, 'Integration') && '-Dopik.test.databasePerFork=true' || '' }}
               run: >-
                 mvn clean test
                 -Dspotless.skip=true

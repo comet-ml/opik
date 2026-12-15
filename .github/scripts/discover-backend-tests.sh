@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NUM_GROUPS=16
+# Each integration group runs in 2 JVMs (the "database-per-fork" Maven profile). The test of this script sets its own.
+NUM_GROUPS=${NUM_GROUPS:-10}
 UNIT_TIMEOUT=10
 INTEGRATION_TIMEOUT=25
 # Per-test timeout handed to JUnit, overriding the default in junit-platform.properties.

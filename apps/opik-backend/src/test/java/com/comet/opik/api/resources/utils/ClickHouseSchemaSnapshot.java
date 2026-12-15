@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.awaitility.Awaitility.await;
@@ -62,7 +63,6 @@ public class ClickHouseSchemaSnapshot {
             Path.of(System.getProperty("java.io.tmpdir"), "opik-test-clickhouse-schema").toString()));
 
     private static final String SEPARATOR = "\n-- next statement\n";
-    private static final String DATABASES = "('default', '%s')".formatted(ClickHouseContainerUtils.DATABASE_NAME);
     /** Created after the tables they read from or write to, and after those tables got their rows. */
     private static final Set<String> LATE_ENGINES = Set.of("Distributed", "Dictionary", "View", "MaterializedView");
     private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -102,7 +102,8 @@ public class ClickHouseSchemaSnapshot {
     public static String key(ClickHouseContainer container) {
         Hasher hasher = Hashing.sha256().newHasher();
         putText(hasher, FORMAT_VERSION);
-        putText(hasher, String.valueOf(new TreeMap<>(ClickHouseContainerUtils.migrationParameters())));
+        putText(hasher, String.valueOf(new TreeMap<>(ClickHouseContainerUtils
+                .migrationParameters(ClickHouseContainerUtils.changelogDatabaseName(container)))));
         // The jar names carry the versions of Liquibase and of its ClickHouse extension, which write the ledger
         putText(hasher, jarName(Liquibase.class));
         putText(hasher, jarName(ClickHouseDatabase.class));
@@ -144,7 +145,8 @@ public class ClickHouseSchemaSnapshot {
         } catch (IOException exception) {
             log.warn("Could not delete the saved ClickHouse schema, file '{}'", file, exception);
         }
-        run(container, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(ClickHouseContainerUtils.DATABASE_NAME));
+        run(container, "DROP DATABASE IF EXISTS `%s` SYNC"
+                .formatted(ClickHouseContainerUtils.changelogDatabaseName(container)));
         for (JsonNode table : jsonRows(container, """
                 SELECT name FROM system.tables WHERE database = 'default'
                 FORMAT JSONEachRow""")) {
@@ -182,7 +184,7 @@ public class ClickHouseSchemaSnapshot {
         List<String> rows = new ArrayList<>();
         List<String> late = new ArrayList<>();
         tables.add(run(container, "SHOW CREATE DATABASE `%s` FORMAT TabSeparatedRaw"
-                .formatted(ClickHouseContainerUtils.DATABASE_NAME))
+                .formatted(ClickHouseContainerUtils.changelogDatabaseName(container)))
                 .strip()
                 .replaceFirst("^CREATE DATABASE", "CREATE DATABASE IF NOT EXISTS"));
         // An inner table of a materialized view is created again with its view
@@ -190,7 +192,7 @@ public class ClickHouseSchemaSnapshot {
                 SELECT database, name, engine, create_table_query FROM system.tables
                 WHERE database IN %s AND NOT startsWith(name, '.inner')
                 ORDER BY database, name
-                FORMAT JSONEachRow""".formatted(DATABASES))) {
+                FORMAT JSONEachRow""".formatted(databases(container)))) {
             String createQuery = table.get("create_table_query").asText();
             if (LATE_ENGINES.contains(table.get("engine").asText())) {
                 late.add(createQuery);
@@ -208,7 +210,82 @@ public class ClickHouseSchemaSnapshot {
 
     private static boolean isEmpty(ClickHouseContainer container) {
         return "0".equals(run(container,
-                "SELECT count() FROM system.tables WHERE database IN %s".formatted(DATABASES)).strip());
+                "SELECT count() FROM system.tables WHERE database IN %s".formatted(databases(container))).strip());
+    }
+
+    /** The database of the Liquibase ledger and the one the changelog builds. */
+    private static String databases(ClickHouseContainer container) {
+        return "('default', '%s')".formatted(ClickHouseContainerUtils.changelogDatabaseName(container));
+    }
+
+    /**
+     * Gives {@code target} the tables, views and rows of {@code source}, which the changelog built on the same server.
+     * A no-op when {@code target} already has as many tables. The Liquibase ledger stays one for the server.
+     * <p>
+     * Every statement is the one ClickHouse holds for the source table with the database name replaced, so the
+     * replicated tables of the copy get their own ZooKeeper paths. A database name that is also a word of a column
+     * default or a comment would be replaced there too, so the copy is compared with its source at the end.
+     */
+    static void copyDatabase(ClickHouseContainer container, String source, String target) {
+        String countTables = "SELECT count() FROM system.tables WHERE database = '%s' AND NOT startsWith(name, '.inner')";
+        String sourceTables = run(container, countTables.formatted(source)).strip();
+        if (sourceTables.equals(run(container, countTables.formatted(target)).strip())) {
+            return;
+        }
+        run(container, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(target));
+        Pattern sourceName = Pattern.compile("(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])".formatted(Pattern.quote(source)));
+        List<String> tables = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        List<String> late = new ArrayList<>();
+        tables.add(run(container, "SHOW CREATE DATABASE `%s` FORMAT TabSeparatedRaw".formatted(source)).strip());
+        for (JsonNode table : jsonRows(container, """
+                SELECT name, engine, create_table_query, total_rows FROM system.tables
+                WHERE database = '%s' AND NOT startsWith(name, '.inner')
+                ORDER BY name
+                FORMAT JSONEachRow""".formatted(source))) {
+            String createQuery = sourceName.matcher(table.get("create_table_query").asText()).replaceAll(target);
+            if (LATE_ENGINES.contains(table.get("engine").asText())) {
+                late.add(createQuery);
+                continue;
+            }
+            tables.add(createQuery);
+            if (table.path("total_rows").asLong(0) > 0) {
+                rows.add("INSERT INTO `%1$s`.`%3$s` SELECT * FROM `%2$s`.`%3$s`"
+                        .formatted(target, source, table.get("name").asText()));
+            }
+        }
+        tables.set(0, sourceName.matcher(tables.getFirst()).replaceAll(target));
+        Stream.of(tables, rows, late).flatMap(List::stream).forEach(statement -> run(container, statement));
+        List<String> differences = differences(container, source, target);
+        if (!differences.isEmpty()) {
+            throw new IllegalStateException("The copy '%s' of the ClickHouse database '%s' differs from it: %s"
+                    .formatted(target, source, differences));
+        }
+        log.info("Copied the ClickHouse database '{}' to '{}', tables '{}'", source, target, sourceTables);
+    }
+
+    /** Tables and columns that {@code source} and {@code target} do not hold in the same way. */
+    static List<String> differences(ClickHouseContainer container, String source, String target) {
+        String shape = """
+                SELECT concat(table, '.', name, ' ', type, ' ', default_kind, ' ', default_expression, ' ',
+                    toString(is_in_partition_key), toString(is_in_sorting_key), toString(is_in_primary_key)) AS line
+                FROM system.columns WHERE database = '%1$s'
+                UNION ALL
+                SELECT concat(name, ' ', engine, ' ', replaceAll(engine_full, '%1$s', '<database>'), ' ',
+                    replaceAll(as_select, '%1$s', '<database>')) AS line
+                FROM system.tables WHERE database = '%1$s' AND NOT startsWith(name, '.inner')""";
+        return run(container, """
+                SELECT line FROM (
+                    SELECT line, countIf(side = 1) AS in_source, countIf(side = 2) AS in_target FROM (
+                        SELECT line, 1 AS side FROM (%s)
+                        UNION ALL
+                        SELECT line, 2 AS side FROM (%s)
+                    ) GROUP BY line HAVING in_source != in_target
+                ) ORDER BY line FORMAT TabSeparatedRaw"""
+                .formatted(shape.formatted(source), shape.formatted(target)))
+                .lines()
+                .filter(line -> !line.isBlank())
+                .toList();
     }
 
     private static List<JsonNode> jsonRows(ClickHouseContainer container, String query) {
