@@ -104,6 +104,10 @@ opik-mcp:
     # The address users open Opik at, for the links in answers. Empty: taken from
     # each request's host.
     OPIK_MCP_PUBLIC_UI_URL: ""
+  # The default path waits for the Opik backend, whose first start outlasts the probe.
+  startupProbe:
+    httpGet:
+      path: /health
   resources:
     requests:
       cpu: 100m
