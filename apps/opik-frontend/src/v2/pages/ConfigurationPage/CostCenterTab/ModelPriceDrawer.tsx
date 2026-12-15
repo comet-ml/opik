@@ -824,6 +824,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           ...validateRates(
             canonicalRates(rowToSave.custom_rates),
             fieldByKey([...fields, ...newFields]),
+            loaded.row?.custom_rates ?? [],
           ),
           ...newFieldProblems(),
         );

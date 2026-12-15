@@ -364,8 +364,14 @@ export const validateRate = (
 export const validateRates = (
   rates: ModelPriceRate[],
   known: Map<string, ModelPriceFieldDef>,
+  saved: ModelPriceRate[] = [],
 ): ModelPriceProblem[] => {
   const problems: ModelPriceProblem[] = [];
+  const savedZeros = new Set(
+    saved
+      .filter((rate) => Number(rate.rate) === 0)
+      .map((rate) => canonicalFieldKey(rate.field_key).toLowerCase()),
+  );
   if (rates.length > MAX_RATES_PER_ROW) {
     problems.push(
       problem(
@@ -395,9 +401,10 @@ export const validateRates = (
     const field = known.get(key);
     if (found) {
       problems.push({ ...found, field: path });
-    } else if (Number(rate.rate) === 0) {
+    } else if (Number(rate.rate) === 0 && !savedZeros.has(key.toLowerCase())) {
       // The backend refuses 0 only on audio and reasoning tokens, which it would bill as text at 0. Elsewhere a
-      // model that doesn't charge for a field leaves its rate empty, so 0 is refused on every rate.
+      // model that doesn't charge for a field leaves its rate empty, so a new 0 is refused on every rate; one the
+      // backend already took goes through untouched, or the row couldn't be saved at all.
       problems.push(
         problem(
           path,

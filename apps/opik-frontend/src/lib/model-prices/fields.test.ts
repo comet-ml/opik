@@ -258,6 +258,19 @@ describe("priced fields", () => {
     ]);
   });
 
+  it("lets a 0 the backend already saved through untouched, and refuses a new one", () => {
+    const known = fieldByKey(fieldsOf(list()));
+    const rates = [
+      { field_key: "audio_input_tokens", rate: "0" },
+      { field_key: "web_search_requests", rate: "0" },
+    ];
+    expect(
+      validateRates(rates, known, [
+        { field_key: "web_search_requests", rate: "0" },
+      ]).map((problem) => problem.field),
+    ).toEqual(["custom_rates[0]"]);
+  });
+
   it("refuses a rate of 0 on every field, as an empty rate is how a model doesn't charge for one", () => {
     const known = fieldByKey(fieldsOf(list()));
     expect(
