@@ -683,6 +683,14 @@ encryption:
   # Description: Encryption key to use when storing sensitive information
   key: 'GiTHubiLoVeYouAA'
 
+# Optimization Studio job credential
+optimizerJobCredential:
+  # Default: empty
+  # Description: Key that encrypts the user's Opik API key in Optimization Studio jobs: the base64 of 32 random bytes,
+  # given to opik-python-backend under the same variable and to no other service. Needed only with authentication:
+  # without it, an optimization that carries an API key fails to start. Never reuse OPIK_ENCRYPTION_KEY.
+  key: ""
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
@@ -1585,12 +1593,28 @@ queues:
   # Default: 14 days
   # Description: Default TTL for jobs in queues (how long job data is kept in Redis)
   defaultJobTtl: 14 days
+  # Default: 10 minutes
+  # Description: Default time RQ keeps a finished job (its result_ttl)
+  defaultResultTtl: 10 minutes
+  # Default: 1 day
+  # Description: Default time RQ keeps a failed job, an orphaned one included (its failure_ttl)
+  defaultFailureTtl: 1 day
+  # Default: 6 hours
+  # Description: Default job timeout: how long a job may run before RQ treats it as orphaned
+  defaultJobTimeout: 6 hours
   # Per-queue specific configurations
   queues:
     # Optimizer cloud queue configuration
     opik:optimizer-cloud:
       # Job TTL for optimizer jobs
       jobTTl: 1 day
+      # Time RQ keeps a finished optimizer job
+      resultTtl: 10 minutes
+      # Time RQ keeps a failed optimizer job, an orphaned one included
+      failureTtl: 1 day
+      # Optimization run timeout (OPTSTUDIO_EXECUTION_TIMEOUT in opik-python-backend, 6 hours) plus a margin.
+      # Keep it above that timeout, or RQ stops or orphans runs that are still within it.
+      jobTimeout: 390 minutes
 
 # Webhook configuration
 webhook:

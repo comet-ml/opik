@@ -96,6 +96,10 @@ public class OpikConfiguration extends JobConfiguration {
     private EncryptionConfig encryption = new EncryptionConfig();
 
     @Valid @NotNull @JsonProperty
+    @ToString.Exclude
+    private OptimizerJobCredentialConfig optimizerJobCredential = new OptimizerJobCredentialConfig();
+
+    @Valid @NotNull @JsonProperty
     private LlmProviderClientConfig llmProviderClient = new LlmProviderClientConfig();
 
     @Valid @NotNull @JsonProperty

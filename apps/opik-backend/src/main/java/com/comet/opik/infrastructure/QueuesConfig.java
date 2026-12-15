@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure;
 import com.comet.opik.infrastructure.queues.RqQueueConfig;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.dropwizard.util.Duration;
+import io.dropwizard.validation.MaxDuration;
 import io.dropwizard.validation.MinDuration;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -23,10 +24,31 @@ public class QueuesConfig {
     private Duration defaultJobTtl;
 
     @Valid @NotNull @JsonProperty
+    @MinDuration(value = 1, unit = TimeUnit.SECONDS)
+    @MaxDuration(value = 1, unit = TimeUnit.DAYS)
+    private Duration defaultResultTtl;
+
+    @Valid @NotNull @JsonProperty
+    @MinDuration(value = 1, unit = TimeUnit.MINUTES)
+    @MaxDuration(value = 1, unit = TimeUnit.DAYS)
+    private Duration defaultFailureTtl;
+
+    @Valid @NotNull @JsonProperty
+    @MinDuration(value = 1, unit = TimeUnit.MINUTES)
+    @MaxDuration(value = 2, unit = TimeUnit.DAYS)
+    private Duration defaultJobTimeout;
+
+    @Valid @NotNull @JsonProperty
     private Map<String, RqQueueConfig> queues = Map.of();
 
-    public Optional<RqQueueConfig> getQueue(String queueName) {
-        return Optional.ofNullable(queues.get(queueName));
+    public RqQueueConfig getQueueOrDefault(String queueName) {
+        return Optional.ofNullable(queues.get(queueName))
+                .orElseGet(() -> RqQueueConfig.builder()
+                        .jobTTl(defaultJobTtl)
+                        .resultTtl(defaultResultTtl)
+                        .failureTtl(defaultFailureTtl)
+                        .jobTimeout(defaultJobTimeout)
+                        .build());
     }
 
 }

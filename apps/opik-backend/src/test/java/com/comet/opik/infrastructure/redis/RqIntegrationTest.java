@@ -59,6 +59,9 @@ class RqIntegrationTest {
         QueuesConfig queuesConfig = new QueuesConfig();
         queuesConfig.setEnabled(true);
         queuesConfig.setDefaultJobTtl(io.dropwizard.util.Duration.hours(1));
+        queuesConfig.setDefaultResultTtl(io.dropwizard.util.Duration.minutes(7));
+        queuesConfig.setDefaultFailureTtl(io.dropwizard.util.Duration.hours(3));
+        queuesConfig.setDefaultJobTimeout(io.dropwizard.util.Duration.minutes(95));
 
         opikConfig.setQueues(queuesConfig);
 
@@ -146,6 +149,12 @@ class RqIntegrationTest {
         Assertions.assertThat(Instant.parse(jobHash.get("created_at").toString())).isBetween(startedAt, now);
         Assertions.assertThat(Instant.parse(jobHash.get("enqueued_at").toString())).isBetween(startedAt, now);
         Assertions.assertThat((String) jobHash.get("description")).isEqualTo(Queue.OPTIMIZER_CLOUD.getFunctionName());
-        Assertions.assertThat((String) jobHash.get("timeout")).isEqualTo("3600"); // default
+        Assertions.assertThat((String) jobHash.get("timeout")).isEqualTo("5700");
+        Assertions.assertThat((String) jobHash.get("result_ttl")).isEqualTo("420");
+        Assertions.assertThat((String) jobHash.get("failure_ttl")).isEqualTo("10800");
+
+        // Written in the same transaction as the hash: never a job hash without a TTL.
+        Long remainingMillis = map.remainTimeToLive().block();
+        Assertions.assertThat(remainingMillis).isBetween(3_590_000L, 3_600_000L);
     }
 }

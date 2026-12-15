@@ -195,6 +195,11 @@ component:
       OTEL_EXPERIMENTAL_RESOURCE_DISABLED_KEYS: process.command_args
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
       PYTHON_EVALUATOR_URL: http://opik-python-backend:8000
+      # Key that encrypts the Opik API key in Optimization Studio jobs: base64 of
+      # 32 random bytes, the same value as python-backend's. Needed only with
+      # authentication: without it, an optimization that carries an API key
+      # fails to start. Never reuse OPIK_ENCRYPTION_KEY.
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY: ""
       UI_DEFAULT_PAGE_SIZE: "100"
       # CIPX device-token auth (see apps/opik-backend/config.yml `cipxTokenValidation`).
       # Off by default: validation is delegated to a cost-api service that

@@ -12,6 +12,8 @@ import io.dropwizard.util.Duration;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.BatchOptions;
+import org.redisson.api.RBatchReactive;
 import org.redisson.api.RMapReactive;
 import org.redisson.api.RQueueReactive;
 import org.redisson.api.RedissonReactiveClient;
@@ -70,6 +72,7 @@ class RqPublisher implements QueueProducer {
      * - status: 'queued'
      * - origin: queue name
      * - timeout: job timeout
+     * - result_ttl, failure_ttl: how long RQ keeps the job once it finishes or fails
      *
      * @param queueName The RQ queue name
      * @param job The RQ message (job data + metadata)
@@ -84,16 +87,17 @@ class RqPublisher implements QueueProducer {
 
         log.info("Enqueueing RQ job '{}' to queue '{}' with function '{}'", jobId, queueName, job.func());
 
-        // Get TTL from queue configuration
-        Duration jobTimeToLive = config.getQueues().getQueue(queueName)
-                .map(RqQueueConfig::getJobTTl)
-                .orElse(config.getQueues().getDefaultJobTtl());
+        RqQueueConfig queueConfig = config.getQueues().getQueueOrDefault(queueName);
+        Duration jobTimeToLive = queueConfig.getJobTTl();
 
-        // 2. Enhance with RQ metadata
+        // RQ honours result_ttl and failure_ttl from the job hash on every path, registry cleanup of an orphaned
+        // job included, and the timeout drives that orphan detection.
         var message = QueueMessage.builder()
                 .id(jobId)
                 .origin(queueName)
-                .timeoutInSec(jobTimeToLive.toSeconds())
+                .timeoutInSec(queueConfig.getJobTimeout().toSeconds())
+                .resultTtlInSec(queueConfig.getResultTtl().toSeconds())
+                .failureTtlInSec(queueConfig.getFailureTtl().toSeconds())
                 .build();
 
         // Get RQ queue list key used by Python RQ: 'rq:queue:' + queueName
@@ -105,10 +109,14 @@ class RqPublisher implements QueueProducer {
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(jobFields -> {
 
-                    RMapReactive<String, Object> jobMap = redisClient.getMap(jobKey, StringCodec.INSTANCE);
+                    // The hash and its expiry go in one transaction, so no job hash is ever left without a TTL.
+                    RBatchReactive batch = redisClient.createBatch(BatchOptions.defaults()
+                            .executionMode(BatchOptions.ExecutionMode.IN_MEMORY_ATOMIC));
+                    RMapReactive<String, Object> jobMap = batch.getMap(jobKey, StringCodec.INSTANCE);
+                    jobMap.putAll(jobFields);
+                    jobMap.expire(jobTimeToLive.toJavaDuration());
 
-                    return jobMap.putAll(jobFields)
-                            .then(jobMap.expire(jobTimeToLive.toJavaDuration()))
+                    return batch.execute()
                             .then(rqQueue.offer(jobId)
                                     .doOnSuccess(ignored -> log.info("RQ job '{}' enqueued into '{}' (RQ list)", jobId,
                                             rqQueueKey))

@@ -16,6 +16,8 @@ import java.util.UUID;
  * <p>
  * Note: The Python SDK requires workspace NAME (not ID) for authentication.
  * The workspace ID is also provided for use in log storage paths.
+ * <p>
+ * The user's Opik API key travels only encrypted, see {@link OptimizationJobCredentialEncryptor}.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @Builder(toBuilder = true)
@@ -24,6 +26,6 @@ public record OptimizationStudioJobMessage(
         @NonNull String workspaceId,
         @NonNull String workspaceName,
         @NonNull OptimizationStudioConfig config,
-        String opikApiKey,
+        String opikApiKeyEnc,
         String projectName) {
 }

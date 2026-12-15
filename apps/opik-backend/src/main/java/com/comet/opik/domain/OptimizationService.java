@@ -106,6 +106,7 @@ class OptimizationServiceImpl implements OptimizationService {
     private final @NonNull RedissonReactiveClient redisClient;
     private final @NonNull AnalyticsService analyticsService;
     private final @NonNull LockService lockService;
+    private final @NonNull OptimizationJobCredentialEncryptor jobCredentialEncryptor;
 
     // Redis key pattern for cancellation signals (Python worker checks this)
     private static final String CANCEL_KEY_PATTERN = "opik:cancel:%s";
@@ -612,6 +613,18 @@ class OptimizationServiceImpl implements OptimizationService {
             return;
         }
 
+        String opikApiKeyEnc = null;
+        if (StringUtils.isNotBlank(opikApiKey)) {
+            if (!jobCredentialEncryptor.isConfigured()) {
+                log.error(
+                        "Cannot enqueue Studio optimization job for id: '{}' - optimizerJobCredential.key is not configured, marking as ERROR",
+                        optimization.id());
+                markOptimizationFailedToStart(optimization.id(), workspaceId);
+                return;
+            }
+            opikApiKeyEnc = jobCredentialEncryptor.encrypt(opikApiKey, optimization.id(), workspaceId);
+        }
+
         log.info("Enqueuing Optimization Studio job for id: '{}', workspace: '{}' (name: '{}')",
                 optimization.id(), workspaceId, workspaceName);
 
@@ -623,7 +636,7 @@ class OptimizationServiceImpl implements OptimizationService {
                 .workspaceId(workspaceId)
                 .workspaceName(workspaceName)
                 .config(optimization.studioConfig())
-                .opikApiKey(opikApiKey)
+                .opikApiKeyEnc(opikApiKeyEnc)
                 .projectName(projectName)
                 .build();
 
@@ -661,8 +674,9 @@ class OptimizationServiceImpl implements OptimizationService {
     }
 
     /**
-     * The job could not be queued (Redis unreachable, or the workspace name never resolved), so the
-     * worker will never run and the run would otherwise sit INITIALIZED until the reaper collects it.
+     * The job could not be queued (Redis unreachable, the workspace name never resolved, or no key to encrypt
+     * the job credential), so the worker will never run and the run would otherwise sit INITIALIZED until the
+     * reaper collects it.
      * Mark it ERROR now with a human-readable reason — modeled on {@link #markStalledOptimizationAsError}:
      * record the reason in the run's logs first (so the UI surfaces it even though the worker produced
      * no logs), then reuse the standard {@link #update} path. Enqueue failure is not user-initiated, so
