@@ -1712,6 +1712,19 @@ class GuardrailModelsResourceTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("reads")
+    @DisplayName("Every read needs the guardrail policy view permission")
+    void readWithoutGuardrailPolicyViewPermissionIsForbidden(Call call) {
+        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW.getValue());
+
+        try (var response = send(workspace, call)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        }
+    }
+
     @Test
     @DisplayName("A member without the guardrail policy update permission reads models, runs and datasets")
     void readWithoutGuardrailPolicyUpdatePermissionIsAllowed() {

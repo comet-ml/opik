@@ -78,7 +78,7 @@ import java.util.UUID;
 public class GuardrailModelsResource {
 
     private static final String FORBIDDEN = "The caller lacks the guardrail policy update permission, or guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
-    private static final String FORBIDDEN_READ = "Guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
+    private static final String FORBIDDEN_READ = "The caller lacks the guardrail policy view permission, or guardrail fine-tuning is not enabled for this deployment, or guardrails are not enabled for the workspace's organization";
     private static final String UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later";
     private static final String DATASET_UNAVAILABLE = "Could not verify with the platform that guardrails are enabled for the workspace's organization, or could not read the training data from storage; retry later";
     // An annotation needs a constant, so the description gives the defaults; guardrailsTrainingDataset in config.yml sets
@@ -128,6 +128,7 @@ public class GuardrailModelsResource {
             @ApiResponse(responseCode = "200", description = "Guardrail model page", content = @Content(schema = @Schema(implementation = GuardrailModelPage.class))),
             @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response findGuardrailModels(
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
             @QueryParam("size") @Min(1) @DefaultValue("10") int size,
@@ -148,6 +149,7 @@ public class GuardrailModelsResource {
             @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Guardrail model not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response getGuardrailModelById(@PathParam("id") UUID id) {
         checkAccess();
 
@@ -239,6 +241,7 @@ public class GuardrailModelsResource {
             @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Guardrail model not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response findGuardrailTrainingRuns(@PathParam("id") UUID id,
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
             @QueryParam("size") @Min(1) @DefaultValue("10") int size) {
@@ -254,6 +257,7 @@ public class GuardrailModelsResource {
             @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Training run not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response getGuardrailTrainingRunById(@PathParam("id") UUID id, @PathParam("runId") UUID runId) {
         checkAccess();
 
@@ -267,6 +271,7 @@ public class GuardrailModelsResource {
             @ApiResponse(responseCode = "403", description = FORBIDDEN_READ, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Training run or its dataset not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = DATASET_UNAVAILABLE, content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response downloadGuardrailTrainingRunDataset(@PathParam("id") UUID id, @PathParam("runId") UUID runId) {
         checkAccess();
 
