@@ -96,6 +96,20 @@ docker compose --profile opik pull
 docker compose -f docker-compose.yaml --profile opik up -d
 ```
 
+## Run the MCP server
+
+`opik.sh` starts the [Opik MCP server](https://www.comet.com/docs/opik/self-host/configure/mcp-server) at `/api/v1/mcp`. With `docker compose`, add the `mcp` profile:
+
+```bash
+docker compose -f docker-compose.yaml --profile opik --profile mcp up -d
+```
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `OPIK_MCP_VERSION` | the version this file pins | Image tag of `ghcr.io/comet-ml/opik-mcp` |
+| `OPIK_MCP_PULL_POLICY` | `missing` | Docker Compose pull policy for that image |
+| `OPIK_MCP_PUBLIC_UI_URL` | empty | Opik UI address for links in answers, when Opik sits behind another address. Setting it also turns the server's Host check on |
+
 ## Run `docker compose` with building application from latest code
 
 From the root of the project:
