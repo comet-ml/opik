@@ -53,6 +53,7 @@ type RatePriceLineProps = {
   groups: PriceFieldGroup[];
   readOnly: boolean;
   problems: ModelPriceProblem[];
+  warnings: string[];
   autoFocus: boolean;
   focusRate: boolean;
   onKeyChange: (fieldKey: string) => void;
@@ -89,6 +90,7 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
   groups,
   readOnly,
   problems,
+  warnings,
   autoFocus,
   focusRate,
   onKeyChange,
@@ -103,6 +105,13 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
     ? undefined
     : field?.label || line.fieldKey || undefined;
   const errorId = `custom-rate-error-${line.id}`;
+  const warningId = `custom-rate-warning-${line.id}`;
+  const describedBy = [
+    problems.length > 0 && errorId,
+    warnings.length > 0 && warningId,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const unit = field ? describeRateUnit(field) : undefined;
   const [isEditingField, setIsEditingField] = useState(false);
   const canEditField = Boolean(fieldEditor && field);
@@ -159,7 +168,7 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
           value={line.rate}
           readOnly={readOnly}
           aria-invalid={problems.length > 0 || undefined}
-          aria-describedby={problems.length ? errorId : undefined}
+          aria-describedby={describedBy || undefined}
           onChange={(event) => onRateChange(event.target.value)}
         />
         {unit &&
@@ -230,6 +239,19 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
           <span className="truncate">{perUnit}</span>
         )}
       </div>
+      {warnings.length > 0 && (
+        <div id={warningId} className="space-y-1 break-words">
+          {warnings.map((warning, i) => (
+            <p
+              key={i}
+              className="comet-body-xs text-warning-box-text"
+              data-testid="custom-rate-warning"
+            >
+              {warning}
+            </p>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

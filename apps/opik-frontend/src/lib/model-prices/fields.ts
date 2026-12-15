@@ -294,6 +294,24 @@ export const findField = (
   );
 };
 
+// The backend files some problems with a row's rates under custom_rates as a whole, naming the field in the message:
+// a built-in field by its label, the organization's by its key in quotes.
+export const rateKeyNamedIn = (
+  message: string,
+  keys: string[],
+  fields: ModelPriceFieldDef[],
+): string | undefined => {
+  const lower = message.toLowerCase();
+  const named = keys.filter((key) => {
+    const field = findField(fields, key);
+    return (
+      message.includes(`'${key}'`) ||
+      Boolean(field?.built_in && lower.includes(field.label.toLowerCase()))
+    );
+  });
+  return named.length === 1 ? named[0] : undefined;
+};
+
 export const describeFieldLimit = () =>
   `Your organization has ${MAX_FIELDS} custom fields, the most allowed. Pick one of them, or free one up by removing its rates from every model.`;
 

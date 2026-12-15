@@ -5121,6 +5121,77 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("shows a rate's warning or problem under the rate it names", async () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "web_search_requests", rate: "10" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      });
+      const warning =
+        "'openai' usage doesn't report audio input tokens on their own, so this rate bills nothing";
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 0,
+            field: "custom_rates",
+            code: "rate_never_bills",
+            message: warning,
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), { target: { value: "11" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await screen.findByRole("button", { name: "Save anyway" });
+      expect(
+        within(rateLine("Audio input tokens")).getByTestId(
+          "custom-rate-warning",
+        ),
+      ).toHaveTextContent(warning);
+      expect(rateInput("Audio input tokens")).toHaveAccessibleDescription(
+        warning,
+      );
+      expect(screen.getAllByTestId("custom-rate-warning")).toHaveLength(1);
+
+      const problem = "No field reads 'web_search_requests'";
+      mutateAsync.mockReset();
+      mutateAsync.mockRejectedValue({
+        response: {
+          status: 422,
+          data: {
+            errors: [
+              {
+                row: 0,
+                field: "custom_rates",
+                code: "unknown_rate_field",
+                message: problem,
+              },
+            ],
+            warnings: [],
+          },
+        },
+      });
+      fireEvent.change(rateInput("Web searches"), { target: { value: "12" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await within(rateLine("Web searches")).findByText(problem)).toBe(
+        screen.getByText(problem),
+      );
+    });
+
     it("keeps Add price at 20 rates, turned off with the reason", async () => {
       const fees = Array.from({ length: 20 }, (_, i) => ({
         ...WEB_SEARCH,

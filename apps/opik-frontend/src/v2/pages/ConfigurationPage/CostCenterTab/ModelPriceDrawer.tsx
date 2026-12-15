@@ -74,6 +74,7 @@ import {
   overrideFields,
   priceKeyOf,
   problemsForRow,
+  rateKeyNamedIn,
   rebaseRates,
   rebaseValues,
   replaceOne,
@@ -983,11 +984,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (newField) => newField.field_key.toLowerCase() === key,
     );
   };
+  const rateLineIdOf = (problem: ModelPriceProblem) => {
+    const index = RATE_PROBLEM_INDEX.exec(problem.field ?? "")?.[1];
+    if (index !== undefined) return sentLineIds[Number(index)];
+    if (problem.field !== "custom_rates") return undefined;
+    const keys = sentRates.map((sent) => sent.key);
+    const key = rateKeyNamedIn(problem.message, keys, fields);
+    return sentRates.find((sent) => key && sent.key === key)?.id;
+  };
   const rateProblemsOf = (line: RateLine) => {
     const sent = sentRates.find((rate) => rate.id === line.id);
     return problems.filter((problem) => {
-      const index = RATE_PROBLEM_INDEX.exec(problem.field ?? "")?.[1];
-      if (index !== undefined) return sentLineIds[Number(index)] === line.id;
+      if (rateLineIdOf(problem) === line.id) return true;
       const field = newFieldAt(problem.field);
       return Boolean(
         sent?.isNew &&
@@ -1023,7 +1031,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
     return isPriceShownByItsField(field);
   };
-  // The backend files a rate's warning under custom_rates, naming the field, so it's shown with the rates.
   const isRateWarning = (warning: ModelPriceProblem) =>
     customRatesEnabled &&
     kind === "fixed" &&
@@ -1031,6 +1038,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       warning.field === "custom_rates" ||
       warning.field?.startsWith("custom_rates["),
     );
+  const rateWarningsOf = (line: RateLine) =>
+    warnings.filter(
+      (warning) => isRateWarning(warning) && rateLineIdOf(warning) === line.id,
+    );
+  const ratesWarnings = warnings.filter(
+    (warning) => isRateWarning(warning) && rateLineIdOf(warning) === undefined,
+  );
   const listedWarnings = warnings.filter(
     (warning) =>
       !isPriceShownByItsField(warning.field) && !isRateWarning(warning),
@@ -1535,6 +1549,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     groups={line.isTyped ? rateGroupsOf(line) : []}
                     readOnly={readOnly}
                     problems={rateProblemsOf(line)}
+                    warnings={rateWarningsOf(line).map(
+                      ({ message }) => message,
+                    )}
                     autoFocus={line.id === autoFocusId}
                     focusRate={line.id === focusRateId}
                     onKeyChange={(fieldKey) =>
@@ -1559,13 +1576,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               })}
             {hasRates &&
               problems
-                .filter((problem) => problem.field === "custom_rates")
+                .filter(
+                  (problem) =>
+                    problem.field === "custom_rates" &&
+                    rateLineIdOf(problem) === undefined,
+                )
                 .map((problem, i) => (
                   <p key={i} className="comet-body-xs text-destructive">
                     {problem.message}
                   </p>
                 ))}
-            {warnings.filter(isRateWarning).map((warning, i) => (
+            {ratesWarnings.map((warning, i) => (
               <p
                 key={i}
                 className="comet-body-xs text-warning-box-text"
