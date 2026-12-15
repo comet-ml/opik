@@ -50,6 +50,25 @@ class JdbiExtensionMetadataWarmupTest {
     }
 
     @Test
+    void daoWhoseMetadataFailsToBuildIsSkippedWithoutStoppingStartUp() {
+        var builds = new AtomicInteger();
+        var jdbi = jdbiCountingMetadataBuilds(builds);
+        jdbi.getConfig(Extensions.class).registerHandlerCustomizer((handler, extensionType, method) -> {
+            if (extensionType == WarmupFailingTestDao.class) {
+                throw new IllegalStateException("metadata of WarmupFailingTestDao cannot be built");
+            }
+            return handler;
+        });
+
+        new JdbiExtensionMetadataWarmup(jdbi).start();
+        try (var handle = jdbi.open()) {
+            handle.attach(WarmupTestDao.class);
+        }
+
+        assertThat(builds.get()).isEqualTo(1);
+    }
+
+    @Test
     void withoutTheWarmUpEveryHandleBuildsTheMetadataAgain() {
         var builds = new AtomicInteger();
         var jdbi = jdbiCountingMetadataBuilds(builds);
@@ -67,6 +86,13 @@ class JdbiExtensionMetadataWarmupTest {
 
 /** A DAO the warm-up finds in the scanned package, with one method so its metadata build is counted once. */
 interface WarmupTestDao {
+
+    @SqlQuery("SELECT 1")
+    int one();
+}
+
+/** A DAO whose metadata the failing test makes impossible to build. */
+interface WarmupFailingTestDao {
 
     @SqlQuery("SELECT 1")
     int one();
