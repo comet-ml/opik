@@ -39,6 +39,7 @@ import {
   NOT_DEFAULT_LABEL,
   NOT_DEFAULT_TYPE,
   builtInsOf,
+  appliedRateLookup,
   catalogEntriesOf,
   filterCatalog,
   replaceOne,
@@ -60,6 +61,8 @@ import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
   PRICE_COLUMNS,
+  withFieldColumns,
+  withFieldColumnsOrder,
 } from "./PricesTable";
 import ModelPriceDrawer, {
   DrawerNavigation,
@@ -394,6 +397,16 @@ const CostCenterTab: React.FC = () => {
   );
 
   const fields = useMemo(() => fieldsOf(list), [list]);
+  const rateOf = useMemo(() => appliedRateLookup(catalog), [catalog]);
+  const priceColumns = useMemo(
+    () =>
+      customRatesEnabled ? withFieldColumns(fields, rateOf) : PRICE_COLUMNS,
+    [customRatesEnabled, fields, rateOf],
+  );
+  const shownColumnsOrder = useMemo(
+    () => withFieldColumnsOrder(columnsOrder, priceColumns),
+    [columnsOrder, priceColumns],
+  );
 
   const resetPage =
     <T,>(setter: (value: T) => void) =>
@@ -510,10 +523,10 @@ const CostCenterTab: React.FC = () => {
                 generateFileName={(extension) => `model-prices.${extension}`}
               />
               <PriceColumnsButton
-                columns={PRICE_COLUMNS}
+                columns={priceColumns}
                 selectedColumns={selectedColumns}
                 onSelectionChange={setSelectedColumns}
-                order={columnsOrder}
+                order={shownColumnsOrder}
                 onOrderChange={setColumnsOrder}
               />
               {customRatesEnabled && (
@@ -546,8 +559,9 @@ const CostCenterTab: React.FC = () => {
 
           <PricesTable
             entries={pageEntries}
+            priceColumns={priceColumns}
             selectedColumns={selectedColumns}
-            columnsOrder={columnsOrder}
+            columnsOrder={shownColumnsOrder}
             columnsWidth={columnsWidth}
             onColumnsWidthChange={setColumnsWidth}
             sorting={sorting}

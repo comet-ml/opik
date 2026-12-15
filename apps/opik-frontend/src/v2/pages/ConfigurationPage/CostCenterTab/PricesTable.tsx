@@ -29,12 +29,15 @@ import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
+  AppliedRate,
   catalogTypeLabel,
   CatalogEntry,
+  ModelPriceFieldDef,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
+  describeRatePer,
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
@@ -95,6 +98,41 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
       <CellTooltipWrapper content={text}>
         <span className="truncate">{text}</span>
       </CellTooltipWrapper>
+    </CellWrapper>
+  );
+};
+
+type RateColumnMeta = {
+  fieldKey: string;
+  rateOf: (entry: CatalogEntry, fieldKey: string) => AppliedRate | undefined;
+};
+
+const RateCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const { fieldKey, rateOf } = (context.column.columnDef.meta?.custom ??
+    {}) as Partial<RateColumnMeta>;
+  const entry = context.row.original;
+  const applied = fieldKey ? rateOf?.(entry, fieldKey) : undefined;
+  const text = formatPrice(applied?.rate) ?? NO_VALUE;
+
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      {applied?.viaAlias && entry.row ? (
+        <TooltipWrapper
+          content={`Priced like ${describeAliasTarget(entry.row)}`}
+        >
+          <span className="flex min-w-0 items-center gap-1 text-muted-slate">
+            <Link2 className="size-3 shrink-0" />
+            <span className="truncate">{text}</span>
+          </span>
+        </TooltipWrapper>
+      ) : (
+        <CellTooltipWrapper content={text}>
+          <span className="truncate">{text}</span>
+        </CellTooltipWrapper>
+      )}
     </CellWrapper>
   );
 };
@@ -163,6 +201,49 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   },
 ];
 
+const rateSuffixOf = ({ unit, rate_per }: ModelPriceFieldDef) =>
+  unit === "token" && rate_per === 1_000_000
+    ? PRICE_UNIT_SUFFIX
+    : `/${describeRatePer(rate_per, unit)}`;
+
+export const fieldColumnId = (fieldKey: string) => `field:${fieldKey}`;
+
+export const withFieldColumns = (
+  fields: ModelPriceFieldDef[],
+  rateOf: RateColumnMeta["rateOf"],
+): ColumnData<CatalogEntry>[] => {
+  const fieldColumns = fields.map((field): ColumnData<CatalogEntry> => ({
+    id: fieldColumnId(field.field_key),
+    label: `${field.label} ${rateSuffixOf(field)}`,
+    type: COLUMN_TYPE.cost,
+    accessorFn: (entry) => rateOf(entry, field.field_key)?.rate,
+    cell: RateCell as never,
+    customMeta: { fieldKey: field.field_key, rateOf },
+    size: 160,
+  }));
+  const at = PRICE_COLUMNS.findIndex(({ id }) => id === "cache_write_price");
+  return [
+    ...PRICE_COLUMNS.slice(0, at + 1),
+    ...fieldColumns,
+    ...PRICE_COLUMNS.slice(at + 1),
+  ];
+};
+
+// A saved order predates the fields added since, which would otherwise land after Last updated and Note.
+export const withFieldColumnsOrder = (
+  order: string[],
+  columns: ColumnData<CatalogEntry>[],
+) => {
+  const missing = columns
+    .map(({ id }) => id)
+    .filter((id) => id.startsWith("field:") && !order.includes(id));
+  if (!missing.length) return order;
+  const at = order.indexOf("cache_write_price") + 1;
+  return at > 0
+    ? [...order.slice(0, at), ...missing, ...order.slice(at)]
+    : [...order, ...missing];
+};
+
 export const DEFAULT_SELECTED_COLUMNS = [
   "provider",
   "type",
@@ -180,6 +261,7 @@ const COLUMN_PINNING: ColumnPinningState = {
 
 type PricesTableProps = {
   entries: CatalogEntry[];
+  priceColumns: ColumnData<CatalogEntry>[];
   selectedColumns: string[];
   columnsOrder: string[];
   columnsWidth: ColumnSizingState;
@@ -197,6 +279,7 @@ type PricesTableProps = {
 
 const PricesTable: React.FC<PricesTableProps> = ({
   entries,
+  priceColumns,
   selectedColumns,
   columnsOrder,
   columnsWidth,
@@ -219,7 +302,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
-      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(PRICE_COLUMNS, {
+      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(priceColumns, {
         selectedColumns,
         columnsOrder,
       }),
@@ -235,7 +318,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove],
+    [priceColumns, selectedColumns, columnsOrder, canEdit, onRemove],
   );
 
   const rowPinning = useMemo<RowPinningState>(

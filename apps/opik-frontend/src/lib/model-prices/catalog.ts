@@ -196,6 +196,45 @@ export const organizationListOf = ({
   custom_rates_enabled,
 });
 
+export interface AppliedRate {
+  rate: string;
+  viaAlias: boolean;
+}
+
+// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
+// alias those of its target, so the rate is looked up there rather than on the entry's own row.
+export const appliedRateLookup = (entries: CatalogEntry[]) => {
+  const byIdentity = new Map(
+    entries
+      .filter((entry) => entry.row?.kind !== "alias")
+      .map((entry) => [identityOf(entry), entry]),
+  );
+  const ratesOf = (entry?: CatalogEntry) => {
+    if (entry?.row) return entry.row.custom_rates ?? [];
+    if (entry?.pricedBy) {
+      return (
+        byIdentity.get(identityOf(entry.pricedBy))?.row?.custom_rates ?? []
+      );
+    }
+    return [];
+  };
+  return (entry: CatalogEntry, fieldKey: string): AppliedRate | undefined => {
+    const target = entry.row?.kind === "alias" ? entry.row.alias_of : undefined;
+    const rates = target
+      ? ratesOf(
+          byIdentity.get(
+            identityOf({
+              model: target.model,
+              provider: target.provider || entry.provider,
+            }),
+          ),
+        )
+      : ratesOf(entry);
+    const rate = rates.find((applied) => applied.field_key === fieldKey)?.rate;
+    return rate === undefined ? undefined : { rate, viaAlias: Boolean(target) };
+  };
+};
+
 export const extraFields = (entry: CatalogEntry): PriceField[] =>
   CACHE_FIELDS.filter((field) => entry.prices[field]);
 

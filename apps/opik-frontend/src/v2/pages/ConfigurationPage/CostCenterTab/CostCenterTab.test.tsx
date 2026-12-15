@@ -4147,6 +4147,135 @@ describe("CostCenterTab", () => {
       ).toBeNull();
     });
 
+    describe("field columns", () => {
+      const openColumnsMenu = () =>
+        fireEvent.pointerDown(
+          screen.getByTestId("columns-button"),
+          new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+      const menuItem = (name: RegExp) => screen.findByRole("button", { name });
+      const precedes = (first: HTMLElement, second: HTMLElement) =>
+        Boolean(
+          first.compareDocumentPosition(second) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      const fieldCellOf = (model: string) => {
+        const index = screen
+          .getAllByRole("columnheader")
+          .findIndex(
+            (header) => header.textContent === "Web searches /1K requests",
+          );
+        return rowOf(model).querySelectorAll("td")[index];
+      };
+
+      it("lists each field after Cache write in the Columns menu, hidden by default", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openColumnsMenu();
+        const cacheWrite = await menuItem(/^Cache write/);
+        const audio = await menuItem(/^Audio input tokens \/1M tok/);
+        const webSearches = await menuItem(/^Web searches \/1K requests/);
+        const lastUpdated = await menuItem(/^Last updated/);
+
+        expect(precedes(cacheWrite, audio)).toBe(true);
+        expect(precedes(audio, webSearches)).toBe(true);
+        expect(precedes(webSearches, lastUpdated)).toBe(true);
+        expect(within(webSearches).getByRole("checkbox")).not.toBeChecked();
+        expect(
+          screen.queryByRole("columnheader", { name: /Web searches/ }),
+        ).toBeNull();
+      });
+
+      it("offers no field columns while custom rates are off", async () => {
+        withRates(false);
+        renderTab(ADMIN);
+
+        openColumnsMenu();
+        await menuItem(/^Cache write/);
+
+        expect(
+          screen.queryByRole("button", { name: /^Web searches/ }),
+        ).toBeNull();
+      });
+
+      it("shows the rate each model bills, from the row that prices a dated name and an alias's target", () => {
+        withRates();
+        const loaded = catalogState.current as ModelPriceCatalog;
+        const ourGpt = {
+          id: "row-4",
+          model: "our-gpt",
+          provider: "openai",
+          kind: "alias" as const,
+          alias_of: { model: "gpt-4o", provider: "" },
+        };
+        catalogState.current = {
+          ...loaded,
+          entries: [
+            ...loaded.entries,
+            aliasEntry(ourGpt, { input_price: "2" }),
+            {
+              ...defaultEntry("gpt-4o-2024-08-06", "openai", GPT_4O_BUILT_IN),
+              priced_by: { model: "gpt-4o", provider: "openai" },
+            },
+          ],
+        };
+        window.localStorage.setItem(
+          "cost-center:selected-columns",
+          JSON.stringify(["provider", "field:web_search_requests"]),
+        );
+        renderTab(ADMIN);
+
+        expect(fieldCellOf("gpt-4o")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("gpt-4o").querySelector("svg")).toBeNull();
+        expect(fieldCellOf("gpt-4o-2024-08-06")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("our-gpt")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("our-gpt").querySelector("svg")).not.toBeNull();
+        expect(fieldCellOf("acme-llama-70b")).toHaveTextContent("-");
+        expect(fieldCellOf("claude-sonnet-4-5")).toHaveTextContent("-");
+      });
+
+      it("places a field column after Cache write in a column order saved before it", () => {
+        withRates();
+        window.localStorage.setItem(
+          "cost-center:selected-columns",
+          JSON.stringify([
+            "provider",
+            "cache_write_price",
+            "field:web_search_requests",
+            "last_updated_at",
+          ]),
+        );
+        window.localStorage.setItem(
+          "cost-center:columns-order",
+          JSON.stringify([
+            "provider",
+            "type",
+            "input_price",
+            "output_price",
+            "cache_read_price",
+            "cache_write_price",
+            "last_updated_at",
+            "note",
+          ]),
+        );
+        renderTab(ADMIN);
+
+        expect(
+          screen
+            .getAllByRole("columnheader")
+            .map((header) => header.textContent)
+            .filter(Boolean),
+        ).toEqual([
+          "Model",
+          "Provider",
+          "Cache write /1M tok",
+          "Web searches /1K requests",
+          "Last updated",
+        ]);
+      });
+    });
+
     it("adds each custom rate to the cost formula", () => {
       withRates();
       const loaded = shownList();
