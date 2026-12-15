@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { bedrockUrlForApi, normalizeBedrockApi } from "@/lib/provider";
-import { BedrockApi } from "@/types/providers";
+import {
+  bedrockUrlForApi,
+  getProviderDisplayName,
+  getProviderTypeLabel,
+  normalizeBedrockApi,
+} from "@/lib/provider";
+import {
+  BedrockApi,
+  OpenRouterRegion,
+  PROVIDER_TYPE,
+  ProviderObject,
+} from "@/types/providers";
 
 describe("bedrockUrlForApi", () => {
   it.each<[string, BedrockApi, string]>([
@@ -64,5 +74,41 @@ describe("normalizeBedrockApi", () => {
     [null, "chat_completions"],
   ])("reads %j as %s, as the backend does", (stored, expected) => {
     expect(normalizeBedrockApi(stored)).toBe(expected);
+  });
+});
+
+describe("getProviderTypeLabel", () => {
+  it.each<[OpenRouterRegion | undefined, string]>([
+    ["eu", "OpenRouter (EU)"],
+    ["us", "OpenRouter (US)"],
+    ["global", "OpenRouter"],
+    ["unknown", "OpenRouter"],
+    [undefined, "OpenRouter"],
+  ])("names OpenRouter on the %s region %s", (region, label) => {
+    expect(getProviderTypeLabel(PROVIDER_TYPE.OPEN_ROUTER, region)).toBe(label);
+  });
+
+  it("adds no region to other providers", () => {
+    expect(getProviderTypeLabel(PROVIDER_TYPE.OPEN_AI, "eu")).toBe("OpenAI");
+  });
+});
+
+describe("getProviderDisplayName", () => {
+  const providerKey = (provider: PROVIDER_TYPE, provider_name?: string) =>
+    ({ provider, provider_name }) as ProviderObject;
+
+  it("names a configured OpenRouter key with its region", () => {
+    expect(
+      getProviderDisplayName(providerKey(PROVIDER_TYPE.OPEN_ROUTER), "eu"),
+    ).toBe("OpenRouter (EU)");
+  });
+
+  it("keeps a custom provider's own name", () => {
+    expect(
+      getProviderDisplayName(
+        providerKey(PROVIDER_TYPE.CUSTOM, "my-gateway"),
+        "eu",
+      ),
+    ).toBe("my-gateway");
   });
 });

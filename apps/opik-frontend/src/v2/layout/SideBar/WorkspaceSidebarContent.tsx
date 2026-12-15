@@ -22,16 +22,16 @@ const WorkspaceSidebarContent: React.FC<WorkspaceSidebarContentProps> = ({
     (state) => state.SidebarWorkspaceSelector,
   );
   const {
-    permissions: { canViewDashboards },
+    permissions: { canViewDashboards, canViewGuardrailPolicies },
   } = usePermissions();
 
   const displayName = calculateWorkspaceName(workspaceName);
 
-  const { isEnabled: canViewGuardrails } = useGuardrailsEnabled();
+  const { isEnabled: isGuardrailsEnabled } = useGuardrailsEnabled();
 
   const menuGroups = getWorkspaceSidebarMenuItems({
     canViewDashboards,
-    canViewGuardrails,
+    canViewGuardrails: isGuardrailsEnabled && canViewGuardrailPolicies,
   });
 
   const initial = (displayName || workspaceName).charAt(0).toUpperCase();

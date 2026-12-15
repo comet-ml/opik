@@ -68,6 +68,53 @@ TOKYO_CALL = _tool_use("call_2", {"city": "Tokyo"})
         (_call("call_1", [""]), [_tool_use("call_1", {})]),
         (_call("call_1", ['{"city":"Pa']), [_tool_use("call_1", '{"city":"Pa')]),
         (_block([{"text": "po"}, {"text": "ng"}], 0), [{"text": "pong"}]),
+        (
+            _block(
+                [
+                    {"reasoningContent": {"text": "2 + 2 "}},
+                    {"reasoningContent": {"text": "is 4."}},
+                    {"reasoningContent": {"signature": "sig-1"}},
+                ],
+                0,
+            )
+            + _block([{"text": "4"}], 1),
+            [
+                {
+                    "reasoningContent": {
+                        "reasoningText": {"text": "2 + 2 is 4.", "signature": "sig-1"}
+                    }
+                },
+                {"text": "4"},
+            ],
+        ),
+        (
+            _block(
+                [
+                    {"reasoningContent": {"redactedContent": b"\x01\x02"}},
+                    {"reasoningContent": {"redactedContent": b"\x03"}},
+                ],
+                0,
+            )
+            + _block([{"text": "4"}], 1),
+            [
+                {"reasoningContent": {"redactedContent": b"\x01\x02\x03"}},
+                {"text": "4"},
+            ],
+        ),
+        (
+            _block(
+                [
+                    {"reasoningContent": {"redactedContent": "AQI="}},
+                    {"reasoningContent": {"redactedContent": "Aw=="}},
+                ],
+                0,
+            )
+            + _block([{"text": "4"}], 1),
+            [
+                {"reasoningContent": {"redactedContent": "AQI=Aw=="}},
+                {"text": "4"},
+            ],
+        ),
     ],
     ids=[
         "one-call",
@@ -78,6 +125,9 @@ TOKYO_CALL = _tool_use("call_2", {"city": "Tokyo"})
         "no-arguments",
         "cut-off-input",
         "text-only",
+        "reasoning-then-text",
+        "redacted-reasoning-then-text",
+        "redacted-reasoning-base64-string-then-text",
     ],
 )
 def test_aggregate_converse_stream_chunks__content_blocks__converse_layout(

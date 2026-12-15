@@ -56,8 +56,8 @@ class OpenaiChatCompletionsTrackDecorator(base_track_decorator.BaseTrackDecorato
         )
 
         name = track_options.name if track_options.name is not None else func.__name__
+        kwargs = _remove_not_given_sentinel_values(kwargs)
         if kwargs.get("stream") is True:
-            kwargs = _remove_not_given_sentinel_values(kwargs)
             name = "chat_completion_stream"
 
         metadata = track_options.metadata if track_options.metadata is not None else {}
@@ -206,11 +206,11 @@ def _parse_raw_response(output: Any) -> Any:
 def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
     """
     Under the hood of `stream()` method openai calls `create(..,stream=True,..)`
-    and passes a lot of NOT_GIVEN values that we don't want to track.
+    and passes a lot of NOT_GIVEN values that we don't want to track. Callers
+    like openai-agents and pydantic-ai do the same on non-stream calls.
     """
     return {
         key: value
         for key, value in dict_.items()
-        if value is not _openai_types.NOT_GIVEN
-        and not isinstance(value, _openai_types.Omit)
+        if not isinstance(value, (_openai_types.NotGiven, _openai_types.Omit))
     }

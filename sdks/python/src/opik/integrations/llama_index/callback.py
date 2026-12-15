@@ -121,29 +121,36 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
             self._opik_client.__internal_api__trace__(
                 **span_creation_result.trace_data.as_start_parameters
             )
-            _llama_root.set(span_creation_result.trace_data)
+            root: Union[span.SpanData, trace.TraceData] = (
+                span_creation_result.trace_data
+            )
         else:
             self._opik_context_storage.add_span_data(span_creation_result.span_data)
             self._opik_client.__internal_api__span__(
                 **span_creation_result.span_data.as_start_parameters
             )
-            _llama_root.set(span_creation_result.span_data)
+            root = span_creation_result.span_data
 
-        root = _llama_root.get()
-        if root is not None:
-            with self._event_outputs_lock:
-                self._map_root_id_to_event_ids[root.id] = []
+        _llama_root.set(root)
+        with self._event_outputs_lock:
+            self._map_root_id_to_event_ids[root.id] = []
+
+    def _release_event_outputs(self, root_id: str) -> None:
+        with self._event_outputs_lock:
+            for event_id in self._map_root_id_to_event_ids.pop(root_id, []):
+                self._map_event_id_to_output.pop(event_id, None)
 
     def end_trace(
         self,
         trace_id: Optional[str] = None,
         trace_map: Optional[Dict[str, List[str]]] = None,
     ) -> None:
-        if not trace_map:
-            return
-
         root = _llama_root.get()
         if root is None:
+            return
+
+        if not trace_map:
+            self._release_event_outputs(root.id)
             return
 
         last_event = _get_last_event(trace_map)
@@ -166,9 +173,7 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
             # the last event ends, not when LlamaIndex calls end_trace().
             self._pending_root_output_updates[last_event] = root
 
-        with self._event_outputs_lock:
-            for event_id in self._map_root_id_to_event_ids.pop(root.id, []):
-                self._map_event_id_to_output.pop(event_id, None)
+        self._release_event_outputs(root.id)
 
         # Clean up context storage
         if isinstance(root, span.SpanData):

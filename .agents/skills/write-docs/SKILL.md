@@ -93,18 +93,20 @@ For quickstarts, installs, and any sequential procedure. `title` on each `<Step>
 
 Prefer this over `<Tabs>` when only the code varies.
 
-```mdx
+````mdx
 <CodeBlocks>
   ```python title="Python"
   import opik
   opik.configure()
   ```
+
   ```ts title="Typescript"
   import Opik from "opik";
   const client = new Opik();
   ```
+
 </CodeBlocks>
-```
+````
 
 ### `<CardGroup>` / `<Card>` — landing and integration grids
 
@@ -208,6 +210,7 @@ npm run dev          # live-reload preview
 ```
 
 Open the rendered page and confirm:
+
 - Frontmatter renders (title shows, no stray H1 in body).
 - Every MDX component resolves (no raw `<Tabs>` tags visible).
 - Every link works (no 404s, no `Broken link` warnings in the terminal).

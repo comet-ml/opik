@@ -1,0 +1,83 @@
+import { useCallback } from "react";
+import { AxiosError } from "axios";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
+import useModelPricesReplaceMutation from "@/api/model-prices/useModelPricesReplaceMutation";
+import { useToast } from "@/ui/use-toast";
+import {
+  ModelPriceProblem,
+  ModelPriceReplace,
+  ModelPriceReplaceResult,
+  SAVE_ERROR_MESSAGES,
+  classifySaveError,
+} from "@/lib/model-prices";
+
+export type SaveOutcome =
+  | { kind: "previewed"; result: ModelPriceReplaceResult }
+  | { kind: "saved"; result: ModelPriceReplaceResult }
+  | {
+      kind: "invalid";
+      errors: ModelPriceProblem[];
+      warnings: ModelPriceProblem[];
+    }
+  | { kind: "conflict"; message: string }
+  | { kind: "failed"; message: string };
+
+export const SAVE_FAILURE_TITLE = "Prices not saved";
+
+const SAVED_MESSAGE = "A new version is saved.";
+
+export const failureMessageOf = (outcome: SaveOutcome) =>
+  outcome.kind === "conflict" || outcome.kind === "failed"
+    ? outcome.message
+    : undefined;
+
+const useSaveModelPrices = ({ toastFailures = true } = {}) => {
+  const { toast } = useToast();
+  const { refetch } = useModelPriceCatalog();
+  const { mutateAsync, isPending } = useModelPricesReplaceMutation();
+
+  const send = useCallback(
+    async (
+      request: ModelPriceReplace,
+      dryRun: boolean,
+    ): Promise<SaveOutcome> => {
+      try {
+        const result = await mutateAsync({ request, dryRun });
+        if (result.saved) {
+          toast({ description: SAVED_MESSAGE });
+          return { kind: "saved", result };
+        }
+        return { kind: "previewed", result };
+      } catch (error) {
+        const response = (error as AxiosError).response;
+        const failure = classifySaveError(response?.status, response?.data);
+        if (failure.kind === "invalid") {
+          return { kind: "invalid", ...failure.problems };
+        }
+        if (failure.kind === "conflict") {
+          await refetch();
+        }
+        const message =
+          failure.kind === "unknown"
+            ? (failure.message ?? SAVE_ERROR_MESSAGES.unknown)
+            : SAVE_ERROR_MESSAGES[failure.kind];
+        if (toastFailures) {
+          toast({
+            title: SAVE_FAILURE_TITLE,
+            description: message,
+            variant: "destructive",
+          });
+        }
+        return {
+          kind: failure.kind === "conflict" ? "conflict" : "failed",
+          message,
+        };
+      }
+    },
+    [mutateAsync, refetch, toast, toastFailures],
+  );
+
+  return { send, isSaving: isPending };
+};
+
+export default useSaveModelPrices;

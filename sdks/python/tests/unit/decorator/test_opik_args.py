@@ -265,6 +265,189 @@ class TestPresetTraceId:
         assert "runner" in trace_tree.spans[0].tags
 
 
+class TestOpikArgsWithGenerators:
+    """opik_args must reach the trace when the tracked root function is a generator."""
+
+    OPIK_ARGS = {
+        "span": {"tags": ["span_tag"]},
+        "trace": {
+            "thread_id": "conversation-2",
+            "tags": ["trace_tag"],
+            "metadata": {"trace_key": "trace_value"},
+        },
+    }
+
+    @classmethod
+    def _expected_trace_tree(cls) -> TraceModel:
+        return TraceModel(
+            id=ANY_BUT_NONE,
+            start_time=ANY_BUT_NONE,
+            name="stream_answer",
+            project_name="Default Project",
+            input={"x": "question", "opik_args": cls.OPIK_ARGS},
+            output={"output": "ab"},
+            tags=["span_tag", "trace_tag"],
+            metadata={"trace_key": "trace_value"},
+            end_time=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    start_time=ANY_BUT_NONE,
+                    name="stream_answer",
+                    input={"x": "question", "opik_args": cls.OPIK_ARGS},
+                    output={"output": "ab"},
+                    tags=["span_tag"],
+                    type="general",
+                    end_time=ANY_BUT_NONE,
+                    project_name="Default Project",
+                    spans=[],
+                    last_updated_at=ANY_BUT_NONE,
+                    source="sdk",
+                )
+            ],
+            thread_id="conversation-2",
+            last_updated_at=ANY_BUT_NONE,
+            source="sdk",
+        )
+
+    def test_track__root_sync_generator_with_opik_args__trace_args_applied(
+        self, fake_backend
+    ):
+        @tracker.track
+        def stream_answer(x, opik_args=None):
+            yield "a"
+            yield "b"
+
+        list(stream_answer("question", opik_args=self.OPIK_ARGS))
+        tracker.flush_tracker()
+
+        assert len(fake_backend.trace_trees) == 1
+        assert_equal(self._expected_trace_tree(), fake_backend.trace_trees[0])
+
+    def test_track__root_async_generator_with_opik_args__trace_args_applied(
+        self, fake_backend
+    ):
+        @tracker.track
+        async def stream_answer(x, opik_args=None):
+            yield "a"
+            yield "b"
+
+        async def consume():
+            return [
+                item
+                async for item in stream_answer("question", opik_args=self.OPIK_ARGS)
+            ]
+
+        asyncio.run(consume())
+        tracker.flush_tracker()
+
+        assert len(fake_backend.trace_trees) == 1
+        assert_equal(self._expected_trace_tree(), fake_backend.trace_trees[0])
+
+    def test_track__root_generator_with_nested_function__implicit_opik_args_applied(
+        self, fake_backend
+    ):
+        @tracker.track
+        def f_inner(x):
+            return "inner-output"
+
+        @tracker.track
+        def stream_answer(x):
+            f_inner("inner-input")
+            yield "a"
+            yield "b"
+
+        list(stream_answer("question", opik_args=self.OPIK_ARGS))
+        tracker.flush_tracker()
+
+        expected_trace_tree = TraceModel(
+            id=ANY_BUT_NONE,
+            start_time=ANY_BUT_NONE,
+            name="stream_answer",
+            project_name="Default Project",
+            input={"x": "question"},
+            output={"output": "ab"},
+            tags=["span_tag", "trace_tag"],
+            metadata={"trace_key": "trace_value"},
+            end_time=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    start_time=ANY_BUT_NONE,
+                    name="stream_answer",
+                    input={"x": "question"},
+                    output={"output": "ab"},
+                    tags=["span_tag"],
+                    type="general",
+                    end_time=ANY_BUT_NONE,
+                    project_name="Default Project",
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            start_time=ANY_BUT_NONE,
+                            name="f_inner",
+                            input={"x": "inner-input"},
+                            output={"output": "inner-output"},
+                            type="general",
+                            end_time=ANY_BUT_NONE,
+                            project_name="Default Project",
+                            last_updated_at=ANY_BUT_NONE,
+                            source="sdk",
+                        )
+                    ],
+                    last_updated_at=ANY_BUT_NONE,
+                    source="sdk",
+                )
+            ],
+            thread_id="conversation-2",
+            last_updated_at=ANY_BUT_NONE,
+            source="sdk",
+        )
+        assert len(fake_backend.trace_trees) == 1
+        assert_equal(expected_trace_tree, fake_backend.trace_trees[0])
+
+    def test_track__root_generator_with_preset_trace_id__uses_provided_id(
+        self, fake_backend
+    ):
+        preset_opik_args = {"trace": {"id": "runner-trace-abc"}}
+
+        @tracker.track
+        def stream_answer(x, opik_args=None):
+            yield "a"
+
+        list(stream_answer("question", opik_args=preset_opik_args))
+        tracker.flush_tracker()
+
+        expected_trace_tree = TraceModel(
+            id="runner-trace-abc",
+            start_time=ANY_BUT_NONE,
+            name="stream_answer",
+            project_name="Default Project",
+            input={"x": "question", "opik_args": preset_opik_args},
+            output={"output": "a"},
+            end_time=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    start_time=ANY_BUT_NONE,
+                    name="stream_answer",
+                    input={"x": "question", "opik_args": preset_opik_args},
+                    output={"output": "a"},
+                    type="general",
+                    end_time=ANY_BUT_NONE,
+                    project_name="Default Project",
+                    spans=[],
+                    last_updated_at=ANY_BUT_NONE,
+                    source="sdk",
+                )
+            ],
+            last_updated_at=ANY_BUT_NONE,
+            source="sdk",
+        )
+        assert len(fake_backend.trace_trees) == 1
+        assert_equal(expected_trace_tree, fake_backend.trace_trees[0])
+
+
 class TestOpikArgs:
     """Test the opik_args parameter functionality."""
 

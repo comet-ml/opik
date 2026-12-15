@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any, Callable, Dict, Optional, Set
 
@@ -128,6 +129,53 @@ def takes_reasoning_effort(model_name: str) -> bool:
         return bool(litellm.supports_reasoning(model=model_name))
     except Exception:
         return False
+
+
+# Ascending. LiteLLM's model map says which of these a model takes or refuses
+# (`supports_<level>_reasoning_effort`), so a refused level has known neighbours.
+REASONING_EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def reasoning_effort_verdicts(model_name: str) -> Dict[str, Optional[bool]]:
+    """Per level, what LiteLLM's model map says about the model: True or False
+    where it says, None where it says nothing or does not know the model."""
+    import litellm
+
+    try:
+        info = litellm.get_model_info(model_name)
+    except Exception:
+        return {level: None for level in REASONING_EFFORT_LEVELS}
+    verdicts: Dict[str, Optional[bool]] = {}
+    for level in REASONING_EFFORT_LEVELS:
+        value = info.get(f"supports_{level}_reasoning_effort")
+        verdicts[level] = value if isinstance(value, bool) else None
+    return verdicts
+
+
+def nearest_taken_reasoning_effort(model_name: str, effort: Any) -> Any:
+    """`effort` unless LiteLLM's model map says this model refuses it; then the
+    nearest level the map does not refuse, the lower neighbour first, so the
+    caller's intent survives a model change: gpt-6 takes "none" where gpt-5
+    took "minimal". A level the map says nothing about is passed through."""
+    if effort not in REASONING_EFFORT_LEVELS:
+        return effort
+    verdicts = reasoning_effort_verdicts(model_name)
+    if verdicts[effort] is not False:
+        return effort
+    index = REASONING_EFFORT_LEVELS.index(effort)
+    lower = reversed(REASONING_EFFORT_LEVELS[:index])
+    higher = REASONING_EFFORT_LEVELS[index + 1 :]
+    by_distance = [
+        level
+        for pair in itertools.zip_longest(lower, higher)
+        for level in pair
+        if level is not None
+    ]
+    for wanted in (True, None):
+        for level in by_distance:
+            if verdicts[level] is wanted:
+                return level
+    return effort
 
 
 def refused_param(error: Exception, sent_params: Dict[str, Any]) -> Optional[str]:

@@ -227,7 +227,7 @@ class ProjectServiceImpl implements ProjectService {
                     "project_name", newProject.name(),
                     "workspace_id", workspaceId,
                     "user_name", userName,
-                    "date", Instant.now().toString()));
+                    "date", Instant.now().toString()), userName);
 
             return get(newProject.id(), workspaceId);
         } catch (UnableToExecuteStatementException e) {

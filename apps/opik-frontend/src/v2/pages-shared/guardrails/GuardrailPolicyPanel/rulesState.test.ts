@@ -37,6 +37,70 @@ describe("toRulesState", () => {
   });
 });
 
+describe("custom classifier rules", () => {
+  it("reads a prompt rule and a model rule, keeping the other field blank", () => {
+    expect(
+      toRulesState([
+        { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { prompt: "Spam?" } },
+      ])[GuardrailTypes.CUSTOM_CLASSIFIER],
+    ).toEqual({ enabled: true, prompt: "Spam?", modelId: "" });
+    expect(
+      toRulesState([
+        { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+      ])[GuardrailTypes.CUSTOM_CLASSIFIER],
+    ).toEqual({ enabled: true, prompt: "", modelId: "m-1" });
+  });
+
+  it("opens a model rule as a prompt to write once the deployment says it has no fine-tuning", () => {
+    const rules: GuardrailPolicyRule[] = [
+      { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+    ];
+
+    expect(
+      toRulesState(rules, false)[GuardrailTypes.CUSTOM_CLASSIFIER],
+    ).toEqual({ enabled: true, prompt: "", modelId: "" });
+    expect(toRulesState(rules)[GuardrailTypes.CUSTOM_CLASSIFIER].modelId).toBe(
+      "m-1",
+    );
+  });
+
+  it("sends the model when one is picked, otherwise the prompt trimmed", () => {
+    const state = (modelId: string) =>
+      withRules({
+        [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+          enabled: true,
+          prompt: "  Spam?  ",
+          modelId,
+        },
+      });
+
+    expect(toRulesPayload(state(""))).toEqual([
+      { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { prompt: "Spam?" } },
+    ]);
+    expect(toRulesPayload(state("m-1"))).toEqual([
+      { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
+    ]);
+  });
+
+  it.each([
+    ["  ", "", "Describe what the check should flag"],
+    ["p".repeat(10_001), "", "A prompt can be at most 10,000 characters"],
+    ["  ", "m-1", undefined],
+  ] as const)("checks prompt %j with model %j", (prompt, modelId, message) => {
+    const errors = validateRules(
+      withRules({
+        [GuardrailTypes.CUSTOM_CLASSIFIER]: {
+          enabled: true,
+          prompt,
+          modelId,
+        },
+      }),
+    );
+
+    expect(errors["customClassifier.prompt"]).toBe(message);
+  });
+});
+
 describe("toRulesPayload", () => {
   it("sends only the enabled rules and the lists in use, in the canonical order, with topics trimmed", () => {
     const payload = toRulesPayload({
@@ -64,6 +128,7 @@ describe("toRulesPayload", () => {
         },
       },
       { type: GuardrailTypes.PROMPT_INJECTION, config: {} },
+      { type: GuardrailTypes.CUSTOM_CLASSIFIER, config: { model_id: "m-1" } },
     ];
 
     expect(toRulesPayload(toRulesState(rules))).toEqual(rules);

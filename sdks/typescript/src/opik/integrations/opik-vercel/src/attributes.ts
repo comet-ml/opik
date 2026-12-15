@@ -409,8 +409,18 @@ export function getSpanType(attributes: Attributes): SpanType {
     return LLM_OPERATIONS.has(operation) ? "llm" : "general";
   }
 
-  // No GenAI operation (AI SDK v4/v5/v6 `ai.*` spans, or eve's turn span):
-  // treat spans carrying model I/O as llm, everything else as general.
+  // AI SDK v4/v5/v6 wrap each model call (`ai.generateText.doGenerate`,
+  // `ai.streamText.doStream`, ...) in an orchestration span (`ai.generateText`,
+  // `ai.streamText`, ...) that repeats its prompt, response and usage. Only the
+  // inner span is the model call; typing the wrapper llm too would count every
+  // call (and its tokens) twice in the trace.
+  const operationId = attributes["ai.operationId"];
+  if (typeof operationId === "string") {
+    return /\.do(Generate|Stream)$/.test(operationId) ? "llm" : "general";
+  }
+
+  // No GenAI operation or AI SDK operation id (eve's turn span): treat spans
+  // carrying model I/O as llm, everything else as general.
   const isModelCall =
     "ai.prompt" in attributes ||
     "ai.response.text" in attributes ||

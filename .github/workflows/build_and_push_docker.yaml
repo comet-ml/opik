@@ -45,6 +45,11 @@ on:
         required: false
         default: "main"
         description: ai-spend plugin ref
+      push:
+        type: boolean
+        required: false
+        default: true
+        description: Push the images; false only checks that they build
     secrets:
       OPIK_FE_SENTRY_DSN:
         required: false
@@ -54,6 +59,9 @@ on:
 env:
   DOCKER_REGISTRY: "ghcr.io/comet-ml/opik"
   DOCKER_BUILD_SUMMARY: "false"
+
+permissions:
+  contents: read
 
 jobs:
   generate-matrix:
@@ -124,12 +132,14 @@ jobs:
           echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.build_from }}
 
+      # Bundles the executor image tagged with this version, which only a pushing run publishes;
+      # the Dockerfile's COPY of it is optional.
       - name: Save opik-sandbox-executor-python
-        if: inputs.image == 'opik-python-backend'
+        if: inputs.image == 'opik-python-backend' && inputs.push
         env:
           IS_ADHOC: ${{ inputs.is_adhoc }}
           INPUT_VERSION: ${{ inputs.version }}
@@ -145,7 +155,7 @@ jobs:
 
       - name: Checkout ai-spend plugin (private)
         if: inputs.image == 'opik-frontend' && matrix.image_type == 'comet'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: comet-ml/opik-plugin-ai-spend
           ref: ${{ inputs.ai_spend_plugin_ref }}
@@ -160,18 +170,18 @@ jobs:
           rm -rf .ai-spend-plugin
 
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.DOCKER_REGISTRY }}/${{ steps.set_vars.outputs.image_name }}
           tags: |
@@ -181,14 +191,14 @@ jobs:
 
       - name: Build and Push Docker Image
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: apps/${{ inputs.image }}/
           platforms: linux/${{ matrix.platform }}
           cache-from: type=registry,ref=${{ env.DOCKER_REGISTRY }}/${{ steps.set_vars.outputs.image_name }}:main
           provenance: false
           load: false
-          outputs: type=image,name=${{ env.DOCKER_REGISTRY }}/${{ steps.set_vars.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.DOCKER_REGISTRY }}/${{ steps.set_vars.outputs.image_name }},push-by-digest=true,name-canonical=true,push=${{ inputs.push }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             OPIK_VERSION=${{ inputs.version }}
@@ -201,6 +211,7 @@ jobs:
             GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
 
       - name: Export digest
+        if: inputs.push
         run: |
           mkdir -p /tmp/digests/${{ steps.set_vars.outputs.image_name }}
           digest="${{ steps.build.outputs.digest }}"
@@ -209,7 +220,8 @@ jobs:
           echo "$HASH" > "/tmp/digests/${{ steps.set_vars.outputs.image_name }}/${{ matrix.platform }}.digest"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v7
+        if: inputs.push
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ github.run_id }}-${{ steps.set_vars.outputs.image_name }}-digest-${{ matrix.platform }}
           path: /tmp/digests/${{ steps.set_vars.outputs.image_name }}/${{ matrix.platform }}.digest
@@ -217,6 +229,7 @@ jobs:
           retention-days: 1
 
   merge:
+    if: inputs.push
     needs: [generate-matrix, build]
     runs-on: ubuntu-latest
     permissions:
@@ -239,16 +252,16 @@ jobs:
           echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Download digests
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: /tmp/digests/${{ steps.set_vars.outputs.image_name }}
           pattern: ${{ github.run_id }}-${{ steps.set_vars.outputs.image_name }}-digest-*
           
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -256,7 +269,7 @@ jobs:
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.DOCKER_REGISTRY }}/${{ steps.set_vars.outputs.image_name }}
           tags: |

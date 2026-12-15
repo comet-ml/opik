@@ -57,7 +57,20 @@ export function getMissingArgumentsMessage(
   missedArgs: Array<string | number>
 ): string {
   const availableArgs = Object.keys(args);
-  const missingArgs = missedArgs.filter((arg) => !(arg in args));
+  // An argument that is present with an undefined value is as good as absent;
+  // anything else that failed validation is there but has the wrong type.
+  const missingArgs = missedArgs.filter((arg) => args[arg] === undefined);
+  const invalidArgs = missedArgs.filter((arg) => args[arg] !== undefined);
+  const problems = [
+    missingArgs.length > 0
+      ? `missing required arguments: ${missingArgs.join(", ")}`
+      : "",
+    invalidArgs.length > 0
+      ? `invalid argument values: ${invalidArgs.join(", ")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
 
-  return `Metric '${metric.name}' is skipped, missing required arguments: ${missingArgs.join(", ")}. Available arguments: ${availableArgs.join(", ")}.`;
+  return `Metric '${metric.name}' is skipped, ${problems}. Available arguments: ${availableArgs.join(", ")}.`;
 }

@@ -28,12 +28,7 @@ const getProviderKey = (loggedProvider?: string) =>
  */
 function useLoadSpanIntoPlayground() {
   const { toast } = useToast();
-  const {
-    loadPlayground,
-    isPlaygroundEmpty,
-    isPendingProviderKeys,
-    isPendingModels,
-  } = useLoadPlayground();
+  const { loadPlayground, isPlaygroundEmpty, isPending } = useLoadPlayground();
 
   const loadSpan = useCallback(
     (span: Span) => {
@@ -64,7 +59,7 @@ function useLoadSpanIntoPlayground() {
     isPlaygroundEmpty,
     // The span's model can only be matched to a provider once the model
     // catalog has loaded.
-    isPending: isPendingProviderKeys || isPendingModels,
+    isPending,
   };
 }
 

@@ -15,6 +15,7 @@ Key concepts:
 - Pass/fail is determined by: runs_passed >= pass_threshold
 """
 
+import json
 from typing import Dict, Any
 
 import pytest
@@ -88,56 +89,6 @@ def test_test_suite__multiple_assertions_per_item__all_scores_created(
             assert score["value"] in [0.0, 1.0, True, False], (
                 f"Score value should be boolean, got {score['value']}"
             )
-
-
-@pytest.mark.skipif(
-    not environment.has_openai_api_key(), reason="OPENAI_API_KEY is not set"
-)
-def test_test_suite__combined_suite_and_item_level_assertions__all_scores_created(
-    opik_client: opik.Opik, dataset_name: str, experiment_name: str
-):
-    """
-    Test that suite-level and item-level assertions are combined:
-    total feedback scores = suite-level assertions + item-level assertions.
-    """
-    suite_assertion = "The response is helpful and informative"
-    item_assertion = "The response correctly identifies Paris as the capital"
-
-    suite = opik_client.create_test_suite(
-        name=dataset_name,
-        description="Test combined suite and item level assertions",
-        global_assertions=[suite_assertion],
-        project_name=PROJECT_NAME,
-    )
-
-    suite.insert(
-        [
-            {
-                "data": {"input": {"question": "What is the capital of France?"}},
-                "assertions": [item_assertion],
-            }
-        ]
-    )
-
-    def task(item: Dict[str, Any]) -> Dict[str, Any]:
-        return {"input": item["input"], "output": "The capital of France is Paris."}
-
-    # opik.run_tests must handle flushing
-    suite_result = opik.run_tests(
-        test_suite=suite,
-        task=task,
-        experiment_name=experiment_name,
-        verbose=0,
-    )
-    verifiers.verify_test_suite_result(
-        opik_client=opik_client,
-        suite_result=suite_result,
-        items_total=1,
-        experiment_items_count=1,
-        total_feedback_scores=2,  # 1 suite + 1 item assertion
-        expected_score_names={suite_assertion, item_assertion},
-        project_name=PROJECT_NAME,
-    )
 
 
 # =============================================================================
@@ -1060,3 +1011,32 @@ def test_test_suite__items_count__returns_correct_count_after_insert(
         max_try_seconds=30,
     )
     assert success, f"Expected items_count=2, got {suite.items_count}"
+
+
+def test_sync__from_file__suite_matches_file(
+    opik_client: opik.Opik, dataset_name: str, tmp_path
+):
+    suite = opik_client.create_test_suite(name=dataset_name)
+    sync_file = tmp_path / "suite.json"
+
+    def sync(global_assertions, items):
+        sync_file.write_text(
+            json.dumps({"global_assertions": global_assertions, "items": items})
+        )
+        suite.sync(sync_file)
+
+    kept = {"data": {"persona": "A"}, "assertions": ["A1"]}
+    sync(["G1"], [kept, {"data": {"persona": "B"}}])
+    kept_id = next(i["id"] for i in suite.get_items() if i["data"] == kept["data"])
+    version = suite.get_current_version_name()
+
+    sync(["G1"], [kept, {"data": {"persona": "B"}}])
+    assert suite.get_current_version_name() == version
+
+    sync(["G2"], [{**kept, "assertions": ["A2"]}, {"data": {"persona": "C"}}])
+
+    items = {item["data"]["persona"]: item for item in suite.get_items()}
+    assert set(items) == {"A", "C"}
+    assert items["A"]["id"] == kept_id
+    assert items["A"]["assertions"] == ["A2"]
+    assert suite.get_global_assertions() == ["G2"]

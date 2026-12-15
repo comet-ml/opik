@@ -39,6 +39,7 @@ EXPECTED_OPENAI_USAGE_LOGGED_FORMAT = {
     "original_usage.completion_tokens_details.rejected_prediction_tokens": ANY_BUT_NONE,
     "original_usage.prompt_tokens_details.audio_tokens": ANY_BUT_NONE,
     "original_usage.prompt_tokens_details.cached_tokens": ANY_BUT_NONE,
+    "original_usage.prompt_tokens_details.cache_write_tokens": ANY_BUT_NONE,
 }
 
 
@@ -88,7 +89,7 @@ def test_llama_index__happyflow(
     from llama_index.embeddings.openai import OpenAIEmbedding
 
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -171,7 +172,7 @@ def test_llama_index__no_index_construction_logging_happyflow(
     from llama_index.embeddings.openai import OpenAIEmbedding
 
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -237,7 +238,7 @@ def test_llama_index_chat__happyflow(
     from llama_index.core.llms import ChatMessage
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     messages = [
@@ -284,7 +285,7 @@ def test_llama_index_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -327,7 +328,7 @@ def test_llama_index_stream_chat__happyflow(
 
     # Configure OpenAI LLM with stream_options to include usage information
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         additional_kwargs={"stream_options": {"include_usage": True}},
     )
@@ -379,7 +380,7 @@ def test_llama_index_stream_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -415,7 +416,7 @@ async def test_llama_index_async_chat__happyflow(
     from llama_index.core.llms import ChatMessage
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     messages = [
@@ -458,7 +459,7 @@ async def test_llama_index_async_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -495,7 +496,7 @@ async def test_llama_index_async_stream_chat__happyflow(
 
     # Configure OpenAI LLM with stream_options to include usage information
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         additional_kwargs={"stream_options": {"include_usage": True}},
     )
@@ -544,7 +545,7 @@ async def test_llama_index_async_stream_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -583,7 +584,7 @@ def test_llama_index__used_inside_tracked_function__attached_to_existing_trace(
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -670,7 +671,7 @@ def test_llama_index__used_inside_tracked_function__attached_to_existing_trace(
                                 project_name=expected_project_name,
                                 spans=[],
                                 model=ANY_STRING.starting_with(
-                                    llm_constants.OPENAI_GPT_NANO
+                                    llm_constants.OPENAI_GPT_5_LUNA
                                 ),
                                 provider=LLMProvider.OPENAI,
                                 source="sdk",
@@ -721,7 +722,7 @@ def test_llama_index__used_inside_tracked_function_with_existing_span__attached_
             Settings.transformations = None
 
             llm = OpenAI(
-                model=llm_constants.OPENAI_GPT_NANO,
+                model=llm_constants.OPENAI_GPT_5_LUNA,
                 reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             )
             messages = [
@@ -815,7 +816,7 @@ def test_llama_index__used_inside_tracked_function_with_existing_span__attached_
                                         project_name=expected_project_name,
                                         spans=[],
                                         model=ANY_STRING.starting_with(
-                                            llm_constants.OPENAI_GPT_NANO
+                                            llm_constants.OPENAI_GPT_5_LUNA
                                         ),
                                         provider=LLMProvider.OPENAI,
                                         source="sdk",
@@ -854,7 +855,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
     Settings.transformations = None
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
 
@@ -897,7 +898,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
                     end_time=ANY_BUT_NONE,
                     project_name="llama-index-integration-test",
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -928,7 +929,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
                     end_time=ANY_BUT_NONE,
                     project_name="llama-index-integration-test",
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -970,7 +971,7 @@ def test_llama_index__used_with_start_as_current_trace__attached_to_external_tra
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -1025,7 +1026,7 @@ def test_llama_index__used_with_start_as_current_trace__attached_to_external_tra
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     )
@@ -1070,7 +1071,7 @@ async def test_llama_index_async__used_with_start_as_current_trace__attached_to_
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -1125,7 +1126,7 @@ async def test_llama_index_async__used_with_start_as_current_trace__attached_to_
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     )
@@ -1167,7 +1168,7 @@ def test_llama_index__query_engine_with_complex_spans__creates_embedding_retriev
 
     # Use OpenAI for both LLM and embeddings
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -1303,7 +1304,7 @@ def test_llama_index__query_engine_with_complex_spans__creates_embedding_retriev
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     ),
@@ -1344,7 +1345,7 @@ def test_llama_index__concurrent_pipelines__thread_safe(
     def run_pipeline(pipeline_id: int):
         """Run a LlamaIndex pipeline with unique messages"""
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -1376,9 +1377,25 @@ def test_llama_index__concurrent_pipelines__thread_safe(
     assert len(trace_ids) == 3
 
 
+def _patch_llama_settings(monkeypatch, callback_handler, llm=None, embed_model=None):
+    monkeypatch.setattr(
+        Settings, "_callback_manager", CallbackManager([callback_handler])
+    )
+    monkeypatch.setattr(Settings, "_transformations", None)
+    if llm is not None:
+        monkeypatch.setattr(Settings, "_llm", llm)
+    if embed_model is not None:
+        monkeypatch.setattr(Settings, "_embed_model", embed_model)
+
+
+def _assert_event_outputs_released(handler):
+    assert handler._map_event_id_to_output == {}
+    assert handler._map_root_id_to_event_ids == {}
+
+
 @pytest.mark.parametrize("skip_index_construction_trace", [False, True])
 def test_llama_index__repeated_queries__event_outputs_are_released(
-    fake_backend, skip_index_construction_trace
+    fake_backend, monkeypatch, skip_index_construction_trace
 ):
     """A long-lived handler keeps an event's output only until its trace ends."""
     from llama_index.core import Document, VectorStoreIndex
@@ -1388,33 +1405,49 @@ def test_llama_index__repeated_queries__event_outputs_are_released(
     opik_callback_handler = LlamaIndexCallbackHandler(
         skip_index_construction_trace=skip_index_construction_trace
     )
-    Settings.callback_manager = CallbackManager([opik_callback_handler])
-    Settings.transformations = None
-    Settings.llm = MockLLM(max_tokens=4)
-    Settings.embed_model = MockEmbedding(embed_dim=8)
+    _patch_llama_settings(
+        monkeypatch,
+        opik_callback_handler,
+        llm=MockLLM(max_tokens=4),
+        embed_model=MockEmbedding(embed_dim=8),
+    )
 
     index = VectorStoreIndex.from_documents([Document(text="Paul Graham essays.")])
     query_engine = index.as_query_engine()
-    for i in range(3):
-        query_engine.query(f"Question {i}?")
+    responses = [query_engine.query(f"Question {i}?") for i in range(3)]
 
     opik_callback_handler.flush()
 
     query_traces = [t for t in fake_backend.trace_trees if t.name == "query"]
     assert len(query_traces) == 3
-    assert all(trace_tree.output is not None for trace_tree in query_traces)
+    for trace_tree, response in zip(query_traces, responses):
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert str(response) in str(trace_tree.output)
 
-    assert opik_callback_handler._map_event_id_to_output == {}
-    assert opik_callback_handler._map_root_id_to_event_ids == {}
+    _assert_event_outputs_released(opik_callback_handler)
 
 
-def test_llama_index__stream_chat__event_outputs_are_released(fake_backend):
+def test_llama_index__trace_without_events__root_is_released(fake_backend, monkeypatch):
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+
+    for _ in range(3):
+        with Settings.callback_manager.as_trace("query"):
+            pass
+
+    opik_callback_handler.flush()
+
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+def test_llama_index__stream_chat__event_outputs_are_released(
+    fake_backend, monkeypatch
+):
     """A streamed call ends its last event after end_trace; that output is not kept."""
     from llama_index.core.llms import ChatMessage, MockLLM
 
     opik_callback_handler = LlamaIndexCallbackHandler()
-    Settings.callback_manager = CallbackManager([opik_callback_handler])
-    Settings.llm = MockLLM(max_tokens=4)
+    _patch_llama_settings(monkeypatch, opik_callback_handler, llm=MockLLM(max_tokens=4))
 
     for i in range(3):
         stream = Settings.llm.stream_chat([ChatMessage(role="user", content=f"Hi {i}")])
@@ -1423,48 +1456,100 @@ def test_llama_index__stream_chat__event_outputs_are_released(fake_backend):
     opik_callback_handler.flush()
 
     assert len(fake_backend.trace_trees) == 3
-    assert all(trace_tree.output is not None for trace_tree in fake_backend.trace_trees)
+    for trace_tree in fake_backend.trace_trees:
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert trace_tree.output == {
+            "output": ANY_DICT.containing({"text": "text text text"})
+        }
 
-    assert opik_callback_handler._map_event_id_to_output == {}
-    assert opik_callback_handler._map_root_id_to_event_ids == {}
+    assert opik_callback_handler._pending_root_output_updates == {}
+    _assert_event_outputs_released(opik_callback_handler)
 
 
-def test_llama_index__event_ends_after_end_trace_in_copied_context__output_is_not_kept(
+@pytest.mark.asyncio
+async def test_llama_index__simple_chat_engine_astream_chat__event_outputs_are_released(
     fake_backend, monkeypatch
 ):
-    """A task created while the trace was active keeps the root in its context; an
-    event it ends after end_trace must not leave its output behind."""
-    import contextvars
-
-    from llama_index.core.callbacks.schema import (
-        BASE_TRACE_EVENT,
-        CBEventType,
-        EventPayload,
-    )
+    """The engine writes the answer to the chat history in a task created inside the
+    trace; its LLM event ends after the trace, with the ended root in its context."""
+    from llama_index.core.chat_engine import SimpleChatEngine
     from llama_index.core.llms import MockLLM
 
-    monkeypatch.setattr(Settings, "_llm", MockLLM(max_tokens=4))
     opik_callback_handler = LlamaIndexCallbackHandler()
-    opik_callback_handler.start_trace("query")
-    event_id = opik_callback_handler.on_event_start(
-        CBEventType.LLM,
-        payload={EventPayload.PROMPT: "Hi"},
-        parent_id=BASE_TRACE_EVENT,
-    )
-    task_context = contextvars.copy_context()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+    llm = MockLLM(max_tokens=4, callback_manager=Settings.callback_manager)
 
-    opik_callback_handler.end_trace("query", trace_map={BASE_TRACE_EVENT: [event_id]})
-    task_context.run(
-        opik_callback_handler.on_event_end,
-        CBEventType.LLM,
-        payload={EventPayload.COMPLETION: "Hello"},
-        event_id=event_id,
-    )
+    engine = SimpleChatEngine.from_defaults(llm=llm)
+    for i in range(5):
+        response = await engine.astream_chat(f"Hi {i}")
+        history_task = response.awrite_response_to_history_task
+        async for _ in response.async_response_gen():
+            pass
+        await history_task
 
     opik_callback_handler.flush()
 
-    assert len(fake_backend.trace_trees) == 1
-    assert fake_backend.trace_trees[0].output == {"output": "Hello"}
+    assert len(fake_backend.trace_trees) == 5
+    for trace_tree in fake_backend.trace_trees:
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert "text" in str(trace_tree.output)
+    assert opik_callback_handler._pending_root_output_updates == {}
+    _assert_event_outputs_released(opik_callback_handler)
 
-    assert opik_callback_handler._map_event_id_to_output == {}
-    assert opik_callback_handler._map_root_id_to_event_ids == {}
+
+def test_llama_index__settings_llm_cannot_be_resolved__user_call_succeeds(
+    fake_backend, monkeypatch
+):
+    from llama_index.core.llms import ChatMessage, MockLLM
+
+    def _raise_resolve_error(*args, **kwargs):
+        raise ImportError("llama-index-llms-openai package not found")
+
+    monkeypatch.setattr(Settings, "_llm", None)
+    monkeypatch.setattr("llama_index.core.settings.resolve_llm", _raise_resolve_error)
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    llm = MockLLM(callback_manager=CallbackManager([opik_callback_handler]))
+
+    response = llm.chat([ChatMessage(role="user", content="hi")])
+
+    opik_callback_handler.flush()
+
+    assert "hi" in response.message.content
+    assert len(fake_backend.trace_trees) == 1
+    llm_span = fake_backend.trace_trees[0].spans[0]
+    assert llm_span.type == "llm"
+    assert llm_span.usage is None
+
+
+def test_llama_index__chunking_event__payload_left_intact_and_chunk_count_logged(
+    fake_backend,
+):
+    from llama_index.core import Document
+    from llama_index.core.callbacks import CBEventType, LlamaDebugHandler
+    from llama_index.core.node_parser import SentenceSplitter
+
+    debug_handler = LlamaDebugHandler()
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    callback_manager = CallbackManager([debug_handler, opik_callback_handler])
+    splitter = SentenceSplitter(
+        chunk_size=50, chunk_overlap=0, callback_manager=callback_manager
+    )
+
+    with callback_manager.as_trace("split"):
+        nodes = splitter.get_nodes_from_documents([Document(text="Hello world. " * 30)])
+
+    opik_callback_handler.flush()
+
+    chunking_end_event = debug_handler.get_event_pairs(CBEventType.CHUNKING)[0][1]
+    assert len(chunking_end_event.payload["chunks"]) == len(nodes)
+
+    chunking_spans = [
+        span
+        for trace_tree in fake_backend.trace_trees
+        for node_parsing_span in trace_tree.spans
+        for span in node_parsing_span.spans
+        if span.name == "chunking"
+    ]
+    assert len(chunking_spans) == 1
+    assert chunking_spans[0].output == {"output": {"num_chunks": len(nodes)}}

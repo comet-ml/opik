@@ -20,7 +20,11 @@ class DashboardWrite(UniversalBaseModel):
     """
 
     name: str
-    type: typing.Optional[DashboardWriteType] = None
+    type: typing.Optional[DashboardWriteType] = pydantic.Field(default=None)
+    """
+    Deprecated: the dashboard type will be removed and dashboards will accept any widget type
+    """
+
     description: typing.Optional[str] = None
     config: JsonNodeWrite
 

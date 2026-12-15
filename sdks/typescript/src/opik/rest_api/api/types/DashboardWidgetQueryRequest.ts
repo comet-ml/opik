@@ -5,4 +5,8 @@ export interface DashboardWidgetQueryRequest {
     intervalStart?: Date;
     /** End of the date range, bound to {{window_end}} in the dashboard saved query. Omit for now. */
     intervalEnd?: Date;
+    /** For a view widget: the name of the view input whose saved query to run. */
+    input?: string;
+    /** For a view widget: the version of the widget's view to read the input from. Omit for the version the saved widget pins. */
+    version?: number;
 }

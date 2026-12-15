@@ -1,6 +1,14 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.domain.topics.TopicsMetrics;
+import com.google.inject.Provides;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.metrics.Meter;
+import jakarta.inject.Named;
+import jakarta.inject.Singleton;
 import ru.vyarus.dropwizard.guice.module.support.DropwizardAwareModule;
+
+import java.time.Clock;
 
 public class ConfigurationModule extends DropwizardAwareModule<OpikConfiguration> {
 
@@ -21,5 +29,16 @@ public class ConfigurationModule extends DropwizardAwareModule<OpikConfiguration
 
         var agentConfigConfiguration = configuration(AgentConfigConfiguration.class);
         bind(AgentConfigConfiguration.class).toInstance(agentConfigConfiguration);
+
+        // One clock, so a test can move the time the jobs and the read API see.
+        bind(Clock.class).toInstance(Clock.systemUTC());
+    }
+
+    /** The Topics instruments' meter, bound once so a test can read what the app records. */
+    @Provides
+    @Singleton
+    @Named(TopicsMetrics.METER)
+    public Meter topicsMeter() {
+        return GlobalOpenTelemetry.get().getMeter(TopicsMetrics.METER);
     }
 }
