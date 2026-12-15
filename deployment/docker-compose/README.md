@@ -108,7 +108,7 @@ docker compose -f docker-compose.yaml --profile opik --profile mcp up -d
 | -------- | ------- | ----------- |
 | `OPIK_MCP_VERSION` | the version this file pins | Image tag of `ghcr.io/comet-ml/opik-mcp` |
 | `OPIK_MCP_PULL_POLICY` | `missing` | Docker Compose pull policy for that image |
-| `OPIK_MCP_PUBLIC_UI_URL` | empty | Opik UI address for links in answers, when Opik sits behind another address. Setting it also turns the server's Host check on |
+| `OPIK_MCP_PUBLIC_UI_URL` | empty | Opik UI address for links in answers, when agents reach Opik through an address other than the browser's |
 
 ## Run `docker compose` with building application from latest code
 

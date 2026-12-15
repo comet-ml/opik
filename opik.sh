@@ -425,6 +425,10 @@ start_missing_containers() {
   local cmd
   cmd=$(get_docker_compose_cmd)
   $cmd up -d ${BUILD_MODE:+--build}
+  if [[ "${MCP_ENABLED:-}" == "false" ]]; then
+    # Compose leaves a container from an earlier start running when its profile is off.
+    $cmd --profile mcp rm -sf opik-mcp
+  fi
 
   # Anchor every container's startup time to the moment compose returns. The loop below is
   # sequential while the containers start in parallel, so timing from when the loop reaches a
@@ -926,6 +930,7 @@ case "$1" in
       print_banner
     else
       echo "⚠️  Some containers are still not healthy. Please check manually using '$(get_verify_cmd)'"
+      [[ "$MCP_ENABLED" == "true" ]] && echo "   If only opik-mcp failed, Opik works without it: start with --no-mcp."
       exit 1
     fi
     ;;

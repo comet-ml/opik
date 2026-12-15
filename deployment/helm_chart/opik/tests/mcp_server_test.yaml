@@ -1,0 +1,51 @@
+suite: MCP server route (frontend nginx)
+
+templates:
+  - templates/configmap-frontend-nginx.yaml
+
+documentSelector: &nginx
+  path: metadata.name
+  value: opik-frontend-nginx
+
+tests:
+  - it: has no route by default
+    documentSelector: *nginx
+    asserts:
+      - notMatchRegex:
+          path: data["default.conf.template"]
+          pattern: "opik-mcp"
+
+  - it: stays off when enabled is the string "false"
+    set:
+      opik-mcp.enabled: "false"
+    documentSelector: *nginx
+    asserts:
+      - notMatchRegex:
+          path: data["default.conf.template"]
+          pattern: "opik-mcp"
+
+  - it: routes under the rootPath and tells the server where the UI lives
+    set:
+      standalone: false
+      opik-mcp.enabled: true
+    documentSelector: *nginx
+    asserts:
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'location = /opik/api/v1/mcp \{'
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'proxy_set_header X-Forwarded-Prefix "/opik";'
+
+  - it: routes at the root when opik is standalone
+    set:
+      standalone: true
+      opik-mcp.enabled: true
+    documentSelector: *nginx
+    asserts:
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'location = /api/v1/mcp \{'
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'proxy_set_header X-Forwarded-Prefix "";'

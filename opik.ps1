@@ -435,6 +435,12 @@ function Start-MissingContainers {
     }
 
     docker @dockerArgs | Where-Object { $_.Trim() -ne '' }
+    if (-not $MCP_ENABLED) {
+        # Compose leaves a container from an earlier start running when its profile is off.
+        $removeArgs = Get-DockerComposeCommand
+        $removeArgs += "--profile", "mcp", "rm", "-sf", "opik-mcp"
+        docker @removeArgs
+    }
 
     # Anchor every container's startup time to the moment compose returns. The loop below is
     # sequential while the containers start in parallel, so timing from when the loop reaches a
@@ -881,6 +887,9 @@ switch ($option) {
             Show-Banner
         } else {
             Write-Host "[WARN] Some containers are still not healthy. Please check manually using '$(Get-VerifyCommand)'."
+            if ($MCP_ENABLED) {
+                Write-Host '       If only opik-mcp failed, Opik works without it: start with --no-mcp.'
+            }
             exit 1
         }
     }

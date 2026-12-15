@@ -36,7 +36,7 @@ uvx opik mcp status
 ```text wordWrap
   Claude Code
     Config        ~/.claude.json
-    Connection    Hosted (HTTP + OAuth)
+    Connection    Hosted (HTTP)
     Reports to    https://www.comet.com/opik/api/v1/mcp
     Status        ✓ in sync with your Opik configuration
 ```
@@ -460,7 +460,7 @@ uvx opik mcp configure --ai-client cursor --deployment local --url http://localh
 To add it by hand, use the URL with no headers:
 
 ```bash
-claude mcp add --transport http opik http://localhost:5173/api/v1/mcp
+claude mcp add --transport http opik-mcp http://localhost:5173/api/v1/mcp
 ```
 
 For the local server, set `OPIK_URL` to the full Opik REST base, such as
