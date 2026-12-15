@@ -110,7 +110,8 @@ import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
   failureMessageOf,
 } from "./useSaveModelPrices";
-import PriceFormula, { chargedPriceFieldsOf } from "./PriceFormula";
+import PriceFormula from "./PriceFormula";
+import { chargedPriceFieldsOf } from "./priceTerms";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "@/shared/WarningCallout/WarningCallout";
@@ -1030,11 +1031,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const hasRates = customRatesEnabled && kind === "fixed";
-  const chargedPrices = chargedPriceFieldsOf(
-    Object.fromEntries(lines.map((line) => [line.field, line.value])),
-    builtIn,
-    loaded.row,
+  const linePrices = Object.fromEntries(
+    lines.map((line) => [line.field, line.value]),
   );
+  const chargedPrices = chargedPriceFieldsOf(linePrices, builtIn, loaded.row);
   const showsAddPrice = canEdit && (freeFields.length > 0 || hasRates);
   const isAtRateLimit =
     hasRates && !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
@@ -1603,9 +1603,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
         {kind !== "alias" && (
           <PriceFormula
-            prices={Object.fromEntries(
-              lines.map((line) => [line.field, line.value]),
-            )}
+            prices={linePrices}
             builtIn={builtIn}
             savedRow={loaded.row}
             rates={customRatesEnabled ? formulaRates : undefined}

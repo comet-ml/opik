@@ -2,18 +2,16 @@ import React from "react";
 import { Lightbulb } from "lucide-react";
 import {
   BuiltInPrice,
-  CACHE_FIELDS,
   ModelPriceFieldDef,
   ModelPriceRow,
   PRICE_FIELDS,
   PriceField,
   canonicalPrice,
-  inheritedPrice,
   isDecimal,
-  overrideFields,
 } from "@/lib/model-prices";
 import { formatExactPrice, formatPrice } from "@/shared/CostBreakdown/format";
 import ExpandableHint from "./ExpandableHint";
+import { Prices, isCharged, savedPricesOf, termOf } from "./priceTerms";
 
 const TERM_LABELS: Record<
   PriceField,
@@ -31,37 +29,6 @@ const SLICES: Record<string, { field: PriceField; name: string }> = {
   audio_input_tokens: { field: "input_price", name: "audio" },
   audio_output_tokens: { field: "output_price", name: "audio" },
   reasoning_tokens: { field: "output_price", name: "reasoning" },
-};
-
-type Prices = Partial<Record<PriceField, string>>;
-
-type Term = { price?: string; source?: string };
-
-// Follows the backend's cost calculation on the row as it will be saved: a
-// field left empty or at the built-in price keeps the built-in price (0 for a
-// cache price when input is free), and a cache price that is set nowhere falls
-// back to the input price.
-const termOf = (
-  field: PriceField,
-  saved: Prices,
-  builtIn?: BuiltInPrice,
-): Term => {
-  const own = canonicalPrice(saved[field]);
-  if (own && isDecimal(own)) return { price: own };
-  const inherited = inheritedPrice(builtIn, saved, field);
-  if (inherited) {
-    return {
-      price: inherited,
-      source: inherited === builtIn?.[field] ? "built-in" : "free input",
-    };
-  }
-  if (CACHE_FIELDS.includes(field)) {
-    return {
-      price: termOf("input_price", saved, builtIn).price,
-      source: "input price",
-    };
-  }
-  return { source: "no price" };
 };
 
 const Variable: React.FC<{ letter: string; sub: string }> = ({
@@ -97,8 +64,6 @@ const rateBillingOf = (field: ModelPriceFieldDef) => {
     : "instead of Opik's built-in price";
 };
 
-const isCharged = (price?: string) => Number(price) > 0;
-
 const rateTermsOf = (rates: FormulaRate[]) =>
   rates
     .filter(({ rate }) => {
@@ -111,29 +76,13 @@ const rateTermsOf = (rates: FormulaRate[]) =>
       rate: canonicalPrice(rate),
     }));
 
-// The token prices a span of the model pays, as the formula reads them: its own or the built-in one, leaving out a
-// cache price that only falls back to the input price.
-export const chargedPriceFieldsOf = (
-  prices: Prices,
-  builtIn?: BuiltInPrice,
-  savedRow?: ModelPriceRow,
-) => {
-  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
-  return new Set(
-    PRICE_FIELDS.filter((field) => {
-      const term = termOf(field, saved, builtIn);
-      return term.source !== "input price" && isCharged(term.price);
-    }),
-  );
-};
-
 const PriceFormula: React.FC<PriceFormulaProps> = ({
   prices,
   builtIn,
   savedRow,
   rates = [],
 }) => {
-  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
+  const saved = savedPricesOf(prices, builtIn, savedRow);
   const rateTerms = rateTermsOf(rates);
   const terms = PRICE_FIELDS.map((field) => {
     const { sub, tokens, excluded } = TERM_LABELS[field];
