@@ -196,7 +196,7 @@ class TopicsRunServiceFaultsTest {
         var planner = mock(TopicsRunPlanner.class);
         var subscriber = new TopicsRunSubscriber(TestConfigUtils.loadConfigTest().getTopics(),
                 mock(RedissonReactiveClient.class), store, mock(TopicsRunService.class), labelService, planner,
-                mock(TopicsRunPublisher.class));
+                mock(TopicsRunPublisher.class), mock(TopicsAnalytics.class));
         var message = TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
                 .mode(TopicProject.RunMode.LABELS).build();
         doReturn(Mono.just(true)).when(store).claim(eq(message), any());

@@ -42,6 +42,7 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
     private final TopicWindowLabelService labelService;
     private final TopicsRunPlanner planner;
     private final TopicsRunPublisher publisher;
+    private final TopicsAnalytics analytics;
     /**
      * The heartbeats' own timer, apart from {@code parallel()}: a run's CPU steps there cannot hold back a beat, so a
      * healthy run is never recorded abandoned. Created with the subscriber, so it is there for any run, and disposed on
@@ -53,7 +54,7 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
     TopicsRunSubscriber(@NonNull @Config("topics") TopicsConfig config, @NonNull RedissonReactiveClient redisson,
             @NonNull TopicRunStore store, @NonNull TopicsRunService runService,
             @NonNull TopicWindowLabelService labelService, @NonNull TopicsRunPlanner planner,
-            @NonNull TopicsRunPublisher publisher) {
+            @NonNull TopicsRunPublisher publisher, @NonNull TopicsAnalytics analytics) {
         super(config.getRuns(), redisson, TopicsConfig.RunsConfig.PAYLOAD_FIELD, METRICS_NAMESPACE,
                 METRICS_BASE_NAME);
         this.config = config;
@@ -62,6 +63,7 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
         this.labelService = labelService;
         this.planner = planner;
         this.publisher = publisher;
+        this.analytics = analytics;
     }
 
     @Override
@@ -192,6 +194,9 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
      */
     private Mono<Void> thenLabels(TopicsRunMessage message, Mono<TopicRunOutcome> run) {
         return run
+                .elapsed()
+                .flatMap(timed -> analytics.runFinished(message, timed.getT2(), Duration.ofMillis(timed.getT1()))
+                        .thenReturn(timed.getT2()))
                 .filter(outcome -> outcome.status() == TopicProject.RunStatus.SAVED)
                 // A run saved after its project was deleted is discarded: nothing is left to label. When the check
                 // fails, the labelling run is queued, and the planner cancels it if the project is gone.
