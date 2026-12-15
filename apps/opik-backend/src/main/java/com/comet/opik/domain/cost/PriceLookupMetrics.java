@@ -12,7 +12,6 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -81,7 +80,7 @@ class PriceLookupMetrics {
             return Optional.empty();
         }
         long start = System.nanoTime();
-        Optional<PriceMatch> match = matches.computeIfAbsent(Arrays.asList(modelName, resolvedProvider),
+        Optional<PriceMatch> match = matches.computeIfAbsent(List.of(modelName, resolvedProvider),
                 __ -> ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers));
         double seconds = (System.nanoTime() - start) / 1e9;
         if (match.isEmpty()) {

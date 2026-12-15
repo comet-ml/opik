@@ -5,7 +5,6 @@ import lombok.NonNull;
 
 import javax.annotation.Nullable;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +18,7 @@ import java.util.Optional;
 public final class BatchPricer {
 
     private final PriceLayers layers;
-    private final Map<List<String>, Optional<String>> providers = new HashMap<>();
+    private final Map<ProviderKey, Optional<String>> providers = new HashMap<>();
     private final Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
 
     BatchPricer(@NonNull PriceLayers layers) {
@@ -36,11 +35,15 @@ public final class BatchPricer {
     }
 
     Optional<String> resolveProvider(@Nullable String provider, @Nullable String modelName) {
-        return providers.computeIfAbsent(Arrays.asList(provider, modelName),
+        return providers.computeIfAbsent(new ProviderKey(provider, modelName),
                 __ -> ProviderRegistry.resolve(provider, modelName));
     }
 
     Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches() {
         return matches;
+    }
+
+    /** Either may be null: a span may name no provider or no model. */
+    private record ProviderKey(@Nullable String provider, @Nullable String modelName) {
     }
 }
