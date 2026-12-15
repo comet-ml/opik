@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage
 
 import opik
 from opik.integrations.langchain.opik_tracer import OpikTracer
-from ...testlib import ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
+from ...testlib import ANY, ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
 
 PROMPTS = ["p1", "p2", "p3"]
 
@@ -92,20 +92,10 @@ def test_opik_tracer__several_chat_prompts_in_one_call__each_prompt_logs_its_own
     tracer.flush()
 
     def chat_input(content: str) -> Dict[str, Any]:
-        return {
-            "messages": [
-                [
-                    {
-                        "content": content,
-                        "additional_kwargs": {},
-                        "response_metadata": {},
-                        "type": "human",
-                        "name": None,
-                        "id": ANY_BUT_NONE,
-                    }
-                ]
-            ]
-        }
+        # The serialized shape depends on the langchain-core version (an `example`
+        # field, a generated id or None), so it is taken from the installed one.
+        message = {**HumanMessage(content).model_dump(), "id": ANY}
+        return {"messages": [[message]]}
 
     EXPECTED_TRACE_TREES = [
         _llm_trace("FakeListChatModel", chat_input(content)) for content in ["p1", "p2"]
