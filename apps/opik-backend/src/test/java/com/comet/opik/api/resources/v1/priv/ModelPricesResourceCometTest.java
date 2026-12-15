@@ -21,6 +21,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.domain.cost.BuiltInPricesVersion;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -186,6 +187,15 @@ class ModelPricesResourceCometTest {
                 "provider", "openai", "usage", Map.of("prompt_tokens", 1000, "completion_tokens", 500))));
     }
 
+    private CustomModelPriceResolution resolveAt(Workspace workspace, String model, long listVersion) {
+        try (var response = request("/resolve", workspace.apiKey(), workspace.name()).post(Entity.json(Map.of(
+                "model", model, "provider", "openai", "usage", Map.of("prompt_tokens", 1000),
+                "list_version", listVersion)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceResolution.class);
+        }
+    }
+
     private void assertOrganizationLookups(Workspace workspace, int count) {
         wireMock.server().verify(count, postRequestedFor(urlPathEqualTo("/opik/workspace-organization"))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey())));
@@ -208,6 +218,7 @@ class ModelPricesResourceCometTest {
                 .cost("0.00125")
                 .costSource(CostSource.BUILT_IN)
                 .listVersion(0)
+                .costVersion(BuiltInPricesVersion.VERSION)
                 .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -419,5 +430,26 @@ class ModelPricesResourceCometTest {
 
     private static CustomModelPriceLine line(String name, String ratePerMillion, CostSource source) {
         return CustomModelPriceLine.builder().name(name).ratePerMillion(ratePerMillion).source(source).build();
+    }
+
+    @Test
+    void memberResolvesTheirOrganizationsListAtEachVersionFromTheFirst() {
+        String organizationId = UUID.randomUUID().toString();
+        var admin = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        var member = workspaceWhoseOrganizationLookupAnswers(okJson("""
+                {"organizationId": "%s", "organizationName": "%s", "isOrganizationAdmin": false}
+                """.formatted(organizationId, RandomStringUtils.secure().nextAlphanumeric(10))));
+        var otherOrganization = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        var model = randomModel();
+        save(admin, List.of(fixedRow(model)));
+        save(admin, List.of(fixedRow(model).put("input_price", "4.00")));
+        save(otherOrganization, List.of(fixedRow(model).put("input_price", "8.00")));
+
+        assertThat(resolveAt(member, model, 0).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(member, model, 1)).satisfies(resolution -> {
+            assertThat(resolution.cost()).isEqualTo("0.002");
+            assertThat(resolution.listVersion()).isEqualTo(1);
+        });
+        assertThat(resolveAt(member, model, 2).cost()).isEqualTo("0.004");
     }
 }

@@ -954,6 +954,20 @@ rateLimit:
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
       errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
+    webhookTest:
+      # Default: 10
+      # Description: how many alert webhook tests are allowed per workspace in the specified time bucket. Each test
+      #   sends a request to a URL the caller chooses, and a user checking a webhook needs only a few.
+      limit: ${RATE_LIMIT_WEBHOOK_TEST_PER_WORKSPACE_LIMIT:-10}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WEBHOOK_TEST_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Webhook-Test
+      # Description: User facing bucket name
+      userFacingBucketName: webhook_test
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for alert webhook tests in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
