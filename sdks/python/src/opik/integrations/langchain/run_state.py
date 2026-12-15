@@ -39,6 +39,11 @@ class RunStateStore:
     def get_trace_data(self, run_id: UUID) -> Optional[trace.TraceData]:
         return self._trace_data_by_run_id.get(run_id)
 
+    def has_span_data(self, span_id: str) -> bool:
+        return any(
+            span_data.id == span_id for span_data in self._span_data_by_run_id.values()
+        )
+
     def spans_for_trace(self, trace_id: str) -> Iterable[span.SpanData]:
         return [
             span_data

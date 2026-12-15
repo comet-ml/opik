@@ -442,6 +442,9 @@ class OpikTracer(BaseTracer):
         or distributed headers. If a new trace is created, the span is skipped and only the
         trace data is recorded for future reference.
         """
+        if not self._opik_context_read_only_mode:
+            self._detach_open_sibling_llm_spans()
+
         # This is the first run for the chain.
         root_run_result = self._track_root_run(run_dict, allow_duplicating_root_span)
         if root_run_result.new_trace_data is not None:
@@ -468,6 +471,29 @@ class OpikTracer(BaseTracer):
                 self._opik_context_storage.add_span_data(root_run_result.new_span_data)
 
             self._emit_start_span(root_run_result.new_span_data)
+
+    def _detach_open_sibling_llm_spans(self) -> None:
+        # A synchronous generate()/batch() over several prompts starts the root run
+        # of every prompt before running any of them, all in this context, so the
+        # span and trace pushed for an earlier prompt would become the next one's
+        # parent. An LLM run never starts runs of its own, so an open LLM span of
+        # this tracer on top of the stack can only belong to such a sibling.
+        detached = False
+        while (
+            (top_span_data := self._opik_context_storage.top_span_data()) is not None
+            and top_span_data.type == "llm"
+            and self._run_state.has_span_data(top_span_data.id)
+        ):
+            self._opik_context_storage.pop_span_data(ensure_id=top_span_data.id)
+            detached = True
+
+        trace_data = self._opik_context_storage.get_trace_data()
+        if (
+            detached
+            and trace_data is not None
+            and self._run_state.owns_trace(trace_data.id)
+        ):
+            self._opik_context_storage.pop_trace_data(ensure_id=trace_data.id)
 
     def _should_log_start_events(self) -> bool:
         return (
