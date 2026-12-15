@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { Lock } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
@@ -30,9 +30,9 @@ type FieldEditFormProps = {
   // The backend refuses a new unit or amount on a field a model rates, so only a field this save adds can change them.
   isNew: boolean;
   usedBy: number;
-  draft: React.MutableRefObject<FieldEdit | undefined>;
   onDone: (edit: FieldEdit) => void;
   onCancel: () => void;
+  onClosed: () => void;
 };
 
 // Mounted each time the popover opens, so it starts from the field as it is then.
@@ -40,9 +40,9 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   field,
   isNew,
   usedBy,
-  draft,
   onDone,
   onCancel,
+  onClosed,
 }) => {
   const [label, setLabel] = useState(field.label);
   const [unit, setUnit] = useState(field.unit);
@@ -52,21 +52,26 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   const isChanged =
     name !== field.label || unit !== field.unit || ratePer !== field.rate_per;
 
-  useEffect(() => {
-    draft.current =
-      isValid && isChanged
-        ? { label: name, unit, rate_per: ratePer }
-        : undefined;
-    return () => {
-      draft.current = undefined;
-    };
-  }, [draft, isValid, isChanged, name, unit, ratePer]);
-
-  const done = () =>
-    isChanged ? onDone({ label: name, unit, rate_per: ratePer }) : onCancel();
+  const edit =
+    isValid && isChanged ? { label: name, unit, rate_per: ratePer } : undefined;
+  const done = () => (edit ? onDone(edit) : onCancel());
 
   return (
-    <>
+    <PopoverContent
+      align="start"
+      aria-label={titleOf(isNew)}
+      className="flex w-72 flex-col gap-3 p-3"
+      onClick={(event) => event.stopPropagation()}
+      // A unit picked and then a click into the rate box would otherwise be lost without a word, leaving the rate
+      // quoted per the wrong amount, so a click outside keeps the edit as Done does; only Cancel and Escape drop it.
+      onInteractOutside={() => {
+        if (edit) onDone(edit);
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        onClosed();
+      }}
+    >
       <div className="flex flex-col">
         <span className="comet-body-s-accented">{titleOf(isNew)}</span>
         <span className="comet-body-xs text-muted-slate [overflow-wrap:anywhere]">
@@ -140,13 +145,13 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
           Done
         </Button>
       </div>
-    </>
+    </PopoverContent>
   );
 };
 
 type FieldEditPopoverProps = Omit<
   FieldEditFormProps,
-  "onCancel" | "field" | "draft"
+  "onCancel" | "field" | "onClosed"
 > & {
   field?: ModelPriceFieldDef;
   open: boolean;
@@ -163,42 +168,22 @@ const FieldEditPopover: React.FC<FieldEditPopoverProps> = ({
   onDone,
   children,
   ...form
-}) => {
-  // A unit picked and then a click into the rate box would otherwise be lost without a word, leaving the rate quoted
-  // per the wrong amount, so a click outside keeps the edit as Done does; only Cancel and Escape drop it.
-  const draft = useRef<FieldEdit | undefined>(undefined);
-
-  return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor asChild>{children}</PopoverAnchor>
-      <PopoverContent
-        align="start"
-        aria-label={titleOf(form.isNew)}
-        className="flex w-72 flex-col gap-3 p-3"
-        onClick={(event) => event.stopPropagation()}
-        onInteractOutside={() => {
-          if (draft.current) onDone(draft.current);
+}) => (
+  <Popover open={open} onOpenChange={onOpenChange}>
+    <PopoverAnchor asChild>{children}</PopoverAnchor>
+    {open && field && (
+      <FieldEditForm
+        {...form}
+        field={field}
+        onDone={(edit) => {
+          onDone(edit);
+          onOpenChange(false);
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          onClosed();
-        }}
-      >
-        {field && (
-          <FieldEditForm
-            {...form}
-            field={field}
-            draft={draft}
-            onDone={(edit) => {
-              onDone(edit);
-              onOpenChange(false);
-            }}
-            onCancel={() => onOpenChange(false)}
-          />
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-};
+        onCancel={() => onOpenChange(false)}
+        onClosed={onClosed}
+      />
+    )}
+  </Popover>
+);
 
 export default FieldEditPopover;
