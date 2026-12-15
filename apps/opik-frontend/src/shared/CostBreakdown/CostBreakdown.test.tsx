@@ -82,9 +82,7 @@ describe("SpanCostBreakdown", () => {
     render(<SpanCostBreakdown span={span} />);
 
     expect(screen.getByText("$0.0000114")).toBeTruthy();
-    expect(
-      screen.getByText("Prices used when this span ran. Still current."),
-    ).toBeTruthy();
+    expect(screen.getByText("This span ran at today's prices.")).toBeTruthy();
     expect(screen.getByText("Your price")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
     expect(screen.getByText("$0.0000006")).toBeTruthy();
@@ -106,7 +104,7 @@ describe("SpanCostBreakdown", () => {
     });
     render(<SpanCostBreakdown span={span} />);
 
-    expect(screen.queryByText(/Still current/)).toBeNull();
+    expect(screen.queryByText(/ran at today's prices/)).toBeNull();
     expect(screen.queryByText("Rate/1M tok")).toBeNull();
   });
 
@@ -227,7 +225,9 @@ describe("SpanCostBreakdown", () => {
     );
 
     expect(
-      screen.getByText("Today's prices. Changed since it ran."),
+      screen.getByText(
+        "These are today's prices. This span ran at different ones.",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText(
@@ -293,7 +293,9 @@ describe("ThreadCostBreakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(
-      screen.getByText("Today's prices. Changed since it ran."),
+      screen.getByText(
+        "These are today's prices. This span ran at different ones.",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText(
@@ -309,9 +311,7 @@ describe("ThreadCostBreakdown", () => {
     renderThread(0.0000114);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(
-      screen.getByText("Prices used when this span ran. Still current."),
-    ).toBeTruthy();
+    expect(screen.getByText("This span ran at today's prices.")).toBeTruthy();
   });
 
   it("counts the changed spans of a model with several", () => {
@@ -326,7 +326,9 @@ describe("ThreadCostBreakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(
-      screen.getByText("Today's prices. Changed since they ran."),
+      screen.getByText(
+        "These are today's prices. These spans ran at different ones.",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText(
@@ -406,9 +408,7 @@ describe("ThreadCostBreakdown", () => {
 
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(
-      screen.getByText("Prices used when these spans ran. Still current."),
-    ).toBeTruthy();
+    expect(screen.getByText("These spans ran at today's prices.")).toBeTruthy();
     expect(screen.getByText("$0.0000216")).toBeTruthy();
   });
 });
@@ -630,7 +630,9 @@ describe("custom rates in the cost breakdown", () => {
     ]);
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("4 seconds")).toBeTruthy();
-    expect(screen.getByText("Still current", { exact: false })).toBeTruthy();
+    expect(
+      screen.getByText("ran at today's prices", { exact: false }),
+    ).toBeTruthy();
   });
 
   it("shows the custom rates the spans were billed with when today's differ", () => {
@@ -685,7 +687,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
     expect(screen.queryByText("$20 / 1K requests")).toBeNull();
     expect(
-      screen.getByText("Prices used when these spans ran", { exact: false }),
+      screen.getByText("These spans ran at these prices", { exact: false }),
     ).toBeTruthy();
   });
 

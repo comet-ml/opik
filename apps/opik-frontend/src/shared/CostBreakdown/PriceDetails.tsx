@@ -27,11 +27,20 @@ const spansText = (spans: PricedSpanCounts, count = spans.total) => {
   return spans.total === 1 ? "this span" : "these spans";
 };
 
-const statusText = (spans: PricedSpanCounts) => {
-  const pronoun = spans.total === 1 ? "it" : "they";
-  if (spans.changed) return `Changed since ${pronoun} ran`;
-  if (spans.unrecorded) return `Not recorded when ${pronoun} ran`;
-  return "Still current";
+const statusOf = (spans: PricedSpanCounts, showsPricesUsed: boolean) => {
+  const subject = upperFirst(spansText(spans));
+  if (showsPricesUsed) {
+    return spans.changed
+      ? `${subject} ran at these prices. They've changed since.`
+      : `${subject} ran at today's prices.`;
+  }
+  if (spans.changed) {
+    return `These are today's prices. ${subject} ran at different ones.`;
+  }
+  if (spans.unrecorded) {
+    return `These are today's prices. Opik didn't record the ones ${spansText(spans)} ran at.`;
+  }
+  return "These are today's prices.";
 };
 
 type PriceDetailsProps = {
@@ -74,11 +83,7 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
     ? `${upperFirst(spansText(spans))} would cost ${todayCost} at today's prices.`
     : `The rates below are today's: ${spansText(spans)} would cost ${todayCost} now.`;
 
-  const status = `${
-    showsPricesUsed
-      ? `Prices used when ${spansText(spans)} ran`
-      : "Today's prices"
-  }. ${statusText(spans)}.`;
+  const status = statusOf(spans, showsPricesUsed);
   const tag = priceTypeOf(resolution, builtIns);
   const notes = (
     <>

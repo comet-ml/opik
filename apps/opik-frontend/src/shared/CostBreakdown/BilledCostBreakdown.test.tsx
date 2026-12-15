@@ -99,7 +99,7 @@ describe("SpanCostBreakdown after a price change", () => {
       expect.objectContaining({ list_version: 89 }),
     );
     expect(
-      screen.getByText("Prices used when this span ran. Changed since it ran."),
+      screen.getByText("This span ran at these prices. They've changed since."),
     ).toBeTruthy();
     expect(screen.getByText("$0.000053125")).toBeTruthy();
     expect(screen.getByText("$0.00017")).toBeTruthy();
@@ -127,7 +127,7 @@ describe("SpanCostBreakdown after a price change", () => {
       expect.objectContaining({ list_version: 0 }),
     );
     expect(
-      screen.getByText("Prices used when this span ran. Changed since it ran."),
+      screen.getByText("This span ran at these prices. They've changed since."),
     ).toBeTruthy();
     expect(screen.getByText("$0.0000625")).toBeTruthy();
     expect(screen.getByText("$0.0002")).toBeTruthy();
@@ -153,7 +153,9 @@ describe("SpanCostBreakdown after a price change", () => {
     );
 
     expect(
-      screen.getByText("Today's prices. Changed since it ran."),
+      screen.getByText(
+        "These are today's prices. This span ran at different ones.",
+      ),
     ).toBeTruthy();
     expect(
       screen.getByText(
