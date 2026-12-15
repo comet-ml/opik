@@ -1,5 +1,6 @@
 from __future__ import annotations
 import configparser
+import locale
 import logging
 import os
 import sys
@@ -68,7 +69,13 @@ class IniConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
 
     def _read_file(self, file_path: pathlib.Path) -> Dict[str, Any]:
         config = configparser.ConfigParser(interpolation=None)
-        config.read(file_path)
+        try:
+            # "utf-8-sig" also reads files that start with a BOM (Windows PowerShell 5.1 writes one)
+            config.read(file_path, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            # Files saved in the system's legacy encoding (e.g. cp1252) used to load, keep them working
+            config = configparser.ConfigParser(interpolation=None)
+            config.read(file_path, encoding=locale.getpreferredencoding(False))
         config_values = {
             section: dict(config.items(section)) for section in config.sections()
         }

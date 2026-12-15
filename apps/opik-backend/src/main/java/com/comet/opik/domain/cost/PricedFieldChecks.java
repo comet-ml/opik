@@ -44,7 +44,7 @@ class PricedFieldChecks {
 
     static final String FIELDS = "fields";
     static final String CUSTOM_RATES = "custom_rates";
-    private static final String FIELD_KEY = "field_key";
+    static final String FIELD_KEY = "field_key";
     private static final String RATE = "rate";
     private static final String LABEL = "label";
     private static final String CATEGORY = "category";
@@ -247,6 +247,11 @@ class PricedFieldChecks {
      * A usage key as spans carry it: case kept, every leading {@code original_usage.} prefix dropped (span usage is stored without
      * it). For a field, also not one the usage parsers or a built-in field already bill.
      */
+    String keyOf(@NonNull String sentKey) {
+        String stripped = sentKey.strip();
+        return stripped.substring(OriginalUsage.nameStart(stripped));
+    }
+
     private Optional<String> fieldKey(@Nullable Integer index, String path, JsonNode node, boolean forField,
             List<Problem> errors) {
         Optional<String> sent = text(index, path, node.get(FIELD_KEY), errors);
@@ -256,8 +261,7 @@ class PricedFieldChecks {
             }
             return Optional.empty();
         }
-        String stripped = sent.get().strip();
-        String key = stripped.substring(OriginalUsage.nameStart(stripped));
+        String key = keyOf(sent.get());
         if (key.isEmpty() || key.length() > MAX_FIELD_KEY_LENGTH || !FIELD_KEY_PATTERN.matcher(key).matches()) {
             errors.add(problem(index, path, Code.INVALID_FIELD_KEY,
                     "A usage key is up to %d letters, digits and underscores, in parts joined by dots"
