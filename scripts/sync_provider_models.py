@@ -900,21 +900,22 @@ def regenerate_providers_ts(
     return content[:opik_free_end] + new_body + content[enum_close:]
 
 
+_PROVIDER_TO_TS_TYPE = {
+    "openai": "OPEN_AI",
+    "anthropic": "ANTHROPIC",
+    "openrouter": "OPEN_ROUTER",
+    "gemini": "GEMINI",
+    "vertexai": "VERTEX_AI",
+}
+
+
 def regenerate_models_data_ts(
     content: str,
     models_by_provider: dict[str, list[ModelEntry]],
 ) -> str:
     """Regenerate PROVIDER_MODELS entries in src/constants/providerModels.ts."""
-    provider_type_map = {
-        "openai": "OPEN_AI",
-        "anthropic": "ANTHROPIC",
-        "openrouter": "OPEN_ROUTER",
-        "gemini": "GEMINI",
-        "vertexai": "VERTEX_AI",
-    }
-
     for provider, entries in models_by_provider.items():
-        ts_provider = provider_type_map[provider]
+        ts_provider = _PROVIDER_TO_TS_TYPE[provider]
         section_marker = f"[PROVIDER_TYPE.{ts_provider}]: ["
 
         start_idx = content.index(section_marker)
@@ -958,19 +959,12 @@ def regenerate_hidden_models_ts(
     kept_providers: frozenset[str] | set[str] = frozenset(),
 ) -> str:
     """Regenerate HIDDEN_PROVIDER_MODELS in src/constants/providerModels.ts: the models the YAML lists without a label."""
-    provider_type_map = {
-        "openai": "OPEN_AI",
-        "anthropic": "ANTHROPIC",
-        "openrouter": "OPEN_ROUTER",
-        "gemini": "GEMINI",
-        "vertexai": "VERTEX_AI",
-    }
     start = content.index(HIDDEN_MODELS_DECLARATION)
     end = content.index("\n};\n", start) + len("\n};\n")
     existing_block = content[start:end]
 
     lines = [HIDDEN_MODELS_DECLARATION]
-    for provider, ts_provider in provider_type_map.items():
+    for provider, ts_provider in _PROVIDER_TO_TS_TYPE.items():
         if provider in kept_providers:
             section = re.search(rf"\[PROVIDER_TYPE\.{ts_provider}\]: \[(.*?)\]", existing_block, re.DOTALL)
             enum_names = re.findall(r"PROVIDER_MODEL_TYPE\.(\w+)", section.group(1)) if section else []
