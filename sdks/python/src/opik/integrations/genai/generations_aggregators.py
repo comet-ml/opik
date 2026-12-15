@@ -3,14 +3,11 @@ from typing import List
 from google.genai import types as genai_types
 
 
-def _is_plain_text_part(part: genai_types.Part) -> bool:
-    """A part is mergeable text only when ``text`` is its sole set field.
-
-    Any part carrying another payload (a function call, inline data, a
-    thought signature, ...) must stay a separate part, otherwise merging
-    would silently drop that payload.
-    """
-    return set(part.model_dump(exclude_none=True).keys()) == {"text"}
+# Only text parts (optionally flagged as thought) are merged, so that no
+# other payload carried by a part gets dropped.
+def _is_mergeable_text_part(part: genai_types.Part) -> bool:
+    set_fields = set(part.model_dump(exclude_none=True).keys())
+    return "text" in set_fields and set_fields <= {"text", "thought"}
 
 
 def _parts_of(
@@ -30,16 +27,11 @@ def aggregate_response_content_items(
     """Fold streamed ``GenerateContentResponse`` chunks into one response.
 
     Every chunk's first candidate is walked in arrival order: consecutive
-    plain-text parts are concatenated into a single part, while every other
-    part (function calls, inline data, ...) is kept as its own part. The
-    previous implementation joined ``item.text`` across chunks and wrote the
-    result into the last chunk's first part, which dropped function calls
-    from earlier chunks (their ``.text`` is ``None``) and overwrote a
-    function-call part in the last chunk with plain text.
-
-    Metadata (model version, usage, ...) comes from the last chunk, as
-    before; a trailing chunk without candidates (usage-only) no longer
-    discards the parts aggregated from earlier chunks.
+    text parts with the same ``thought`` value are concatenated into a
+    single part, while every other part (function calls, inline data, ...)
+    is kept as its own part, in order. Metadata (model version, usage,
+    ...) comes from the last chunk, with the candidate taken from the last
+    chunk that has one.
     """
     if not items:
         return genai_types.GenerateContentResponse()
@@ -49,9 +41,10 @@ def aggregate_response_content_items(
         for part in _parts_of(item):
             part_copy = part.model_copy(deep=True)
             if (
-                _is_plain_text_part(part_copy)
+                _is_mergeable_text_part(part_copy)
                 and merged_parts
-                and _is_plain_text_part(merged_parts[-1])
+                and _is_mergeable_text_part(merged_parts[-1])
+                and merged_parts[-1].thought == part_copy.thought
             ):
                 merged_parts[-1].text = (merged_parts[-1].text or "") + (
                     part_copy.text or ""
