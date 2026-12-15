@@ -98,9 +98,8 @@ public class SpanService {
                         .flatMap(spanPage -> {
                             // If stripAttachments=false, reinject attachments into all spans
                             if (!resolvedCriteria.stripAttachments()) {
-                                return Flux.fromIterable(spanPage.content())
-                                        .concatMap(span -> attachmentReinjectorService.reinjectAttachments(span,
-                                                !resolvedCriteria.stripAttachments()))
+                                return attachmentReinjectorService
+                                        .reinjectSpans(Flux.fromIterable(spanPage.content()))
                                         .collectList()
                                         .map(reinjectedSpans -> spanPage.toBuilder()
                                                 .content(reinjectedSpans)
@@ -149,9 +148,7 @@ public class SpanService {
 
         log.info("Getting spans for '{}' traces", traceIds.size());
 
-        return spanDAO.getByTraceIds(traceIds)
-                // Reinjection completes asynchronously; sequential keeps the DAO's order
-                .flatMapSequential(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByTraceIds(traceIds));
     }
 
     /**
@@ -179,9 +176,7 @@ public class SpanService {
 
         log.info("Getting '{}' spans by IDs", ids.size());
 
-        return spanDAO.getByIds(ids)
-                // Reinjection completes asynchronously; sequential keeps the DAO's order
-                .flatMapSequential(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByIds(ids));
     }
 
     @WithSpan
