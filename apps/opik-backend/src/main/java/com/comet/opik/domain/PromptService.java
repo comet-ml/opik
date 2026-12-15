@@ -34,6 +34,7 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -1091,7 +1092,8 @@ class PromptServiceImpl implements PromptService {
                         () -> restoreVersion(workspaceId, userName, target.prompt(), target.versionToRestore())));
     }
 
-    private record RestoreTarget(Prompt prompt, PromptVersion versionToRestore) {
+    @Builder(toBuilder = true)
+    private record RestoreTarget(@NonNull Prompt prompt, @NonNull PromptVersion versionToRestore) {
     }
 
     private RestoreTarget getRestoreTarget(String workspaceId, UUID promptId, UUID versionId) {
@@ -1102,7 +1104,10 @@ class PromptServiceImpl implements PromptService {
             throw new NotFoundException("Prompt version not found for the specified prompt");
         }
 
-        return new RestoreTarget(findById(workspaceId, promptId, null, null), versionToRestore);
+        return RestoreTarget.builder()
+                .prompt(findById(workspaceId, promptId, null, null))
+                .versionToRestore(versionToRestore)
+                .build();
     }
 
     private PromptVersion restoreVersion(String workspaceId, String userName, Prompt prompt,
