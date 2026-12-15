@@ -39,6 +39,7 @@ const query = vi.hoisted(() => ({
 }));
 const toggles = vi.hoisted(() => ({ current: {} as TogglesQuery }));
 const toast = vi.hoisted(() => vi.fn());
+const trackEvent = vi.hoisted(() => vi.fn());
 const screenSize = vi.hoisted(() => ({ wide: true }));
 
 // The page's content width: past the drawer switch (820 px), or under it.
@@ -91,8 +92,11 @@ vi.mock("@/contexts/theme-provider", () => ({
 }));
 
 vi.mock("@/lib/analytics/tracking", () => ({
-  OpikEvent: {},
-  trackEvent: vi.fn(),
+  OpikEvent: {
+    TOPICS_PAGE_VIEWED: "page_viewed",
+    TOPICS_TOPIC_OPENED: "topic_opened",
+  },
+  trackEvent,
 }));
 
 vi.mock("@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer", () => ({
@@ -184,6 +188,7 @@ describe("TopicsPage", () => {
     query.current = loaded(makeProjectTopics());
     toggles.current = { data: { topics_enabled: true }, isError: false };
     toast.mockClear();
+    trackEvent.mockClear();
     screenSize.wide = true;
     localStorage.clear();
   });
@@ -191,6 +196,48 @@ describe("TopicsPage", () => {
   it("clears the sidebar's Ready badge once a ready project opens", () => {
     renderPage();
     expect(localStorage.getItem("topics-seen:p1")).not.toBeNull();
+  });
+
+  it("reports the page once per state as a first map view, not again on a refetch", () => {
+    query.current = loaded(twoTopics());
+    const { rerender } = renderPage();
+    query.current = loaded(twoTopics());
+    rerender(
+      <QueryParamProvider adapter={WindowHistoryAdapter}>
+        <TopicsPage />
+      </QueryParamProvider>,
+    );
+    const views = trackEvent.mock.calls.filter(([e]) => e === "page_viewed");
+    expect(views).toEqual([
+      [
+        "page_viewed",
+        expect.objectContaining({
+          project_id: "p1",
+          state: "ready",
+          is_first_map_view: true,
+          topics_count: 2,
+        }),
+      ],
+    ]);
+  });
+
+  it("reports a clicked topic, not the one selected by default", () => {
+    query.current = loaded(twoTopics());
+    renderPage();
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      "topic_opened",
+      expect.anything(),
+    );
+    fireEvent.click(screen.getByText("select newest"));
+    expect(trackEvent).toHaveBeenCalledWith(
+      "topic_opened",
+      expect.objectContaining({
+        project_id: "p1",
+        topic_id: "newest",
+        rank: 2,
+        source: "map",
+      }),
+    );
   });
 
   it("keeps the Ready badge while the project collects traces", () => {

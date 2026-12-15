@@ -75,6 +75,21 @@ const TopicsReady: React.FC<TopicsReadyProps> = ({
     setSort(value);
   };
 
+  // Only a click or the sheet's arrows: the wide layout also selects the first topic by itself.
+  const handleTopicOpen =
+    (source: "map" | "sheet_nav") => (topicId: string) => {
+      const index = mapTopics.findIndex((topic) => topic.id === topicId);
+      trackEvent(OpikEvent.TOPICS_TOPIC_OPENED, {
+        project_id: projectId,
+        topic_id: topicId,
+        rank: index + 1,
+        is_new: mapTopics[index]?.is_new,
+        sort,
+        source,
+      });
+      setTopicParam(topicId);
+    };
+
   const renderPanel = (topic: TopicStats) => (
     <TopicPanel
       id={PANEL_ID}
@@ -97,7 +112,7 @@ const TopicsReady: React.FC<TopicsReadyProps> = ({
         sort={sort}
         onSortChange={handleSortChange}
         selectedId={selected?.id}
-        onSelect={setTopicParam}
+        onSelect={handleTopicOpen("map")}
         // In the drawer layout the panel exists only while the drawer is open.
         panelId={isWide ? PANEL_ID : undefined}
         totalTraces={data.total_traces ?? 0}
@@ -114,7 +129,7 @@ const TopicsReady: React.FC<TopicsReadyProps> = ({
         <TopicPanelSheet
           topics={mapTopics}
           topic={selected}
-          onSelect={setTopicParam}
+          onSelect={handleTopicOpen("sheet_nav")}
           onClose={() => setTopicParam(undefined)}
           renderPanel={renderPanel}
         />

@@ -1,9 +1,13 @@
-import React from "react";
+import React, { useEffect } from "react";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useActiveProjectId } from "@/store/AppStore";
 import useProjectTopics from "@/api/topics/useProjectTopics";
 import useTopicsSeen from "@/hooks/useTopicsSeen";
 import { Tag } from "@/ui/tag";
 import { hasTopicsMap } from "@/v2/pages/TopicsPage/helpers/pageState";
+
+// Projects whose badge was reported in this page load: it stays mounted and re-renders on every refetch.
+const reportedProjects = new Set<string>();
 
 type TopicsNavBadgeProps = {
   collapsed: boolean;
@@ -21,7 +25,17 @@ const TopicsNavBadge: React.FC<TopicsNavBadgeProps> = ({ collapsed }) => {
     { enabled: !seen, refetchOnWindowFocus: true },
   );
 
-  if (seen || !hasTopicsMap(data)) return null;
+  const shown = !seen && hasTopicsMap(data);
+  useEffect(() => {
+    if (!shown || reportedProjects.has(projectId)) return;
+    reportedProjects.add(projectId);
+    trackEvent(OpikEvent.TOPICS_NAV_BADGE_SHOWN, {
+      project_id: projectId,
+      collapsed,
+    });
+  }, [shown, projectId, collapsed]);
+
+  if (!shown) return null;
 
   return collapsed ? (
     <span className="absolute right-0.5 top-0.5 flex items-center justify-center">

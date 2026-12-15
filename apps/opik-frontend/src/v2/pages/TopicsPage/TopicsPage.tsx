@@ -1,4 +1,6 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import useTopicsSeen from "@/hooks/useTopicsSeen";
 import { Navigate, useParams } from "@tanstack/react-router";
 import { ProjectTopics } from "@/types/topics";
 import { useActiveWorkspaceName } from "@/store/AppStore";
@@ -12,6 +14,7 @@ import TopicsEmptyWindow from "@/v2/pages/TopicsPage/states/TopicsEmptyWindow";
 import TopicsLoadError from "@/v2/pages/TopicsPage/states/TopicsLoadError";
 import TopicsNotFound from "@/v2/pages/TopicsPage/states/TopicsNotFound";
 import TopicsTooLarge from "@/v2/pages/TopicsPage/states/TopicsTooLarge";
+import { getFirstBuild } from "@/v2/pages/TopicsPage/helpers/firstBuild";
 import {
   getTopicsPageState,
   TOPICS_PAGE_STATE,
@@ -69,6 +72,33 @@ const TopicsPage: React.FC = () => {
     workspaceName,
   );
   const buildStartedAt = useFirstBuildStart(projectId, data);
+  // Read in render, before TopicsReady's effect marks the map seen.
+  const seen = useTopicsSeen(projectId);
+  const page = getTopicsPageState(
+    data,
+    httpStatus,
+    isPending || isWide === undefined,
+  );
+
+  // Once per project and state: refetches change the data, not the state.
+  const reportedRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (isOff || page.state === TOPICS_PAGE_STATE.loading) return;
+    const key = `${projectId}:${page.state}`;
+    if (reportedRef.current === key) return;
+    reportedRef.current = key;
+    const pageData = "data" in page ? page.data : undefined;
+    trackEvent(OpikEvent.TOPICS_PAGE_VIEWED, {
+      project_id: projectId,
+      state: page.state,
+      first_run: pageData && getFirstBuild(pageData),
+      is_first_map_view: page.state === TOPICS_PAGE_STATE.ready && !seen,
+      topics_count: pageData?.topics.filter((topic) => topic.count > 0).length,
+      new_topics_count: pageData?.topics.filter(
+        (topic) => topic.count > 0 && topic.is_new,
+      ).length,
+    });
+  }, [isOff, projectId, page, seen]);
 
   if (isOff) {
     return (
@@ -81,11 +111,6 @@ const TopicsPage: React.FC = () => {
   }
 
   const renderBody = () => {
-    const page = getTopicsPageState(
-      data,
-      httpStatus,
-      isPending || isWide === undefined,
-    );
     return "data" in page
       ? DATA_BODIES[page.state](page.data, {
           isWide: Boolean(isWide),

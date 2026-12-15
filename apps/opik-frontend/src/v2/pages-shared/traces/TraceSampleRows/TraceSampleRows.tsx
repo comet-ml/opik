@@ -15,6 +15,7 @@ type TraceSampleRowsProps = {
   isPending?: boolean;
   pendingRows?: number;
   variant?: TraceSampleRowsVariant;
+  onRowOpen?: (trace: Trace) => void;
 };
 
 const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
@@ -23,6 +24,7 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
   isPending = false,
   pendingRows = 3,
   variant = "default",
+  onRowOpen,
 }) => {
   const { handleRowClick, activeRowId, panels } = useTraceThreadPanelsState({
     rows: traces,
@@ -56,7 +58,10 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
             trace={trace}
             isActive={activeRowId === trace.id}
             variant={variant}
-            onClick={handleRowClick}
+            onClick={(row) => {
+              onRowOpen?.(row);
+              handleRowClick(row);
+            }}
           />
         ))}
       </div>

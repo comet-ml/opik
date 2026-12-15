@@ -55,6 +55,13 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
           isPending={isPending}
           pendingRows={SAMPLE_SIZE}
           variant="compact"
+          onRowOpen={() =>
+            trackEvent(OpikEvent.TOPICS_SAMPLE_TRACE_OPENED, {
+              project_id: projectId,
+              topic_id: topic.id,
+              is_new: topic.is_new,
+            })
+          }
         />
       )}
       <TopicsLogsLink
@@ -64,6 +71,8 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
           trackEvent(OpikEvent.TOPICS_VIEW_ALL_LOGS_CLICKED, {
             project_id: projectId,
             topic_id: topic.id,
+            is_new: topic.is_new,
+            source: "topic",
           })
         }
         className="mt-1 self-start"
