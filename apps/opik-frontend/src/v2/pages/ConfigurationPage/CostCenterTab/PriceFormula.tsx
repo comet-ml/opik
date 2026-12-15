@@ -142,50 +142,56 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
       icon={<Lightbulb className="size-3.5 shrink-0" />}
       contentTestId="price-formula"
     >
-      <math display="block" className="text-sm text-foreground">
-        <mrow>
-          <mtext>cost</mtext>
-          <mo>=</mo>
-          {terms.length > 0 && (
-            <mfrac>
-              <mrow>
-                {terms.map(({ sub, price }, index) => (
-                  <React.Fragment key={sub}>
-                    {index > 0 && <mo>+</mo>}
-                    <Variable letter="T" sub={sub} />
-                    <mo>·</mo>
-                    <mn>{formatPrice(price)}</mn>
-                  </React.Fragment>
-                ))}
-              </mrow>
-              <mn>1,000,000</mn>
-            </mfrac>
-          )}
-          {!terms.length && !rateTerms.length && <mn>$0</mn>}
-          {rateTerms.map(({ field, sub, rate }, index) => {
-            const product = (
-              <>
-                <Variable letter="N" sub={sub} />
-                <mo>·</mo>
-                <mn>{formatExactPrice(rate)}</mn>
-              </>
-            );
-            return (
-              <React.Fragment key={field.field_key}>
-                {(terms.length > 0 || index > 0) && <mo>+</mo>}
-                {field.rate_per === 1 ? (
-                  product
-                ) : (
-                  <mfrac>
-                    <mrow>{product}</mrow>
-                    <mn>{field.rate_per.toLocaleString("en-US")}</mn>
-                  </mfrac>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </mrow>
-      </math>
+      {/* A long formula, e.g. one term per custom rate, scrolls rather than running out of the box. */}
+      <div className="comet-custom-scrollbar overflow-x-auto">
+        <math
+          display="block"
+          className="w-max min-w-full text-sm text-foreground"
+        >
+          <mrow>
+            <mtext>cost</mtext>
+            <mo>=</mo>
+            {terms.length > 0 && (
+              <mfrac>
+                <mrow>
+                  {terms.map(({ sub, price }, index) => (
+                    <React.Fragment key={sub}>
+                      {index > 0 && <mo>+</mo>}
+                      <Variable letter="T" sub={sub} />
+                      <mo>·</mo>
+                      <mn>{formatPrice(price)}</mn>
+                    </React.Fragment>
+                  ))}
+                </mrow>
+                <mn>1,000,000</mn>
+              </mfrac>
+            )}
+            {!terms.length && !rateTerms.length && <mn>$0</mn>}
+            {rateTerms.map(({ field, sub, rate }, index) => {
+              const product = (
+                <>
+                  <Variable letter="N" sub={sub} />
+                  <mo>·</mo>
+                  <mn>{formatExactPrice(rate)}</mn>
+                </>
+              );
+              return (
+                <React.Fragment key={field.field_key}>
+                  {(terms.length > 0 || index > 0) && <mo>+</mo>}
+                  {field.rate_per === 1 ? (
+                    product
+                  ) : (
+                    <mfrac>
+                      <mrow>{product}</mrow>
+                      <mn>{field.rate_per.toLocaleString("en-US")}</mn>
+                    </mfrac>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </mrow>
+        </math>
+      </div>
       <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
         {terms.map(({ field, sub, tokens, source }) => (
           <React.Fragment key={field}>
