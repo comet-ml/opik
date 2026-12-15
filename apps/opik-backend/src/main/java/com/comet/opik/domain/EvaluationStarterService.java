@@ -155,7 +155,7 @@ public class EvaluationStarterService {
         analyticsService.trackEvent(DISMISSED_EVENT, Map.of("project_id", projectId.toString()));
     }
 
-    // A build keeps the user's goal and a proposal drawn from the project's traces: it goes with the project.
+    /** A build keeps the user's goal and a proposal drawn from the project's traces: it goes with the project. */
     public void deleteByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
         if (projectIds.isEmpty()) {
             return;
@@ -231,7 +231,7 @@ public class EvaluationStarterService {
                 : build;
     }
 
-    // Checked on the request thread, where the request scope is; the read and the write follow in the chain.
+    /** Checked on the request thread, where the request scope is; the trace read and the write follow in the chain. */
     public Mono<EvaluationStarterBuild> reportBuild(@NonNull UUID id, @NonNull EvaluationStarterBuildReport report) {
         String workspaceId = requestContext.get().getWorkspaceId();
         EvaluationStarterBuild build = findBuild(workspaceId, id);
@@ -300,7 +300,7 @@ public class EvaluationStarterService {
         return findBuild(workspaceId, id);
     }
 
-    // The proposal with its flow filled in: 'code' without a build, the build's own with one.
+    /** The proposal with its flow filled in: 'code' without a build, the build's own with one. */
     public EvaluationStarterProposal withFlow(@NonNull EvaluationStarterProposal proposal) {
         if (proposal.buildId() == null) {
             return proposal.flow() != null
@@ -421,8 +421,10 @@ public class EvaluationStarterService {
         datasetService.delete(datasetId);
     }
 
-    // What an earlier create with this key made, so a retry after a lost answer gets the same set. A key that was
-    // used for another project or starter is a different request, and is refused.
+    /**
+     * What an earlier create with this key made, so a retry after a lost answer gets the same set. A key that was
+     * used for another project or starter is a different request, and is refused.
+     */
     public Optional<EvaluationStarterBuild> findCreated(String clientId, @NonNull EvaluationStarterProposal proposal) {
         if (StringUtils.isBlank(clientId)) {
             return Optional.empty();

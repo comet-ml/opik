@@ -53,6 +53,11 @@ class EvaluationStarterBuildTrigger {
             EvaluationStarter starterId, String goal, int maxCases) {
     }
 
+    /** Whether a failed call broke before it connected, so the Platform never saw the request. */
+    static boolean neverSent(@NonNull Throwable failure) {
+        return NEVER_SENT.stream().anyMatch(cause -> ExceptionUtils.indexOfType(failure, cause) >= 0);
+    }
+
     /** The reason the build did not start, or empty when the Platform accepted it. */
     Optional<String> trigger(@NonNull Request request) {
         try (Response response = httpClient.target(config.triggerUrl())
@@ -68,7 +73,7 @@ class EvaluationStarterBuildTrigger {
             }
             return Optional.empty();
         } catch (ProcessingException exception) {
-            if (NEVER_SENT.stream().anyMatch(cause -> ExceptionUtils.indexOfType(exception, cause) >= 0)) {
+            if (neverSent(exception)) {
                 log.warn("Evaluation starter build trigger did not reach the Platform, build '{}'", request.buildId(),
                         exception);
                 return Optional.of(DID_NOT_START);
