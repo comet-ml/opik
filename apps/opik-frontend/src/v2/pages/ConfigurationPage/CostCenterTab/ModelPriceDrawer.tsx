@@ -667,6 +667,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     const fieldOption = (field: ModelPriceFieldDef): PriceFieldOption => ({
       value: `${FIELD_OPTION}${field.field_key}`,
       label: field.label,
+      key: field.field_key,
       detail: `${field.field_key} · per ${describeRatePer(
         field.rate_per,
         field.unit,
@@ -687,6 +688,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           .map((field) => ({
             value: `${PRICE_OPTION}${field}`,
             label: PRICE_LABELS[field],
+            key: LITELLM_KEYS[field],
             detail: `${LITELLM_KEYS[field]} · per ${describeRatePer(1_000_000, "token")}`,
           })),
       },

@@ -10,6 +10,8 @@ export type PriceFieldOption = {
   value: string;
   label: string;
   detail: string;
+  // The usage key it prices, so a key typed in full picks it.
+  key?: string;
   disabled?: boolean;
 };
 
@@ -43,10 +45,31 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
   onCommit,
 }) => {
   const [open, setOpen] = useState(false);
+  const [hasNavigated, setHasNavigated] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const shown = groups.filter((group) => group.options.length > 0);
   const hasMatches = shown.some((group) => group.isMatch !== false);
+  const selectable = shown.flatMap((group) =>
+    group.options.filter((option) => !option.disabled),
+  );
+  const typed = value.trim().toLowerCase();
+  const exact = selectable.find(
+    (option) =>
+      option.label.toLowerCase() === typed ||
+      option.key?.toLowerCase() === typed,
+  );
+  // The list highlights its first option, so Enter only picks when that can't be a guess: the text names one, one is
+  // left, or the list was moved through.
+  const pickOnEnter = (event: React.KeyboardEvent) => {
+    if (exact) {
+      event.preventDefault();
+      onPick(exact);
+      setOpen(false);
+    } else if (!hasNavigated && selectable.length > 1) {
+      event.preventDefault();
+    }
+  };
 
   return (
     <div className="relative flex items-center">
@@ -56,10 +79,17 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
           <PopoverAnchor asChild>
             <CommandPrimitive.Input
               asChild
-              onValueChange={onValueChange}
+              onValueChange={(next) => {
+                setHasNavigated(false);
+                onValueChange(next);
+              }}
               onFocus={() => setOpen(true)}
               onBlur={onCommit}
               onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  setHasNavigated(true);
+                }
+                if (event.key === "Enter") pickOnEnter(event);
                 if (event.key !== "Escape" && event.key !== "Tab") {
                   setOpen(true);
                 }
@@ -70,7 +100,7 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
                 dimension="sm"
                 autoFocus={autoFocus}
                 className={cn("pr-8", hasError && "border-destructive")}
-                placeholder="Type a field or usage key"
+                placeholder="Field or usage key"
                 value={value}
               />
             </CommandPrimitive.Input>
@@ -109,10 +139,10 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
                         setOpen(false);
                       }}
                     >
-                      <span className="comet-body-s break-all">
+                      <span className="comet-body-s break-words">
                         {option.label}
                       </span>
-                      <span className="comet-body-xs break-all text-muted-slate">
+                      <span className="comet-body-xs break-words text-muted-slate">
                         {option.detail}
                       </span>
                     </CommandItem>

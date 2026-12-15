@@ -4664,6 +4664,66 @@ describe("CostCenterTab", () => {
       ]);
     });
 
+    describe("Enter in the field picker", () => {
+      const withTwoWebFields = () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          fields: [
+            ...(loaded.fields ?? []),
+            {
+              field_key: "server_tool_use.web_search_requests",
+              label: "Web searches (Anthropic)",
+              category: "request",
+              unit: "request",
+              rate_per: 1000,
+            },
+          ],
+        });
+      };
+
+      it("picks nothing while the text could mean more than one field", () => {
+        withTwoWebFields();
+        renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        const name = addPrice("web");
+        fireEvent.keyDown(name, { key: "Enter" });
+
+        expect(name).toHaveValue("web");
+        expect(
+          screen.queryByRole("textbox", { name: /^Rate for Web searches/ }),
+        ).toBeNull();
+      });
+
+      it("picks the field whose key is typed in full, wherever it is listed", () => {
+        withTwoWebFields();
+        renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        fireEvent.keyDown(addPrice("server_tool_use.web_search_requests"), {
+          key: "Enter",
+        });
+
+        expect(rateInput("Web searches (Anthropic)")).toBeInTheDocument();
+      });
+
+      it("picks the option moved to with the arrow keys", () => {
+        withTwoWebFields();
+        renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        const name = addPrice("web");
+        fireEvent.keyDown(name, { key: "ArrowDown" });
+        fireEvent.keyDown(name, { key: "Enter" });
+
+        expect(
+          screen.getByRole("textbox", { name: /^Rate for Web searches/ }),
+        ).toBeInTheDocument();
+      });
+    });
+
     it("takes a typed key or name as the field it names", () => {
       withRates();
       renderTab(ADMIN);
