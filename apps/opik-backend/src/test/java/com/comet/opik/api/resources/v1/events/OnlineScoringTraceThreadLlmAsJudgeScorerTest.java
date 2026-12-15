@@ -8,6 +8,9 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadLlmAsJudge;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.TraceField;
+import com.comet.opik.api.filter.TraceFilter;
 import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanType;
@@ -66,6 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItemThread;
@@ -576,8 +580,14 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         }
 
         private ArgumentMatcher<TraceSearchCriteria> byTraceIds(Trace trace) {
+            var threadFilter = TraceFilter.builder()
+                    .field(TraceField.THREAD_ID)
+                    .operator(Operator.EQUAL)
+                    .value(threadId)
+                    .build();
             return criteria -> projectId.equals(criteria.projectId())
-                    && Set.of(trace.id()).equals(criteria.traceIds());
+                    && Set.of(trace.id()).equals(criteria.traceIds())
+                    && List.of(threadFilter).equals(criteria.filters());
         }
 
         @Test
@@ -732,6 +742,29 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .collect(java.util.stream.Collectors.joining("\n"));
             // The tools route sends a skeleton; inlining the oversized body is the bug being locked out.
             org.assertj.core.api.Assertions.assertThat(prompt).doesNotContain(body);
+        }
+
+        @Test
+        void skeletonReadIsScoredOnToolsPathWhenGateLaterDisagrees() {
+            var body = "x".repeat(400_000);
+            var code = JsonUtils.readValue(EVALUATOR_JSON, TraceThreadLlmAsJudgeCode.class);
+            var message = sampleMessage().toBuilder().code(code).build();
+            var trace = sampleTrace().toBuilder()
+                    .input(JsonUtils.getJsonNodeFromString("{\"q\":\"" + body + "\"}"))
+                    .build();
+            var project = Project.builder().id(projectId).name("test-project").build();
+            var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
+            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
+            when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(LlmProvider.OPEN_AI, LlmProvider.OLLAMA);
+            when(traceService.search(eq(1), argThat(byTraceIds(trace)))).thenReturn(Flux.just(trace));
+
+            scorer.score(message).block();
+
+            var requests = ArgumentCaptor.forClass(ChatRequest.class);
+            verify(aiProxyService, Mockito.atLeastOnce()).scoreTrace(requests.capture(), any(), any());
+            var prompt = requests.getAllValues().getFirst().messages().stream().map(Object::toString)
+                    .collect(Collectors.joining("\n"));
+            assertThat(prompt).contains("Thread skeleton");
         }
 
         @Test
