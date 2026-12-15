@@ -1,6 +1,7 @@
 import React from "react";
 import { Braces } from "lucide-react";
 import { ModelPriceFieldDef } from "@/lib/model-prices";
+import CopyButton from "@/shared/CopyButton/CopyButton";
 import ExpandableHint from "./ExpandableHint";
 
 const EXAMPLE_AMOUNT = 3;
@@ -48,17 +49,25 @@ const UsageHint: React.FC<UsageHintProps> = ({
       contentTestId="usage-hint"
     >
       <p>
-        Opik counts each priced field from the span&apos;s usage, under the
-        field&apos;s key. A span of this model would send:
+        Opik reads each priced field from the span&apos;s usage, under the
+        field&apos;s key.
       </p>
-      <pre className="comet-code overflow-x-auto rounded-md bg-background px-3 py-2 text-foreground">
-        {usage}
-      </pre>
-      <p>The numbers are only examples.</p>
-      {(hasCacheRead || hasCacheWrite) && (
-        <p>Cached tokens are counted inside prompt_tokens.</p>
-      )}
-      <p>Keys an integration reports under original_usage count too.</p>
+      <div className="overflow-hidden rounded-md border bg-background">
+        <div className="flex items-center justify-between border-b py-1 pl-3 pr-1">
+          <span>Example span usage</span>
+          <CopyButton text={usage} message="Example copied" size="icon-2xs" />
+        </div>
+        <pre className="comet-code overflow-x-auto px-3 py-2 text-foreground">
+          {usage}
+        </pre>
+      </div>
+      <ul className="list-disc space-y-1 pl-4">
+        <li>The numbers are only examples.</li>
+        {(hasCacheRead || hasCacheWrite) && (
+          <li>Cached tokens are counted inside prompt_tokens.</li>
+        )}
+        <li>Keys an integration reports under original_usage count too.</li>
+      </ul>
     </ExpandableHint>
   );
 };
