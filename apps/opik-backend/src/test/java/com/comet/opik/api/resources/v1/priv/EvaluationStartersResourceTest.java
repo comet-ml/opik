@@ -56,6 +56,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.google.inject.AbstractModule;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
@@ -1013,6 +1014,27 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void createFromProposalWhenATraceHasNoInputCreatesTheDatasetItemWithoutOne() {
+            var project = createProject();
+            var trace = trace(project).toBuilder().input(null).build();
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, TEST_WORKSPACE);
+            var cases = List.of(traceCase(trace.id()));
+            var readyBuild = readyBuild(starterBuild(project.id(), EvaluationStarter.FIND_AND_FIX),
+                    readyReport(cases, List.of(metric())));
+            var proposal = codeProposal(project.id(), EvaluationStarter.FIND_AND_FIX).toBuilder()
+                    .flow(EvaluationStarterFlow.STARTER)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .checks(List.of(metric()))
+                    .build();
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(itemOfTrace(items(actualBuild.datasetId()), trace).data())
+                    .isEqualTo(Map.of("recorded_output", trace.output()));
+        }
+
+        @Test
         void createFromProposalWhenGoalFlowCreatesDatasetFromTraces() {
             var project = createProject();
             var conversation = createConversation(project);
@@ -1216,6 +1238,24 @@ class EvaluationStartersResourceTest {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
                         "Build '%s' already has a result".formatted(actualBuild.id()));
             }
+        }
+
+        @Test
+        void startBuildWhenTheTriggerCallBreaksLeavesTheBuildInProgressForItsReport() {
+            var project = createProject();
+            wireMock.server().stubFor(post(urlPathEqualTo(TRIGGER_PATH))
+                    .withRequestBody(matchingJsonPath("$.project_id", equalTo(project.id().toString())))
+                    .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+            var actualBuild = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                    API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualBuild.status()).isEqualTo(EvaluationStarterBuildStatus.BUILDING);
+            // The Platform may have started it all the same, so the report is still taken.
+            var reportedBuild = startersClient.reportBuild(actualBuild.id(),
+                    EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build(),
+                    API_KEY, TEST_WORKSPACE);
+            assertThat(reportedBuild.status()).isEqualTo(EvaluationStarterBuildStatus.TOO_FEW);
         }
 
         static Stream<Arguments> startBuildWhenTriggerRefusesReturnsFailedBuild() {

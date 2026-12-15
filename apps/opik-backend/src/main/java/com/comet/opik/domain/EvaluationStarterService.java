@@ -97,6 +97,7 @@ public class EvaluationStarterService {
     private static final String OUTPUT = "output";
     private static final String EARLIER_TURNS = "earlier_turns";
     private static final int MAX_EARLIER_TURNS = 20;
+    private static final int EARLIER_TURNS_CONCURRENCY = 5;
     private static final Duration CLOCK_SLACK = Duration.ofDays(1);
 
     private final @NonNull TransactionTemplate transactionTemplate;
@@ -296,8 +297,10 @@ public class EvaluationStarterService {
         Set<UUID> traceIds = caseByTrace.keySet();
         return first.flatMap(version -> tracesOf(proposal.projectId(), traceIds)
                 .flatMapIterable(traces -> traces)
-                .concatMap(trace -> earlierTurns(trace)
-                        .map(turns -> toItem(trace, turns, dataset.type(), caseByTrace.get(trace.id()))))
+                // One read per case that is a later turn; a few at a time, in the cases' order.
+                .flatMapSequential(trace -> earlierTurns(trace)
+                        .map(turns -> toItem(trace, turns, dataset.type(), caseByTrace.get(trace.id()))),
+                        EARLIER_TURNS_CONCURRENCY)
                 .collectList()
                 .flatMap(items -> addItems(dataset.id(), version.id(), items)))
                 .then();
@@ -340,6 +343,8 @@ public class EvaluationStarterService {
                         .field(SortableFields.START_TIME)
                         .direction(Direction.DESC)
                         .build()))
+                // Attachments stay references, as on the case's own trace, and are not pulled in as base64.
+                .stripAttachments(true)
                 .exclude(Set.of())
                 .build())
                 .map(page -> page.content().stream()
@@ -518,7 +523,9 @@ public class EvaluationStarterService {
         Map<String, JsonNode> data = new LinkedHashMap<>();
         JsonNode input = trace.input();
         if (type != DatasetType.TEST_SUITE) {
-            data.put(INPUT, input);
+            if (input != null) {
+                data.put(INPUT, input);
+            }
             if (trace.output() != null) {
                 data.put(RECORDED_OUTPUT, trace.output());
             }

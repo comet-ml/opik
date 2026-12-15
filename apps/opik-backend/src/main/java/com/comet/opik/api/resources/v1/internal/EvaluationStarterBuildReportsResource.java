@@ -35,8 +35,8 @@ import java.util.UUID;
 /**
  * Where an evaluation starter build reports its result. Internal, so it is reachable only from inside the
  * cluster: Ollie is its one caller. Unlike most {@code /v1/internal} resources it is authenticated by
- * {@code AuthFilter}, with the key of the user who asked for the build, which bounds the report to that user's
- * workspace.
+ * {@code AuthFilter}: Ollie calls with the key the Platform gave its pod, the workspace owner's, which bounds the
+ * report to that workspace. It is not the key of the user who asked for the build.
  */
 @Path("/v1/internal/evaluation-starters/builds")
 @Produces(MediaType.APPLICATION_JSON)

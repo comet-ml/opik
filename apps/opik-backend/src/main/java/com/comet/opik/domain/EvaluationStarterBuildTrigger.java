@@ -16,8 +16,11 @@ import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -58,9 +61,17 @@ class EvaluationStarterBuildTrigger {
             }
             return Optional.empty();
         } catch (ProcessingException exception) {
-            log.warn("Evaluation starter build '{}' trigger did not reach the Platform", request.buildId(),
+            if (ExceptionUtils.indexOfType(exception, ConnectException.class) >= 0
+                    || ExceptionUtils.indexOfType(exception, UnknownHostException.class) >= 0) {
+                log.warn("Evaluation starter build '{}' trigger did not reach the Platform", request.buildId(),
+                        exception);
+                return Optional.of(DID_NOT_START);
+            }
+            // The Platform may have started the build before the call broke. The build stays in progress, so its
+            // report still lands; without one it times out.
+            log.warn("Evaluation starter build '{}' trigger got no answer from the Platform", request.buildId(),
                     exception);
-            return Optional.of(DID_NOT_START);
+            return Optional.empty();
         }
     }
 }
