@@ -69,10 +69,7 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
                 ref={inputRef}
                 dimension="sm"
                 autoFocus={autoFocus}
-                className={cn(
-                  "pr-8 font-mono",
-                  hasError && "border-destructive",
-                )}
+                className={cn("pr-8", hasError && "border-destructive")}
                 placeholder="Type a field or usage key"
                 value={value}
               />
