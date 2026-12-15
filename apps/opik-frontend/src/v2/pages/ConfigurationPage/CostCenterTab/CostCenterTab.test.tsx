@@ -5224,6 +5224,19 @@ describe("CostCenterTab", () => {
         expect(screen.queryByRole("button", { name: "Edit field" })).toBeNull();
       });
 
+      it("takes Enter in the name as Done", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        editFieldOf("Web searches");
+        const name = screen.getByLabelText("Name");
+        fireEvent.change(name, { target: { value: "Searches" } });
+        fireEvent.keyDown(name, { key: "Enter" });
+
+        expect(rateInput("Searches")).toBeInTheDocument();
+      });
+
       it("won't take an empty name", () => {
         withRates();
         renderTab(ADMIN);

@@ -60,6 +60,9 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
     };
   }, [draft, isValid, isChanged, name, unit, ratePer]);
 
+  const done = () =>
+    isChanged ? onDone({ label: name, unit, rate_per: ratePer }) : onCancel();
+
   return (
     <>
       <div className="flex flex-col">
@@ -76,6 +79,11 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
           value={label}
           maxLength={MAX_LABEL_LENGTH}
           onChange={(event) => setLabel(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            if (isValid) done();
+          }}
         />
         <p className="comet-body-xs text-muted-slate">
           {usedBy > 1
@@ -126,15 +134,7 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
         <Button variant="outline" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button
-          size="sm"
-          disabled={!isValid}
-          onClick={() =>
-            isChanged
-              ? onDone({ label: name, unit, rate_per: ratePer })
-              : onCancel()
-          }
-        >
+        <Button size="sm" disabled={!isValid} onClick={done}>
           Done
         </Button>
       </div>
