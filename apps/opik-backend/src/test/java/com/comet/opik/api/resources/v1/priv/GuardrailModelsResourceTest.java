@@ -1701,14 +1701,45 @@ class GuardrailModelsResourceTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("writes")
-    @DisplayName("Every write needs the workspace settings permission")
-    void writeWithoutWorkspaceSettingsPermissionIsForbidden(Call call) {
+    @DisplayName("Every write needs the guardrail policy update permission")
+    void writeWithoutGuardrailPolicyUpdatePermissionIsForbidden(Call call) {
         var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
         AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
-                WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
 
         try (var response = send(workspace, call)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("reads")
+    @DisplayName("Every read needs the guardrail policy view permission")
+    void readWithoutGuardrailPolicyViewPermissionIsForbidden(Call call) {
+        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW.getValue());
+
+        try (var response = send(workspace, call)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        }
+    }
+
+    @Test
+    @DisplayName("Writing a model does not need the workspace settings permission")
+    void writeWithoutWorkspaceSettingsPermissionIsAllowed() {
+        // A Write member: denied workspace settings, granted everything else.
+        var workspace = newWorkspace();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE.getValue());
+
+        var id = create(workspace, newName());
+        try (var response = request(workspace, "/" + id).method("PATCH",
+                Entity.json(GuardrailModelUpdate.builder().description(randomUUID().toString()).build()))) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+        }
+        try (var response = request(workspace, "/" + id).delete()) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NO_CONTENT);
         }
     }
 

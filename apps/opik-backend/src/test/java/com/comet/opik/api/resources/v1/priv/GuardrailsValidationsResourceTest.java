@@ -23,6 +23,7 @@ import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -368,6 +369,26 @@ class GuardrailsValidationsResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
             assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class).getMessage())
                     .isEqualTo("Guardrails is available on the Enterprise plan");
+        }
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
+    }
+
+    @Test
+    @DisplayName("running checks and logging their results need the guardrail policy view permission")
+    void validateAndBatch__whenGuardrailPolicyViewDenied__thenForbidden() {
+        var apiKey = randomUUID().toString();
+        var workspaceName = randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW.getValue());
+
+        try (var response = guardrailsResourceClient.validate(request(descriptor(GuardrailType.PROMPT_INJECTION, "{}")),
+                apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+        }
+        var guardrails = new GuardrailsGenerator().generateGuardrailsForTrace(idGenerator.generateId(),
+                idGenerator.generateId(), randomUUID().toString());
+        try (var response = guardrailsResourceClient.sendAddBatch(guardrails, apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
         }
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
     }
