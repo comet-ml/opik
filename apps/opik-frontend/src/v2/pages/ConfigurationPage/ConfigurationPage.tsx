@@ -11,6 +11,7 @@ import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Tag } from "@/ui/tag";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 const DEFAULT_TAB = CONFIGURATION_TABS.FEEDBACK_DEFINITIONS;
 
@@ -21,6 +22,9 @@ const ConfigurationPage = () => {
     (state) => state.CollaboratorsTabTrigger,
   );
   const CollaboratorsTab = usePluginsStore((state) => state.CollaboratorsTab);
+  const CostCenterTabTrigger = usePluginsStore(
+    (state) => state.CostCenterTabTrigger,
+  );
   // Only the Comet plugin installs the Members tab. Inside Comet, prices are set on EM's admin page, so this tab is
   // for self-hosted Opik only.
   const isInsideComet = Boolean(CollaboratorsTab);
@@ -28,6 +32,7 @@ const ConfigurationPage = () => {
     FeatureToggleKeys.MODEL_PRICES_ENABLED,
   );
   const isCostCenterShown = isModelPricesEnabled && !isInsideComet;
+  const isCostCenterLinkShown = isModelPricesEnabled && isInsideComet;
 
   useEffect(() => {
     if (!tab) {
@@ -78,6 +83,16 @@ const ConfigurationPage = () => {
                   Organization
                 </Tag>
               </TabsTrigger>
+            )}
+            {isCostCenterLinkShown && CostCenterTabTrigger && (
+              <CostCenterTabTrigger
+                onClick={() =>
+                  trackEvent(OpikEvent.COST_CENTER_LINK_CLICKED, {
+                    source: "configuration",
+                    target: "em",
+                  })
+                }
+              />
             )}
             <TabsTrigger
               variant="underline"
