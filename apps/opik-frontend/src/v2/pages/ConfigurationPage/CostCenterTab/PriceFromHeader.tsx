@@ -31,6 +31,7 @@ const PriceFromLegend: React.FC = () => (
             type={type}
             label={label ?? catalogTypeLabel(type)}
             size="sm"
+            className="w-full"
           />
         </span>
         <span className="comet-body-xs">{meaning}</span>
