@@ -3657,11 +3657,12 @@ class SpansResourceTest {
             var storedSpan = spanResourceClient.getById(id, TEST_WORKSPACE, API_KEY, true);
             spanResourceClient.updateSpan(id, update.apply(storedSpan), API_KEY, TEST_WORKSPACE);
 
-            var keptAttachments = listAttachments.get();
-            assertThat(keptAttachments)
-                    .extracting(attachment -> StringUtils.substringBefore(attachment.fileName(), "-attachment-"))
-                    .containsExactlyInAnyOrderElementsOf(keptFields);
-            assertThat(attachments).containsAll(keptAttachments);
+            var expectedAttachments = attachments.stream()
+                    .filter(attachment -> keptFields
+                            .contains(StringUtils.substringBefore(attachment.fileName(), "-attachment-")))
+                    .toList();
+            assertThat(expectedAttachments).hasSameSizeAs(keptFields);
+            assertThat(listAttachments.get()).containsExactlyInAnyOrderElementsOf(expectedAttachments);
         }
 
         @Test

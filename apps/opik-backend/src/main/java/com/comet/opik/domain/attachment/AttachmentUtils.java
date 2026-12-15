@@ -50,7 +50,8 @@ public class AttachmentUtils {
      *
      * Example: input-attachment-1-1234567890.jpg
      */
-    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = CONTEXT_PATTERN + "-attachment-\\d+-\\d+\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = "%s-attachment-\\d+-\\d+\\.\\w+"
+            .formatted(CONTEXT_PATTERN);
 
     /**
      * A regex pattern that identifies valid filenames for Python SDK-extracted attachments.
@@ -65,8 +66,8 @@ public class AttachmentUtils {
      * - input-attachment-1-1234567890.png
      * - output-attachment-5-1234567890-sdk.json
      */
-    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = CONTEXT_PATTERN
-            + "-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = "%s-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+"
+            .formatted(CONTEXT_PATTERN);
 
     /**
      * Pattern for validating auto-stripped attachment filenames (whole string match).
