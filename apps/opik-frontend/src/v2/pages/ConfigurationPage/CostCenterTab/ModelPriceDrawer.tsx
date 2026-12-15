@@ -33,7 +33,6 @@ import {
   ANY_PROVIDER_LABEL,
   BuiltInPrice,
   CACHE_FIELDS,
-  MAX_FIELDS,
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
@@ -1486,29 +1485,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     {problem.message}
                   </p>
                 ))}
-            {(canAddPrice || hasRates) && (
-              <div className="flex items-center justify-between gap-3">
-                {canAddPrice ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={hasRates ? addRate : addLine}
-                  >
-                    <Plus className="mr-1.5 size-3.5" />
-                    Add price
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                {hasRates && (
-                  <span className="comet-body-xs flex items-center gap-1 text-muted-slate">
-                    {`${ownFieldCount + newFields.length} of ${MAX_FIELDS} custom fields`}
-                    <ExplainerIcon
-                      description={`Your organization can have up to ${MAX_FIELDS} custom fields. A field no model prices any more is removed when you save.`}
-                    />
-                  </span>
-                )}
-              </div>
+            {canAddPrice && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={hasRates ? addRate : addLine}
+              >
+                <Plus className="mr-1.5 size-3.5" />
+                Add price
+              </Button>
             )}
           </div>
         )}

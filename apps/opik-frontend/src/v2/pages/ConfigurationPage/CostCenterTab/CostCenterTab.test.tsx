@@ -4245,6 +4245,29 @@ describe("CostCenterTab", () => {
         );
       });
 
+      it("lists the organization's custom fields from the toolbar, with the limit", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: "Custom fields" }));
+
+        const list = screen.getByRole("list", { name: "Custom fields" });
+        expect(list).toHaveTextContent(
+          "Web searchesweb_search_requests · per 1K requests · 1 model",
+        );
+        expect(list).not.toHaveTextContent("Audio input tokens");
+        expect(screen.getByText("1 of 50")).toBeInTheDocument();
+      });
+
+      it("offers no custom fields list while custom rates are off", () => {
+        withRates(false);
+        renderTab(ADMIN);
+
+        expect(
+          screen.queryByRole("button", { name: "Custom fields" }),
+        ).toBeNull();
+      });
+
       it("offers no field columns while custom rates are off", async () => {
         withRates(false);
         renderTab(ADMIN);
@@ -4902,21 +4925,6 @@ describe("CostCenterTab", () => {
           "1K requestsCan't change once a model prices it.",
         );
         expect(screen.queryByLabelText("Unit")).toBeNull();
-      });
-
-      it("counts the organization's custom fields toward the limit, with one being added", () => {
-        withRates();
-        renderTab(ADMIN);
-
-        openRow("gpt-4o");
-        expect(screen.getByText("1 of 50 custom fields")).toBeInTheDocument();
-        fireEvent.blur(addPrice("tool_calls"));
-        fireEvent.click(
-          within(popover()).getByRole("button", { name: "Cancel" }),
-        );
-        fireEvent.change(rateInput("Tool calls"), { target: { value: "1" } });
-
-        expect(screen.getByText("2 of 50 custom fields")).toBeInTheDocument();
       });
 
       it("offers no edit on a built-in field", () => {

@@ -51,6 +51,7 @@ import useSaveModelPrices from "./useSaveModelPrices";
 import { useToast } from "@/ui/use-toast";
 import HistorySheet from "./HistorySheet";
 import { toCsvExportRows, toExportRows } from "./exportPrices";
+import CustomFieldsButton from "./CustomFieldsButton";
 import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
@@ -506,6 +507,9 @@ const CostCenterTab: React.FC = () => {
               order={shownColumnsOrder}
               onOrderChange={setColumnsOrder}
             />
+            {customRatesEnabled && list && (
+              <CustomFieldsButton fields={list.fields ?? []} rows={list.rows} />
+            )}
             {historyEntries.length > 0 && (
               <TooltipWrapper content="History">
                 <Button
