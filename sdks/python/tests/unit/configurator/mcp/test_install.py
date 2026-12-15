@@ -500,6 +500,47 @@ def test_setup_mcp_server__open_source_opik_serves_it__installs_it_without_sign_
     assert "no sign-in" in args["view"].said
 
 
+def test_setup_mcp_server__open_server__next_steps_ask_for_no_sign_in(monkeypatch):
+    monkeypatch.setattr(
+        install.mcp_detection,
+        "detect_open_source_mcp_server",
+        lambda **kwargs: "http://localhost:5173/api/v1/mcp",
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+
+    report = install.setup_mcp_server(
+        **_make_args(api_key=None, api_url="http://localhost:5173/api/", use_local=True)
+    )
+
+    assert report.registered == ("cursor",)
+    assert "sign in" not in " ".join(report.next_steps)
+
+
+def test_setup_mcp_server__comet_on_localhost__keeps_its_hosted_server(monkeypatch):
+    """A port-forwarded Comet has a localhost address and still asks for a sign-in."""
+    mcp_url = "http://localhost:8080/opik/api/v1/mcp"
+    monkeypatch.setattr(
+        install.mcp_detection, "detect_hosted_mcp_server", lambda **kwargs: mcp_url
+    )
+    install_spy = mock.Mock(return_value=targets.InstallResult("Cursor", True, "Added"))
+    monkeypatch.setattr(targets, "HOST_TARGETS", [_target("cursor", True, install_spy)])
+    monkeypatch.setattr("builtins.input", lambda message: "y")
+
+    install.setup_mcp_server(
+        **_make_args(
+            api_key=None,
+            base_url="http://localhost:8080/",
+            api_url="http://localhost:8080/opik/api/",
+            use_local=True,
+            self_hosted_comet=True,
+        )
+    )
+
+    assert install_spy.call_args.args[0] == spec.RemoteServerSpec(url=mcp_url)
+
+
 def test_setup_mcp_server__open_source_opik_under_opik_root_path__installs_it_without_sign_in(
     monkeypatch,
 ):

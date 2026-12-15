@@ -132,7 +132,8 @@ def setup_mcp_server(
     hosted_needs_sign_in = False
     if not force_local_server:
         with display.step("Looking for a hosted Opik MCP server"):
-            if not use_local:
+            # `use_local` is any localhost address, a port-forwarded Comet included.
+            if not use_local or self_hosted_comet:
                 hosted_mcp_url = mcp_detection.detect_hosted_mcp_server(
                     base_url=base_url,
                     api_url=api_url,

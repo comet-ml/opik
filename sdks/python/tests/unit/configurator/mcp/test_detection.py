@@ -16,8 +16,9 @@ _VALID_METADATA = {
 
 
 class _Response:
-    def __init__(self, status_code, json_data=None, json_error=False):
+    def __init__(self, status_code, json_data=None, json_error=False, history=()):
         self.status_code = status_code
+        self.history = list(history)
         self._json_data = json_data
         self._json_error = json_error
 
@@ -245,8 +246,16 @@ def test_detect_open_source__server_answers_json_rpc__returns_mcp_url(monkeypatc
         _Response(200, json_error=True),
         _Response(200, json_data={"content": []}),
         httpx.ConnectError("refused"),
+        _Response(406, json_data=_JSON_RPC_ERROR, history=[_Response(301)]),
     ],
-    ids=["not-found", "sign-in-challenge", "html", "other-json", "unreachable"],
+    ids=[
+        "not-found",
+        "sign-in-challenge",
+        "html",
+        "other-json",
+        "unreachable",
+        "redirected",
+    ],
 )
 def test_detect_open_source__no_open_mcp_server__returns_none(monkeypatch, answer):
     _patch_open_source_probe(monkeypatch, answer)

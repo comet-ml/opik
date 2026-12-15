@@ -113,7 +113,8 @@ def serves_mcp_without_sign_in(mcp_url: str, check_tls_certificate: bool) -> boo
     except (httpx.HTTPError, OSError):
         LOGGER.debug("Could not probe for an MCP server at %s", mcp_url, exc_info=True)
         return False
-    if response.status_code in (401, 403, 404):
+    # An AI client sends POST, which a redirect can turn into a GET.
+    if response.history or response.status_code in (401, 403, 404):
         return False
     try:
         body = response.json()
