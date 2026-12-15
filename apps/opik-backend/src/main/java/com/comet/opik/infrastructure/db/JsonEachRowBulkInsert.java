@@ -13,6 +13,7 @@ import com.fasterxml.jackson.core.StreamWriteConstraints;
 import com.fasterxml.jackson.core.io.SerializedString;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
@@ -22,10 +23,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import reactor.core.publisher.Mono;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.function.Function;
@@ -74,6 +75,7 @@ import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils
 public class JsonEachRowBulkInsert {
 
     private static final SerializedString EMPTY_ROOT_SEPARATOR = new SerializedString("");
+    private static final char ROW_SEPARATOR = '\n';
 
     private final Client clickHouseClient;
 
@@ -89,12 +91,9 @@ public class JsonEachRowBulkInsert {
      * date/duration handling and the {@code JavaTimeModule} — which {@code OpikApplication} applies to the
      * Dropwizard mapper bound here.
      *
-     * <p>{@code FLUSH_AFTER_WRITE_VALUE} is left <b>enabled</b>, which is the library default and
-     * load-bearing for the framing in {@link #writeRows}: rows go through the generator's own buffer
-     * while the row separator is written straight to the {@link BufferedWriter}, so without a flush per
-     * row the separator would overtake the row it is supposed to follow and merge two rows into one
-     * malformed document. The generator's {@code FLUSH_PASSED_TO_STREAM} is disabled instead, so that
-     * flush empties the generator into the {@link BufferedWriter} without draining the writer itself.
+     * <p>{@code FLUSH_AFTER_WRITE_VALUE} is <b>disabled</b>: {@link #writeRows} writes each row's separator through
+     * the generator too, so rows and separators leave its buffer in order with no flush per row. The generator's
+     * buffer has a fixed size and writes through when full, so a large row still streams.
      */
     @Inject
     public JsonEachRowBulkInsert(@NonNull Client clickHouseClient, @NonNull ObjectMapper objectMapper) {
@@ -106,7 +105,7 @@ public class JsonEachRowBulkInsert {
                         .maxNestingDepth(objectMapper.getFactory().streamWriteConstraints().getMaxNestingDepth() + 1)
                         .build())
                 .build();
-        this.rowWriter = objectMapper.writer();
+        this.rowWriter = objectMapper.writer().without(SerializationFeature.FLUSH_AFTER_WRITE_VALUE);
     }
 
     /**
@@ -206,44 +205,34 @@ public class JsonEachRowBulkInsert {
      */
     private <T> void write(OutputStream body, Collection<T> items, Function<T, ObjectNode> rowMapper)
             throws IOException {
-        writeRows(new BufferedWriter(new OutputStreamWriter(body, StandardCharsets.UTF_8)), items, rowMapper);
+        writeRows(new OutputStreamWriter(body, StandardCharsets.UTF_8), items, rowMapper);
     }
 
     /**
      * Writes the batch as newline-delimited JSON rows into {@code writer}, which the caller owns, and flushes it.
-     *
-     * <p>Note {@link BufferedWriter#newLine()} writes {@code System.lineSeparator()}, so the row
-     * terminator follows the platform rather than being a fixed {@code '\n'}. ClickHouse accepts the
-     * {@code \r\n} that produces on Windows — JSONEachRow treats the {@code \r} as inter-row
-     * whitespace — and the backend runs on Linux, where the two are the same byte.
+     * Each row is followed by {@code '\n'}, written through the generator so it can't overtake its row.
      */
-    private <T> void writeRows(BufferedWriter writer, Collection<T> items, Function<T, ObjectNode> rowMapper)
+    private <T> void writeRows(Writer writer, Collection<T> items, Function<T, ObjectNode> rowMapper)
             throws IOException {
 
         // A resource so a row that fails to serialize still releases the generator's buffer back to Jackson's
         // recycler on the way out.
         try (var generator = rowFactory.createGenerator(writer)) {
 
-            // Both set before anything is written, since they govern what close() and flush() do.
             // The generator writes into, but does not own, the writer; left enabled, closing the generator
             // would close the writer under it.
             generator.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
-            // Keep the per-row flush from draining the BufferedWriter as well, which would leave it
-            // buffering nothing.
-            generator.disable(JsonGenerator.Feature.FLUSH_PASSED_TO_STREAM);
             // Jackson's default root separator is a space, which would prepend one to every row
-            // after the first. The separator that matters is written by newLine() below.
+            // after the first. The separator that matters is the '\n' written after each row.
             generator.setRootValueSeparator(EMPTY_ROOT_SEPARATOR);
 
             for (T item : items) {
-                // writeValue flushes the generator into the writer (FLUSH_AFTER_WRITE_VALUE), so the
-                // row is fully written before its terminator goes in after it.
                 rowWriter.writeValue(generator, rowMapper.apply(item));
-                writer.newLine();
+                generator.writeRaw(ROW_SEPARATOR);
             }
 
-            // FLUSH_AFTER_WRITE_VALUE has already drained the generator into the writer after every row, so this
-            // pushes the rest of the batch to the writer's target.
+            // Pushes the generator's buffer into the writer, then the writer's into the body.
+            generator.flush();
             writer.flush();
         }
     }

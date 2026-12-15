@@ -14,6 +14,9 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -46,7 +49,47 @@ public class CostService {
      */
     public static PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull PriceLayers layers) {
-        Estimate estimate = estimateCost(modelName, provider, usage, layers);
+        return price(modelName, provider, usage, metadata, layers, null);
+    }
+
+    /** Prices the spans of one batch, resolving each model and provider once for the batch. */
+    public static BatchPricer batchPricer(@NonNull PriceLayers layers) {
+        return new BatchPricer(layers);
+    }
+
+    /**
+     * {@link #price} for the spans of one batch. A batch repeats a few models, and a model's provider and price
+     * depend only on the model, the provider and the batch's price layers, so each pair is resolved once. Used by
+     * one thread: the rows of a batch are mapped one after another.
+     */
+    public static final class BatchPricer {
+        private final PriceLayers layers;
+        private final Map<List<String>, Optional<String>> providers = new HashMap<>();
+        private final Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
+
+        private BatchPricer(PriceLayers layers) {
+            this.layers = layers;
+        }
+
+        public PriceLayers layers() {
+            return layers;
+        }
+
+        public PricedCost price(@Nullable String modelName, @Nullable String provider,
+                @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata) {
+            return CostService.price(modelName, provider, usage, metadata, layers, this);
+        }
+
+        private Optional<String> resolveProvider(@Nullable String provider, @Nullable String modelName) {
+            return providers.computeIfAbsent(Arrays.asList(provider, modelName),
+                    __ -> ProviderRegistry.resolve(provider, modelName));
+        }
+    }
+
+    private static PricedCost price(@Nullable String modelName, @Nullable String provider,
+            @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, PriceLayers layers,
+            @Nullable BatchPricer batch) {
+        Estimate estimate = estimateCost(modelName, provider, usage, layers, batch);
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
@@ -66,11 +109,13 @@ public class CostService {
 
     // Pricing runs while spans are ingested, so it never fails the caller: an error while pricing gives no estimate.
     private static Estimate estimateCost(@Nullable String modelName, @Nullable String provider,
-            @Nullable Map<String, Integer> usage, PriceLayers layers) {
+            @Nullable Map<String, Integer> usage, PriceLayers layers, @Nullable BatchPricer batch) {
         try {
-            Optional<String> resolvedProvider = ProviderRegistry.resolve(provider, modelName);
+            Optional<String> resolvedProvider = batch == null
+                    ? ProviderRegistry.resolve(provider, modelName)
+                    : batch.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, layers);
+                    resolvedProvider, layers, batch == null ? null : batch.matches);
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,

@@ -12,7 +12,9 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.annotation.Nullable;
 
+import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -63,12 +65,25 @@ class PriceLookupMetrics {
 
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers) {
+        return resolveForProvider(modelName, resolvedProvider, layers, null);
+    }
+
+    /**
+     * Like {@link #resolveForProvider(String, Optional, PriceLayers)}, answering from {@code matches} when it already
+     * holds the model and provider. Each lookup is still counted and timed, a cached one included, so the metrics keep
+     * counting spans.
+     */
+    Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
+            @NonNull PriceLayers layers, @Nullable Map<List<Object>, Optional<PriceMatch>> matches) {
         // Most spans name no model: counting them as lookups would bury the real misses under source none.
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
         long start = System.nanoTime();
-        Optional<PriceMatch> match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
+        Optional<PriceMatch> match = matches == null
+                ? ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers)
+                : matches.computeIfAbsent(Arrays.asList(modelName, resolvedProvider),
+                        __ -> ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers));
         double seconds = (System.nanoTime() - start) / 1e9;
         if (match.isEmpty()) {
             duration.record(seconds, noPriceSource);
