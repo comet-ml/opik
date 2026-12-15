@@ -33,6 +33,16 @@ public class AttachmentUtils {
     public static final String KEY_TEMPLATE = "opik/attachment/workspaces/{workspaceId}/projects/{projectId}/{entity_type}s/{entity_id}/files/{file_name}";
 
     /**
+     * Names of the fields attachments are stripped from. Each one is the context that starts the attachment filename.
+     */
+    static final String INPUT_CONTEXT = "input";
+    static final String OUTPUT_CONTEXT = "output";
+    static final String METADATA_CONTEXT = "metadata";
+
+    private static final String CONTEXT_PATTERN = "(?:%s|%s|%s)".formatted(
+            INPUT_CONTEXT, OUTPUT_CONTEXT, METADATA_CONTEXT);
+
+    /**
      * Base pattern for attachment filenames without anchors or brackets.
      * Format: {context}-attachment-{number}-{timestamp}.{extension}
      * Where context is one of: input, output, metadata
@@ -40,7 +50,7 @@ public class AttachmentUtils {
      *
      * Example: input-attachment-1-1234567890.jpg
      */
-    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = "(?:input|output|metadata)-attachment-\\d+-\\d+\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_BASE_PATTERN = CONTEXT_PATTERN + "-attachment-\\d+-\\d+\\.\\w+";
 
     /**
      * A regex pattern that identifies valid filenames for Python SDK-extracted attachments.
@@ -55,7 +65,8 @@ public class AttachmentUtils {
      * - input-attachment-1-1234567890.png
      * - output-attachment-5-1234567890-sdk.json
      */
-    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = "(?:input|output|metadata)-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+";
+    private static final String ATTACHMENT_FILENAME_SDK_SUPPORT_PATTERN = CONTEXT_PATTERN
+            + "-attachment-\\d+-\\d+(?:-sdk)?\\.\\w+";
 
     /**
      * Pattern for validating auto-stripped attachment filenames (whole string match).
@@ -124,9 +135,9 @@ public class AttachmentUtils {
             JsonNode input, JsonNode output, JsonNode metadata) {
         var candidates = filterAutoStrippedAttachments(attachments).stream()
                 .filter(attachment -> switch (StringUtils.substringBefore(attachment.fileName(), "-")) {
-                    case "input" -> input != null;
-                    case "output" -> output != null;
-                    case "metadata" -> metadata != null;
+                    case INPUT_CONTEXT -> input != null;
+                    case OUTPUT_CONTEXT -> output != null;
+                    case METADATA_CONTEXT -> metadata != null;
                     default -> false;
                 })
                 .toList();

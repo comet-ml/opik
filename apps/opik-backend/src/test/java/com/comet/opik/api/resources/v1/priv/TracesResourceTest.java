@@ -5133,12 +5133,11 @@ class TracesResourceTest {
             var storedTrace = traceResourceClient.getById(id, TEST_WORKSPACE, API_KEY, true);
             traceResourceClient.updateTrace(id, update.apply(storedTrace), API_KEY, TEST_WORKSPACE);
 
-            var expectedAttachments = attachments.stream()
-                    .filter(attachment -> keptFields
-                            .contains(StringUtils.substringBefore(attachment.fileName(), "-attachment-")))
-                    .toList();
-            assertThat(expectedAttachments).hasSameSizeAs(keptFields);
-            assertThat(listAttachments.get()).containsExactlyInAnyOrderElementsOf(expectedAttachments);
+            var keptAttachments = listAttachments.get();
+            assertThat(keptAttachments)
+                    .extracting(attachment -> StringUtils.substringBefore(attachment.fileName(), "-attachment-"))
+                    .containsExactlyInAnyOrderElementsOf(keptFields);
+            assertThat(attachments).containsAll(keptAttachments);
         }
 
         @Test

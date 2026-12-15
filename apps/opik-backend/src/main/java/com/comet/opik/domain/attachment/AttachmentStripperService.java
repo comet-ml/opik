@@ -286,11 +286,11 @@ public class AttachmentStripperService {
 
         // Create context records for each field (input, output, metadata)
         AttachmentContext inputCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "input");
+                AttachmentUtils.INPUT_CONTEXT);
         AttachmentContext outputCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "output");
+                AttachmentUtils.OUTPUT_CONTEXT);
         AttachmentContext metadataCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "metadata");
+                AttachmentUtils.METADATA_CONTEXT);
 
         Mono<Optional<JsonNode>> inputMono = processField(input, inputCtx);
         Mono<Optional<JsonNode>> outputMono = processField(output, outputCtx);
