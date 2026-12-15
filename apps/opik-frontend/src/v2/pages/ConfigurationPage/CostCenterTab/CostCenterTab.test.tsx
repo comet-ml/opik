@@ -418,7 +418,9 @@ describe("CostCenterTab", () => {
       openRow("acme-llama-70b");
 
       expect(priceInput("Input")).toHaveAttribute("readonly");
-      expect(screen.queryByRole("radio", { name: "Own price" })).toBeNull();
+      expect(
+        screen.queryByRole("radio", { name: /^Your (price|model)$/ }),
+      ).toBeNull();
       expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
 
@@ -1503,14 +1505,20 @@ describe("CostCenterTab", () => {
       const { unmount } = renderTab(ADMIN);
 
       openRow("acme-llama-70b");
-      expect(screen.queryByRole("radio", { name: "Alias" })).toBeNull();
+      expect(
+        screen.queryByRole("radio", { name: "Same as another model" }),
+      ).toBeNull();
 
       unmount();
       renderTab(ADMIN);
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
 
-      expect(screen.getByRole("radio", { name: "Own price" })).toBeChecked();
-      expect(screen.getByRole("radio", { name: "Alias" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
+      ).toBeChecked();
+      expect(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      ).toBeInTheDocument();
     });
 
     it("titles a new model by what is being added", () => {
@@ -1521,10 +1529,14 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       expect(title()).toBe("New custom model");
 
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       expect(title()).toBe("New alias");
 
-      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
+      );
       expect(title()).toBe("New custom model");
     });
 
@@ -1546,7 +1558,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      const alias = screen.getByRole("radio", { name: "Alias" });
+      const alias = screen.getByRole("radio", {
+        name: "Same as another model",
+      });
       act(() => alias.focus());
       fireEvent.click(alias);
       const onProvider = screen.getByLabelText("On provider");
@@ -1848,7 +1862,9 @@ describe("CostCenterTab", () => {
       expect(screen.getByText("Empty = any provider")).toBeVisible();
       fireEvent.keyDown(provider, { key: "Escape" });
 
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       fireEvent.focus(screen.getByLabelText("On provider"));
       expect(
         await screen.findByRole("option", { name: "openai" }),
@@ -2003,7 +2019,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
       fireEvent.click(
@@ -2018,7 +2036,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
       fireEvent.keyDown(pricedLike, { key: "z" });
@@ -2035,7 +2055,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
       expect(
@@ -2061,7 +2083,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       const modelName = screen.getByLabelText("Model name");
       fireEvent.focus(modelName);
       fireEvent.change(modelName, { target: { value: "gpt" } });
@@ -2079,15 +2103,19 @@ describe("CostCenterTab", () => {
       ).toBeInTheDocument();
     });
 
-    it("suggests names again after switching back to Own price", async () => {
+    it("suggests names again after switching back to its own price", async () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "gpt-4o" },
       });
-      fireEvent.click(screen.getByRole("radio", { name: "Own price" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
+      );
 
       const modelName = screen.getByLabelText("Model name");
       expect(modelName).toHaveValue("gpt-4o");
@@ -2104,7 +2132,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(screen.getByRole("radio", { name: "Alias" }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Same as another model" }),
+      );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "team-gpt" },
       });

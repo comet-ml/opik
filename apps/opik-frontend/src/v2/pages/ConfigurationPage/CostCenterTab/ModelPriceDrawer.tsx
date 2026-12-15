@@ -3,6 +3,7 @@ import uniqBy from "lodash/uniqBy";
 import {
   Calendar,
   Info,
+  Link2,
   Lock,
   Pin,
   PinOff,
@@ -36,6 +37,7 @@ import {
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
+  catalogTypeLabel,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
@@ -96,6 +98,7 @@ import { PriceFieldGroup, PriceFieldOption } from "./PriceFieldCombobox";
 import { FieldEdit } from "./FieldEditPopover";
 import UsageHint from "./UsageHint";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
+import { TYPE_ICON } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
@@ -260,6 +263,16 @@ const rateLinesOf = (
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
 const FIELD_PROBLEM_INDEX = /^fields\[(\d+)\]/;
 
+// Literal classes, so Tailwind finds them: the picked kind takes its tag's colours from the table.
+const TYPE_TOGGLE_ON: Partial<Record<CatalogType, string>> = {
+  override:
+    "data-[state=on]:bg-[var(--tag-yellow-bg)] data-[state=on]:text-[var(--tag-yellow-text)] hover:data-[state=on]:bg-[var(--tag-yellow-bg)] active:data-[state=on]:bg-[var(--tag-yellow-bg)]",
+  custom:
+    "data-[state=on]:bg-[var(--tag-green-bg)] data-[state=on]:text-[var(--tag-green-text)] hover:data-[state=on]:bg-[var(--tag-green-bg)] active:data-[state=on]:bg-[var(--tag-green-bg)]",
+  alias:
+    "data-[state=on]:bg-[var(--tag-blue-bg)] data-[state=on]:text-[var(--tag-blue-text)] hover:data-[state=on]:bg-[var(--tag-blue-bg)] active:data-[state=on]:bg-[var(--tag-blue-bg)]",
+};
+
 const NEW_FIELD_OPTION = "new";
 const PRICE_OPTION = "price:";
 const FIELD_OPTION = "field:";
@@ -387,6 +400,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (kind === "fixed" ? findBuiltIn(builtIns, model, provider) : undefined),
     [entry, builtIns, model, provider, kind],
   );
+  // What the table will call the model once it's saved with its own prices.
+  const ownType: CatalogType = findBuiltIn(builtIns, model, provider)
+    ? "override"
+    : "custom";
+  const OwnTypeIcon = TYPE_ICON[ownType];
   const type = entry
     ? typeOf(loaded.row, identityBuiltIn)
     : builtIn
@@ -669,7 +687,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           .map((field) => ({
             value: `${PRICE_OPTION}${field}`,
             label: PRICE_LABELS[field],
-            detail: `${LITELLM_KEYS[field]} · per 1M tokens`,
+            detail: `${LITELLM_KEYS[field]} · per ${describeRatePer(1_000_000, "token")}`,
           })),
       },
       {
@@ -1177,11 +1195,21 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             variant="secondary"
             className="!-mb-2 !mt-3 w-fit"
           >
-            <ToggleGroupItem value="fixed" size="xs">
-              Own price
+            <ToggleGroupItem
+              value="fixed"
+              size="xs"
+              className={cn("gap-1", TYPE_TOGGLE_ON[ownType])}
+            >
+              <OwnTypeIcon className="size-3.5" />
+              {catalogTypeLabel(ownType)}
             </ToggleGroupItem>
-            <ToggleGroupItem value="alias" size="xs" className="gap-1">
-              Alias
+            <ToggleGroupItem
+              value="alias"
+              size="xs"
+              className={cn("gap-1", TYPE_TOGGLE_ON.alias)}
+            >
+              <Link2 className="size-3.5" />
+              {catalogTypeLabel("alias")}
               <ExplainerIcon
                 {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_a_model_alias]}
               />
