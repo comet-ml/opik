@@ -29,7 +29,6 @@ env:
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
-  # PRs replay recorded LLM answers; main and manual runs call the providers.
   OPIK_TEST_LLM_MODE: ${{ github.event_name == 'pull_request' && 'replay' || 'live' }}
   OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
