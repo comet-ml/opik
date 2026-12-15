@@ -14,6 +14,7 @@ import javax.annotation.Nullable;
 
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,7 +66,7 @@ class PriceLookupMetrics {
 
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers) {
-        return resolveForProvider(modelName, resolvedProvider, layers, null);
+        return resolveForProvider(modelName, resolvedProvider, layers, new HashMap<>());
     }
 
     /**
@@ -74,16 +75,14 @@ class PriceLookupMetrics {
      * counting spans.
      */
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
-            @NonNull PriceLayers layers, @Nullable Map<List<Object>, Optional<PriceMatch>> matches) {
+            @NonNull PriceLayers layers, @NonNull Map<List<Object>, Optional<PriceMatch>> matches) {
         // Most spans name no model: counting them as lookups would bury the real misses under source none.
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
         long start = System.nanoTime();
-        Optional<PriceMatch> match = matches == null
-                ? ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers)
-                : matches.computeIfAbsent(Arrays.asList(modelName, resolvedProvider),
-                        __ -> ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers));
+        Optional<PriceMatch> match = matches.computeIfAbsent(Arrays.asList(modelName, resolvedProvider),
+                __ -> ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers));
         double seconds = (System.nanoTime() - start) / 1e9;
         if (match.isEmpty()) {
             duration.record(seconds, noPriceSource);

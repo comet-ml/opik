@@ -46,7 +46,7 @@ public class CostService {
      */
     public static PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull PriceLayers layers) {
-        return price(modelName, provider, usage, metadata, layers, null);
+        return batchPricer(layers).price(modelName, provider, usage, metadata);
     }
 
     /** Prices the spans of one batch, resolving each model and provider once for the batch. */
@@ -55,9 +55,8 @@ public class CostService {
     }
 
     static PricedCost price(@Nullable String modelName, @Nullable String provider,
-            @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, PriceLayers layers,
-            @Nullable BatchPricer batch) {
-        Estimate estimate = estimateCost(modelName, provider, usage, layers, batch);
+            @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull BatchPricer pricer) {
+        Estimate estimate = estimateCost(modelName, provider, usage, pricer);
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
@@ -77,13 +76,11 @@ public class CostService {
 
     // Pricing runs while spans are ingested, so it never fails the caller: an error while pricing gives no estimate.
     private static Estimate estimateCost(@Nullable String modelName, @Nullable String provider,
-            @Nullable Map<String, Integer> usage, PriceLayers layers, @Nullable BatchPricer batch) {
+            @Nullable Map<String, Integer> usage, BatchPricer pricer) {
         try {
-            Optional<String> resolvedProvider = batch == null
-                    ? ProviderRegistry.resolve(provider, modelName)
-                    : batch.resolveProvider(provider, modelName);
+            Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, layers, batch == null ? null : batch.matches());
+                    resolvedProvider, pricer.layers(), pricer.matches());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,

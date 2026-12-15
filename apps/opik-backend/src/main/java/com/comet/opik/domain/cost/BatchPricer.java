@@ -32,7 +32,7 @@ public final class BatchPricer {
 
     public PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata) {
-        return CostService.price(modelName, provider, usage, metadata, layers, this);
+        return CostService.price(modelName, provider, usage, metadata, this);
     }
 
     Optional<String> resolveProvider(@Nullable String provider, @Nullable String modelName) {
