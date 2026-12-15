@@ -374,8 +374,8 @@ class GuardrailsValidationsResourceTest {
     }
 
     @Test
-    @DisplayName("running checks and logging their results need the guardrail policy view permission")
-    void validateAndBatch__whenGuardrailPolicyViewDenied__thenForbidden() {
+    @DisplayName("running checks needs the guardrail policy view permission")
+    void validate__whenGuardrailPolicyViewDenied__thenForbidden() {
         var apiKey = randomUUID().toString();
         var workspaceName = randomUUID().toString();
         AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
@@ -385,12 +385,51 @@ class GuardrailsValidationsResourceTest {
                 apiKey, workspaceName)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
         }
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
+    }
+
+    @Test
+    @DisplayName("logging check results needs the guardrail policy view permission")
+    void guardrailsBatch__whenGuardrailPolicyViewDenied__thenForbidden() {
+        var apiKey = randomUUID().toString();
+        var workspaceName = randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW.getValue());
         var guardrails = new GuardrailsGenerator().generateGuardrailsForTrace(idGenerator.generateId(),
                 idGenerator.generateId(), randomUUID().toString());
+
         try (var response = guardrailsResourceClient.sendAddBatch(guardrails, apiKey, workspaceName)) {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
         }
-        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(DECIDE_PATH)));
+    }
+
+    @Test
+    @DisplayName("a member with view but not update runs checks and logs their results")
+    void validateAndBatch__whenOnlyGuardrailPolicyUpdateDenied__thenAllowed() {
+        var apiKey = randomUUID().toString();
+        var workspaceName = randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, randomUUID().toString(), USER);
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
+        mockWorkspaceFeatures(apiKey, workspaceName, true);
+        wireMock.server().stubFor(post(urlPathEqualTo(DECIDE_PATH)).willReturn(okJson(
+                "{\"request_id\":\"req_3\",\"cache_hit\":false,\"latency_ms\":10,"
+                        + "\"result\":{\"answers\":{\"0.injection\":{\"type\":\"noul\",\"noul\":0.01}}}}")));
+
+        try (var response = guardrailsResourceClient.validate(request(descriptor(GuardrailType.PROMPT_INJECTION, "{}")),
+                apiKey, workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+        }
+
+        var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                .id(null)
+                .projectName(randomUUID().toString())
+                .usage(null)
+                .feedbackScores(null)
+                .build();
+        var traceId = traceResourceClient.createTrace(trace, apiKey, workspaceName);
+        guardrailsResourceClient.addBatch(new GuardrailsGenerator().generateGuardrailsForTrace(traceId,
+                idGenerator.generateId(), trace.projectName()), apiKey, workspaceName);
     }
 
     @Test

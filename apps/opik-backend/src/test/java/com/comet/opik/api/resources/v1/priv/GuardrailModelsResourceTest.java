@@ -1726,6 +1726,20 @@ class GuardrailModelsResourceTest {
     }
 
     @Test
+    @DisplayName("A member with view but not update reads models, runs and datasets")
+    void readWithoutGuardrailPolicyUpdatePermissionIsAllowed() {
+        var workspace = newWorkspace();
+        var id = create(workspace, newName());
+        var runId = get(workspace, id).latestRun().id();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
+
+        assertThat(Stream.of("", "/" + id, "/" + id + "/runs", "/" + id + "/runs/" + runId,
+                "/" + id + "/runs/" + runId + "/dataset").map(path -> getStatus(workspace, path)))
+                .containsOnly(HttpStatus.SC_OK);
+    }
+
+    @Test
     @DisplayName("Writing a model does not need the workspace settings permission")
     void writeWithoutWorkspaceSettingsPermissionIsAllowed() {
         // A Write member: denied workspace settings, granted everything else.

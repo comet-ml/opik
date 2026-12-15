@@ -354,6 +354,21 @@ class GuardrailPoliciesResourceTest {
     }
 
     @Test
+    @DisplayName("a member with view but not update reads policies")
+    void readWithoutGuardrailPolicyUpdatePermissionIsAllowed() {
+        var workspace = newWorkspace();
+        var created = create(workspace, piiPolicy("support-bot"));
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
+                WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE.getValue());
+
+        for (var path : List.of("/" + created.id(), "")) {
+            try (var response = request(workspace, path).get()) {
+                assertThat(response.getStatus()).as(path).isEqualTo(HttpStatus.SC_OK);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("writing a policy does not need the workspace settings permission")
     void writeWithoutWorkspaceSettingsPermissionIsAllowed() {
         // A Write member: denied workspace settings, granted everything else.
