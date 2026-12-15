@@ -499,6 +499,7 @@ const CostCenterTab: React.FC = () => {
               generateFileName={(extension) => `model-prices.${extension}`}
             />
             <PriceColumnsButton
+              customFields={customRatesEnabled ? (list?.fields ?? []) : []}
               columns={priceColumns}
               selectedColumns={selectedColumns}
               onSelectionChange={setSelectedColumns}

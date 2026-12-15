@@ -4228,6 +4228,23 @@ describe("CostCenterTab", () => {
         ).toBeNull();
       });
 
+      it("counts the organization's hidden field columns with the hidden prices", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        expect(screen.getByTestId("hidden-price-columns")).toHaveTextContent(
+          /^\+3$/,
+        );
+        fireEvent.pointerMove(screen.getByTestId("columns-button"), {
+          pointerType: "mouse",
+        });
+        expect(
+          await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+        ).toHaveTextContent(
+          /^Columns · 3 price fields hidden: Cache read, Cache write, Web searches$/,
+        );
+      });
+
       it("offers no field columns while custom rates are off", async () => {
         withRates(false);
         renderTab(ADMIN);
