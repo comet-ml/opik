@@ -1641,6 +1641,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {customRatesEnabled && kind === "fixed" && (
           <UsageHint
             fields={formulaRates.map(({ field }) => field)}
+            provider={provider}
             hasTokenPrices={
               chargedPrices.has("input_price") ||
               chargedPrices.has("output_price")

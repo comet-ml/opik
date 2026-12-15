@@ -4447,6 +4447,43 @@ describe("CostCenterTab", () => {
       expect(hint).not.toHaveTextContent("audio_input_tokens");
     });
 
+    it("writes the usage example in Anthropic's keys for an Anthropic model, its cache apart from input", () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          ...loaded.rows,
+          {
+            id: "row-9",
+            model: "claude-team",
+            provider: "anthropic",
+            kind: "fixed",
+            input_price: "3",
+            output_price: "15",
+            cache_read_price: "0.3",
+            cache_write_price: "3.75",
+            custom_rates: [{ field_key: "web_search_requests", rate: "10" }],
+          },
+        ],
+      });
+      renderTab(ADMIN);
+
+      openRow("claude-team");
+      fireEvent.click(
+        screen.getByRole("button", { name: "What your spans should send" }),
+      );
+
+      const hint = screen.getByTestId("usage-hint");
+      expect(hint).toHaveTextContent(
+        '"input_tokens": 1200, "output_tokens": 400, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 100, "web_search_requests": 3',
+      );
+      expect(hint).not.toHaveTextContent("prompt_tokens");
+      expect(hint).toHaveTextContent(
+        "Cached tokens are counted apart from input_tokens.",
+      );
+    });
+
     it("asks for token counts in the usage example of a new model that pays built-in token prices", () => {
       withRates();
       renderTab(ADMIN);

@@ -6,8 +6,24 @@ import ExpandableHint from "./ExpandableHint";
 
 const EXAMPLE_AMOUNT = 3;
 
+const OPENAI_USAGE = {
+  input: "prompt_tokens",
+  output: "completion_tokens",
+  cached: "Cached tokens are counted inside prompt_tokens.",
+};
+
+// Opik reads these providers' usage in Anthropic's format, where input_tokens leaves the cache out (UsageFormats in
+// the backend); every other provider is read as OpenAI's, where prompt_tokens includes it.
+const ANTHROPIC_PROVIDERS = ["anthropic", "vertex_ai-anthropic_models"];
+const ANTHROPIC_USAGE = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cached: "Cached tokens are counted apart from input_tokens.",
+};
+
 type UsageHintProps = {
   fields: ModelPriceFieldDef[];
+  provider: string;
   hasTokenPrices: boolean;
   hasCacheRead: boolean;
   hasCacheWrite: boolean;
@@ -15,6 +31,7 @@ type UsageHintProps = {
 
 const UsageHint: React.FC<UsageHintProps> = ({
   fields,
+  provider,
   hasTokenPrices,
   hasCacheRead,
   hasCacheWrite,
@@ -23,11 +40,14 @@ const UsageHint: React.FC<UsageHintProps> = ({
   const sent = fields.filter((field) => field.unit !== "token");
   if (!sent.length) return null;
 
+  const format = ANTHROPIC_PROVIDERS.includes(provider.trim().toLowerCase())
+    ? ANTHROPIC_USAGE
+    : OPENAI_USAGE;
   const entries: [string, number][] = [
     ...(hasTokenPrices
       ? ([
-          ["prompt_tokens", 1200],
-          ["completion_tokens", 400],
+          [format.input, 1200],
+          [format.output, 400],
         ] as [string, number][])
       : []),
     ...(hasCacheRead
@@ -63,9 +83,7 @@ const UsageHint: React.FC<UsageHintProps> = ({
       </div>
       <ul className="list-disc space-y-1 pl-4">
         <li>The numbers are only examples.</li>
-        {(hasCacheRead || hasCacheWrite) && (
-          <li>Cached tokens are counted inside prompt_tokens.</li>
-        )}
+        {(hasCacheRead || hasCacheWrite) && <li>{format.cached}</li>}
         <li>Keys an integration reports under original_usage count too.</li>
       </ul>
     </ExpandableHint>
