@@ -42,15 +42,29 @@ def test_build_opik_usage__ollama_provider__produces_opik_usage():
 
 def test_build_opik_usage__ollama_prompt_cached__total_is_not_guessed():
     # Ollama leaves prompt_eval_count out when the whole prompt was cached.
-    opik_usage = build_opik_usage(provider=LLMProvider.OLLAMA, usage={"eval_count": 8})
+    opik_usage = build_opik_usage(
+        provider=LLMProvider.OLLAMA,
+        usage={"prompt_eval_count": None, "eval_count": 8},
+    )
     assert opik_usage.prompt_tokens is None
     assert opik_usage.completion_tokens == 8
     assert opik_usage.total_tokens is None
 
 
-def test_build_opik_usage_from_unknown_provider__other_usage__not_parsed_as_ollama():
-    opik_usage = build_opik_usage_from_unknown_provider(
-        {"prompt_tokens": 10, "completion_tokens": 5}
-    )
+@pytest.mark.parametrize(
+    "usage,expected_completion_tokens",
+    [
+        pytest.param(
+            {"prompt_tokens": 10, "completion_tokens": 5}, 5, id="openai_like"
+        ),
+        pytest.param({"eval_count": 8}, None, id="lone_eval_count"),
+        pytest.param({"prompt_eval_count": 29}, None, id="lone_prompt_eval_count"),
+    ],
+)
+def test_build_opik_usage_from_unknown_provider__not_ollama_shaped__kept_as_unknown(
+    usage, expected_completion_tokens
+):
+    opik_usage = build_opik_usage_from_unknown_provider(usage)
     assert opik_usage is not None
     assert isinstance(opik_usage.provider_usage, UnknownUsage)
+    assert opik_usage.completion_tokens == expected_completion_tokens
