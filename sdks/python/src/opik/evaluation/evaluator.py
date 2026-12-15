@@ -1571,7 +1571,12 @@ def evaluate_resume(
     Returns:
         ``EvaluationResult`` representing the full experiment after this
         resume call. ``test_results`` spans both reconstructed prior items
-        and items executed by this call.
+        and items executed by this call. When any prior completed items are
+        reconstructed, ``failed_count_incomplete`` is set to ``True`` on the
+        returned ``EvaluationResult`` and any derived ``ScoreStatistics``
+        because the backend does not persist failed score records (so
+        ``failed_count`` only reflects failures from items scored after
+        resume).
 
     Raises:
         opik.exceptions.ExperimentNotFound: when the experiment does not exist.

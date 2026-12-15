@@ -462,3 +462,95 @@ class TestErrorToleranceIsInherited:
         kwargs = self._resume_and_capture_evaluate_task_kwargs(context)
 
         assert kwargs["error_tolerance"] is ErrorTolerance.METRIC_ERRORS
+
+
+class TestFailedCountIncompleteOnResume:
+    """Reconstructed prior runs omit unpersisted scoring failures, so resume
+    results must flag ``failed_count`` as incomplete whenever prior items
+    were reconstructed."""
+
+    def test_reconstructed_prior_items__flags_failed_count_incomplete(self):
+        context = _make_context(
+            items_to_stream=[
+                dataset_item.DatasetItem(id="done"),
+                dataset_item.DatasetItem(id="pending"),
+            ],
+            completed_runs_by_item_id={"done": 1, "pending": 0},
+            default_runs_per_item=1,
+        )
+        pending_run_result = _new_test_result(
+            "pending", "trace-pending-new", score=0.75
+        )
+        new_result = _evaluation_result_from([pending_run_result], context.experiment)
+        # Prior completed item whose score failed before interruption has no stored feedback.
+        reconstructed = [
+            test_result.TestResult(
+                test_case=test_case.TestCase(
+                    trace_id="trace-done-old",
+                    dataset_item_id="done",
+                    task_output={"output": "x"},
+                    dataset_item_content={"id": "done"},
+                ),
+                score_results=[],
+                trial_id=0,
+            )
+        ]
+
+        with (
+            mock.patch.object(
+                evaluator.resume_module,
+                "prepare_resume_context",
+                return_value=context,
+            ),
+            mock.patch.object(evaluator, "_evaluate_task", return_value=new_result),
+            mock.patch.object(
+                evaluator.resume_merge,
+                "reconstruct_previous_test_results",
+                return_value=reconstructed,
+            ),
+        ):
+            result = evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "x"})
+
+        assert result.failed_count_incomplete is True
+        aggregated_view = result.aggregate_evaluation_scores()
+        assert aggregated_view.failed_count_incomplete is True
+        assert aggregated_view.aggregated_scores["equals_metric"].mean == 0.75
+        assert aggregated_view.aggregated_scores["equals_metric"].failed_count == 0
+        assert (
+            aggregated_view.aggregated_scores["equals_metric"].failed_count_incomplete
+            is True
+        )
+
+    def test_no_reconstructed_prior_items__failed_count_remains_complete(self):
+        context = _make_context(
+            items_to_stream=[dataset_item.DatasetItem(id="pending")],
+            completed_runs_by_item_id={"pending": 0},
+            default_runs_per_item=1,
+        )
+        pending_run_result = _new_test_result(
+            "pending", "trace-pending-new", score=0.75
+        )
+        new_result = _evaluation_result_from([pending_run_result], context.experiment)
+
+        with (
+            mock.patch.object(
+                evaluator.resume_module,
+                "prepare_resume_context",
+                return_value=context,
+            ),
+            mock.patch.object(evaluator, "_evaluate_task", return_value=new_result),
+            mock.patch.object(
+                evaluator.resume_merge,
+                "reconstruct_previous_test_results",
+                return_value=[],
+            ),
+        ):
+            result = evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "x"})
+
+        assert result.failed_count_incomplete is False
+        aggregated_view = result.aggregate_evaluation_scores()
+        assert aggregated_view.failed_count_incomplete is False
+        assert (
+            aggregated_view.aggregated_scores["equals_metric"].failed_count_incomplete
+            is False
+        )
