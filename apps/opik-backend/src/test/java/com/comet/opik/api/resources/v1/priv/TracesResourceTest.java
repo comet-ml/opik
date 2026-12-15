@@ -164,6 +164,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -5082,6 +5083,62 @@ class TracesResourceTest {
                     .environment(traceUpdate.environment())
                     .build();
             getAndAssert(updatedTrace, projectId, API_KEY, TEST_WORKSPACE);
+        }
+
+        Stream<Arguments> update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept() {
+            return Stream.of(
+                    arguments("only tags",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "output", "metadata")),
+                    arguments("only output",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .output(JsonUtils.createObjectNode().put("answer",
+                                            RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "metadata")),
+                    arguments("input sent back with its attachment reference",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .input(trace.input())
+                                    .build(),
+                            Set.of("input", "output", "metadata")));
+        }
+
+        @ParameterizedTest(name = "when the update has {0}")
+        @MethodSource
+        @DisplayName("when updating a trace, then attachments of the fields it does not replace are kept")
+        void update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept(String description,
+                Function<Trace, TraceUpdate> update, Set<String> keptFields) {
+            var newTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .input(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .output(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargePngBase64()))
+                    .metadata(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .build();
+            var id = traceResourceClient.createTrace(newTrace, API_KEY, TEST_WORKSPACE);
+            var projectId = projectResourceClient.getByName(newTrace.projectName(), API_KEY, TEST_WORKSPACE).id();
+            var path = Base64.getUrlEncoder().encodeToString(baseURI.getBytes());
+            Supplier<List<Attachment>> listAttachments = () -> attachmentResourceClient.attachmentList(projectId,
+                    EntityType.TRACE, id, path, API_KEY, TEST_WORKSPACE, HttpStatus.SC_OK).content();
+            Awaitility.await().untilAsserted(() -> assertThat(listAttachments.get()).hasSize(3));
+            var attachments = listAttachments.get();
+
+            var storedTrace = traceResourceClient.getById(id, TEST_WORKSPACE, API_KEY, true);
+            traceResourceClient.updateTrace(id, update.apply(storedTrace), API_KEY, TEST_WORKSPACE);
+
+            var expectedAttachments = attachments.stream()
+                    .filter(attachment -> keptFields
+                            .contains(StringUtils.substringBefore(attachment.fileName(), "-attachment-")))
+                    .toList();
+            assertThat(expectedAttachments).hasSameSizeAs(keptFields);
+            assertThat(listAttachments.get()).containsExactlyInAnyOrderElementsOf(expectedAttachments);
         }
 
         @Test

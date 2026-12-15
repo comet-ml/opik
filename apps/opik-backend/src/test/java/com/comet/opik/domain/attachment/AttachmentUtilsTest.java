@@ -1,7 +1,10 @@
 package com.comet.opik.domain.attachment;
 
+import com.comet.opik.api.attachment.AttachmentInfo;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.List;
 import java.util.Set;
@@ -835,6 +839,63 @@ public class AttachmentUtilsTest {
             Set<String> result = AttachmentUtils.collectAttachmentReferences(objectMapper, node);
 
             assertThat(result).containsExactly("input-attachment-1-1700000000000.png");
+        }
+    }
+
+    /**
+     * Unit tests for {@link AttachmentUtils#filterReplacedAttachments} method.
+     */
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class FilterReplacedAttachments {
+
+        private static final String INPUT_FILE = "input-attachment-1-1234567890.png";
+        private static final String OUTPUT_FILE = "output-attachment-1-1234567890.wav";
+        private static final String METADATA_FILE = "metadata-attachment-1-1234567890.pdf";
+
+        private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
+        private final ObjectMapper objectMapper = new ObjectMapper();
+
+        Stream<Arguments> shouldReturnOnlyAttachmentsTheUpdateMakesObsolete() {
+            JsonNode value = text(RandomStringUtils.secure().nextAlphanumeric(10));
+            JsonNode inputReference = text("see [%s]".formatted(INPUT_FILE));
+            JsonNode embeddedReference = text("{\"image\": \"[%s]\"}".formatted(INPUT_FILE));
+            return Stream.of(
+                    Arguments.of("no field replaced", null, null, null, List.of()),
+                    Arguments.of("input replaced", value, null, null, List.of(INPUT_FILE)),
+                    Arguments.of("output replaced", null, value, null, List.of(OUTPUT_FILE)),
+                    Arguments.of("metadata replaced", null, null, value, List.of(METADATA_FILE)),
+                    Arguments.of("all fields replaced", value, value, value,
+                            List.of(INPUT_FILE, OUTPUT_FILE, METADATA_FILE)),
+                    Arguments.of("input set to JSON null", objectMapper.nullNode(), null, null, List.of(INPUT_FILE)),
+                    Arguments.of("reference kept in its field", inputReference, value, null, List.of(OUTPUT_FILE)),
+                    Arguments.of("reference kept in an embedded JSON string", embeddedReference, null, null,
+                            List.of()),
+                    Arguments.of("reference moved to another field", value, inputReference, null,
+                            List.of(OUTPUT_FILE)));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void shouldReturnOnlyAttachmentsTheUpdateMakesObsolete(String description, JsonNode input, JsonNode output,
+                JsonNode metadata, List<String> expectedFileNames) {
+            var attachments = Stream.of(INPUT_FILE, OUTPUT_FILE, METADATA_FILE,
+                    "input-attachment-1-1234567890-sdk.png", "input-uploaded-by-user.png")
+                    .map(fileName -> podamFactory.manufacturePojo(AttachmentInfo.class).toBuilder()
+                            .fileName(fileName)
+                            .build())
+                    .toList();
+
+            var actual = AttachmentUtils.filterReplacedAttachments(attachments, input, output, metadata);
+
+            var expected = attachments.stream()
+                    .filter(attachment -> expectedFileNames.contains(attachment.fileName()))
+                    .toList();
+            assertThat(actual).containsExactlyElementsOf(expected);
+        }
+
+        private JsonNode text(String value) {
+            return objectMapper.createObjectNode().put("value", value);
         }
     }
 }

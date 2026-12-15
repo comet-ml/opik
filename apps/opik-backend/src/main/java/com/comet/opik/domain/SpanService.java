@@ -11,7 +11,6 @@ import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.SpansCountResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUserCount;
-import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.IdentifierMismatchException;
 import com.comet.opik.api.events.SpansCreated;
@@ -30,6 +29,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.BinaryOperatorUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
@@ -377,17 +377,17 @@ public class SpanService {
             priceLayersFor(processedUpdate)
                     .flatMap(priceLayers -> spanDAO.update(id, processedUpdate, existingSpan, priceLayers))
                     .flatMap(updateResult -> {
-                        // Step 4: Delete only auto-stripped attachments from the old data
+                        // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
-                                .filterAutoStrippedAttachments(existingAttachments);
-
-                        if (!autoStrippedAttachments.isEmpty()) {
-                            return attachmentService.deleteSpecificAttachments(autoStrippedAttachments,
-                                    id, SPAN, existingSpan.projectId())
-                                    .thenReturn(updateResult);
+                        if (existingAttachments.isEmpty()) {
+                            return Mono.just(updateResult);
                         }
-                        return Mono.just(updateResult);
+
+                        return Offload.cpu(() -> AttachmentUtils.filterReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata()))
+                                .flatMap(replacedAttachments -> attachmentService.deleteSpecificAttachments(
+                                        replacedAttachments, id, SPAN, existingSpan.projectId()))
+                                .thenReturn(updateResult);
                     })));
         });
     }

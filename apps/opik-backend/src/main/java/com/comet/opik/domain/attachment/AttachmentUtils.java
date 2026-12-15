@@ -7,14 +7,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Utility class for attachment-related operations.
@@ -105,6 +108,39 @@ public class AttachmentUtils {
         return attachments.stream()
                 .filter(att -> isAutoStrippedAttachment(att.fileName()))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Filters a list of attachments to the auto-stripped ones that an update makes obsolete: the update replaces the
+     * field they were stripped from, and none of the new values references them.
+     *
+     * @param attachments the attachments the entity had before the update
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the obsolete auto-stripped attachments
+     */
+    public static List<AttachmentInfo> filterReplacedAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
+        var candidates = filterAutoStrippedAttachments(attachments).stream()
+                .filter(attachment -> switch (StringUtils.substringBefore(attachment.fileName(), "-")) {
+                    case "input" -> input != null;
+                    case "output" -> output != null;
+                    case "metadata" -> metadata != null;
+                    default -> false;
+                })
+                .toList();
+        if (candidates.isEmpty()) {
+            return candidates;
+        }
+
+        var references = Stream.of(input, output, metadata)
+                .filter(Objects::nonNull)
+                .flatMap(field -> extractAttachmentReferences(field.toString()).stream())
+                .collect(Collectors.toSet());
+        return candidates.stream()
+                .filter(attachment -> !references.contains(attachment.fileName()))
+                .toList();
     }
 
     /**
