@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
+from collections import Counter
 from typing import Any, Callable, Optional, Sequence, Union
 
 from opik.evaluation.metrics.base_metric import BaseMetric
@@ -42,13 +44,94 @@ def _effective_char_order(
     return max(1, min(char_order, shortest))
 
 
+def _ngram_counts(sequence: Sequence[str], order: int) -> Counter:
+    return Counter(
+        tuple(sequence[index : index + order])
+        for index in range(len(sequence) - order + 1)
+    )
+
+
+def _word_tokens(text: str) -> list:
+    # chrF++ word n-grams are counted over punctuation-separated tokens, the
+    # tokenisation sacrebleu uses: "France." is the two tokens "France" and ".".
+    return re.findall(r"\w+|[^\w\s]", text)
+
+
+def _chrf_plus_plus(
+    candidate: str,
+    reference: str,
+    beta: float,
+    char_order: int,
+    word_order: int,
+    ignore_whitespace: bool,
+) -> float:
+    # chrF++ averages precision and recall over the character n-gram orders
+    # and the word n-gram orders together, then combines the averages with
+    # the F-beta formula. Orders neither side can produce are left out, for
+    # the same reason _effective_char_order clamps the character orders:
+    # otherwise identical short strings would score below 1.0.
+    if ignore_whitespace:
+        candidate_chars = [char for char in candidate if not char.isspace()]
+        reference_chars = [char for char in reference if not char.isspace()]
+    else:
+        candidate_chars = list(candidate)
+        reference_chars = list(reference)
+    candidate_words = _word_tokens(candidate)
+    reference_words = _word_tokens(reference)
+
+    precisions = []
+    recalls = []
+
+    def add_order(
+        candidate_sequence: Sequence[str],
+        reference_sequence: Sequence[str],
+        order: int,
+    ) -> None:
+        candidate_counts = _ngram_counts(candidate_sequence, order)
+        reference_counts = _ngram_counts(reference_sequence, order)
+        matches = sum((candidate_counts & reference_counts).values())
+        precisions.append(matches / sum(candidate_counts.values()))
+        recalls.append(matches / sum(reference_counts.values()))
+
+    effective_char_order = _effective_char_order(
+        candidate,
+        reference,
+        char_order=char_order,
+        ignore_whitespace=ignore_whitespace,
+    )
+    for order in range(1, effective_char_order + 1):
+        add_order(candidate_chars, reference_chars, order)
+
+    effective_word_order = min(
+        word_order, len(candidate_words), len(reference_words)
+    )
+    for order in range(1, effective_word_order + 1):
+        add_order(candidate_words, reference_words, order)
+
+    precision = sum(precisions) / len(precisions)
+    recall = sum(recalls) / len(recalls)
+    if precision == 0.0 or recall == 0.0:
+        return 0.0
+    beta_squared = beta**2
+    return float(
+        (1 + beta_squared)
+        * precision
+        * recall
+        / (beta_squared * precision + recall)
+    )
+
+
 class ChrF(BaseMetric):
     """
     Compute chrF / chrF++ scores between a candidate string and references.
 
-    By default the implementation delegates to ``nltk.translate.chrf_score``, which
-    computes chrF (character n-gram overlap). chrF++ (word n-grams via ``word_order``)
-    is not supported by the NLTK backend; provide a custom ``chrf_fn`` to compute it.
+    With ``word_order=0`` (the default) the implementation delegates to
+    ``nltk.translate.chrf_score``, which computes chrF (character n-gram
+    overlap). With ``word_order > 0`` it computes chrF++ itself, averaging
+    precision and recall over the character and word n-gram orders together,
+    because the NLTK backend has no word n-grams. A custom ``chrf_fn``
+    replaces both backends and is responsible for honouring ``word_order``
+    itself, as it is not passed to the callable.
     Scores range from `0.0` (no overlap) to `1.0` (perfect match).
 
     References:
@@ -67,17 +150,19 @@ class ChrF(BaseMetric):
         ignore_whitespace: Whether whitespace is ignored before scoring. Defaults
             to ``True`` to match chrF's historical (implicit) behaviour.
         char_order: Maximum character n-gram order.
-        word_order: Maximum word n-gram order for chrF++. Not supported by the
-            default NLTK backend; provide ``chrf_fn`` to use it.
+        word_order: Maximum word n-gram order for chrF++. ``0`` (the default)
+            computes plain chrF; ``2`` is the usual chrF++ setting.
         lowercase: Whether to lowercase candidate and references prior to scoring.
         chrf_fn: Optional custom scoring callable for testing or offline usage.
 
     Raises:
-        ValueError: If ``beta`` is not a finite number, or if ``char_order`` is not an
-            integer of at least 1. Two caller-visible details:
+        ValueError: If ``beta`` is not a finite number, if ``char_order`` is not an
+            integer of at least 1, or if ``word_order`` is not an integer of at
+            least 0. Two caller-visible details:
 
-            - ``bool`` is rejected for both, even though Python treats it as an
-              integer -- ``beta=True`` would otherwise score as ``beta=1``.
+            - ``bool`` is rejected for all three, even though Python treats it
+              as an integer -- ``beta=True`` would otherwise score as ``beta=1``
+              and ``word_order=True`` as ``word_order=1``.
             - a finite ``beta`` is accepted whatever its sign, and the sign is
               ignored: chrF combines precision and recall through ``beta ** 2``,
               so ``beta=-2`` scores identically to ``beta=2`` and ``beta=0``
@@ -134,6 +219,16 @@ class ChrF(BaseMetric):
         if char_order < 1:
             raise ValueError(f"char_order must be at least 1, got {char_order}.")
 
+        if not isinstance(word_order, (int, numbers.Integral)) or isinstance(
+            word_order, bool
+        ):
+            raise ValueError(
+                f"word_order must be an integer, got {type(word_order).__name__}."
+            )
+
+        if word_order < 0:
+            raise ValueError(f"word_order must be at least 0, got {word_order}.")
+
         # Numpy scalars are `numbers.Real`, but NLTK's chrF divides by
         # `beta ** 2 * precision + recall` with numpy semantics, so a numpy beta
         # turns a legitimately zero denominator into NaN instead of raising. Pass
@@ -142,11 +237,31 @@ class ChrF(BaseMetric):
         self._beta = float(beta)
         self._ignore_whitespace = ignore_whitespace
         self._char_order = char_order
-        self._word_order = word_order
+        self._word_order = int(word_order)
         self._lowercase = lowercase
 
         if chrf_fn is not None:
             self._chrf_fn = chrf_fn
+        elif self._word_order > 0:
+            # chrF++: NLTK only counts character n-grams, so a positive
+            # word_order used to be stored and silently ignored, returning a
+            # plain chrF score labelled as chrF++. Score it here instead.
+            def _compute_chrf_plus_plus(
+                candidate: Sequence[str], references: Sequence[str]
+            ) -> float:
+                return max(
+                    _chrf_plus_plus(
+                        str(candidate),
+                        reference,
+                        beta=self._beta,
+                        char_order=self._char_order,
+                        word_order=self._word_order,
+                        ignore_whitespace=self._ignore_whitespace,
+                    )
+                    for reference in references
+                )
+
+            self._chrf_fn = _compute_chrf_plus_plus
         else:
             if nltk_chrf_score is None:  # pragma: no cover - optional dependency
                 raise ImportError(
