@@ -9,6 +9,7 @@ import {
   visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
+import { cn } from "@/lib/utils";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { CostNote } from "./CostCard";
 import { formatExactPrice, formatPrice, formatTokens } from "./format";
@@ -64,8 +65,10 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
         </div>
       )}
       {units.length > 0 && (
-        <div className={LINES_GRID}>
-          <span className="truncate text-muted-slate">Priced on its own</span>
+        <div
+          className={cn(LINES_GRID, lines.length > 0 && "mt-1 border-t pt-3")}
+        >
+          <span className="truncate text-muted-slate">Custom rates</span>
           <span className="text-right text-muted-slate">Amount</span>
           <span className="text-right text-muted-slate">Rate</span>
           <span className="text-right text-muted-slate">Cost</span>

@@ -448,7 +448,9 @@ describe("custom rates in the cost breakdown", () => {
 
     expect(screen.getByText("90")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates").parentElement).toHaveClass(
+      "border-t",
+    );
     expect(screen.getByText("Web searches")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
@@ -624,7 +626,9 @@ describe("custom rates in the cost breakdown", () => {
       />,
     );
 
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates").parentElement).not.toHaveClass(
+      "border-t",
+    );
     expect(screen.getByText("3 requests")).toBeTruthy();
     expect(screen.queryByText("Rate/1M tok")).toBeNull();
     expect(
@@ -715,7 +719,7 @@ describe("custom rates in the cost breakdown", () => {
     renderThread(Number(customRated(3).cost) + Number(customRated(5).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates")).toBeTruthy();
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
     expect(screen.queryByText("$20 / 1K requests")).toBeNull();
@@ -740,7 +744,7 @@ describe("custom rates in the cost breakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(screen.queryByText(/Couldn't load/)).toBeNull();
-    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("Custom rates")).toBeTruthy();
     expect(screen.getByText("3 requests")).toBeTruthy();
   });
 
@@ -778,6 +782,6 @@ describe("custom rates in the cost breakdown", () => {
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
     expect(resolveBatch).not.toHaveBeenCalled();
-    expect(screen.queryByText("Priced on its own")).toBeNull();
+    expect(screen.queryByText("Custom rates")).toBeNull();
   });
 });
