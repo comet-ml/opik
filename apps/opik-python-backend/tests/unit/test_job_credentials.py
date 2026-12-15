@@ -27,7 +27,7 @@ API_KEY = "fixture-api-key"
 
 # Produced by javax.crypto AES/GCM/NoPadding (128-bit tag) on JDK 25, with the key bytes 0..31, the IV
 # bytes 0xA0..0xAB and the associated data of OPTIMIZATION_ID and WORKSPACE_ID. opik-backend's encryptor
-# test asserts it produces the same token for the same inputs, which keeps the two sides in step.
+# test pins the same token layout and associated data from its side.
 JAVA_FIXTURE_KEY = base64.b64encode(bytes(range(32))).decode()
 JAVA_FIXTURE_TOKEN = "v1:oKGio6SlpqeoqaqrgHEEWTC5Z5IDFe7+bB+5T89/PLgUMXXgp4pBWK3uow=="
 
