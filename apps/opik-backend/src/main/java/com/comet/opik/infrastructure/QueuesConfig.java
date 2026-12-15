@@ -42,13 +42,13 @@ public class QueuesConfig {
     private Map<String, RqQueueConfig> queues = Map.of();
 
     public RqQueueConfig getQueueOrDefault(String queueName) {
-        return Optional.ofNullable(queues.get(queueName))
-                .orElseGet(() -> RqQueueConfig.builder()
-                        .jobTTl(defaultJobTtl)
-                        .resultTtl(defaultResultTtl)
-                        .failureTtl(defaultFailureTtl)
-                        .jobTimeout(defaultJobTimeout)
-                        .build());
+        var queue = Optional.ofNullable(queues.get(queueName));
+        return RqQueueConfig.builder()
+                .jobTTl(queue.map(RqQueueConfig::getJobTTl).orElse(defaultJobTtl))
+                .resultTtl(queue.map(RqQueueConfig::getResultTtl).orElse(defaultResultTtl))
+                .failureTtl(queue.map(RqQueueConfig::getFailureTtl).orElse(defaultFailureTtl))
+                .jobTimeout(queue.map(RqQueueConfig::getJobTimeout).orElse(defaultJobTimeout))
+                .build();
     }
 
 }

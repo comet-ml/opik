@@ -25,13 +25,16 @@ public class OptimizerJobCredentialConfig {
     }
 
     @JsonIgnore
-    @AssertTrue(message = "key (OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY) must be empty or the base64 of 32 random bytes")
+    @AssertTrue(message = "key (OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY) must be empty or the padded base64 of 32 random bytes")
     public boolean isKeyValid() {
         if (!isConfigured()) {
             return true;
         }
+        // Canonical (padded) base64 only: Java accepts unpadded input, opik-python-backend doesn't.
+        String encoded = key.strip();
         try {
-            return Base64.getDecoder().decode(key.strip()).length == KEY_BYTES;
+            byte[] decoded = Base64.getDecoder().decode(encoded);
+            return decoded.length == KEY_BYTES && Base64.getEncoder().encodeToString(decoded).equals(encoded);
         } catch (IllegalArgumentException exception) {
             return false;
         }

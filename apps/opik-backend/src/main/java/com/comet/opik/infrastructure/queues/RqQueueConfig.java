@@ -24,17 +24,18 @@ public class RqQueueConfig {
     @Valid @NotNull @JsonProperty
     private final Duration jobTTl;
 
-    @Valid @NotNull @JsonProperty
+    // Optional: unset, the queues.default* value applies (QueuesConfig#getQueueOrDefault).
+    @Valid @JsonProperty
     @MinDuration(value = 1, unit = TimeUnit.SECONDS)
     @MaxDuration(value = 1, unit = TimeUnit.DAYS)
     private final Duration resultTtl;
 
-    @Valid @NotNull @JsonProperty
+    @Valid @JsonProperty
     @MinDuration(value = 1, unit = TimeUnit.MINUTES)
     @MaxDuration(value = 1, unit = TimeUnit.DAYS)
     private final Duration failureTtl;
 
-    @Valid @NotNull @JsonProperty
+    @Valid @JsonProperty
     @MinDuration(value = 1, unit = TimeUnit.MINUTES)
     @MaxDuration(value = 2, unit = TimeUnit.DAYS)
     private final Duration jobTimeout;

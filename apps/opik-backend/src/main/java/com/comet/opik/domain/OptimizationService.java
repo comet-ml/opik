@@ -617,7 +617,7 @@ class OptimizationServiceImpl implements OptimizationService {
         if (StringUtils.isNotBlank(opikApiKey)) {
             if (!jobCredentialEncryptor.isConfigured()) {
                 log.error(
-                        "Cannot enqueue Studio optimization job for id: '{}' - optimizerJobCredential.key is not configured, marking as ERROR",
+                        "Cannot enqueue Studio optimization job, optimizerJobCredential.key is not configured, marking as ERROR for id: '{}'",
                         optimization.id());
                 markOptimizationFailedToStart(optimization.id(), workspaceId);
                 return;
