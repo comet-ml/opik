@@ -70,8 +70,8 @@ class PriceLookupMetrics {
 
     /**
      * Like {@link #resolveForProvider(String, Optional, PriceLayers)}, answering from {@code matches} when it already
-     * holds the model and provider. Each lookup is still counted and timed, a cached one included, so the metrics keep
-     * counting spans.
+     * holds the model and provider. Every lookup is counted, a cached one included, so the counter keeps counting
+     * spans; only a lookup that runs the resolver is timed, so the duration keeps measuring the resolver.
      */
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers, @NonNull Map<List<Object>, Optional<PriceMatch>> matches) {
@@ -79,21 +79,32 @@ class PriceLookupMetrics {
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
-        long start = System.nanoTime();
-        Optional<PriceMatch> match = matches.computeIfAbsent(List.of(modelName, resolvedProvider),
-                __ -> ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers));
-        double seconds = (System.nanoTime() - start) / 1e9;
-        if (match.isEmpty()) {
-            duration.record(seconds, noPriceSource);
-            lookups.add(1, noPrice);
-        } else if (match.get().customRow() != null) {
-            duration.record(seconds, organizationSource);
-            lookups.add(1, organizationMatches.get(match.get().nameForm()));
-        } else {
-            duration.record(seconds, builtInSource);
-            lookups.add(1, builtInMatches.get(match.get().nameForm()));
+        List<Object> key = List.of(modelName, resolvedProvider);
+        Optional<PriceMatch> match = matches.get(key);
+        if (match == null) {
+            long start = System.nanoTime();
+            match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
+            duration.record((System.nanoTime() - start) / 1e9, sourceOf(match));
+            matches.put(key, match);
         }
+        lookups.add(1, lookupOf(match));
         return match;
+    }
+
+    private Attributes sourceOf(Optional<PriceMatch> match) {
+        if (match.isEmpty()) {
+            return noPriceSource;
+        }
+        return match.get().customRow() != null ? organizationSource : builtInSource;
+    }
+
+    private Attributes lookupOf(Optional<PriceMatch> match) {
+        if (match.isEmpty()) {
+            return noPrice;
+        }
+        return match.get().customRow() != null
+                ? organizationMatches.get(match.get().nameForm())
+                : builtInMatches.get(match.get().nameForm());
     }
 
     static void publishGauges(@NonNull Meter meter, @NonNull BooleanSupplier modelPricesEnabled) {
