@@ -96,7 +96,7 @@ On a model without tool calling, the judge gets the truncated item in a single c
 
 This is the best fit for agents: the judge can check which tools ran, in which order, and what they returned, not only the final answer.
 
-You don't need to describe the output format. Opik adds the JSON format for your scores when the evaluator runs: to the end of the instructions, or, if the judge has no instructions, to the end of the data to judge. With a model on a custom provider, the format always goes in the system message.
+You don't need to describe the output format. Opik adds the JSON format for your scores when the evaluator runs: to the end of the instructions, or, if the judge has no instructions, to the end of the data to judge. With a model on a custom, Bedrock or Ollama provider, the format always goes in the system message, so the judge model has to accept one: a model that rejects the system role, such as Gemma 2 served by vLLM or an Amazon Titan text model on Bedrock, fails every judge call.
 
 ### Templates
 
