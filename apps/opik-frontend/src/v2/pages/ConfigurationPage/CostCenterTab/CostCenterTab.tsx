@@ -57,7 +57,6 @@ import { useToast } from "@/ui/use-toast";
 import HistorySheet from "./HistorySheet";
 import { toCsvExportRows, toExportRows } from "./exportPrices";
 import PricesTable, {
-  MORE_COLUMN_ID,
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
   PRICE_COLUMNS,
@@ -395,12 +394,6 @@ const CostCenterTab: React.FC = () => {
   );
 
   const fields = useMemo(() => fieldsOf(list), [list]);
-  const visibleColumns = customRatesEnabled
-    ? PRICE_COLUMNS
-    : PRICE_COLUMNS.filter((column) => column.id !== MORE_COLUMN_ID);
-  const shownColumns = customRatesEnabled
-    ? selectedColumns
-    : selectedColumns.filter((id) => id !== MORE_COLUMN_ID);
 
   const resetPage =
     <T,>(setter: (value: T) => void) =>
@@ -517,7 +510,7 @@ const CostCenterTab: React.FC = () => {
                 generateFileName={(extension) => `model-prices.${extension}`}
               />
               <PriceColumnsButton
-                columns={visibleColumns}
+                columns={PRICE_COLUMNS}
                 selectedColumns={selectedColumns}
                 onSelectionChange={setSelectedColumns}
                 order={columnsOrder}
@@ -553,7 +546,7 @@ const CostCenterTab: React.FC = () => {
 
           <PricesTable
             entries={pageEntries}
-            selectedColumns={shownColumns}
+            selectedColumns={selectedColumns}
             columnsOrder={columnsOrder}
             columnsWidth={columnsWidth}
             onColumnsWidthChange={setColumnsWidth}
@@ -569,7 +562,6 @@ const CostCenterTab: React.FC = () => {
             }}
             canEdit={canEdit}
             onRemove={removeEntry}
-            fields={fields}
           />
           {visible.length > 0 && (
             <div className="pt-4">

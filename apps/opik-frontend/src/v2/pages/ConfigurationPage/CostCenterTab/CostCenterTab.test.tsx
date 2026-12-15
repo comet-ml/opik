@@ -4137,50 +4137,14 @@ describe("CostCenterTab", () => {
       expect(sentRows()[0]).not.toHaveProperty("custom_rates");
     });
 
-    it("counts a model's prices besides input and output in the More column", () => {
+    it("shows no More column while custom rates are on", () => {
       withRates();
       renderTab(ADMIN);
 
-      const more = within(rowOf("gpt-4o")).getByRole("button", {
-        name: "2 more prices for gpt-4o: Cache read, Web searches",
-      });
-      expect(more).toHaveTextContent("+2 fields");
-      expect(more).toHaveClass("truncate");
+      expect(screen.queryByRole("columnheader", { name: /More/ })).toBeNull();
       expect(
-        within(rowOf("acme-llama-70b")).queryByRole("button", {
-          name: /more price/,
-        }),
+        within(rowOf("gpt-4o")).queryByRole("button", { name: /more price/ }),
       ).toBeNull();
-      expect(
-        within(rowOf("claude-sonnet-4-5")).getAllByText("-").length,
-      ).toBeGreaterThan(0);
-    });
-
-    it("names an unknown key in the More column and opens the model from it", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          loaded.rows[0],
-          {
-            ...loaded.rows[1],
-            custom_rates: [{ field_key: "platform_fee", rate: "1" }],
-          },
-          ...loaded.rows.slice(2),
-        ],
-      });
-      renderTab(ADMIN);
-
-      const more = within(rowOf("acme-llama-70b")).getByRole("button", {
-        name: "1 more price for acme-llama-70b: platform_fee",
-      });
-      expect(more).toHaveTextContent("+1 field");
-      fireEvent.click(more);
-
-      expect(
-        screen.getByRole("dialog", { name: "acme-llama-70b" }),
-      ).toBeInTheDocument();
     });
 
     it("adds each custom rate to the cost formula", () => {

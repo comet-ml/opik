@@ -29,15 +29,12 @@ import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
-  CACHE_FIELDS,
   catalogTypeLabel,
   CatalogEntry,
-  ModelPriceFieldDef,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
-  fieldByKey,
 } from "@/lib/model-prices";
 import {
   PRICE_UNIT_SUFFIX,
@@ -124,84 +121,6 @@ const MODEL_COLUMN: ColumnData<CatalogEntry> = {
   size: 240,
 };
 
-export const MORE_COLUMN_ID = "more";
-
-type MoreMeta = {
-  fields: Map<string, ModelPriceFieldDef>;
-  onOpen?: (entry: CatalogEntry) => void;
-};
-
-// Every price besides input and output: the cache prices, then each custom rate by its field's name.
-export const morePricesOf = (
-  entry: CatalogEntry,
-  fields: Map<string, ModelPriceFieldDef>,
-) => {
-  if (entry.row?.kind === "alias") return [];
-  return [
-    ...CACHE_FIELDS.filter((field) => entry.prices[field]).map(
-      (field) => PRICE_LABELS[field],
-    ),
-    ...(entry.row?.custom_rates ?? []).map(
-      (rate) => fields.get(rate.field_key)?.label ?? rate.field_key,
-    ),
-  ];
-};
-
-const describeMore = (count: number) =>
-  `+${count} ${count === 1 ? "field" : "fields"}`;
-
-const MoreCell = (context: CellContext<CatalogEntry, unknown>) => {
-  const { fields, onOpen } = (context.column.columnDef.meta?.custom ??
-    {}) as Partial<MoreMeta>;
-  const entry = context.row.original;
-  const labels = morePricesOf(entry, fields ?? new Map());
-  return (
-    <CellWrapper
-      metadata={context.column.columnDef.meta}
-      tableMetadata={context.table.options.meta}
-    >
-      {labels.length ? (
-        <TooltipWrapper
-          content={
-            <span className="flex flex-col gap-0.5">
-              {labels.map((label, i) => (
-                <span key={i}>{label}</span>
-              ))}
-            </span>
-          }
-        >
-          <button
-            type="button"
-            className="min-w-0 max-w-full truncate text-left hover:underline"
-            aria-label={`${labels.length} more ${
-              labels.length === 1 ? "price" : "prices"
-            } for ${entry.model}: ${labels.join(", ")}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen?.(entry);
-            }}
-          >
-            {describeMore(labels.length)}
-          </button>
-        </TooltipWrapper>
-      ) : (
-        <span>{NO_VALUE}</span>
-      )}
-    </CellWrapper>
-  );
-};
-
-const moreColumn = (meta: MoreMeta): ColumnData<CatalogEntry> => ({
-  id: MORE_COLUMN_ID,
-  label: "More",
-  type: COLUMN_TYPE.string,
-  accessorFn: (entry) =>
-    morePricesOf(entry, meta.fields).join(", ") || NO_VALUE,
-  cell: MoreCell as never,
-  customMeta: meta,
-  size: 110,
-});
-
 export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   {
     id: "provider",
@@ -226,7 +145,6 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
     cell: PriceCell as never,
     size: 140,
   })),
-  moreColumn({ fields: new Map() }),
   {
     id: "last_updated_at",
     label: "Last updated",
@@ -250,7 +168,6 @@ export const DEFAULT_SELECTED_COLUMNS = [
   "type",
   "input_price",
   "output_price",
-  MORE_COLUMN_ID,
   "last_updated_at",
 ];
 
@@ -276,7 +193,6 @@ type PricesTableProps = {
   onClearFilters: () => void;
   canEdit: boolean;
   onRemove: (entry: CatalogEntry) => void;
-  fields: ModelPriceFieldDef[];
 };
 
 const PricesTable: React.FC<PricesTableProps> = ({
@@ -294,7 +210,6 @@ const PricesTable: React.FC<PricesTableProps> = ({
   onClearFilters,
   canEdit,
   onRemove,
-  fields,
 }) => {
   const columns = useMemo<ColumnDef<CatalogEntry>[]>(
     () => [
@@ -304,14 +219,10 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
-      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(
-        PRICE_COLUMNS.map((column) =>
-          column.id === MORE_COLUMN_ID
-            ? moreColumn({ fields: fieldByKey(fields), onOpen })
-            : column,
-        ),
-        { selectedColumns, columnsOrder },
-      ),
+      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(PRICE_COLUMNS, {
+        selectedColumns,
+        columnsOrder,
+      }),
       ...(canEdit
         ? [
             {
@@ -324,7 +235,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove, fields, onOpen],
+    [selectedColumns, columnsOrder, canEdit, onRemove],
   );
 
   const rowPinning = useMemo<RowPinningState>(
