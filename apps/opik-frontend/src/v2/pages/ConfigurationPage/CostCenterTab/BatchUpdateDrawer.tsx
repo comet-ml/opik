@@ -431,6 +431,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       {described.fieldsCreated.map((line, i) => (
                         <li key={`f${i}`}>Added {line}</li>
                       ))}
+                      {described.fieldsDeleted.map((line, i) => (
+                        <li key={`d${i}`}>Removed {line}</li>
+                      ))}
                       {notes.map((note, i) => (
                         <li key={`n${i}`}>{note}</li>
                       ))}

@@ -5547,6 +5547,33 @@ describe("CostCenterTab", () => {
       ]);
     });
 
+    it("lists the fields a batch update removes", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        updated: [{ before: shownList().rows[0], after: request.rows[0] }],
+        fields_deleted: [WEB_SEARCH],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: JSON.stringify({
+            "gpt-4o": {
+              litellm_provider: "openai",
+              input_cost_per_token: 0.0000019,
+            },
+          }),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(await screen.findByTestId("batch-preview")).toHaveTextContent(
+        "Removed field Web searches (web_search_requests)",
+      );
+    });
+
     it("keeps fields and rates out of history while custom rates are off", async () => {
       const entries = (enabled: boolean) => {
         withRates(enabled);
