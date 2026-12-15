@@ -618,11 +618,95 @@ describe("custom rates in the cost breakdown", () => {
     renderThread(Number(customRated(3).cost) + Number(customRated(5).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(resolveBatch).toHaveBeenCalledTimes(1);
-    expect(resolveBatch.mock.calls[0][0]).toHaveLength(2);
+    expect(resolveBatch).toHaveBeenCalledTimes(2);
+    const [todayRequests, billedRequests] = resolveBatch.mock.calls.map(
+      ([requests]) => requests,
+    );
+    expect(todayRequests).toHaveLength(2);
+    expect(todayRequests[0].list_version).toBeUndefined();
+    expect(billedRequests).toMatchObject([
+      { list_version: 6 },
+      { list_version: 6 },
+    ]);
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("4 seconds")).toBeTruthy();
     expect(screen.getByText("Still current", { exact: false })).toBeTruthy();
+  });
+
+  it("shows the custom rates the spans were billed with when today's differ", () => {
+    const pricedAt = (rate: number, searches: number, version: number) => ({
+      ...customRated(searches),
+      cost: String(0.0000108 + 0.0000006 + 0.2 + (searches * rate) / 1000),
+      list_version: version,
+      cost_version: `1.1;o${version}`,
+      unit_lines: [
+        videoLine(2),
+        {
+          ...searchLine(searches),
+          rate: String(rate),
+          cost: String((searches * rate) / 1000),
+        },
+      ],
+    });
+    const priceOf = (
+      request: { list_version?: number },
+      searches: number,
+    ): ModelPriceResolution =>
+      request.list_version === 6
+        ? pricedAt(10, searches, 6)
+        : pricedAt(20, searches, 7);
+    resolve.mockImplementation((request) => ({
+      data: priceOf(request, 3),
+      isPending: false,
+    }));
+    resolveBatch.mockImplementation(
+      (requests: { list_version?: number }[]) => ({
+        data: requests.map((request, index) =>
+          priceOf(request, index === 0 ? 3 : 5),
+        ),
+        isPending: false,
+        isError: false,
+      }),
+    );
+    threadOf([
+      { ...span, total_estimated_cost: Number(customRated(3).cost) },
+      {
+        ...span,
+        id: "span-2",
+        total_estimated_cost: Number(customRated(5).cost),
+      },
+    ]);
+
+    renderThread(Number(customRated(3).cost) + Number(customRated(5).cost));
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("8 requests")).toBeTruthy();
+    expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
+    expect(screen.queryByText("$20 / 1K requests")).toBeNull();
+    expect(
+      screen.getByText("Prices used when these spans ran", { exact: false }),
+    ).toBeTruthy();
+  });
+
+  it("explains a group with today's prices when the billed span prices fail to load", () => {
+    resolve.mockReturnValue({
+      data: { ...customRated(3), cost_version: "1.1;o6" },
+      isPending: false,
+    });
+    resolveBatch.mockImplementation((requests: { list_version?: number }[]) =>
+      requests[0].list_version === 6
+        ? { data: undefined, isPending: false, isError: true }
+        : { data: [customRated(3)], isPending: false, isError: false },
+    );
+    threadOf([{ ...span, total_estimated_cost: Number(customRated(3).cost) }]);
+
+    renderThread(Number(customRated(3).cost));
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+    expect(screen.getByText("Priced on its own")).toBeTruthy();
+    expect(screen.getByText("3 requests")).toBeTruthy();
   });
 
   it("shows the group's token lines when each span's prices fail to load", () => {

@@ -1,4 +1,5 @@
 import React from "react";
+import upperFirst from "lodash/upperFirst";
 import {
   CostLine,
   ModelPriceResolution,
@@ -44,6 +45,9 @@ type PriceDetailsProps = {
   mismatch?: UsageHint[];
   notice?: React.ReactNode;
   title?: React.ReactNode;
+  // Today's prices, when the lines show the billed ones.
+  todayResolution?: ModelPriceResolution;
+  builtInChanged?: boolean;
 };
 
 const PriceDetails: React.FC<PriceDetailsProps> = ({
@@ -57,15 +61,18 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
   mismatch,
   notice,
   title,
+  todayResolution = resolution,
+  builtInChanged = false,
 }) => {
   const { data: builtIns } = useBuiltInPrices({
     enabled: needsBuiltInPrices(resolution),
   });
-  const versionChange = describeVersionChange(fromVersions, resolution);
+  const versionChange = describeVersionChange(fromVersions, todayResolution);
   const hasPrice = resolution.cost_source !== "none";
-  const todayNote = `The rates below are today's: ${spansText(
-    spans,
-  )} would cost ${formatExactCost(today)} now.`;
+  const todayCost = formatExactCost(today);
+  const todayNote = showsPricesUsed
+    ? `${upperFirst(spansText(spans))} would cost ${todayCost} at today's prices.`
+    : `The rates below are today's: ${spansText(spans)} would cost ${todayCost} now.`;
 
   const status = `${
     showsPricesUsed
@@ -78,7 +85,7 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
       {notice}
       {spans.changed > 0 && (
         <CostNote variant="warning">
-          {`Prices changed since ${spansText(spans, spans.changed)} ran${
+          {`${builtInChanged ? "Built-in prices" : "Prices"} changed since ${spansText(spans, spans.changed)} ran${
             versionChange ? ` (${versionChange})` : ""
           }. ${todayNote}`}
         </CostNote>

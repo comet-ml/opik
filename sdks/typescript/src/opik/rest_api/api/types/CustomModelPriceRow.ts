@@ -21,6 +21,8 @@ export interface CustomModelPriceRow {
     cacheWritePrice?: string;
     aliasOf?: OpikApi.CustomModelPriceAliasOf;
     note?: string;
+    /** Rates for priced fields; absent when custom rates are off. Left out of a replace, the saved rates stay */
+    customRates?: OpikApi.CustomModelPriceRate[];
     createdAt?: Date;
     createdBy?: string;
     lastUpdatedAt?: Date;

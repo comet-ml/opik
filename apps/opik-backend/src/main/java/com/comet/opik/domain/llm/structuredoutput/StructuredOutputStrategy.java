@@ -46,6 +46,6 @@ public interface StructuredOutputStrategy {
             case ANTHROPIC, BEDROCK, OLLAMA, CUSTOM_LLM, OPIK_FREE -> false; // TODO: Should we pick a model that supports structured output?
         };
 
-        return isStructuredOutputSupported ? new ToolCallingStrategy() : new InstructionStrategy();
+        return isStructuredOutputSupported ? new ToolCallingStrategy() : InstructionStrategy.forProvider(provider);
     }
 }

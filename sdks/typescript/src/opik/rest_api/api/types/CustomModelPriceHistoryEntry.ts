@@ -7,8 +7,12 @@ export interface CustomModelPriceHistoryEntry {
     listVersion?: number;
     rowId?: string;
     action?: OpikApi.CustomModelPriceHistoryEntryAction;
+    /** price for a row's change, field for a priced field's */
+    entity?: OpikApi.CustomModelPriceHistoryEntryEntity;
     before?: OpikApi.CustomModelPriceRow;
     after?: OpikApi.CustomModelPriceRow;
+    beforeField?: OpikApi.CustomModelPriceField;
+    afterField?: OpikApi.CustomModelPriceField;
     createdAt?: Date;
     createdBy?: string;
 }

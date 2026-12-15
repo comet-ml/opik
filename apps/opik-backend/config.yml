@@ -954,6 +954,20 @@ rateLimit:
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
       errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
+    webhookTest:
+      # Default: 10
+      # Description: how many alert webhook tests are allowed per workspace in the specified time bucket. Each test
+      #   sends a request to a URL the caller chooses, and a user checking a webhook needs only a few.
+      limit: ${RATE_LIMIT_WEBHOOK_TEST_PER_WORKSPACE_LIMIT:-10}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WEBHOOK_TEST_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Webhook-Test
+      # Description: User facing bucket name
+      userFacingBucketName: webhook_test
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for alert webhook tests in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -2691,8 +2705,17 @@ inference:
   #  Description: opik-inference base URL. Required when ai-labels, guardrail checks or Topics are on. Whenever set: https,
   #  or http only to localhost or a loopback address; the backend refuses to start with any other URL
   url: ${OPIK_INFERENCE_URL:-${AI_LABELS_INFERENCE_URL:-}}
-  #  Description: opik-inference deployment credential, from a secret. Required with url. Never logged.
+  #  Description: opik-inference deployment credential, from a secret. Required with url unless tokenFile is set.
+  #  Never logged.
   credential: ${OPIK_INFERENCE_CREDENTIAL:-${AI_LABELS_INFERENCE_CREDENTIAL:-}}
+  #  Description: A file holding the bearer token instead, such as a Kubernetes projected ServiceAccount token. When
+  #  set, every call sends its content, and credential, when set, only while the file is missing or empty. Never logged
+  tokenFile: ${OPIK_INFERENCE_TOKEN_FILE:-}
+  #  Default: 1m
+  #  Description: How long a token read from tokenFile is used before the file is read again, since Kubernetes rotates
+  #  it; 0 reads it on every call. At most 1m, well inside the 2 minutes between Kubernetes rewriting the file (at 80% of
+  #  the token's lifetime) and the old token expiring, for the shortest lifetime it allows (10 minutes)
+  tokenFileRefreshInterval: ${OPIK_INFERENCE_TOKEN_FILE_REFRESH_INTERVAL:-1m}
   #  Default: 5s
   #  Description: Per call to opik-inference, cut to the time left before the call's deadline
   connectTimeout: ${OPIK_INFERENCE_CONNECT_TIMEOUT:-${AI_LABELS_INFERENCE_CONNECT_TIMEOUT:-5s}}
