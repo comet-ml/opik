@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class EvaluationStarterBuildTriggerTest {
 
-    static Stream<Arguments> neverSentSaysWhetherTheRequestCanHaveLeft() {
+    static Stream<Arguments> neverSentIsTrueOnlyWhenTheCallBrokeBeforeConnecting() {
         return Stream.of(
                 // The call broke before it connected: the build did not start.
                 Arguments.of(new ConnectException(), true),
@@ -31,7 +31,7 @@ class EvaluationStarterBuildTriggerTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
-    void neverSentSaysWhetherTheRequestCanHaveLeft(Exception cause, boolean expected) {
+    void neverSentIsTrueOnlyWhenTheCallBrokeBeforeConnecting(Exception cause, boolean expected) {
         // The client wraps the cause, as it reaches the trigger.
         assertThat(EvaluationStarterBuildTrigger.neverSent(new ProcessingException(cause))).isEqualTo(expected);
     }

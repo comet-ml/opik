@@ -66,6 +66,7 @@ public class EvaluationStartersResource {
     @GET
     @Operation(operationId = "getEvaluationStarters", summary = "Get evaluation starters of a project", description = "Returns the starter list for a project, which starters it already has a dataset or test suite for, and whether it has enough traces to build from.", responses = {
             @ApiResponse(responseCode = "200", description = "Evaluation starters", content = @Content(schema = @Schema(implementation = EvaluationStarterOffer.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
@@ -83,6 +84,7 @@ public class EvaluationStartersResource {
     @Path("/dismissal")
     @Operation(operationId = "dismissEvaluationStarters", summary = "Dismiss evaluation starters for a project", description = "Records that the user does not want starters offered for the project. Starters can still be built on request.", responses = {
             @ApiResponse(responseCode = "204", description = "No Content"),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
@@ -97,6 +99,7 @@ public class EvaluationStartersResource {
     @Path("/dismissal")
     @Operation(operationId = "undoEvaluationStartersDismissal", summary = "Offer evaluation starters for a project again", description = "Clears a dismissal, so the project's starters are suggested again. A project that was not dismissed is left as it is.", responses = {
             @ApiResponse(responseCode = "204", description = "No Content"),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
@@ -113,6 +116,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "201", description = "Created", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
             @ApiResponse(responseCode = "200", description = "A repeat of a create sent with the same Idempotency-Key: what the first one made", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "A dataset with this name already exists", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
@@ -159,6 +163,7 @@ public class EvaluationStartersResource {
     @Operation(operationId = "startEvaluationStarterBuild", summary = "Start an evaluation starter build", description = "Asks Ollie to pick traces and draft checks for a starter, or for a goal in the user's words. Returns at once; read the build until it leaves 'building'.", responses = {
             @ApiResponse(responseCode = "201", description = "Build", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create, or is shown masked data: a build answers with text written from the original", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
@@ -176,6 +181,7 @@ public class EvaluationStartersResource {
     @Path("/builds/{id}")
     @Operation(operationId = "getEvaluationStarterBuild", summary = "Get an evaluation starter build", description = "Returns the build with its status and, once ready, the proposed cases and checks.", responses = {
             @ApiResponse(responseCode = "200", description = "Build", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create, or is shown masked data: a build answers with text written from the original", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Build not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
