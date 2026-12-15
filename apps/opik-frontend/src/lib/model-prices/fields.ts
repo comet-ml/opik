@@ -3,6 +3,8 @@ import type {
   ModelPriceList,
   ModelPriceProblem,
   ModelPriceRate,
+  ModelPriceReplace,
+  ModelPriceRow,
   PricedFieldCategory,
   PricedFieldUnit,
 } from "./types";
@@ -10,6 +12,7 @@ import {
   canonicalPrice,
   isDecimal,
   isPriceEdited,
+  identityOf,
   shiftDecimalLeft,
 } from "./rows";
 import { describeRatePer, unitName } from "./units";
@@ -18,6 +21,7 @@ import { describeRatePer, unitName } from "./units";
 export const MAX_FIELDS = 50;
 export const MAX_RATES_PER_ROW = 20;
 export const MAX_FIELD_KEY_LENGTH = 100;
+export const MAX_LABEL_LENGTH = 100;
 export const MAX_RATE_PER = 1_000_000_000;
 export const MAX_RATE = 1_000_000;
 export const MAX_RATE_DECIMALS = 10;
@@ -220,20 +224,28 @@ export const labelOfKey = (key: string) => {
 
 // A field typed into a model's prices is saved with that save, and the backend needs a label, category, unit and
 // what its rates are quoted per, all read from the key.
+export const fieldCategoryOf = (
+  fieldKey: string,
+  unit: PricedFieldUnit,
+): PricedFieldCategory => {
+  const words = wordsOf(fieldKey);
+  return (
+    CATEGORY_OF_UNIT[unit] ??
+    (words.includes("video")
+      ? "video"
+      : words.includes("audio")
+        ? "audio"
+        : "other")
+  );
+};
+
 export const newFieldOf = (key: string): ModelPriceFieldDef => {
   const fieldKey = canonicalFieldKey(key);
-  const words = wordsOf(fieldKey);
   const unit = unitOfKey(fieldKey);
   return {
     field_key: fieldKey,
     label: labelOfKey(fieldKey),
-    category:
-      CATEGORY_OF_UNIT[unit] ??
-      (words.includes("video")
-        ? "video"
-        : words.includes("audio")
-          ? "audio"
-          : "other"),
+    category: fieldCategoryOf(fieldKey, unit),
     unit,
     rate_per: unit === "token" ? 1_000_000 : 1,
   };
@@ -436,3 +448,45 @@ export const describeFieldChanges = (
 
 export const fieldLabel = (field: ModelPriceFieldDef) =>
   `field ${field.label} (${canonicalFieldKey(field.field_key)})`;
+
+const keyOf = (fieldKey: string) => fieldKey.toLowerCase();
+
+export const countRowsRating = (rows: ModelPriceRow[], fieldKey: string) =>
+  rows.filter(
+    (row) =>
+      row.kind !== "alias" &&
+      (row.custom_rates ?? []).some(
+        (rate) => keyOf(rate.field_key) === keyOf(fieldKey),
+      ),
+  ).length;
+
+// With no screen to remove fields on, a saved field no model rates any more goes with the save that leaves it
+// unrated, so unused and mistyped fields don't pile up toward the limit. A row sent without custom_rates keeps its
+// saved ones, so those still count.
+export const withUnratedFieldsDropped = (
+  request: ModelPriceReplace,
+  saved: Pick<ModelPriceList, "rows" | "fields">,
+): ModelPriceReplace => {
+  const savedFields = saved.fields ?? [];
+  if (!savedFields.length) return request;
+  const savedRates = new Map(
+    saved.rows.map((row) => [identityOf(row), row.custom_rates ?? []]),
+  );
+  const rated = new Set(
+    request.rows.flatMap((row) => {
+      if (row.kind === "alias") return [];
+      const rates = Array.isArray(row.custom_rates)
+        ? row.custom_rates
+        : (savedRates.get(identityOf(row)) ?? []);
+      return rates.map((rate) => keyOf(rate.field_key));
+    }),
+  );
+  const savedKeys = new Set(savedFields.map((field) => keyOf(field.field_key)));
+  const fields = request.fields ?? savedFields.map(toEditableField);
+  const kept = fields.filter(
+    (field) =>
+      rated.has(keyOf(field.field_key)) ||
+      !savedKeys.has(keyOf(field.field_key)),
+  );
+  return kept.length === fields.length ? request : { ...request, fields: kept };
+};

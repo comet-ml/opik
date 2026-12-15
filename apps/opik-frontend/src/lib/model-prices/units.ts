@@ -1,5 +1,17 @@
 import type { PricedFieldUnit } from "./types";
 
+export const PRICED_FIELD_UNITS: PricedFieldUnit[] = [
+  "second",
+  "millisecond",
+  "minute",
+  "character",
+  "image",
+  "frame",
+  "request",
+  "token",
+  "unit",
+];
+
 const UNIT_NAMES: Record<PricedFieldUnit, [string, string]> = {
   second: ["second", "seconds"],
   millisecond: ["millisecond", "milliseconds"],

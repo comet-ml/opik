@@ -4662,6 +4662,183 @@ describe("CostCenterTab", () => {
       await saveDrawer();
 
       expect(sentRows()[0].custom_rates).toEqual([]);
+      expect(mutateAsync.mock.lastCall![0].request.fields).toEqual([]);
+    });
+
+    describe("editing a field from a model's prices", () => {
+      const editFieldOf = (label: string) =>
+        fireEvent.click(
+          within(rateLine(label)).getByRole("button", { name: "Edit field" }),
+        );
+      const popover = () =>
+        screen.getByLabelText("Name").closest<HTMLElement>('[role="dialog"]')!;
+      const sentFields = () => mutateAsync.mock.lastCall![0].request.fields;
+      const pick = async (trigger: HTMLElement, option: string) => {
+        fireEvent.keyDown(trigger, { key: "Enter" });
+        fireEvent.click(await screen.findByRole("option", { name: option }));
+      };
+
+      it("renames a saved field for every model that rates it", async () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          rows: [
+            loaded.rows[0],
+            {
+              ...loaded.rows[1],
+              custom_rates: [{ field_key: "web_search_requests", rate: "5" }],
+            },
+            ...loaded.rows.slice(2),
+          ],
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        editFieldOf("Web searches");
+        expect(popover()).toHaveTextContent("Changes it for all 2 models");
+        expect(popover()).toHaveTextContent("Priced per1K requests");
+        expect(within(popover()).queryAllByRole("combobox")).toHaveLength(0);
+        fireEvent.change(screen.getByLabelText("Name"), {
+          target: { value: " Searches " },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Done" }));
+        expect(rateInput("Searches")).toBeInTheDocument();
+        await saveDrawer();
+
+        expect(sentFields()).toEqual([
+          {
+            field_key: "web_search_requests",
+            label: "Searches",
+            category: "request",
+            unit: "request",
+            rate_per: 1000,
+          },
+        ]);
+      });
+
+      it("sets what a new field is priced per before it's saved", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.blur(addPrice("tool_calls"));
+        editFieldOf("Tool calls");
+        expect(popover()).toHaveTextContent("Only this model uses it");
+        const [amount, unit] = within(popover()).getAllByRole("combobox");
+        await pick(amount, "1K");
+        await pick(unit, "requests");
+        fireEvent.click(screen.getByRole("button", { name: "Done" }));
+        fireEvent.change(rateInput("Tool calls"), { target: { value: "3" } });
+        expect(rateLine("Tool calls")).toHaveTextContent("/ 1K requests");
+        await saveDrawer();
+
+        expect(sentFields()).toContainEqual({
+          field_key: "tool_calls",
+          label: "Tool calls",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        });
+      });
+
+      it("offers no edit on a built-in field", () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          rows: [
+            {
+              ...loaded.rows[0],
+              custom_rates: [
+                { field_key: "web_search_requests", rate: "10" },
+                { field_key: "audio_input_tokens", rate: "40" },
+              ],
+            },
+            ...loaded.rows.slice(1),
+          ],
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+
+        expect(
+          within(rateLine("Audio input tokens")).queryByRole("button", {
+            name: "Edit field",
+          }),
+        ).toBeNull();
+        expect(
+          within(rateLine("Web searches")).getByRole("button", {
+            name: "Edit field",
+          }),
+        ).toBeInTheDocument();
+      });
+
+      it("offers no edit to someone who can't change prices", () => {
+        withRates();
+        renderTab({ ...ADMIN, canEdit: false });
+
+        openRow("gpt-4o");
+
+        expect(screen.queryByRole("button", { name: "Edit field" })).toBeNull();
+      });
+
+      it("won't take an empty name", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        editFieldOf("Web searches");
+        fireEvent.change(screen.getByLabelText("Name"), {
+          target: { value: "  " },
+        });
+
+        expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+      });
+    });
+
+    it("drops a field once the only model rating it is deleted", async () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        fields: [
+          ...(loaded.fields ?? []),
+          {
+            field_key: "api_calls",
+            label: "Api calls",
+            category: "other",
+            unit: "unit",
+            rate_per: 1,
+          },
+        ],
+        rows: [
+          loaded.rows[0],
+          {
+            ...loaded.rows[1],
+            custom_rates: [{ field_key: "api_calls", rate: "0.002" }],
+          },
+          ...loaded.rows.slice(2),
+        ],
+      });
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Delete: acme-llama-70b" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Delete model" }),
+      );
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+
+      expect(
+        mutateAsync.mock.lastCall![0].request.fields.map(
+          (field: { field_key: string }) => field.field_key,
+        ),
+      ).toEqual(["web_search_requests"]);
     });
 
     it("links a rate's problem to the rate", () => {

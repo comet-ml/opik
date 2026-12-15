@@ -13,6 +13,7 @@ import PriceFieldCombobox, {
   PriceFieldGroup,
   PriceFieldOption,
 } from "./PriceFieldCombobox";
+import FieldEditPopover, { FieldEdit } from "./FieldEditPopover";
 
 export type RateLine = {
   id: number;
@@ -57,6 +58,10 @@ type RatePriceLineProps = {
   onCommit: () => void;
   onRateChange: (rate: string) => void;
   onRemove: () => void;
+  fieldEditor?: {
+    usedBy: number;
+    onDone: (edit: FieldEdit) => void;
+  };
 };
 
 const RatePriceLine: React.FC<RatePriceLineProps> = ({
@@ -73,6 +78,7 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
   onCommit,
   onRateChange,
   onRemove,
+  fieldEditor,
 }) => {
   const rateRef = useRef<HTMLInputElement>(null);
   const name = isNewField
@@ -106,8 +112,16 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
             onCommit={onCommit}
           />
         ) : (
-          <div className="comet-body-s flex h-8 min-w-0 items-center rounded-md bg-muted px-3">
+          <div className="comet-body-s flex h-8 min-w-0 items-center gap-1 rounded-md bg-muted px-3">
             <span className="truncate">{name}</span>
+            {fieldEditor && field && (
+              <FieldEditPopover
+                field={field}
+                isNew={isNewField}
+                usedBy={fieldEditor.usedBy}
+                onDone={fieldEditor.onDone}
+              />
+            )}
           </div>
         )}
         <div className="relative">
@@ -149,7 +163,17 @@ const RatePriceLine: React.FC<RatePriceLineProps> = ({
       <div className={cn(PRICE_ROW_GRID, "comet-body-xs text-light-slate")}>
         <span className="break-words">
           {isNewField && field ? (
-            `New field: ${field.label}`
+            <span className="inline-flex items-center gap-1">
+              {`New field: ${field.label}`}
+              {fieldEditor && (
+                <FieldEditPopover
+                  field={field}
+                  isNew
+                  usedBy={fieldEditor.usedBy}
+                  onDone={fieldEditor.onDone}
+                />
+              )}
+            </span>
           ) : (
             <KeyName name={field?.field_key ?? line.fieldKey} />
           )}

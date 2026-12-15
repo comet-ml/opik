@@ -1,5 +1,6 @@
 import {
   canonicalFieldKey,
+  countRowsRating,
   describePerUnit,
   describeRateUnit,
   describeFieldChanges,
@@ -16,6 +17,7 @@ import {
   validateRate,
   validateNewFieldKey,
   validateRates,
+  withUnratedFieldsDropped,
 } from "./fields";
 import {
   describeChanges,
@@ -29,6 +31,7 @@ import type {
   ModelPriceFieldDef,
   ModelPriceHistoryEntry,
   ModelPriceList,
+  ModelPriceReplace,
   ModelPriceRow,
 } from "./types";
 
@@ -515,5 +518,78 @@ describe("a field typed into a model's prices", () => {
     );
     expect(describePerUnit("", WEB_SEARCH)).toBeUndefined();
     expect(describePerUnit("abc", WEB_SEARCH)).toBeUndefined();
+  });
+});
+
+describe("fields no model rates", () => {
+  const API_CALLS: ModelPriceFieldDef = {
+    field_key: "api_calls",
+    label: "Api calls",
+    category: "other",
+    unit: "unit",
+    rate_per: 1,
+  };
+  const saved = list({ fields: [WEB_SEARCH, API_CALLS] });
+  const keys = (request: ModelPriceReplace) =>
+    request.fields?.map((field) => field.field_key);
+
+  it("drops a saved field the save leaves unrated, keeping the rated ones", () => {
+    expect(
+      keys(
+        withUnratedFieldsDropped({ rows: [ROW], expected_version: 7 }, saved),
+      ),
+    ).toEqual(["web_search_requests"]);
+  });
+
+  it("leaves a save alone when every saved field is still rated", () => {
+    const request = { rows: [ROW], expected_version: 7 };
+    expect(withUnratedFieldsDropped(request, list())).toBe(request);
+  });
+
+  it("keeps a field the save adds, even before a model rates it", () => {
+    const request = {
+      rows: [ROW],
+      fields: [WEB_SEARCH, { ...API_CALLS, field_key: "new_key" }],
+      expected_version: 7,
+    };
+    expect(keys(withUnratedFieldsDropped(request, list()))).toEqual([
+      "web_search_requests",
+      "new_key",
+    ]);
+  });
+
+  it("doesn't count an alias's rates, which bill its target's", () => {
+    const alias: ModelPriceRow = {
+      model: "ours",
+      provider: "",
+      kind: "alias",
+      alias_of: { model: "gpt-4o", provider: "openai" },
+      custom_rates: [{ field_key: "api_calls", rate: "1" }],
+    };
+    expect(
+      keys(
+        withUnratedFieldsDropped(
+          { rows: [ROW, alias], expected_version: 7 },
+          saved,
+        ),
+      ),
+    ).toEqual(["web_search_requests"]);
+  });
+
+  it("counts a row sent without its rates by the ones saved on it", () => {
+    const sentWithout = { ...ROW, custom_rates: undefined };
+    expect(
+      withUnratedFieldsDropped(
+        { rows: [sentWithout], expected_version: 7 },
+        list(),
+      ).fields,
+    ).toBeUndefined();
+  });
+
+  it("counts the models that rate a field, leaving out aliases", () => {
+    expect(
+      countRowsRating([ROW, { ...ROW, model: "other" }], "WEB_SEARCH_REQUESTS"),
+    ).toBe(2);
+    expect(countRowsRating([ROW], "api_calls")).toBe(0);
   });
 });

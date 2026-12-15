@@ -77,6 +77,9 @@ import {
   rebaseValues,
   replaceOne,
   toEditableField,
+  countRowsRating,
+  fieldCategoryOf,
+  withUnratedFieldsDropped,
   validateNewFieldKey,
   validateRates,
   soleProviderOf,
@@ -91,6 +94,7 @@ import RatePriceLine, {
   RateLine,
 } from "./RatePriceLine";
 import { PriceFieldGroup, PriceFieldOption } from "./PriceFieldCombobox";
+import { FieldEdit } from "./FieldEditPopover";
 import { typeTagVariantOf } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
@@ -300,13 +304,28 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
   const ownFieldCount = list.fields?.length ?? 0;
+  const [fieldEdits, setFieldEdits] = useState<Record<string, FieldEdit>>({});
+  const withEdit = (field: ModelPriceFieldDef): ModelPriceFieldDef => {
+    const edit = fieldEdits[field.field_key.toLowerCase()];
+    return edit && !field.built_in ? { ...field, ...edit } : field;
+  };
+  const editedOwnFields = (list.fields ?? []).map(withEdit);
+  const hasOwnFieldEdit = (list.fields ?? []).some(
+    (field) => fieldEdits[field.field_key.toLowerCase()],
+  );
   const resolveRate = (line: RateLine) => {
     const known = findField(fields, line.fieldKey);
-    if (known) return { key: known.field_key, field: known, isNew: false };
+    if (known) {
+      return { key: known.field_key, field: withEdit(known), isNew: false };
+    }
     const key = canonicalFieldKey(line.fieldKey);
-    return line.isTyped && key
-      ? { key, field: newFieldOf(key), isNew: true }
-      : { key, field: undefined, isNew: false };
+    if (!line.isTyped || !key) return { key, field: undefined, isNew: false };
+    const field = withEdit(newFieldOf(key));
+    return {
+      key,
+      field: { ...field, category: fieldCategoryOf(key, field.unit) },
+      isNew: true,
+    };
   };
   // A rate left empty isn't saved, so a model that doesn't charge for a field simply has no rate for it.
   const sentRates = rateLines
@@ -324,6 +343,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     sent.field ? [{ field: sent.field, rate: sent.rate }] : [],
   );
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
+  const [sentFieldKeys, setSentFieldKeys] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<ModelPriceProblem[]>([]);
   const [notes, setNotes] = useState<ModelPriceProblem[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
@@ -523,6 +543,21 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     );
   const removeRate = (id: number) =>
     editRates((current) => current.filter((line) => line.id !== id));
+  const editField = (fieldKey: string, edit: FieldEdit) => {
+    resetFeedback();
+    setFieldEdits((current) => ({
+      ...current,
+      [fieldKey.toLowerCase()]: edit,
+    }));
+  };
+  // This model counts once, by its draft, whether or not its saved row rates the field.
+  const usedByOf = (fieldKey: string, line: RateLine) =>
+    countRowsRating(
+      list.rows.filter(
+        (row) => !loaded.row || identityOf(row) !== identityOf(loaded.row),
+      ),
+      fieldKey,
+    ) + (line.rate.trim() ? 1 : 0);
 
   const usedFields = new Set(lines.map((line) => line.field));
   const freeFields = PRICE_FIELDS.filter((field) => !usedFields.has(field));
@@ -714,6 +749,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     );
   const isUnchanged =
     !isNew &&
+    !hasOwnFieldEdit &&
     ((Boolean(pricedBy) && !isDirty) ||
       isSameSavedRow(rowToSaveOf(false), loaded.row));
 
@@ -786,14 +822,20 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
     const single = replaceOne(list, loaded.row, rowToSave);
     const { index } = single;
-    // A field typed here is saved in the same request as the rate on it; the request's fields are the whole list.
-    const request =
-      rowToSave && newFields.length
+    // A field typed or renamed here is saved in the same request as the rates on it; the request's fields are the
+    // whole list.
+    const request = withUnratedFieldsDropped(
+      (rowToSave && newFields.length) || hasOwnFieldEdit
         ? {
             ...single.request,
-            fields: [...(list.fields ?? []), ...newFields].map(toEditableField),
+            fields: [...editedOwnFields, ...newFields].map(toEditableField),
           }
-        : single.request;
+        : single.request,
+      list,
+    );
+    setSentFieldKeys(
+      (request.fields ?? []).map((field) => field.field_key.toLowerCase()),
+    );
     if (!warnings.length) {
       const preview = await send(request, true);
       if (preview.kind === "invalid") {
@@ -826,12 +868,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
   };
 
-  // The backend numbers a new field's problems by its place in the request's fields, after the saved ones.
+  // The backend numbers a field's problems by its place in the request's fields, which leaves out fields no model
+  // rates any more, so the place is read against the keys that were sent.
   const newFieldAt = (field?: string | null) => {
     const index = FIELD_PROBLEM_INDEX.exec(field ?? "")?.[1];
-    return index === undefined
-      ? undefined
-      : newFields[Number(index) - ownFieldCount];
+    const key = index === undefined ? undefined : sentFieldKeys[Number(index)];
+    return newFields.find(
+      (newField) => newField.field_key.toLowerCase() === key,
+    );
   };
   const rateProblemsOf = (line: RateLine) => {
     const sent = sentRates.find((rate) => rate.id === line.id);
@@ -1367,6 +1411,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     onCommit={() => commitRate(line)}
                     onRateChange={(rate) => changeRate(line.id, { rate })}
                     onRemove={() => removeRate(line.id)}
+                    fieldEditor={
+                      !readOnly && field && !field.built_in
+                        ? {
+                            usedBy: usedByOf(field.field_key, line),
+                            onDone: (edit) => editField(field.field_key, edit),
+                          }
+                        : undefined
+                    }
                   />
                 );
               })}
