@@ -481,7 +481,7 @@ While decorators are most popular in Python, we also support them in our Typescr
             )
 
             response = client.chat.completions.create(
-                model="gpt-3.5-turbo",
+                model="gpt-5.6-terra",
                 messages=[{"role": "user", "content": full_prompt}]
             )
             return response.choices[0].message.content
