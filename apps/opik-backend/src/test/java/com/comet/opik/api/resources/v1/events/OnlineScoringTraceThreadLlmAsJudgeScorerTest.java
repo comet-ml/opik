@@ -69,7 +69,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItemThread;
@@ -745,7 +744,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         }
 
         @Test
-        void skeletonReadIsScoredOnToolsPathWhenGateLaterDisagrees() {
+        void skeletonReadFailsWhenJudgeCanNoLongerTakeToolsPath() {
             var body = "x".repeat(400_000);
             var code = JsonUtils.readValue(EVALUATOR_JSON, TraceThreadLlmAsJudgeCode.class);
             var message = sampleMessage().toBuilder().code(code).build();
@@ -754,17 +753,21 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
                     .build();
             var project = Project.builder().id(projectId).name("test-project").build();
             var rule = AutomationRuleEvaluatorTraceThreadLlmAsJudge.builder().name(ruleName).code(code).build();
-            stubThreadScoringHappyPath(trace, project, rule, code, LlmProvider.OPEN_AI);
             when(llmProviderFactory.getLlmProvider("gpt-4o")).thenReturn(LlmProvider.OPEN_AI, LlmProvider.OLLAMA);
+            when(traceService.getTraceIdsByThreadId(projectId, threadId)).thenReturn(Mono.just(Set.of(trace.id())));
+            when(traceService.searchUnbuffered(eq(1), argThat(byTraceIds(trace)))).thenReturn(Flux.just(trace));
             when(traceService.search(eq(1), argThat(byTraceIds(trace)))).thenReturn(Flux.just(trace));
+            when(traceThreadService.getThreadModelId(projectId, threadId)).thenReturn(Mono.just(threadModelId));
+            when(automationRuleEvaluatorService.findById(ruleId, Set.of(projectId), workspaceId)).thenReturn(rule);
+            when(projectService.get(projectId, workspaceId)).thenReturn(project);
+            when(spanService.getSpansSizeByTraceIds(Set.of(trace.id()))).thenReturn(Mono.just(0L));
+            when(attachmentService.hasAnyAttachmentByEntityIds(EntityType.TRACE, Set.of(trace.id())))
+                    .thenReturn(Mono.just(false));
 
-            scorer.score(message).block();
+            assertThatThrownBy(() -> scorer.score(message).block()).isInstanceOf(IllegalStateException.class);
 
-            var requests = ArgumentCaptor.forClass(ChatRequest.class);
-            verify(aiProxyService, Mockito.atLeastOnce()).scoreTrace(requests.capture(), any(), any());
-            var prompt = requests.getAllValues().getFirst().messages().stream().map(Object::toString)
-                    .collect(Collectors.joining("\n"));
-            assertThat(prompt).contains("Thread skeleton");
+            verify(aiProxyService, never()).scoreTrace(any(), any(), any());
+            verify(feedbackScoreService, never()).scoreBatchOfThreads(any());
         }
 
         @Test

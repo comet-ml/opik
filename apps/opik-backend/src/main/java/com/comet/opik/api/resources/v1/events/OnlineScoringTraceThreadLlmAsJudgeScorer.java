@@ -9,9 +9,6 @@ import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluator;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessage;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
-import com.comet.opik.api.filter.Operator;
-import com.comet.opik.api.filter.TraceField;
-import com.comet.opik.api.filter.TraceFilter;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
 import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.ProjectService;
@@ -506,11 +503,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
         return TraceSearchCriteria.builder()
                 .projectId(projectId)
                 .traceIds(Set.copyOf(ids))
-                .filters(List.of(TraceFilter.builder()
-                        .field(TraceField.THREAD_ID)
-                        .operator(Operator.EQUAL)
-                        .value(threadId)
-                        .build()))
+                .filters(threadFilters(threadId))
                 .exclude(exclude)
                 .build();
     }
@@ -630,7 +623,12 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
             // estimatedContextTokens was derived up front from the cheap ClickHouse size aggregate.
             // shouldUseAgenticTools re-checks the size threshold, provider tool-support and template
             // modality; `spans` is used only to render the inline path (empty on the tools path).
-            // A skeleton read was made for the tools path, so it is scored there whatever the gate says now.
+            // A skeleton has no bodies to render inline, so it is scored with tools or not at all.
+            if (read.skeleton() && !toolsEligible(modelName, message.code().messages())) {
+                throw new IllegalStateException(
+                        "Thread read for the tools path, but model '%s' can no longer take it, threadId '%s'"
+                                .formatted(modelName, threadId));
+            }
             boolean useTools = read.skeleton()
                     || shouldUseAgenticTools(estimatedContextTokens, hasAttachments, modelName,
                             threadId, message.code().messages());
