@@ -193,7 +193,7 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
             requests.add(invocation.getArgument(0));
             return ChatResponse.builder().aiMessage(AiMessage.from(LLM_RESPONSE)).build();
         });
-        var strategy = new InstructionStrategy();
+        var strategy = InstructionStrategy.forProvider(provider);
         when(llmProviderFactory.getStructuredOutputStrategy(MODEL)).thenReturn(strategy);
         when(llmProviderFactory.getLlmProvider(MODEL)).thenReturn(provider);
 
