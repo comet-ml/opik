@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "User: Alice\nRole: admin\nQuestion: What is AI?\nContext: Machine learning discussion"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_60",
+      "object": "response",
+      "created_at": 1797353300,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_60",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "AI, or artificial intelligence, is the field of computer science focused on building systems that can perform tasks that normally require human intelligence. These tasks include recognizing speech and images, understanding and generating language, making decisions, and solving problems.\n\nMachine learning is a major subfield of AI. Instead of following hand-written rules, a machine learning system learns patterns from data. Developers feed it many examples, and the system adjusts its internal parameters to make better predictions or decisions. Common approaches include:\n\n- **Supervised learning:** learning from labeled examples, such as emails marked as spam or not spam.\n- **Unsupervised learning:** finding structure in unlabeled data, such as grouping customers by behavior.\n- **Reinforcement learning:** learning through trial and error, guided by rewards, as in game-playing systems.\n\nDeep learning is a subset of machine learning that uses multi-layer neural networks. It powers many recent advances, including large language models and image generators.\n\nAI is often divided into two categories:\n\n- **Narrow AI:** systems built for specific tasks, such as translation, recommendation engines, or chess. All current AI systems fall into this category.\n- **General AI (AGI):** a hypothetical system with the broad, flexible intelligence of a human across many domains. It has not been achieved.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 37,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 422,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 459
+      }
+    }
+  }
+}

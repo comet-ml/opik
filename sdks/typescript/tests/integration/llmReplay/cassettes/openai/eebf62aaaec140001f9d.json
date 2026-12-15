@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Answer this question: What is TypeScript?"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_57",
+      "object": "response",
+      "created_at": 1797353296,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_57",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "TypeScript is an open-source programming language developed and maintained by Microsoft. It is a **statically typed superset of JavaScript**, meaning that any valid JavaScript code is also valid TypeScript, and TypeScript adds optional static type annotations and other features on top of it.\n\nKey points:\n\n- **Type system:** You can annotate variables, function parameters, and return values with types (e.g., `number`, `string`, custom interfaces). The compiler checks these types before the code runs, catching many bugs early.\n- **Compilation to JavaScript:** TypeScript code is not run directly by browsers or Node.js. It is compiled (transpiled) into plain JavaScript, and the type annotations are removed in the output.\n- **Modern features:** It supports features from newer ECMAScript versions and compiles them down to older JavaScript versions if needed. It also includes interfaces, generics, enums, union and intersection types, and type inference.\n- **Tooling:** Because the compiler understands types, editors like VS Code can offer better autocompletion, refactoring, and error detection.\n\nExample:\n\n```typescript\nfunction greet(name: string): string {\n  return `Hello, ${name}!`;\n}\n\ngreet(\"Ada\");   // OK\ngreet(42);      // Compile-time error: Argument of type 'number' is not assignable to parameter of type 'string'.\n```\n\nTypeScript was first released in 2012 and is widely used in large-scale web, Node.js, and front-end projects, and it is supported by frameworks such as Angular and commonly used with React and Vue.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 26,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 506,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 532
+      }
+    }
+  }
+}

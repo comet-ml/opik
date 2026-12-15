@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Name: Alice\nDescription: "
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_73",
+      "object": "response",
+      "created_at": 1797353344,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_73",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hi Alice! You've given me a name but no description. What would you like to do with it? For example, I could:\n\n- Write a short profile or bio based on details you give me\n- Create a character or persona description\n- Draft a file or config entry with her name and attributes\n- Something else you have in mind\n\nIf you tell me a few things about her, such as role, interests, or background, I'll put it together.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 22,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 221,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 243
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Input 8"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_23",
+      "object": "response",
+      "created_at": 1797353239,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_23",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "It looks like your message came through as just \"Input 8,\" so I'm not sure what you'd like me to do. Could you tell me what you need? For example, I can help with a file or code in your working directory, a question, or a task you had in mind for input 8 (if that refers to something specific, such as a numbered item from an earlier list, please paste it or describe it).",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 17,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 160,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 177
+      }
+    }
+  }
+}

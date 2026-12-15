@@ -1,0 +1,72 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "developer",
+          "content": "You are an image classifier. Answer with a single lowercase word identifying the animal in the image."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "What animal is in this image?"
+            },
+            {
+              "type": "input_image",
+              "image_url": "data:image/jpeg;base64,"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_11",
+      "object": "response",
+      "created_at": 1797353224,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_11",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "I don't see an image in your message. It may not have uploaded. Could you try attaching it again?",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 72,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 167,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 239
+      }
+    }
+  }
+}

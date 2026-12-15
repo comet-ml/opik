@@ -12,6 +12,7 @@ import {
   hasAnthropicApiKey,
   hasOpenAiApiKey,
 } from "../../api/shouldRunIntegrationTests";
+import { liveLlm } from "../../llmReplay/liveLlm";
 import { logger } from "@/utils/logger";
 
 const shouldRunApiTests = shouldRunIntegrationTests();
@@ -220,7 +221,7 @@ describe.skipIf(!shouldRunApiTests)("LLM Judge Metrics Integration", () => {
   });
 
   describe("GEval Metric", () => {
-    it.skipIf(!hasOpenAiApiKey())("should score high quality output with custom task and use logprobs", async () => {
+    it("should score high quality output with custom task and use logprobs", liveLlm("openai", "only OpenAI returns token log-probabilities", async () => {
       const loggerDebugSpy = vi.spyOn(logger, "debug");
 
       const metric = new GEval({
@@ -250,7 +251,7 @@ describe.skipIf(!shouldRunApiTests)("LLM Judge Metrics Integration", () => {
       );
 
       loggerDebugSpy.mockRestore();
-    }, 60000);
+    }), 60000);
 
     it.skipIf(!hasAnthropicApiKey())(
       "should score high quality output with Anthropic model",

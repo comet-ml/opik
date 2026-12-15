@@ -1,0 +1,76 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "developer",
+          "content": "You are an image classifier. Compare the animals in both images and list them."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "What animals are in these images?"
+            },
+            {
+              "type": "input_image",
+              "image_url": "https://cataas.com/cat"
+            },
+            {
+              "type": "input_image",
+              "image_url": "<33903 chars, sha256 a46aaeabc544>"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_8",
+      "object": "response",
+      "created_at": 1797353218,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_8",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Both images show dogs and cats, one animal in each:\n\n1. **First image:** A **cat**. It's a tabby with brown, gray, and orange striped fur, lying on its back on a light gray surface with its paws up and bright green eyes.\n\n2. **Second image:** A **dog**. It's a **pug** with a fawn-colored coat, black mask, and wrinkled face, lying down against a white background.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 8552,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 132,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 8684
+      }
+    }
+  }
+}

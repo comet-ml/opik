@@ -42,6 +42,7 @@ For integration tests, create `.env` with `OPIK_API_KEY` and follow `tests/integ
 - Primary framework is Vitest.
 - Default command excludes integration tests; run both `npm run test` and `npm run test:integration` when you modify core client, transport, or API behavior.
 - Use `tests/integration/api/README.md` for environment expectations before running networked tests.
+- Integration tests replay recorded LLM answers. A change to a prompt, a model name, an output schema or an `@ai-sdk/*` version changes the request and needs new recordings: see "LLM calls" in `design/TESTING.md`.
 - Keep fixture/config files deterministic and avoid committing secrets or private API URLs.
 
 ## Agent Contribution Workflow

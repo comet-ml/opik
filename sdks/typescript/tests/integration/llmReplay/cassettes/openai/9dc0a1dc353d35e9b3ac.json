@@ -1,0 +1,68 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "developer",
+          "content": "You are a helpful assistant. Provide detailed, comprehensive answers."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Question: What is the primary function of photosynthesis?\nContext: Photosynthesis occurs in plants.,It converts sunlight into glucose.\nExpected: To convert light energy into chemical energy\nPlease provide a thorough answer."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_30",
+      "object": "response",
+      "created_at": 1797353244,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_30",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "**The primary function of photosynthesis is to convert light energy into chemical energy**, which is stored in the bonds of sugar molecules, mainly glucose. Plants, algae, and cyanobacteria use this process to turn sunlight, water, and carbon dioxide into food and oxygen.\n\n**The overall reaction:**\n\n6 CO₂ + 6 H₂O + light energy → C₆H₁₂O₆ + 6 O₂\n\n**How it works:**\n\n1. **Light capture:** Chlorophyll and other pigments in the chloroplasts absorb mainly red and blue light. This energy excites electrons.\n2. **Light-dependent reactions:** These occur in the thylakoid membranes. Water molecules are split, releasing oxygen as a byproduct. The energy is temporarily stored in two energy carriers, ATP and NADPH.\n3. **Calvin cycle (light-independent reactions):** In the stroma of the chloroplast, the ATP and NADPH power the fixation of carbon dioxide into organic molecules. The cycle builds three-carbon sugar precursors that are assembled into glucose and other carbohydrates.\n\n**Why it matters:**\n\n- **Energy input for ecosystems:** Nearly all food chains begin with photosynthetic organisms, so this process supplies energy to almost all life on Earth.\n- **Oxygen production:** The oxygen released is what most aerobic organisms, including humans, breathe.\n- **Carbon cycling:** It removes CO₂ from the atmosphere and fixes carbon into living matter.\n- **Fossil fuels and biomass:** Coal, oil, and natural gas originally came from ancient photosynthetic organisms, and biomass fuels still do.\n\n**A note on the context you provided:** The statement \"It converts sunlight into glucose\" is largely correct, but it describes the output rather than the function. Glucose is the chemical form in which the energy is stored. The core function is the energy conversion itself, which is why \"convert light energy into chemical energy\" is the best answer.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 98,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 871,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 969
+      }
+    }
+  }
+}

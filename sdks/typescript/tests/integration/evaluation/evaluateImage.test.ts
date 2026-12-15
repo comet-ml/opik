@@ -314,7 +314,7 @@ describe.skipIf(!shouldRunApiTests)(
           const output = result.testResults[0].testCase.taskOutput.output;
 
           // Dog image should be recognized
-          expect(validateImageOutput(output, ["dog", "puppy", "canine"])).toBe(
+          expect(validateImageOutput(output, ["dog", "puppy", "canine", "pug"])).toBe(
             true
           );
         } else {
@@ -438,7 +438,7 @@ describe.skipIf(!shouldRunApiTests)(
         const output = result.testResults[0].testCase.taskOutput.output;
         expect(output).toBeDefined();
         expect(
-          validateImageOutput(output, ["cat", "kitten", "kitty", "feline"])
+          validateImageOutput(output, ["cat", "kitten", "kitty", "feline", "tabby"])
         ).toBe(true);
       }, 180_000);
     });

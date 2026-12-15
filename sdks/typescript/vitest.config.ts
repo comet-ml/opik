@@ -1,4 +1,4 @@
-import { ViteUserConfig } from "vitest/config";
+import { configDefaults, ViteUserConfig } from "vitest/config";
 import tsconfigPaths from "vite-tsconfig-paths";
 import "dotenv/config"; // Load .env file
 
@@ -7,7 +7,6 @@ const config = {
   test: {
     globals: true,
     environment: "node",
-    include: ["tests/**/*.test.ts"],
     setupFiles: ["./tests/setup.ts"],
     env: {
       OPIK_API_KEY: process.env.OPIK_API_KEY || "test-api-key",
@@ -17,6 +16,27 @@ const config = {
         OPIK_URL_OVERRIDE: process.env.OPIK_URL_OVERRIDE,
       }),
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["tests/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, "tests/integration/**"],
+        },
+      },
+      {
+        // Their LLM calls go through a local record/replay proxy, see
+        // "LLM calls" in design/TESTING.md.
+        extends: true,
+        test: {
+          name: "integration",
+          include: ["tests/integration/**/*.test.ts"],
+          setupFiles: ["./tests/integration/llmReplay/setup.ts"],
+          globalSetup: ["./tests/integration/llmReplay/globalSetup.ts"],
+        },
+      },
+    ],
   },
 } satisfies ViteUserConfig;
 

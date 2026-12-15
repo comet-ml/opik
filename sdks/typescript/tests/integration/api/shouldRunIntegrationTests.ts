@@ -65,14 +65,17 @@ export function getIntegrationTestStatus(): string {
 }
 
 /**
- * Check if OpenAI API key is available for tests that require it.
+ * Check if OpenAI API key is available for tests that require it. When its
+ * calls are replayed (tests/integration/llmReplay), the key is a placeholder
+ * and this is true too.
  */
 export function hasOpenAiApiKey(): boolean {
   return !!process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.length > 0;
 }
 
 /**
- * Check if Anthropic API key is available for tests that require it.
+ * Check if Anthropic API key is available for tests that require it. Like
+ * hasOpenAiApiKey(), true with a placeholder key when its calls are replayed.
  */
 export function hasAnthropicApiKey(): boolean {
   return !!process.env.ANTHROPIC_API_KEY;

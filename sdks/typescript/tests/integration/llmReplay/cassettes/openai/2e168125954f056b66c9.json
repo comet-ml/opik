@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "What is TypeScript?"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_40",
+      "object": "response",
+      "created_at": 1797353261,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_40",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "TypeScript is a programming language developed and maintained by Microsoft. It is a **superset of JavaScript**, meaning that any valid JavaScript code is also valid TypeScript. TypeScript adds **static typing** and other features on top of JavaScript.\n\n## Key features\n\n- **Static type annotations:** You can declare the types of variables, function parameters, and return values:\n  ```typescript\n  function add(a: number, b: number): number {\n    return a + b;\n  }\n  ```\n- **Type inference:** TypeScript can often figure out types automatically, so you don't always have to write them out.\n- **Compile-time error checking:** Type errors are caught before the code runs, rather than at runtime.\n- **Interfaces and types:** You can define the shape of objects and reuse those definitions.\n  ```typescript\n  interface User {\n    name: string;\n    age: number;\n  }\n  ```\n- **Modern JavaScript features:** TypeScript supports the latest ECMAScript features and compiles them down to older JavaScript versions for compatibility.\n- **Tooling:** Strong editor support, including autocompletion, refactoring, and inline error messages.\n\n## How it works\n\nTypeScript code (`.ts` or `.tsx` files) is compiled, or \"transpiled,\" into plain JavaScript that runs in any browser or runtime like Node.js. Types are removed during this process, so they have no effect at runtime.\n\n## Why people use it\n\n- Catches bugs early, especially in large codebases\n- Makes code easier to read, refactor, and maintain\n- Improves collaboration, since types document how code is meant to be used\n- Widely adopted in frameworks and libraries such as Angular, and commonly used with React, Vue, and Node.js\n\nTypeScript was first released in 2012 and is open source.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 20,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 582,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 602
+      }
+    }
+  }
+}

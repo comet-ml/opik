@@ -1,0 +1,68 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/responses",
+    "body": {
+      "model": "gpt-6-luna",
+      "input": [
+        {
+          "role": "developer",
+          "content": "You are a helpful assistant."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "What is TypeScript?"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": {
+      "id": "resp_claude_p_64",
+      "object": "response",
+      "created_at": 1797353306,
+      "status": "completed",
+      "model": "gpt-6-luna",
+      "error": null,
+      "incomplete_details": null,
+      "service_tier": "default",
+      "metadata": {
+        "recorded_from": "claude -p (claude-haiku-5-5); the OpenAI envelope is synthetic"
+      },
+      "output": [
+        {
+          "type": "message",
+          "id": "msg_claude_p_64",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "TypeScript is a free, open-source programming language developed and maintained by Microsoft. It is a **superset of JavaScript**, meaning that any valid JavaScript code is also valid TypeScript, and it adds **static typing** on top.\n\n**Key features:**\n\n- **Static type annotations:** You can declare types for variables, function parameters, and return values, for example `let name: string = \"Ada\";` or `function add(a: number, b: number): number`.\n- **Compile-time error checking:** Type mismatches and many common bugs are caught before the code runs.\n- **Type inference:** TypeScript often figures out types automatically, so you don't have to annotate everything.\n- **Interfaces, generics, enums, and union types:** These help model data and build reusable, type-safe code.\n- **Transpilation to JavaScript:** The TypeScript compiler (`tsc`) removes the type annotations and outputs plain JavaScript that runs in any browser or runtime such as Node.js or Deno.\n- **Modern JavaScript support:** It supports the latest ECMAScript features and can compile them down to older versions for compatibility.\n\n**Example:**\n\n```typescript\ninterface User {\n  name: string;\n  age: number;\n}\n\nfunction greet(user: User): string {\n  return `Hello, ${user.name}! You are ${user.age} years old.`;\n}\n\ngreet({ name: \"Ada\", age: 36 });   // OK\ngreet({ name: \"Ada\" });            // Error: property 'age' is missing\n```\n\n**Why people use it:** It helps catch bugs early, makes large codebases easier to maintain, and improves editor support with autocompletion and refactoring. It is widely used in frameworks such as Angular and is common in React, Vue, and Node.js projects.",
+              "annotations": [],
+              "logprobs": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 36,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 569,
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "total_tokens": 605
+      }
+    }
+  }
+}

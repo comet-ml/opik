@@ -11,7 +11,11 @@ OPIK_API_KEY=your_real_api_key_here
 2. **Run tests**:
 
 ```bash
-npm run test:integration:api
+npm run test:integration
 ```
 
 Tests automatically run when a real API key is detected.
+
+## LLM calls
+
+Tests that call an LLM replay recordings (`tests/integration/llmReplay/cassettes`) by default, with or without a key; a request with no recording fails the run. The one test that needs the real provider (OpenAI's log-probabilities) runs when `OPENAI_API_KEY` is set and skips otherwise. `OPIK_TEST_LLM_MODE=live` sends every call to the provider, and `OPIK_TEST_LLM_RECORD=true` records the answers. See "Integration Tests" in `design/TESTING.md`.

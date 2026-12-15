@@ -52,9 +52,9 @@
     "lint": "eslint '**/*.{ts,tsx}'",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write 'src/**/*.{ts,tsx,js,jsx,json,md}'",
-    "test": "vitest run --exclude 'tests/integration/**/*.test.ts'",
-    "test:integration": "vitest run tests/integration --retry 2",
-    "test:compatibility": "vitest run tests/integration/compatibility_v1 --retry 2"
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration --retry 2",
+    "test:compatibility": "vitest run --project integration tests/integration/compatibility_v1 --retry 2"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
