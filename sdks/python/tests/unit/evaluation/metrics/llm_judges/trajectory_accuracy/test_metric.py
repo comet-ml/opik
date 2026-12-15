@@ -61,6 +61,27 @@ class TestTrajectoryAccuracy:
         assert result.reason == "Good trajectory execution"
         assert result.name == trajectory_metric.name
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            '{"score": true, "explanation": "The agent achieved its goal."}',
+            '{"score": 0.8, "explanation": null}',
+            '{"score": 0.8, "explanation": {"reason": "some progress"}}',
+        ],
+    )
+    def test_score_rejects_invalid_verdict_types(
+        self, trajectory_metric, mock_model, content
+    ):
+        mock_model.generate_chat_completion.return_value = {
+            "role": "assistant",
+            "content": content,
+        }
+
+        with pytest.raises(exceptions.MetricComputationError):
+            trajectory_metric.score(
+                goal="Find something", trajectory=[], final_result="Found nothing"
+            )
+
     def test_score_empty_trajectory(self, trajectory_metric):
         """Test scoring with empty trajectory."""
         result = trajectory_metric.score(
