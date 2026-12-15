@@ -101,7 +101,7 @@ public class InsightsViewsResource {
 
     @GET
     @Path("/pinned")
-    @Operation(operationId = "findPinnedInsightsViews", summary = "Find pinned insights views", description = "Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views", responses = {
+    @Operation(operationId = "findPinnedInsightsViews", summary = "Find pinned insights views", description = "Find the requested insights views of a project and the project's default insights views. Not read-only: the first call for a project creates its default insights views, once per project, also for a user who may only view dashboards. A default that was deleted is not created again", responses = {
             @ApiResponse(responseCode = "200", description = "Pinned and default insights views", content = @Content(schema = @Schema(implementation = PinnedInsightsViews.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))

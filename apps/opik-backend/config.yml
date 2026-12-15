@@ -954,6 +954,20 @@ rateLimit:
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
       errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
+    webhookTest:
+      # Default: 10
+      # Description: how many alert webhook tests are allowed per workspace in the specified time bucket. Each test
+      #   sends a request to a URL the caller chooses, and a user checking a webhook needs only a few.
+      limit: ${RATE_LIMIT_WEBHOOK_TEST_PER_WORKSPACE_LIMIT:-10}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WEBHOOK_TEST_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Webhook-Test
+      # Description: User facing bucket name
+      userFacingBucketName: webhook_test
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for alert webhook tests in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -1180,6 +1194,11 @@ onlineScoring:
   #   length. 4 ≈ natural-language English. Lower for code/JSON-heavy workloads (≈ 2) — yields a more
   #   pessimistic estimate so the agentic-tools path engages earlier.
   agenticToolsCharsPerToken: ${ONLINE_SCORING_AGENTIC_TOOLS_CHARS_PER_TOKEN:-4}
+  # Default: 100
+  # Description: Trace ids per search while thread LLM-as-judge streams a thread's bodies under the agentic-tools
+  #   threshold (1-2000), for a judge that can take the tools path. A thread that crosses the threshold holds at
+  #   most one chunk beyond it in heap.
+  threadIdsFirstReadChunkSize: ${ONLINE_SCORING_THREAD_IDS_FIRST_READ_CHUNK_SIZE:-100}
   # Default: 52428800 (50 MB)
   # Description: Maximum total bytes of attachment data injected as multimodal content per judge invocation.
   #   Every injected attachment is re-sent on every follow-up tool round, so cost is multiplicative.
@@ -2167,6 +2186,12 @@ serviceToggles:
   # Default: false
   # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
   modelPricesEnabled: ${TOGGLE_MODEL_PRICES_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
+  customRatesEnabled: ${TOGGLE_CUSTOM_RATES_ENABLED:-"false"}
+  # Default: empty
+  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
+  customRatesOrganizations: ${TOGGLE_CUSTOM_RATES_ORGANIZATIONS:-""}
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: ${TOGGLE_OPENAI_PROVIDER_ENABLED:-"true"}
@@ -2690,8 +2715,17 @@ inference:
   #  Description: opik-inference base URL. Required when ai-labels, guardrail checks or Topics are on. Whenever set: https,
   #  or http only to localhost or a loopback address; the backend refuses to start with any other URL
   url: ${OPIK_INFERENCE_URL:-${AI_LABELS_INFERENCE_URL:-}}
-  #  Description: opik-inference deployment credential, from a secret. Required with url. Never logged.
+  #  Description: opik-inference deployment credential, from a secret. Required with url unless tokenFile is set.
+  #  Never logged.
   credential: ${OPIK_INFERENCE_CREDENTIAL:-${AI_LABELS_INFERENCE_CREDENTIAL:-}}
+  #  Description: A file holding the bearer token instead, such as a Kubernetes projected ServiceAccount token. When
+  #  set, every call sends its content, and credential, when set, only while the file is missing or empty. Never logged
+  tokenFile: ${OPIK_INFERENCE_TOKEN_FILE:-}
+  #  Default: 1m
+  #  Description: How long a token read from tokenFile is used before the file is read again, since Kubernetes rotates
+  #  it; 0 reads it on every call. At most 1m, well inside the 2 minutes between Kubernetes rewriting the file (at 80% of
+  #  the token's lifetime) and the old token expiring, for the shortest lifetime it allows (10 minutes)
+  tokenFileRefreshInterval: ${OPIK_INFERENCE_TOKEN_FILE_REFRESH_INTERVAL:-1m}
   #  Default: 5s
   #  Description: Per call to opik-inference, cut to the time left before the call's deadline
   connectTimeout: ${OPIK_INFERENCE_CONNECT_TIMEOUT:-${AI_LABELS_INFERENCE_CONNECT_TIMEOUT:-5s}}
@@ -2820,7 +2854,8 @@ aiLabels:
   #  Description: The most traces one submit turn renders
   chunkTraces: ${AI_LABELS_CHUNK_TRACES:-1000}
   #  Default: 4
-  #  Description: Finished jobs whose results are read in parallel
+  #  Description: Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then
+  #  the jobs its submit turns filled, sent in parallel (one workspace's jobs one after another)
   loadConcurrency: ${AI_LABELS_LOAD_CONCURRENCY:-4}
   #  Default: 200000
   #  Description: A tick stops starting job loads once it holds this many label and status rows
@@ -2841,6 +2876,10 @@ aiLabels:
   #  Default: 4
   #  Description: Traces rendered in parallel by a submit turn
   renderThreads: ${AI_LABELS_RENDER_THREADS:-4}
+  #  Default: 4
+  #  Description: Submit turns whose chunks render at once, the current turn's and the next ones'. Bounds the tick's
+  #  concurrent render reads on ClickHouse, and the chunks rendered but not admitted when the turns stop
+  renderConcurrency: ${AI_LABELS_RENDER_CONCURRENCY:-4}
   #  Default: 200
   #  Description: A trace's spans are read in start order up to this many; 200 keeps every span of 99.8% of traces
   maxSpansPerTrace: ${AI_LABELS_MAX_SPANS_PER_TRACE:-200}

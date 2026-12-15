@@ -42,6 +42,7 @@ import { RunnersClient } from "./api/resources/runners/client/Client.js";
 import { ServiceTogglesClient } from "./api/resources/serviceToggles/client/Client.js";
 import { SpansClient } from "./api/resources/spans/client/Client.js";
 import { SystemAnalyticsQueriesClient } from "./api/resources/systemAnalyticsQueries/client/Client.js";
+import { SystemDashboardSavedQueriesClient } from "./api/resources/systemDashboardSavedQueries/client/Client.js";
 import { SystemUsageClient } from "./api/resources/systemUsage/client/Client.js";
 import { TopicsClient } from "./api/resources/topics/client/Client.js";
 import { TracesClient } from "./api/resources/traces/client/Client.js";
@@ -68,7 +69,7 @@ export class OpikApiClient {
     protected _mcpOAuth: McpOAuthClient | undefined;
     protected _agentInsightsEnrollment: AgentInsightsEnrollmentClient | undefined;
     protected _systemAnalyticsQueries: SystemAnalyticsQueriesClient | undefined;
-    protected _dashboardSavedQueries: DashboardSavedQueriesClient | undefined;
+    protected _systemDashboardSavedQueries: SystemDashboardSavedQueriesClient | undefined;
     protected _topics: TopicsClient | undefined;
     protected _systemUsage: SystemUsageClient | undefined;
     protected _agentConfigs: AgentConfigsClient | undefined;
@@ -82,6 +83,7 @@ export class OpikApiClient {
     protected _check: CheckClient | undefined;
     protected _automationRuleEvaluators: AutomationRuleEvaluatorsClient | undefined;
     protected _chatCompletions: ChatCompletionsClient | undefined;
+    protected _dashboardSavedQueries: DashboardSavedQueriesClient | undefined;
     protected _dashboards: DashboardsClient | undefined;
     protected _datasets: DatasetsClient | undefined;
     protected _environments: EnvironmentsClient | undefined;
@@ -131,8 +133,8 @@ export class OpikApiClient {
         return (this._systemAnalyticsQueries ??= new SystemAnalyticsQueriesClient(this._options));
     }
 
-    public get dashboardSavedQueries(): DashboardSavedQueriesClient {
-        return (this._dashboardSavedQueries ??= new DashboardSavedQueriesClient(this._options));
+    public get systemDashboardSavedQueries(): SystemDashboardSavedQueriesClient {
+        return (this._systemDashboardSavedQueries ??= new SystemDashboardSavedQueriesClient(this._options));
     }
 
     public get topics(): TopicsClient {
@@ -185,6 +187,10 @@ export class OpikApiClient {
 
     public get chatCompletions(): ChatCompletionsClient {
         return (this._chatCompletions ??= new ChatCompletionsClient(this._options));
+    }
+
+    public get dashboardSavedQueries(): DashboardSavedQueriesClient {
+        return (this._dashboardSavedQueries ??= new DashboardSavedQueriesClient(this._options));
     }
 
     public get dashboards(): DashboardsClient {

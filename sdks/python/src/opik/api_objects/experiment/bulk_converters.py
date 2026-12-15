@@ -295,8 +295,8 @@ def serialize_record(rest_record: Any) -> bytes:
     rather than predicting what something else would produce is what removes the second
     walk -- the generated client used to encode the record again on its way out.
 
-    ``json_helpers`` answers with orjson where a wheel exists and the standard library
-    otherwise, including for the values orjson refuses outright (integers beyond 64
+    ``json_helpers`` answers with meteorjson where a wheel exists and the standard library
+    otherwise, including for the values meteorjson refuses outright (integers beyond 64
     bits). ``encode_flexible`` is the hook both uploads share: the flexible types the
     generated client accepted are rendered as it rendered them, and anything else raises
     rather than being degraded into ``vars(obj)``.

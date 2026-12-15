@@ -13,4 +13,6 @@ export interface CustomModelPriceResolution {
     match?: OpikApi.CustomModelPriceMatch;
     /** The rates that went into the cost */
     lines?: OpikApi.CustomModelPriceLine[];
+    /** What each custom rate added; absent when none applied */
+    unitLines?: OpikApi.CustomModelPriceUnitLine[];
 }

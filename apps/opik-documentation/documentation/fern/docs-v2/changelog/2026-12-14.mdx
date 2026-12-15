@@ -1,0 +1,7 @@
+## Python SDK Encodes with meteorjson Instead of orjson
+
+The Python SDK's optional JSON accelerator is now [meteorjson](https://github.com/trailofbits/meteorjson) rather than `orjson`. Installing or upgrading `opik` pulls in `meteorjson` on the platforms that have a wheel; nothing in your code changes, and uploads keep the same speed.
+
+`orjson` writes past the end of its output buffer when it serializes deeply nested JSON arrays. Every release from 3.10.6 through 3.13.0 is affected and there is no fixed release upstream. The SDK encodes dataset items and experiment records whose nesting comes from your data, so it moved to the maintained fork that carries the fix. The fork keeps `orjson`'s 3.13 API, so the bytes on the wire and the content hashes used for dataset deduplication are unchanged.
+
+If you install `opik` with `orjson` already present for your own reasons, the SDK no longer uses it — it imports `meteorjson` by name. Installs on a platform with no `meteorjson` wheel keep falling back to the standard library's `json`, as before.

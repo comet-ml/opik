@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   createSupports,
@@ -35,6 +35,7 @@ import {
   setLatestProviderModelsSnapshot,
   setLatestProviderProfiles,
 } from "@/lib/modelRegistryStore";
+import { addRetiredModelsToSnapshot } from "@/testing/retiredModels";
 
 const ANTHROPIC_CONFIG = {
   temperature: 0.4,
@@ -225,6 +226,12 @@ describe("the OpenRouter sampling and penalty sliders", () => {
     topA: 0,
   };
 
+  beforeEach(addRetiredModelsToSnapshot);
+
+  afterEach(() => {
+    resetModelRegistryStoreForTesting();
+  });
+
   it.each<[PROVIDER_MODEL_TYPE, boolean, boolean]>([
     [PROVIDER_MODEL_TYPE.OPENAI_GPT_5_NANO, false, false],
     [PROVIDER_MODEL_TYPE.OPENAI_O3, false, false],
@@ -265,6 +272,8 @@ describe("the OpenRouter panel on a model with OpenRouter's lists", () => {
     minP: 0,
     topA: 0,
   };
+
+  beforeEach(addRetiredModelsToSnapshot);
 
   afterEach(() => {
     resetModelRegistryStoreForTesting();

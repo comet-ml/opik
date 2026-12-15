@@ -2551,6 +2551,35 @@ describe("CostCenterTab", () => {
       expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
     });
 
+    it("stops a save on a price far from the saved one, then saves it on a second click", async () => {
+      const farFromSaved =
+        "Input price changed from 2 to 20 per 1M tokens, over 3 times the saved price";
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 0,
+            field: "input_price",
+            code: "far_from_saved",
+            message: farFromSaved,
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "20" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(farFromSaved)).toBeVisible();
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync.mock.calls[0][0].dryRun).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
+    });
+
     describe("the per-token line under each price", () => {
       it("marks a price that comes from the built-in one", () => {
         renderTab(ADMIN);
@@ -3659,6 +3688,56 @@ describe("CostCenterTab", () => {
       expect(warnings).toHaveTextContent("Check these before saving");
       expect(within(warnings).getAllByRole("listitem")).toHaveLength(2);
       expect(warnings).not.toHaveTextContent("someone else's row");
+    });
+
+    it("names the row and its old and new price in a far-from-saved warning", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun, [
+          {
+            row: 0,
+            field: "input_price",
+            code: "far_from_saved",
+            message:
+              "Input price changed from 2 to 18 per 1M tokens, over 3 times the saved price",
+          },
+        ]),
+        updated: [{ before: LIST.rows[0], after: request.rows[0] }],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: UPLOAD },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(
+        await screen.findByTestId("batch-preview-warnings"),
+      ).toHaveTextContent(
+        "gpt-4o on openai: Input price changed from 2 to 18 per 1M tokens, over 3 times the saved price",
+      );
+    });
+
+    it("installs only the opik-price skill and says it needs an admin's API key", () => {
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.mouseDown(
+        screen.getByRole("tab", { name: "Use the Opik skill" }),
+      );
+
+      expect(
+        screen.getByText(
+          "npx skills add comet-ml/opik-skills --skill opik-price",
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          "The skill needs an Opik API key of an organization admin.",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/-g --all/)).toBeNull();
+      expect(screen.queryByText(/custom price fields/)).toBeNull();
     });
 
     const pasteAndPreview = (value: string) => {

@@ -1,7 +1,8 @@
 import React from "react";
 import { Coins } from "lucide-react";
-import { Button } from "@/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/ui/hover-card";
+import { tagVariants } from "@/ui/tag";
+import { cn } from "@/lib/utils";
 import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
 import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Span } from "@/types/traces";
@@ -22,15 +23,17 @@ const NoPriceChip: React.FC<NoPriceChipProps> = ({ spans, scope }) => {
   return (
     <HoverCard openDelay={200}>
       <HoverCardTrigger asChild>
-        <Button
+        {/* Framed like the Tag chips beside it, but a button, as a Tag is a div that Tab never reaches. */}
+        <button
           type="button"
-          variant="ghost"
-          size="sm"
-          className="h-auto gap-1 p-0 text-muted-slate"
+          className={cn(
+            tagVariants({ size: "lg" }),
+            "flex items-center gap-1.5 px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          )}
           data-testid="data-viewer-no-price"
         >
           <Coins className="size-3.5 shrink-0" /> No price
-        </Button>
+        </button>
       </HoverCardTrigger>
       <HoverCardContent
         side="bottom"
