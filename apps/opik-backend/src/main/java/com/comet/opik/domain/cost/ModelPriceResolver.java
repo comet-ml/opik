@@ -129,6 +129,21 @@ class ModelPriceResolver {
     }
 
     /**
+     * The providers, sorted, under which the organization has a row a span named {@code modelName} would match: the
+     * rows a span with no provider misses, as it only reaches {@link CustomModelPrice#ANY_PROVIDER} rows.
+     */
+    List<String> rowProvidersOf(@NonNull String modelName, @NonNull PriceLayers layers) {
+        if (!layers.hasRows()) {
+            return List.of();
+        }
+        Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        return layers.rowProviders().stream()
+                .filter(provider -> findCustomUnder(layers, provider, spellings, true, row -> true).isPresent())
+                .sorted()
+                .toList();
+    }
+
+    /**
      * The built-in price a span of this model gets under each provider that files one of its spellings, sorted by
      * provider: how an any-provider row's spans are priced without it. The providers come from an index, so this
      * doesn't try every provider.

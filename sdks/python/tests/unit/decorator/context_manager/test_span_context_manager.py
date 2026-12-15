@@ -1,9 +1,11 @@
+from unittest import mock
+
 import pytest
 
 import opik
 import opik.opik_context
 from opik import context_storage
-from opik.api_objects import attachment
+from opik.api_objects import attachment, opik_client
 from opik.types import FeedbackScoreDict, ErrorInfoDict
 
 from tests.testlib import (
@@ -241,6 +243,59 @@ def test_start_as_current_span__mixed__inside_override_outside(fake_backend):
                 project_name="test-project",
                 model="gpt-3.5-turbo",
                 provider="openai",
+                last_updated_at=ANY_BUT_NONE,
+                source="sdk",
+            )
+        ],
+        last_updated_at=ANY_BUT_NONE,
+        source="sdk",
+    )
+
+    assert_equal(expected=EXPECTED_TRACE_TREE, actual=fake_backend.trace_trees[0])
+
+
+@pytest.mark.parametrize("updated_through", ["span_data", "opik_context"])
+def test_start_as_current_span__metadata_and_tags_updated_inside__merged_with_passed_ones(
+    fake_backend, updated_through
+):
+    """Metadata and tags added inside the block, through span.update() or
+    update_current_span(), are merged with the ones passed to the context
+    manager, as they are under @track."""
+    with opik.start_as_current_span(
+        "test-span",
+        tags=["one"],
+        metadata={"one": "first"},
+        project_name="test-project",
+        flush=True,
+    ) as span:
+        if updated_through == "span_data":
+            span.update(tags=["two"], metadata={"two": "second"})
+        else:
+            opik.opik_context.update_current_span(
+                tags=["two"], metadata={"two": "second"}
+            )
+
+    assert len(fake_backend.trace_trees) == 1
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="test-span",
+        project_name="test-project",
+        tags=["one", "two"],
+        metadata={"one": "first", "two": "second"},
+        end_time=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="test-span",
+                tags=["one", "two"],
+                metadata={"one": "first", "two": "second"},
+                type="general",
+                end_time=ANY_BUT_NONE,
+                project_name="test-project",
+                spans=[],
                 last_updated_at=ANY_BUT_NONE,
                 source="sdk",
             )
@@ -559,3 +614,29 @@ def test_start_as_current_span__context_cleanup__project_name_released_in_loop(
                 assert context_storage.get_context_project_name() == "ctx-project"
 
     assert context_storage.get_context_project_name() is None
+
+
+@pytest.mark.parametrize(
+    "failing_start_message", ["__internal_api__span__", "__internal_api__trace__"]
+)
+def test_start_as_current_span__start_message_fails__span_logged_on_exit(
+    fake_backend, failing_start_message
+):
+    send = getattr(opik_client.Opik, failing_start_message)
+    start_message_sent = False
+
+    def fail_start_message(self, **kwargs):
+        nonlocal start_message_sent
+        if not start_message_sent:
+            start_message_sent = True
+            raise RuntimeError("boom")
+        return send(self, **kwargs)
+
+    with mock.patch.object(opik_client.Opik, failing_start_message, fail_start_message):
+        with opik.start_as_current_span("test-span", input={"a": 1}, flush=True):
+            pass
+
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+    assert len(fake_backend.trace_trees) == 1
+    assert fake_backend.trace_trees[0].spans[0].input == {"a": 1}

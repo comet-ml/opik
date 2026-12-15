@@ -1,6 +1,6 @@
 """Both encoder modes, pinned, whichever encoder this machine happens to have.
 
-`json_helpers` picks orjson at import time where a wheel exists. Tests that simply call
+`json_helpers` picks meteorjson at import time where a wheel exists. Tests that simply call
 it would therefore assert one thing on a developer's laptop and another on a platform
 with no wheel, which is the opposite of coverage. Every test here forces the mode it
 means to exercise, so both branches run everywhere.
@@ -16,33 +16,33 @@ import pytest
 from opik import json_helpers
 
 try:
-    import orjson
+    import meteorjson
 except (
     ImportError
 ):  # no wheel for this platform; only the standard-library branch exists
-    orjson = None
+    meteorjson = None
 
 # Deliberately NOT a module-level skip. The standard-library assertions are worth most
-# on a platform with no orjson wheel, because there the standard library is the only
-# encoder there is -- skipping the whole module when orjson is missing would drop that
+# on a platform with no meteorjson wheel, because there the standard library is the only
+# encoder there is -- skipping the whole module when meteorjson is missing would drop that
 # coverage exactly where it matters. Only the accelerated half stands down.
-requires_orjson = pytest.mark.skipif(
-    orjson is None, reason="orjson ships no wheel for this platform"
+requires_meteorjson = pytest.mark.skipif(
+    meteorjson is None, reason="meteorjson ships no wheel for this platform"
 )
 
 
 @pytest.fixture
 def stdlib(monkeypatch):
     """Force the standard-library branch. Runs everywhere."""
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
 
 
 @pytest.fixture
 def accelerated(monkeypatch):
-    """Force the orjson branch, skipping where there is none to force."""
-    if orjson is None:
-        pytest.skip("orjson ships no wheel for this platform")
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    """Force the meteorjson branch, skipping where there is none to force."""
+    if meteorjson is None:
+        pytest.skip("meteorjson ships no wheel for this platform")
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
 
 
 def flexible(value):
@@ -60,8 +60,8 @@ VALUES = [
     pytest.param({"u": "héllo 🙂"}, id="unicode"),
     pytest.param({"f": 1.5, "t": True, "z": None}, id="scalars"),
     pytest.param({"e": {}, "l": [], "s": ""}, id="empty"),
-    pytest.param({"big": 2**64}, id="int-beyond-orjson-range"),
-    pytest.param({"neg": -(2**63) - 1}, id="negative-beyond-orjson-range"),
+    pytest.param({"big": 2**64}, id="int-beyond-meteorjson-range"),
+    pytest.param({"neg": -(2**63) - 1}, id="negative-beyond-meteorjson-range"),
 ]
 
 
@@ -102,7 +102,7 @@ def test_dumps__default_handles_what_the_encoder_cannot(mode, request):
     encoded = json_helpers.dumps({"when": when}, default=flexible, sort_keys=False)
 
     assert json.loads(encoded) == {"when": "2024-01-02T03:04:05+00:00"}, (
-        "orjson renders datetime natively unless told to pass it through; if this "
+        "meteorjson renders datetime natively unless told to pass it through; if this "
         "returns '...05Z' the passthrough options were lost"
     )
 
@@ -130,10 +130,10 @@ def test_dumps__no_default__unserialisable_value_still_raises(mode, request):
 
 
 # --------------------------------------------------------------------------- #
-# the fallback: orjson's own refusal versus a failure inside `default`
+# the fallback: meteorjson's own refusal versus a failure inside `default`
 # --------------------------------------------------------------------------- #
 def test_dumps__integer_beyond_range__falls_back_without_calling_default(accelerated):
-    """orjson refuses these before consulting `default`, so the retry must not either."""
+    """meteorjson refuses these before consulting `default`, so the retry must not either."""
     calls = []
 
     def counting(value):
@@ -147,7 +147,7 @@ def test_dumps__integer_beyond_range__falls_back_without_calling_default(acceler
 
 
 def test_dumps__default_raises__propagates_the_callers_exception(accelerated):
-    """Not orjson's paraphrase of it, which loses the type and the message."""
+    """Not meteorjson's paraphrase of it, which loses the type and the message."""
 
     class Sentinel(TypeError):
         pass
@@ -163,7 +163,7 @@ def test_dumps__default_raises__propagates_the_callers_exception(accelerated):
 
 
 def test_dumps__default_raises__is_not_called_twice(accelerated):
-    """The retry is for orjson's refusals only; `default` may have side effects."""
+    """The retry is for meteorjson's refusals only; `default` may have side effects."""
     calls = []
 
     class Opaque:
@@ -185,19 +185,19 @@ def test_dumps__default_raises__is_not_called_twice(accelerated):
 @pytest.mark.parametrize(
     "value", [float("nan"), float("inf"), float("-inf")], ids=["nan", "inf", "-inf"]
 )
-@requires_orjson
+@requires_meteorjson
 def test_dumps__non_finite_float__differs_by_encoder(value, monkeypatch):
     """Pinned because it is a real divergence, not because either side is wrong.
 
     The standard library emits `NaN`/`Infinity`, which no JSON parser is obliged to
-    accept; orjson emits `null`. Neither is configurable. Nothing compares the two --
+    accept; meteorjson emits `null`. Neither is configurable. Nothing compares the two --
     a body is parsed by the backend and a digest never leaves the process -- but a
     value that changes shape deserves to fail loudly here if either side ever moves.
     """
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
     accelerated_bytes = json_helpers.dumps({"v": value}, default=None, sort_keys=False)
 
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     stdlib_bytes = json_helpers.dumps({"v": value}, default=None, sort_keys=False)
 
     assert accelerated_bytes == b'{"v":null}'
@@ -207,11 +207,11 @@ def test_dumps__non_finite_float__differs_by_encoder(value, monkeypatch):
 # --------------------------------------------------------------------------- #
 # import-time state, which the fixtures above deliberately cannot reach
 # --------------------------------------------------------------------------- #
-# The fixtures swap `_orjson` on an already-imported module, which exercises `dumps`
+# The fixtures swap `_meteorjson` on an already-imported module, which exercises `dumps`
 # but leaves `ACCELERATED` at whatever import decided. Reloading under a blocked import
 # is the only way to run the `except ImportError` branch itself.
-def _with_orjson_unavailable(probe):
-    """Reload json_helpers with `import orjson` failing, run `probe` on it, restore.
+def _with_meteorjson_unavailable(probe):
+    """Reload json_helpers with `import meteorjson` failing, run `probe` on it, restore.
 
     `probe` runs while the module is still in its fallback state and its result is what
     comes back: `importlib.reload` mutates the module in place and hands back the same
@@ -221,54 +221,54 @@ def _with_orjson_unavailable(probe):
 
     class Blocked:
         def find_spec(self, name, path=None, target=None):
-            if name == "orjson":
-                raise ImportError("no orjson wheel for this platform")
+            if name == "meteorjson":
+                raise ImportError("no meteorjson wheel for this platform")
             return None
 
     blocker = Blocked()
     sys.meta_path.insert(0, blocker)
-    saved = sys.modules.pop("orjson", None)
+    saved = sys.modules.pop("meteorjson", None)
     try:
         return probe(importlib.reload(json_helpers))
     finally:
         sys.meta_path.remove(blocker)
         if saved is not None:
-            sys.modules["orjson"] = saved
+            sys.modules["meteorjson"] = saved
         importlib.reload(json_helpers)
 
 
-@requires_orjson
-def test_import__orjson_present__accelerated_is_true():
+@requires_meteorjson
+def test_import__meteorjson_present__accelerated_is_true():
     assert json_helpers.ACCELERATED is True
-    assert json_helpers._orjson is not None
+    assert json_helpers._meteorjson is not None
 
 
-def test_import__orjson_unavailable__falls_back_at_import_time():
+def test_import__meteorjson_unavailable__falls_back_at_import_time():
     """The `except ImportError` branch, run for real rather than simulated."""
-    accelerated, encoder = _with_orjson_unavailable(
-        lambda module: (module.ACCELERATED, module._orjson)
+    accelerated, encoder = _with_meteorjson_unavailable(
+        lambda module: (module.ACCELERATED, module._meteorjson)
     )
 
     assert accelerated is False
     assert encoder is None
 
 
-def test_import__orjson_unavailable__still_encodes():
+def test_import__meteorjson_unavailable__still_encodes():
     """A platform with no wheel gets a working encoder, not a broken import."""
-    encoded = _with_orjson_unavailable(
+    encoded = _with_meteorjson_unavailable(
         lambda module: module.dumps({"b": 1, "a": 2}, default=None, sort_keys=True)
     )
 
     assert json.loads(encoded) == {"a": 2, "b": 1}
 
 
-@requires_orjson
+@requires_meteorjson
 def test_import__restored_afterwards():
     """The helper must leave the module as it found it, or every later test lies."""
-    _with_orjson_unavailable(lambda module: None)
+    _with_meteorjson_unavailable(lambda module: None)
 
     assert json_helpers.ACCELERATED is True
-    assert json_helpers._orjson is not None
+    assert json_helpers._meteorjson is not None
 
 
 # --------------------------------------------------------------------------- #

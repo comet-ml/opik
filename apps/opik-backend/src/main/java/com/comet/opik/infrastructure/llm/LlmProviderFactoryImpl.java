@@ -171,7 +171,7 @@ class LlmProviderFactoryImpl implements LlmProviderFactory {
         if (registryResult.isPresent()) {
             return registryResult.get().model().structuredOutput()
                     ? new ToolCallingStrategy()
-                    : new InstructionStrategy();
+                    : InstructionStrategy.forProvider(registryResult.get().provider());
         }
 
         var provider = getLlmProviderFromEnums(model);
