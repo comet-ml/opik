@@ -9,6 +9,7 @@ import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUs
 import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.api.sorting.SpanSortingFactory;
+import com.comet.opik.domain.cost.BatchPricer;
 import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CostVersion;
@@ -3054,7 +3055,7 @@ public class SpanDAO {
         return costOf(span, CostService.batchPricer(priceLayers));
     }
 
-    private SpanCost costOf(Span span, CostService.BatchPricer pricer) {
+    private SpanCost costOf(Span span, BatchPricer pricer) {
         if (span.totalEstimatedCost() != null) {
             return new SpanCost(span.totalEstimatedCost(), "");
         }

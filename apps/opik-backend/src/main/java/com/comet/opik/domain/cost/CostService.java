@@ -14,9 +14,6 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -57,36 +54,7 @@ public class CostService {
         return new BatchPricer(layers);
     }
 
-    /**
-     * {@link #price} for the spans of one batch. A batch repeats a few models, and a model's provider and price
-     * depend only on the model, the provider and the batch's price layers, so each pair is resolved once. Used by
-     * one thread: the rows of a batch are mapped one after another.
-     */
-    public static final class BatchPricer {
-        private final PriceLayers layers;
-        private final Map<List<String>, Optional<String>> providers = new HashMap<>();
-        private final Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
-
-        private BatchPricer(PriceLayers layers) {
-            this.layers = layers;
-        }
-
-        public PriceLayers layers() {
-            return layers;
-        }
-
-        public PricedCost price(@Nullable String modelName, @Nullable String provider,
-                @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata) {
-            return CostService.price(modelName, provider, usage, metadata, layers, this);
-        }
-
-        private Optional<String> resolveProvider(@Nullable String provider, @Nullable String modelName) {
-            return providers.computeIfAbsent(Arrays.asList(provider, modelName),
-                    __ -> ProviderRegistry.resolve(provider, modelName));
-        }
-    }
-
-    private static PricedCost price(@Nullable String modelName, @Nullable String provider,
+    static PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, PriceLayers layers,
             @Nullable BatchPricer batch) {
         Estimate estimate = estimateCost(modelName, provider, usage, layers, batch);
@@ -115,7 +83,7 @@ public class CostService {
                     ? ProviderRegistry.resolve(provider, modelName)
                     : batch.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, layers, batch == null ? null : batch.matches);
+                    resolvedProvider, layers, batch == null ? null : batch.matches());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,
