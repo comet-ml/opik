@@ -913,6 +913,24 @@ def test_adk__track_adk_agent_recursive__sequential_agent_with_subagent__every_s
     assert_equal(EXPECTED_TRACE_TREE, trace_tree)
 
 
+def _call_translator_until_it_answers(callback_context, llm_request):
+    # Gemini sometimes calls a tool it was never given (google:python_interpreter)
+    # instead of the Translator. Until the Translator has answered, the agent may
+    # call only the Translator; later calls are left free, so the agent can finish.
+    translator_answered = any(
+        part.function_response
+        for content in llm_request.contents
+        for part in content.parts or []
+    )
+    if not translator_answered:
+        llm_request.config.tool_config = genai_types.ToolConfig(
+            function_calling_config=genai_types.FunctionCallingConfig(
+                mode="ANY", allowed_function_names=["Translator"]
+            )
+        )
+    return None
+
+
 @helpers.pytest_skip_for_adk_older_than_1_3_0
 def test_adk__track_adk_agent_recursive__agent_tool_is_used__agent_tool_is_tracked(
     fake_backend,
@@ -936,6 +954,7 @@ def test_adk__track_adk_agent_recursive__agent_tool_is_used__agent_tool_is_track
             "Then return the tool's result verbatim. "
             "Never answer directly without calling the tool."
         ),
+        before_model_callback=_call_translator_until_it_answers,
     )
 
     track_adk_agent_recursive(root_agent, opik_tracer)
