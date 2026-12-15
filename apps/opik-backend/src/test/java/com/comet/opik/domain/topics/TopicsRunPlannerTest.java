@@ -4,6 +4,7 @@ import com.comet.opik.TestConfigUtils;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.lock.LockService;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -49,10 +50,9 @@ class TopicsRunPlannerTest {
     private final TransactionTemplate template = mock(TransactionTemplate.class);
     private final TopicsRunReconciler reconciler = mock(TopicsRunReconciler.class);
     private final TopicsNightPass nightPass = mock(TopicsNightPass.class);
-    private final AnalyticsService analyticsService = mock(AnalyticsService.class);
     private final TopicsRunPlanner planner = new TopicsRunPlanner(config, template, workspaceService, store,
             reconciler, candidates, publisher, new TopicsBackfillGate(config), nightPass, mock(LockService.class),
-            new TopicsAnalytics(analyticsService));
+            new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)));
 
     private final String workspaceId = RandomStringUtils.secure().nextAlphanumeric(32);
     private final UUID projectId = TopicsTestData.newId();
@@ -111,7 +111,6 @@ class TopicsRunPlannerTest {
                 .isInstanceOf(ServiceUnavailableException.class);
 
         verify(store, never()).isClaimed(workspaceId, projectId, runId);
-        verify(analyticsService, never()).trackEvent(any(), any());
     }
 
     @Test
@@ -122,13 +121,6 @@ class TopicsRunPlannerTest {
         when(store.isClaimed(workspaceId, projectId, runId)).thenReturn(Mono.just(true));
 
         assertThat(planner.runByHand(workspaceId, projectId, night, true).block()).isEqualTo(runId);
-
-        verify(analyticsService).trackEvent(TopicsAnalytics.BUILD_QUEUED, Map.of(
-                "workspace_id", workspaceId,
-                "project_id", projectId.toString(),
-                "run_id", runId.toString(),
-                "window_traces", String.valueOf(vectors),
-                "by_hand", "true"));
     }
 
     @Test

@@ -194,10 +194,10 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
      */
     private Mono<Void> thenLabels(TopicsRunMessage message, Mono<TopicRunOutcome> run) {
         return run
-                .elapsed()
-                .flatMap(timed -> analytics.runFinished(message, timed.getT2(), Duration.ofMillis(timed.getT1()))
-                        .thenReturn(timed.getT2()))
                 .filter(outcome -> outcome.status() == TopicProject.RunStatus.SAVED)
+                .elapsed()
+                .flatMap(timed -> analytics.runSaved(message, timed.getT2(), Duration.ofMillis(timed.getT1()))
+                        .thenReturn(timed.getT2()))
                 // A run saved after its project was deleted is discarded: nothing is left to label. When the check
                 // fails, the labelling run is queued, and the planner cancels it if the project is gone.
                 .filterWhen(outcome -> store.projectExists(message.projectId()).onErrorReturn(true))

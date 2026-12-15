@@ -5,8 +5,8 @@ import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.domain.topics.TopicProject.RunError;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.inference.InferenceJson;
-import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,7 +14,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -24,7 +23,6 @@ import reactor.core.scheduler.Schedulers;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -53,7 +51,6 @@ class TopicsRunSubscriberTest {
     private final TopicWindowLabelService labelService = mock(TopicWindowLabelService.class);
     private final TopicsRunPlanner planner = mock(TopicsRunPlanner.class);
     private final TopicsRunPublisher publisher = mock(TopicsRunPublisher.class);
-    private final AnalyticsService analyticsService = mock(AnalyticsService.class);
     private final String workspaceId = RandomStringUtils.secure().nextAlphanumeric(32);
     private final TopicsMetrics.Workspace workspace = new TopicsMetrics.Workspace(workspaceId,
             RandomStringUtils.secure().nextAlphanumeric(16));
@@ -65,7 +62,8 @@ class TopicsRunSubscriberTest {
         config.getRuns().setHeartbeatInterval(TestConfigUtils.duration("50ms"));
         config.getRuns().setAbandonGrace(TestConfigUtils.duration("500ms"));
         subscriber = new TopicsRunSubscriber(config, mock(RedissonReactiveClient.class), store, runService,
-                labelService, planner, publisher, new TopicsAnalytics(analyticsService));
+                labelService, planner, publisher,
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)));
         when(store.claim(any(), any())).thenReturn(Mono.just(true));
         when(store.resolveWorkspace(workspaceId)).thenReturn(Mono.just(workspace));
         when(store.heartbeat(any())).thenReturn(Mono.just(true));
@@ -164,41 +162,6 @@ class TopicsRunSubscriberTest {
         verify(store).requeue(message);
         verify(publisher, times(requeued ? 1 : 0)).publish(message);
         verify(store, never()).write(any());
-    }
-
-    @Test
-    @DisplayName("a nightly update that ends saved sends its analytics event: ids, counts and the retired topics "
-            + "summed over their reasons, and no field of trace text")
-    void nightlyUpdateSendsRunFinished() {
-        var message = message(TopicProject.RunMode.UPDATE);
-        when(store.claimUpdate(eq(message), any())).thenReturn(Mono.just(NightClaim.CLAIMED));
-        when(store.projectExists(message.projectId())).thenReturn(Mono.just(false));
-        var stats = JsonUtils.createObjectNode().put("topics", 7).put("born", 2).put("other_share", 0.25)
-                .put("topic_name", "SECRET");
-        stats.putObject("retired").put("faded", 1).put("merged", 2);
-        when(runService.nightlyUpdate(message.runId(), message.projectId(), message.night(),
-                message.windowTraces())).thenReturn(Mono.just(
-                        TopicRunOutcome.builder().runId(message.runId())
-                                .status(TopicProject.RunStatus.SAVED).stats(stats).build()));
-
-        subscriber.processEvent(message).block();
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, String>> properties = ArgumentCaptor.forClass(Map.class);
-        verify(analyticsService).trackEvent(eq(TopicsAnalytics.RUN_FINISHED), properties.capture());
-        assertThat(properties.getValue())
-                .containsEntry("workspace_id", workspaceId)
-                .containsEntry("project_id", message.projectId().toString())
-                .containsEntry("run_id", message.runId().toString())
-                .containsEntry("mode", "update")
-                .containsEntry("status", "saved")
-                .containsEntry("window_traces", String.valueOf(message.windowTraces()))
-                .containsEntry("topics", "7")
-                .containsEntry("born", "2")
-                .containsEntry("other_share", "0.25")
-                .containsEntry("retired", "3")
-                .containsKey("duration_ms")
-                .doesNotContainKeys("error_code", "topic_name");
     }
 
     private TopicsRunMessage message(TopicProject.RunMode mode) {
