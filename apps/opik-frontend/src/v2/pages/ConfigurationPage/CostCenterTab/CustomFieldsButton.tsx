@@ -54,8 +54,8 @@ const CustomFieldsButton: React.FC<CustomFieldsButtonProps> = ({
             className="comet-custom-scrollbar max-h-56 overflow-y-auto py-1"
           >
             {sorted.map((field, index) => (
-              <li key={field.field_key} className="flex gap-2 px-4 py-1">
-                <span className="comet-body-xs w-4 shrink-0 text-right tabular-nums text-light-slate">
+              <li key={field.field_key} className="flex gap-2 py-1.5 pl-2 pr-4">
+                <span className="comet-body-xs w-4 shrink-0 text-right tabular-nums text-foreground">
                   {index + 1}
                 </span>
                 <span className="flex min-w-0 flex-col">
