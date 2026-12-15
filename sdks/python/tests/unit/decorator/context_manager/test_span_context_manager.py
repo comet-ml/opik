@@ -252,6 +252,59 @@ def test_start_as_current_span__mixed__inside_override_outside(fake_backend):
     assert_equal(expected=EXPECTED_TRACE_TREE, actual=fake_backend.trace_trees[0])
 
 
+@pytest.mark.parametrize("updated_through", ["span_data", "opik_context"])
+def test_start_as_current_span__metadata_and_tags_updated_inside__merged_with_passed_ones(
+    fake_backend, updated_through
+):
+    """Metadata and tags added inside the block, through span.update() or
+    update_current_span(), are merged with the ones passed to the context
+    manager, as they are under @track."""
+    with opik.start_as_current_span(
+        "test-span",
+        tags=["one"],
+        metadata={"one": "first"},
+        project_name="test-project",
+        flush=True,
+    ) as span:
+        if updated_through == "span_data":
+            span.update(tags=["two"], metadata={"two": "second"})
+        else:
+            opik.opik_context.update_current_span(
+                tags=["two"], metadata={"two": "second"}
+            )
+
+    assert len(fake_backend.trace_trees) == 1
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="test-span",
+        project_name="test-project",
+        tags=["one", "two"],
+        metadata={"one": "first", "two": "second"},
+        end_time=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="test-span",
+                tags=["one", "two"],
+                metadata={"one": "first", "two": "second"},
+                type="general",
+                end_time=ANY_BUT_NONE,
+                project_name="test-project",
+                spans=[],
+                last_updated_at=ANY_BUT_NONE,
+                source="sdk",
+            )
+        ],
+        last_updated_at=ANY_BUT_NONE,
+        source="sdk",
+    )
+
+    assert_equal(expected=EXPECTED_TRACE_TREE, actual=fake_backend.trace_trees[0])
+
+
 def test_start_as_current_span__user_error__logged_and_raised(fake_backend):
     """Test that the user error is added to the span."""
     with pytest.raises(Exception) as exc_info:
