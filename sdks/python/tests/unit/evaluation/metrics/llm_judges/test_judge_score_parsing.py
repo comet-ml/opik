@@ -129,7 +129,7 @@ def test_judge_parser__non_numeric_score__raises_metric_computation_error(
 
 @pytest.mark.parametrize(
     "numeric_score, judge_score",
-    [(0, 0.0), (1, 1.0), ("1", 1.0), (" 1 ", 1.0)],
+    [(0, 0.0), (1, 1.0), ("1", 1.0), (" 1 ", 1.0), (0.5, 0.5), ("0.8", 0.8)],
 )
 @pytest.mark.parametrize("parse, score_scale", JUDGE_PARSERS)
 def test_judge_parser__numeric_score__parsed_to_its_value(
