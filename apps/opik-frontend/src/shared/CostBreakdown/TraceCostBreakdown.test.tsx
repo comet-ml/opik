@@ -17,6 +17,10 @@ vi.mock("./ModelCostBreakdown", () => ({
   default: () => null,
 }));
 
+vi.mock("@/api/model-prices/useModelPriceResolve", () => ({
+  default: () => ({ data: undefined }),
+}));
+
 vi.mock("@/store/PluginsStore", () => ({
   default: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({ CollaboratorsTab: null }),

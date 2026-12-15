@@ -7,7 +7,7 @@ import { useActiveWorkspaceName } from "@/store/AppStore";
 import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
 
 type CostCenterLinkProps = {
-  action: "add a price" | "manage prices";
+  action: "add a price" | "add an Any provider row" | "manage prices";
 };
 
 const CostCenterLink: React.FC<CostCenterLinkProps> = ({ action }) => {

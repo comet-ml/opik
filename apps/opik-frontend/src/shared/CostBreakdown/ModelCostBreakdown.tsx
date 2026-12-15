@@ -5,7 +5,8 @@ import {
   SpanCostGroups,
   costsMatch,
   groupSpanCosts,
-  priceGroup,
+  priceBilledGroup,
+  sharedCostVersionOf,
   usageForPrices,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
@@ -13,7 +14,7 @@ import { cn, formatCount } from "@/lib/utils";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatShare, formatTokens } from "./format";
 import { Span } from "@/types/traces";
-import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import useBilledPriceResolve from "@/api/model-prices/useBilledPriceResolve";
 import CostCard, { CostLinesSkeleton, CostNote, CostSection } from "./CostCard";
 import PriceDetails from "./PriceDetails";
 
@@ -33,22 +34,27 @@ type ModelGroupDetailsProps = {
 const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const usage = useMemo(() => usageForPrices(group.spans), [group]);
   const {
-    data: resolution,
+    data: today,
+    billed,
     isPending,
     isRevalidating,
     isError,
-  } = useModelPriceResolve(
+  } = useBilledPriceResolve(
     {
       model: group.model,
       provider: group.provider || undefined,
       usage,
     },
+    sharedCostVersionOf(group.spans),
     { enabled: Boolean(group.model) },
   );
-  const breakdown = useMemo(
-    () => (resolution ? priceGroup(group, resolution) : undefined),
-    [group, resolution],
+  const prices = useMemo(
+    () =>
+      today && !isPending ? priceBilledGroup(group, today, billed) : undefined,
+    [group, today, billed, isPending],
   );
+  const resolution = prices?.resolution;
+  const breakdown = prices?.breakdown;
 
   if (!group.model) {
     return (
@@ -77,8 +83,13 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
         unrecorded: breakdown.unrecordedSpans,
       }}
       fromVersions={breakdown.fromVersions}
-      showsPricesUsed={!breakdown.changedSpans && !breakdown.unrecordedSpans}
+      showsPricesUsed={
+        prices?.check === "billed" ||
+        (!breakdown.changedSpans && !breakdown.unrecordedSpans)
+      }
       mismatch={breakdown.unexplainedSpans > 0 ? breakdown.hints : undefined}
+      todayResolution={today}
+      builtInChanged={prices?.check === "built_in_changed"}
     />
   );
 };
