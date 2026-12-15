@@ -444,6 +444,10 @@ describe("a field typed into a model's prices", () => {
       labelOfKey("original_usage.server_tool_use.web_search_requests"),
     ).toBe("Web search requests");
     expect(labelOfKey("cachedAudioSeconds")).toBe("Cached audio seconds");
+    expect(labelOfKey("tts_characters")).toBe("TTS characters");
+    expect(labelOfKey("api_calls")).toBe("API calls");
+    expect(labelOfKey("latency_ms")).toBe("Latency (ms)");
+    expect(labelOfKey("ms")).toBe("Ms");
     expect(labelOfKey("___")).toBe("___");
   });
 

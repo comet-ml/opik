@@ -215,11 +215,39 @@ export const unitOfKey = (key: string): PricedFieldUnit => {
   return UNIT_WORDS[word ?? ""] ?? "unit";
 };
 
+const ACRONYMS: Record<string, string> = {
+  api: "API",
+  cpu: "CPU",
+  gpu: "GPU",
+  http: "HTTP",
+  id: "ID",
+  llm: "LLM",
+  mcp: "MCP",
+  ocr: "OCR",
+  pdf: "PDF",
+  sql: "SQL",
+  stt: "STT",
+  tts: "TTS",
+  url: "URL",
+};
+
+const UNIT_SUFFIXES: Record<string, string> = {
+  ms: "ms",
+  s: "s",
+  kb: "KB",
+  mb: "MB",
+  gb: "GB",
+};
+
 export const labelOfKey = (key: string) => {
-  const words = wordsOf(key).join(" ");
-  return words
-    ? `${words[0].toUpperCase()}${words.slice(1)}`
-    : canonicalFieldKey(key);
+  const words = wordsOf(key);
+  if (!words.length) return canonicalFieldKey(key);
+  const suffix = words.length > 1 ? UNIT_SUFFIXES[words.at(-1)!] : undefined;
+  const text = (suffix ? words.slice(0, -1) : words)
+    .map((word) => ACRONYMS[word] ?? word)
+    .join(" ");
+  const label = `${text[0].toUpperCase()}${text.slice(1)}`;
+  return suffix ? `${label} (${suffix})` : label;
 };
 
 // A field typed into a model's prices is saved with that save, and the backend needs a label, category, unit and
