@@ -107,11 +107,12 @@ def parse_litellm_model_output(
                 f"Failed to compute final score from log_probs, the value is out of [0, 1] range: {final_score}"
             )
 
-        reason_data = parsing_helpers.extract_json_content_or_raise(
-            _extract_message_content(choice_dict)
+        # The weighting only sees candidates within [0, 10], so it can turn a reply
+        # off that scale (say, 85) into a valid score. The text path rejects it.
+        text_result = _extract_score_from_text_content(choice_dict, name=name)
+        return score_result.ScoreResult(
+            name=name, value=final_score, reason=text_result.reason
         )
-        reason = reason_data["reason"]
-        return score_result.ScoreResult(name=name, value=final_score, reason=reason)
     except Exception as exception:
         LOGGER.error(f"Failed to parse model output: {exception}", exc_info=True)
         raise exceptions.MetricComputationError(GEVAL_SCORE_CALC_FAILED) from exception
