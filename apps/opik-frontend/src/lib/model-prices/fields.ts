@@ -15,7 +15,7 @@ import {
   identityOf,
   shiftDecimalLeft,
 } from "./rows";
-import { describeRatePer, unitName } from "./units";
+import { describeRatePer } from "./units";
 
 // The backend's limits (PricedFieldChecks). It checks them again on save, so these only catch a mistake early.
 export const MAX_FIELDS = 50;
@@ -280,7 +280,7 @@ export const validateNewFieldKey = (
 
 export const describeRateUnit = (
   field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
-) => `/ ${describeRatePer(field.rate_per, field.unit)}`;
+) => `/${describeRatePer(field.rate_per, field.unit)}`;
 
 const perUnitRate = (rate: string, ratePer: number) => {
   const canonical = canonicalPrice(rate);
@@ -298,7 +298,9 @@ export const describePerUnit = (
   field: Pick<ModelPriceFieldDef, "rate_per" | "unit">,
 ) => {
   const perUnit = perUnitRate(rate, field.rate_per);
-  return perUnit ? `= $${perUnit} / ${unitName(field.unit, 1)}` : undefined;
+  return perUnit
+    ? `= $${perUnit} / ${describeRatePer(1, field.unit)}`
+    : undefined;
 };
 
 export const validateRate = (

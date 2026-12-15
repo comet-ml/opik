@@ -4351,7 +4351,7 @@ describe("CostCenterTab", () => {
 
       openRow("gpt-4o");
       const line = rateLine("Web searches");
-      expect(line).toHaveTextContent("/ 1K requests");
+      expect(line).toHaveTextContent("/1K requests");
       expect(line).toHaveTextContent("web_search_requests");
       expect(line).toHaveTextContent("= $0.01 / request");
       fireEvent.change(rateInput("Web searches"), {
@@ -4376,14 +4376,14 @@ describe("CostCenterTab", () => {
       const name = addPrice("audio");
       expect(
         screen.getByRole("option", { name: /Audio input tokens/ }),
-      ).toHaveTextContent("audio_input_tokens · per 1M tokens");
+      ).toHaveTextContent("audio_input_tokens · per 1M tok");
       expect(screen.queryByRole("option", { name: /Web searches/ })).toBeNull();
       fireEvent.click(
         screen.getByRole("option", { name: /Audio input tokens/ }),
       );
       expect(name).not.toBeInTheDocument();
       const line = rateLine("Audio input tokens");
-      expect(line).toHaveTextContent("/ 1M tokens");
+      expect(line).toHaveTextContent("/1M tok");
       expect(line).toHaveTextContent("= built-in price");
       expect(rateInput("Audio input tokens")).toHaveFocus();
       fireEvent.change(rateInput("Audio input tokens"), {
@@ -4439,7 +4439,7 @@ describe("CostCenterTab", () => {
         target: { value: "0.01" },
       });
       const line = rateLine("Web fetch requests");
-      expect(line).toHaveTextContent("/ request");
+      expect(line).toHaveTextContent("/request");
       expect(line).toHaveTextContent("New field: Web fetch requests");
       await saveDrawer();
 
@@ -4738,7 +4738,7 @@ describe("CostCenterTab", () => {
         await pick(screen.getByLabelText("Unit"), "requests");
         fireEvent.click(screen.getByRole("button", { name: "Done" }));
         fireEvent.change(rateInput("Tool calls"), { target: { value: "3" } });
-        expect(rateLine("Tool calls")).toHaveTextContent("/ 1K requests");
+        expect(rateLine("Tool calls")).toHaveTextContent("/1K requests");
         await saveDrawer();
 
         expect(sentFields()).toContainEqual({

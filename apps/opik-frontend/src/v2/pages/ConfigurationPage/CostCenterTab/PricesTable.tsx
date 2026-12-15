@@ -196,11 +196,6 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   },
 ];
 
-const rateSuffixOf = ({ unit, rate_per }: ModelPriceFieldDef) =>
-  unit === "token" && rate_per === 1_000_000
-    ? PRICE_UNIT_SUFFIX
-    : `/${describeRatePer(rate_per, unit)}`;
-
 export const fieldColumnId = (fieldKey: string) => `field:${fieldKey}`;
 
 export const withFieldColumns = (
@@ -209,7 +204,7 @@ export const withFieldColumns = (
 ): ColumnData<CatalogEntry>[] => {
   const fieldColumns = fields.map((field): ColumnData<CatalogEntry> => ({
     id: fieldColumnId(field.field_key),
-    label: `${field.label} ${rateSuffixOf(field)}`,
+    label: `${field.label} /${describeRatePer(field.rate_per, field.unit)}`,
     type: COLUMN_TYPE.cost,
     accessorFn: (entry) => rateOf(entry, field.field_key)?.rate,
     cell: RateCell as never,

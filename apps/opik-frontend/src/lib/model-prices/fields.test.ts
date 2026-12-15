@@ -506,10 +506,10 @@ describe("a field typed into a model's prices", () => {
   });
 
   it("says what a rate is quoted per, and what it comes to for one unit", () => {
-    expect(describeRateUnit(WEB_SEARCH)).toBe("/ 1K requests");
-    expect(describeRateUnit(AUDIO)).toBe("/ 1M tokens");
+    expect(describeRateUnit(WEB_SEARCH)).toBe("/1K requests");
+    expect(describeRateUnit(AUDIO)).toBe("/1M tok");
     expect(describePerUnit("2", WEB_SEARCH)).toBe("= $0.002 / request");
-    expect(describePerUnit("40", AUDIO)).toBe("= $0.00004 / token");
+    expect(describePerUnit("40", AUDIO)).toBe("= $0.00004 / tok");
     expect(describePerUnit("0.5", { unit: "second", rate_per: 1 })).toBe(
       "= $0.5 / second",
     );
