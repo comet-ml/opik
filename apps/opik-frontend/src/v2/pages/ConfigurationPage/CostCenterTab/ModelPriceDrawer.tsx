@@ -852,9 +852,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
   const isSetAside = isSetAsideRow(loaded.row, list.custom_rates_enabled);
+  // A row sent without custom_rates keeps its saved ones, so a set-aside row can be saved once it has a token price;
+  // without one it would go out with no price at all.
+  const isSetAsideUnpriced =
+    isSetAside &&
+    PRICE_FIELDS.every((field) => !canonicalPrice(buildRow()[field]));
   const isUnchanged =
     !isNew &&
-    (isSetAside ||
+    (isSetAsideUnpriced ||
       (!hasOwnFieldEdit &&
         ((Boolean(pricedBy) && !isDirty) ||
           isSameSavedRow(rowToSaveOf(false), loaded.row))));
@@ -1710,8 +1715,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           <Alert variant="callout" size="sm">
             <Info />
             <AlertDescription size="sm">
-              Custom rates price this model, and they&apos;re off for your
-              organization, so it can&apos;t be changed here.
+              {isSetAsideUnpriced
+                ? "Custom rates price this model, and they're off for your organization, so it can only be saved with a token price."
+                : "Custom rates price this model, and they're off for your organization. Saving keeps its rates, and they bill again once custom rates are back on."}
             </AlertDescription>
           </Alert>
         )}

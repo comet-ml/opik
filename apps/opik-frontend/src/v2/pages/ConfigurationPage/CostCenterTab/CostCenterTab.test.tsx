@@ -1209,6 +1209,46 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
+    it("can be saved once it has a token price, keeping its rates", async () => {
+      catalogState.current = catalogOf(3, [
+        GPT_4O_ENTRY,
+        customEntry({
+          id: "row-9",
+          model: "acme-transcribe",
+          provider: "",
+          kind: "fixed",
+        }),
+      ]);
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      openRow("acme-transcribe");
+      expect(
+        screen.getByText(/so it can only be saved with a token price\.$/),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+      fireEvent.change(priceInput("Input"), { target: { value: "1" } });
+
+      expect(
+        screen.getByText(
+          /Saving keeps its rates, and they bill again once custom rates are back on\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Delete model" }),
+      ).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+
+      const sent = sentRows().find(
+        (row: ModelPriceRow) => row.model === "acme-transcribe",
+      );
+      expect(sent).toMatchObject({ input_price: "1" });
+      expect(sent).not.toHaveProperty("custom_rates");
+    });
+
     it("can't be deleted from the table or its panel", () => {
       catalogState.current = catalogOf(3, [
         GPT_4O_ENTRY,
