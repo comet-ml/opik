@@ -36,8 +36,11 @@ const UsageHint: React.FC<UsageHintProps> = ({
   hasCacheRead,
   hasCacheWrite,
 }) => {
-  // A token field is counted inside the provider's own token counts, so only the others need a key a span sends.
-  const sent = fields.filter((field) => field.unit !== "token");
+  // A built-in token field is counted inside the provider's own token counts; the organization's fields, token ones
+  // too, are read from the span's usage by their key.
+  const sent = fields.filter(
+    (field) => !(field.built_in && field.unit === "token"),
+  );
   if (!sent.length) return null;
 
   const format = ANTHROPIC_PROVIDERS.includes(provider.trim().toLowerCase())

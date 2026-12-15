@@ -4447,6 +4447,44 @@ describe("CostCenterTab", () => {
       expect(hint).not.toHaveTextContent("audio_input_tokens");
     });
 
+    it("puts the organization's own token fields in the usage example, but not built-in ones", () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        fields: [
+          ...(loaded.fields ?? []),
+          {
+            field_key: "translation_tokens",
+            label: "Translation tokens",
+            category: "other",
+            unit: "token",
+            rate_per: 1_000_000,
+          },
+        ],
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "translation_tokens", rate: "2" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "What your spans should send" }),
+      );
+
+      const hint = screen.getByTestId("usage-hint");
+      expect(hint).toHaveTextContent('"translation_tokens": 3');
+      expect(hint).not.toHaveTextContent("audio_input_tokens");
+    });
+
     it("writes the usage example in Anthropic's keys for an Anthropic model, its cache apart from input", () => {
       withRates();
       const loaded = shownList();
