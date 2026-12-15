@@ -1,11 +1,13 @@
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
-from langchain_core.language_models import fake, fake_chat_models
-from langchain_core.messages import HumanMessage
+from langchain_core.language_models import fake, fake_chat_models, llms
+from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.runnables import RunnableLambda
 
 import opik
+from opik import opik_context
 from opik.integrations.langchain.opik_tracer import OpikTracer
 from ...testlib import ANY, ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
 
@@ -70,6 +72,9 @@ def test_opik_tracer__several_prompts_in_one_call__each_prompt_logs_its_own_trac
 
     call(tracer)
     tracer.flush()
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
 
     EXPECTED_TRACE_TREES = [
         _llm_trace("FakeListLLM", {"prompts": [prompt]}) for prompt in PROMPTS
@@ -144,6 +149,157 @@ def test_opik_tracer__several_prompts_under_tracked_function__prompts_are_siblin
             )
         ],
     )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def _tracked_trace(name: str) -> TraceModel:
+    return TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        name=name,
+        input={},
+        output={"output": name},
+        spans=[_tracked_span(name)],
+    )
+
+
+def _tracked_span(name: str) -> SpanModel:
+    return SpanModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        name=name,
+        input={},
+        output={"output": name},
+        type="general",
+        spans=[],
+    )
+
+
+@opik.track
+def unrelated() -> str:
+    return "unrelated"
+
+
+class _ChatFailingOnBoom(fake_chat_models.FakeListChatModel):
+    def _call(self, messages: List[BaseMessage], *args: Any, **kwargs: Any) -> str:
+        if messages[0].content == "boom":
+            raise ValueError("boom")
+        return super()._call(messages, *args, **kwargs)
+
+
+def test_opik_tracer__one_prompt_raises__context_is_left_clean_for_later_calls(
+    fake_backend,
+):
+    tracer = OpikTracer()
+
+    with pytest.raises(ValueError):
+        _ChatFailingOnBoom(responses=["a"]).generate(
+            [[HumanMessage("boom")], [HumanMessage("p2")]], callbacks=[tracer]
+        )
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
+
+    fake.FakeListLLM(responses=["z"]).invoke("after", config={"callbacks": [tracer]})
+    unrelated()
+    tracer.flush()
+    opik.flush_tracker()
+
+    traces_by_input = {str(tree.input): tree for tree in fake_backend.trace_trees}
+    failed_trace = next(
+        tree for tree in fake_backend.trace_trees if tree.error_info is not None
+    )
+    assert failed_trace.spans[0].error_info is not None
+    assert_equal(
+        _llm_trace("FakeListLLM", {"prompts": ["after"]}),
+        traces_by_input[str({"prompts": ["after"]})],
+    )
+    assert_equal(_tracked_trace("unrelated"), traces_by_input[str({})])
+
+
+def test_opik_tracer__several_prompts_inside_chain__prompts_and_later_spans_stay_in_chain_trace(
+    fake_backend,
+):
+    tracer = OpikTracer()
+    trace_ids_after_generate: List[Optional[str]] = []
+
+    @opik.track
+    def tracked() -> str:
+        return "tracked"
+
+    def step(value: str) -> str:
+        fake.FakeListLLM(responses=["a", "b"]).generate(
+            ["p1", "p2"], callbacks=[tracer]
+        )
+        trace_data = opik_context.get_current_trace_data()
+        trace_ids_after_generate.append(trace_data.id if trace_data else None)
+        tracked()
+        return value
+
+    RunnableLambda(step).invoke("in", config={"callbacks": [tracer]})
+    tracer.flush()
+    opik.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        name="step",
+        input={"input": "in"},
+        output={"output": "in"},
+        metadata=ANY_DICT,
+        spans=[
+            _llm_span("FakeListLLM", {"prompts": ["p1"]}),
+            _llm_span("FakeListLLM", {"prompts": ["p2"]}),
+            _tracked_span("tracked"),
+        ],
+    )
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+    assert trace_ids_after_generate == [fake_backend.trace_trees[0].id]
+
+
+class _LLMCallingTracedCode(llms.LLM):
+    tracer: Any = None
+
+    @property
+    def _llm_type(self) -> str:
+        return "calling-traced-code"
+
+    def _call(
+        self, prompt: str, stop: Optional[List[str]] = None, **kwargs: Any
+    ) -> str:
+        fake.FakeListLLM(responses=["inner"]).invoke(
+            "nested", config={"callbacks": [self.tracer]}
+        )
+        unrelated()
+        return "outer"
+
+
+def test_opik_tracer__single_prompt_model_starts_root_run__nested_calls_stay_in_its_trace(
+    fake_backend,
+):
+    tracer = OpikTracer()
+
+    _LLMCallingTracedCode(tracer=tracer).invoke(
+        "outer-in", config={"callbacks": [tracer]}
+    )
+    tracer.flush()
+    opik.flush_tracker()
+
+    outer_span = _llm_span("_LLMCallingTracedCode", {"prompts": ["outer-in"]})
+    outer_span.spans = [
+        _llm_span("FakeListLLM", {"prompts": ["nested"]}),
+        _tracked_span("unrelated"),
+    ]
+    EXPECTED_TRACE_TREE = _llm_trace("_LLMCallingTracedCode", {"prompts": ["outer-in"]})
+    EXPECTED_TRACE_TREE.spans = [outer_span]
 
     assert len(fake_backend.trace_trees) == 1
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])

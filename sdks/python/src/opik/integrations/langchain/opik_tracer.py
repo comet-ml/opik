@@ -266,6 +266,11 @@ class OpikTracer(BaseTracer):
 
         if not self._opik_context_read_only_mode:
             self._ensure_no_hanging_opik_tracer_spans()
+            if self._run_state.is_batched_root_run(run.id):
+                # Once one prompt of the batch has finished, all of them have run,
+                # and a prompt that raised stops the rest before their end
+                # callbacks, so nothing of the batch may stay in the context.
+                self._detach_batched_root_runs_from_context()
 
         # LangChain calls _persist_run once per tree, only for the root run, so
         # this finalizes each trace exactly once. We finalize only traces we own:
@@ -442,8 +447,9 @@ class OpikTracer(BaseTracer):
         or distributed headers. If a new trace is created, the span is skipped and only the
         trace data is recorded for future reference.
         """
-        if not self._opik_context_read_only_mode:
-            self._detach_open_sibling_llm_spans()
+        is_batched_run = run_parse_helpers.is_multi_prompt_llm_run(run_dict)
+        if is_batched_run and not self._opik_context_read_only_mode:
+            self._detach_batched_root_runs_from_context()
 
         # This is the first run for the chain.
         root_run_result = self._track_root_run(run_dict, allow_duplicating_root_span)
@@ -472,26 +478,27 @@ class OpikTracer(BaseTracer):
 
             self._emit_start_span(root_run_result.new_span_data)
 
-    def _detach_open_sibling_llm_spans(self) -> None:
-        # A synchronous generate()/batch() over several prompts starts the root run
-        # of every prompt before running any of them, all in this context, so the
-        # span and trace pushed for an earlier prompt would become the next one's
-        # parent. An LLM run never starts runs of its own, so an open LLM span of
-        # this tracer on top of the stack can only belong to such a sibling.
-        detached = False
-        while (
-            (top_span_data := self._opik_context_storage.top_span_data()) is not None
-            and top_span_data.type == "llm"
-            and self._run_state.has_span_data(top_span_data.id)
-        ):
+        if is_batched_run:
+            self._run_state.mark_batched_root_run(run_id)
+
+    def _detach_batched_root_runs_from_context(self) -> None:
+        # A synchronous generate() over several prompts (and batch() of a
+        # completion-style LLM) starts a root run per prompt before running any of
+        # them, all in this context, so whatever an earlier prompt pushed would
+        # become the next one's parent. LangChain marks those runs with their
+        # batch size, so only their spans, and the traces created for them, are
+        # taken off the context; anything the caller pushed (a chain or @track
+        # span, an enclosing trace) stays.
+        while (top_span_data := self._opik_context_storage.top_span_data()) is not None:
+            run_id = self._run_state.find_run_id_by_span_id(top_span_data.id)
+            if run_id is None or not self._run_state.is_batched_root_run(run_id):
+                break
+
             self._opik_context_storage.pop_span_data(ensure_id=top_span_data.id)
-            detached = True
 
         trace_data = self._opik_context_storage.get_trace_data()
-        if (
-            detached
-            and trace_data is not None
-            and self._run_state.owns_trace(trace_data.id)
+        if trace_data is not None and self._run_state.is_trace_of_batched_root_run(
+            trace_data.id
         ):
             self._opik_context_storage.pop_trace_data(ensure_id=trace_data.id)
 
