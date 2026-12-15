@@ -282,6 +282,18 @@ const parseRecords = (
     const note = cell(record, "note") || cleared(record, "note");
     const pricedLike = cell(record, "priced_like");
     if (pricedLike) {
+      const fileRates = ratesOf(index);
+      const aliasRates =
+        fields && fileRates !== undefined
+          ? readUploadedRates(fileRates)
+          : undefined;
+      if (aliasRates?.rates.length || aliasRates?.errors.length) {
+        errors.push(
+          `${lineOf(index)} (${model}): an alias bills like the model it's priced like, so it can't have custom rates.`,
+        );
+        return;
+      }
+      if (!fields && cell(record, CUSTOM_RATES_COLUMN)) skippedRates = true;
       rows.push({
         model,
         provider,

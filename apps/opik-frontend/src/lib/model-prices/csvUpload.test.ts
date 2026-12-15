@@ -49,6 +49,30 @@ describe("parsePriceCsv", () => {
     ]);
   });
 
+  it("refuses custom rates on an alias, which bills like the model it's priced like", () => {
+    const upload = parsePriceCsv(
+      [
+        `${HEADER},custom_rates`,
+        "team-model,gateway,Alias,gpt-4o on openai,,,,,,web_search_requests=10/1000",
+        "plain-alias,gateway,Alias,gpt-4o on openai,,,,,,",
+      ].join("\n"),
+      [
+        {
+          field_key: "web_search_requests",
+          label: "Web searches",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        },
+      ],
+    );
+
+    expect(upload.errors).toEqual([
+      "Line 2 (team-model): an alias bills like the model it's priced like, so it can't have custom rates.",
+    ]);
+    expect(upload.rows.map((row) => row.model)).toEqual(["plain-alias"]);
+  });
+
   it("reads back the rows Export as CSV writes", () => {
     const upload = parsePriceCsv(
       [
