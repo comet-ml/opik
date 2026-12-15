@@ -97,7 +97,8 @@ public class ClickHouseContainerUtils {
         // provision_agent_insights_readonly_user.sh). Loaded at server startup.
         String path = "/etc/clickhouse-server/users.d/users.xml";
         return ForkDatabases.ENABLED
-                ? container.withCopyFileToContainer(MountableFile.forHostPath(ForkDatabases.readOnlyUsersFile()), path)
+                ? container.withCopyFileToContainer(MountableFile.forHostPath(ForkDatabases.readOnlyUsersFile(), 0644),
+                        path)
                 : container.withCopyFileToContainer(MountableFile.forClasspathResource("users.xml"), path);
     }
 
