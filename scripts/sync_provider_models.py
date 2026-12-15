@@ -949,6 +949,43 @@ def regenerate_models_data_ts(
     return content
 
 
+HIDDEN_MODELS_DECLARATION = "export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {"
+
+
+def regenerate_hidden_models_ts(
+    content: str,
+    hidden_by_provider: dict[str, list[ModelEntry]],
+    kept_providers: frozenset[str] | set[str] = frozenset(),
+) -> str:
+    """Regenerate HIDDEN_PROVIDER_MODELS in src/constants/providerModels.ts: the models the YAML lists without a label."""
+    provider_type_map = {
+        "openai": "OPEN_AI",
+        "anthropic": "ANTHROPIC",
+        "openrouter": "OPEN_ROUTER",
+        "gemini": "GEMINI",
+        "vertexai": "VERTEX_AI",
+    }
+    start = content.index(HIDDEN_MODELS_DECLARATION)
+    end = content.index("\n};\n", start) + len("\n};\n")
+    existing_block = content[start:end]
+
+    lines = [HIDDEN_MODELS_DECLARATION]
+    for provider, ts_provider in provider_type_map.items():
+        if provider in kept_providers:
+            section = re.search(rf"\[PROVIDER_TYPE\.{ts_provider}\]: \[(.*?)\]", existing_block, re.DOTALL)
+            enum_names = re.findall(r"PROVIDER_MODEL_TYPE\.(\w+)", section.group(1)) if section else []
+        else:
+            enum_names = [entry.enum_name for entry in hidden_by_provider.get(provider, [])]
+        if not enum_names:
+            continue
+        lines.append(f"  [PROVIDER_TYPE.{ts_provider}]: [")
+        lines.extend(f"    PROVIDER_MODEL_TYPE.{enum_name}," for enum_name in enum_names)
+        lines.append("  ],")
+    lines.append("};")
+
+    return content[:start] + "\n".join(lines) + "\n" + content[end:]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Per-provider sync logic
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2146,6 +2183,13 @@ def main():
         models_data_ts,
         {provider: entries for provider, entries in dropdown_by_provider.items() if provider not in kept_providers},
     )
+    # Same split as the YAML's unlabelled entries below, so the frontend's store holds the same models before the
+    # registry loads as after it.
+    hidden_by_provider = {}
+    for provider, entries in models_by_provider.items():
+        dropdown_values = {e.value for e in dropdown_by_provider[provider]}
+        hidden_by_provider[provider] = sorted((e for e in entries if e.value not in dropdown_values), key=lambda e: e.value)
+    new_models_data_ts = regenerate_hidden_models_ts(new_models_data_ts, hidden_by_provider, kept_providers)
 
     # Regenerate llm-models-default.yaml with the full model list per provider
     # so the YAML stays a superset and the backend's classpath fallback covers
