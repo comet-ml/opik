@@ -15,7 +15,6 @@ import DataTableNoMatchingData from "@/shared/DataTableNoData/DataTableNoMatchin
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import CellTooltipWrapper from "@/shared/DataTableCells/CellTooltipWrapper";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import ColoredTag from "@/shared/ColoredTag/ColoredTag";
 import { getCellTagSize, TAG_SIZE_MAP } from "@/constants/shared";
 import TextCell from "@/shared/DataTableCells/TextCell";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
@@ -24,13 +23,13 @@ import {
   generatePinColumDef,
 } from "@/shared/DataTable/utils";
 import PriceRowActionsCell, { PriceRowActions } from "./PriceRowActionsCell";
+import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
 import { convertColumnDataToColumn } from "@/lib/table";
 import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
   AppliedRate,
-  catalogTypeLabel,
   CatalogEntry,
   ModelPriceFieldDef,
   PRICE_FIELDS,
@@ -39,12 +38,8 @@ import {
   describeAliasTarget,
   describeRatePer,
 } from "@/lib/model-prices";
-import {
-  PRICE_UNIT_SUFFIX,
-  formatPrice,
-  typeTagVariantOf,
-} from "@/shared/CostBreakdown/format";
-import { typeDescriptionOf } from "./format";
+import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
+import { priceFromLabelOf, typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
 const ICON_COLUMN_SIZE = 32;
@@ -56,9 +51,9 @@ const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
-      <ColoredTag
-        label={catalogTypeLabel(entry.type)}
-        variant={typeTagVariantOf(entry.type)}
+      <PriceFromTag
+        type={entry.type}
+        label={priceFromLabelOf(entry)}
         tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
       />
@@ -170,11 +165,11 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   },
   {
     id: "type",
-    label: "Type",
+    label: "Price from",
     type: COLUMN_TYPE.category,
-    accessorFn: (entry) => catalogTypeLabel(entry.type),
+    accessorFn: (entry) => priceFromLabelOf(entry),
     cell: TypeCell as never,
-    size: 100,
+    size: 170,
   },
   ...PRICE_FIELDS.map((field) => ({
     id: field,

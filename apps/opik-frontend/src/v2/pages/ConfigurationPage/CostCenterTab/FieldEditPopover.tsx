@@ -86,13 +86,21 @@ const FieldEditPopover: React.FC<FieldEditPopoverProps> = ({
           <span className="comet-body-s-accented">Priced per</span>
           {isNew ? (
             <div className="grid grid-cols-2 gap-2">
+              <Label htmlFor="field-edit-amount" className="sr-only">
+                Amount
+              </Label>
               <SelectBox
+                id="field-edit-amount"
                 className="h-8"
                 value={String(ratePer)}
                 onChange={(value: string) => setRatePer(Number(value))}
                 options={AMOUNTS}
               />
+              <Label htmlFor="field-edit-unit" className="sr-only">
+                Unit
+              </Label>
               <SelectBox
+                id="field-edit-unit"
                 className="h-8"
                 value={unit}
                 onChange={(value: PricedFieldUnit) => setUnit(value)}

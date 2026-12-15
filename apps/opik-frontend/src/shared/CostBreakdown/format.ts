@@ -4,6 +4,7 @@ import {
   isCatalogType,
   isDecimal,
 } from "@/lib/model-prices";
+import { CircleDashed, Link2, LucideIcon, User } from "lucide-react";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -46,6 +47,13 @@ export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
 export const formatShare = (share: number) => {
   if (!Number.isFinite(share) || share <= 0) return "";
   return share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
+};
+
+export const TYPE_ICON: Record<CatalogType, LucideIcon> = {
+  default: CircleDashed,
+  override: User,
+  custom: User,
+  alias: Link2,
 };
 
 export const typeTagVariantOf = (type: string): TagProps["variant"] =>

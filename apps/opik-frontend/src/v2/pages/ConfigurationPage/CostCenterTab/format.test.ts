@@ -29,9 +29,34 @@ describe("providerIconOf", () => {
 
 describe("typeDescriptionOf", () => {
   it("describes each type, names the row that prices a default, and leaves a newer type to its label", () => {
-    expect(typeDescriptionOf({ type: "default" })).toBe(
-      "Built-in price from Opik",
+    expect(typeDescriptionOf({ type: "default" })).toBe("Opik's public price");
+    expect(
+      typeDescriptionOf({
+        type: "override",
+        builtIn: {
+          model: "gpt-4o",
+          provider: "openai",
+          input_price: "2.5",
+          output_price: "10",
+        },
+      }),
+    ).toBe(
+      "Your price, used instead of Opik's (input $2.50, output $10.00 per 1M tokens)",
     );
+    expect(typeDescriptionOf({ type: "custom" })).toBe(
+      "Your price. Opik has no price for this model.",
+    );
+    expect(
+      typeDescriptionOf({
+        type: "alias",
+        row: {
+          model: "ours",
+          provider: "",
+          kind: "alias",
+          alias_of: { model: "gpt-4o-mini", provider: "openai" },
+        },
+      }),
+    ).toBe("Uses gpt-4o-mini's prices");
     expect(
       typeDescriptionOf({
         type: "default",

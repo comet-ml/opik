@@ -1,7 +1,8 @@
 import mapValues from "lodash/mapValues";
 import {
   ANY_PROVIDER_LABEL,
-  catalogTypeLabel,
+  CATALOG_TYPE_LABELS,
+  isCatalogType,
   CatalogEntry,
   ModelPriceFieldDef,
   ModelPriceRate,
@@ -35,7 +36,9 @@ const columnsOf = (entry: CatalogEntry): Record<string, string> => {
   const cells: Record<string, string> = {
     model: entry.model,
     provider: entry.provider || ANY_PROVIDER_LABEL,
-    type: catalogTypeLabel(entry.type),
+    type: isCatalogType(entry.type)
+      ? CATALOG_TYPE_LABELS[entry.type]
+      : entry.type,
     priced_like: isAlias && entry.row ? describeAliasTarget(entry.row) : "",
     note:
       entry.row?.note?.trim() ??

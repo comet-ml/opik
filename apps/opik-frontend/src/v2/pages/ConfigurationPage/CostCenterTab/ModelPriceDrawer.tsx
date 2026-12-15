@@ -23,7 +23,6 @@ import Autocomplete from "@/shared/Autocomplete/Autocomplete";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import useNavigationBlocker from "@/hooks/useNavigationBlocker";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import ColoredTag from "@/shared/ColoredTag/ColoredTag";
 import ExplainerIcon from "@/shared/ExplainerIcon/ExplainerIcon";
 import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import ResizableSidePanelArrowNavigation from "@/shared/ResizableSidePanel/ResizableSidePanelArrowNavigation";
@@ -34,7 +33,6 @@ import {
   BuiltInPrice,
   CACHE_FIELDS,
   MAX_RATES_PER_ROW,
-  catalogTypeLabel,
   CatalogEntry,
   CatalogType,
   DrawerValues,
@@ -95,11 +93,12 @@ import RatePriceLine, {
 } from "./RatePriceLine";
 import { PriceFieldGroup, PriceFieldOption } from "./PriceFieldCombobox";
 import { FieldEdit } from "./FieldEditPopover";
-import { typeTagVariantOf } from "@/shared/CostBreakdown/format";
+import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
   providerIconOf,
+  priceFromLabelOf,
   typeDescriptionOf,
 } from "./format";
 import useSaveModelPrices, {
@@ -1003,10 +1002,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         }
       >
         {!isNew && (
-          <ColoredTag
-            label={catalogTypeLabel(type)}
-            variant={typeTagVariantOf(type)}
-            tooltip={typeDescriptionOf({ type, pricedBy })}
+          <PriceFromTag
+            type={type}
+            label={priceFromLabelOf({ type, row: loaded.row })}
+            tooltip={typeDescriptionOf({
+              type,
+              pricedBy,
+              builtIn,
+              row: loaded.row,
+            })}
             size="default"
           />
         )}
@@ -1021,8 +1025,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        <span>{catalogTypeLabel(type)}</span> price for{" "}
-        <span>{providerLabel}</span>
+        <span>{`Price from ${priceFromLabelOf({ type, row: loaded.row })}`}</span>
+        , <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (

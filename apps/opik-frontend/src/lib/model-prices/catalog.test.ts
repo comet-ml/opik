@@ -149,10 +149,10 @@ const API_ENTRIES = [
 ];
 
 describe("catalogTypeLabel", () => {
-  it("names the four types, and a type a newer backend adds by its own name", () => {
+  it("names the four types in plain words, and a type a newer backend adds by its own name", () => {
     expect(
       ["default", "override", "custom", "alias"].map(catalogTypeLabel),
-    ).toEqual(["Default", "Override", "Custom", "Alias"]);
+    ).toEqual(["Opik", "Your price", "Your price", "Same as another model"]);
     expect(catalogTypeLabel("shared")).toBe("Shared");
   });
 });
@@ -493,6 +493,16 @@ describe("filtering and sorting the catalog", () => {
     expect(
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
+    expect(
+      filterCatalog(catalog, { filters: [is("type", "Your prices")] }),
+    ).toHaveLength(3);
+    expect(
+      models(
+        filterCatalog(catalog, {
+          filters: [is("type", "Your price, new model")],
+        }),
+      ),
+    ).toEqual(["acme-llama"]);
     expect(sortCatalog(catalog, "desc")[0].model).toBe("GPT-5");
   });
 

@@ -297,8 +297,11 @@ const tableRows = () =>
 const shownModels = () =>
   tableRows().map((row) => row.querySelectorAll("td")[1]?.textContent);
 
+// By the model cell alone: an alias's Price from cell shows the model it uses.
 const rowOf = (model: string) =>
-  tableRows().find((row) => within(row).queryByText(model, { exact: true }))!;
+  tableRows().find(
+    (row) => row.querySelectorAll("td")[1]?.textContent === model,
+  )!;
 
 const sortByModel = () =>
   fireEvent.click(
@@ -543,7 +546,7 @@ describe("CostCenterTab", () => {
       const defaultRow = tableRows().find(
         (row) =>
           within(row).queryByText("gpt-4o-mini", { exact: true }) &&
-          within(row).queryByText("Default"),
+          within(row).queryByText("Opik"),
       )!;
       fireEvent.click(defaultRow);
 
@@ -620,7 +623,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       const row = rowOf("openai/gpt-4o-mini");
-      expect(within(row).getByText("Override")).toBeVisible();
+      expect(within(row).getByText("Your price")).toBeVisible();
       expect(within(row).getByText("$0.150")).toBeVisible();
       expect(within(row).getByText("$0.500")).toBeVisible();
     });
@@ -678,16 +681,16 @@ describe("CostCenterTab", () => {
           (cell) => cell.textContent,
         );
       expect(shown("gpt-4o")).toEqual(
-        expect.arrayContaining(["Override", "$2.50", "$8.00"]),
+        expect.arrayContaining(["Your price", "$2.50", "$8.00"]),
       );
       expect(shown("gpt-4o-mini")).toEqual(
-        expect.arrayContaining(["Alias", "$2.50", "$8.00"]),
+        expect.arrayContaining(["gpt-4o", "$2.50", "$8.00"]),
       );
       expect(shown("o9-preview")).toEqual(
-        expect.arrayContaining(["Default", "$30.00", "$120.00"]),
+        expect.arrayContaining(["Opik", "$30.00", "$120.00"]),
       );
       expect(shown("acme-llama-70b")).toEqual(
-        expect.arrayContaining(["Custom", "$0.600"]),
+        expect.arrayContaining(["Your price", "$0.600"]),
       );
     });
 
@@ -701,20 +704,24 @@ describe("CostCenterTab", () => {
         "claude-sonnet-4-5",
         "gpt-4o-mini",
       ]);
-      expect(within(rowOf("gpt-4o")).getByText("Override")).toBeVisible();
+      expect(within(rowOf("gpt-4o")).getByText("Your price")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$2.00")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$10.00")).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getAllByText("$0.600"),
       ).toHaveLength(2);
-      expect(within(rowOf("gpt-4o-mini")).getByText("Default")).toBeVisible();
-      expect(within(rowOf("acme-llama-70b")).getByText("Custom")).toBeVisible();
+      expect(within(rowOf("gpt-4o-mini")).getByText("Opik")).toBeVisible();
+      expect(
+        within(rowOf("acme-llama-70b")).getByText("Your price"),
+      ).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getByText("Any provider"),
       ).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$3.00")).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$15.00")).toBeVisible();
-      expect(within(rowOf("team-model")).getByText("Alias")).toBeVisible();
+      expect(
+        within(rowOf("team-model")).getByText("claude-sonnet-4-5"),
+      ).toBeVisible();
     });
 
     it("shows the columns saved in this browser", () => {
@@ -849,9 +856,9 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       expect(shownModels()).toEqual(["acme-llama-70b"]);
-      expect(screen.getByRole("button", { name: /^Type/ })).toHaveTextContent(
-        "Custom",
-      );
+      expect(
+        screen.getByRole("button", { name: /^Price from/ }),
+      ).toHaveTextContent("Your price, new model");
     });
 
     it("starts on Not default when the organization has its own prices", async () => {
@@ -865,9 +872,9 @@ describe("CostCenterTab", () => {
           "team-model",
         ]),
       );
-      expect(screen.getByRole("button", { name: /^Type/ })).toHaveTextContent(
-        "Not default",
-      );
+      expect(
+        screen.getByRole("button", { name: /^Price from/ }),
+      ).toHaveTextContent("Your prices");
     });
 
     it("keeps the type filter cleared once the user clears it", async () => {
@@ -916,15 +923,17 @@ describe("CostCenterTab", () => {
       expect(shownModels()).toEqual(["acme-llama-70b", "gpt-4o", "team-model"]);
     });
 
-    it("picks a type from the Type chip list", async () => {
+    it("picks a type from the Price from chip list", async () => {
       renderTab(ADMIN);
 
       fireEvent.pointerDown(
-        screen.getByRole("button", { name: /^Type/ }),
+        screen.getByRole("button", { name: /^Price from/ }),
         new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
       );
       fireEvent.click(
-        await screen.findByRole("menuitem", { name: "Override" }),
+        await screen.findByRole("menuitem", {
+          name: "Your price, instead of Opik's",
+        }),
       );
 
       await waitFor(() => expect(shownModels()).toEqual(["gpt-4o"]));
@@ -1097,7 +1106,7 @@ describe("CostCenterTab", () => {
         "Model",
         "Last updated",
         "Provider",
-        "Type",
+        "Price from",
         "Input /1M tok",
         "Output /1M tok",
         "Note",
@@ -1379,7 +1388,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
-      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Override");
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Your price");
       expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
 
       fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
@@ -1406,13 +1415,13 @@ describe("CostCenterTab", () => {
       ]);
       renderTab(ADMIN);
 
-      expect(within(rowOf("gpt-4o")).getByText("Default")).toBeVisible();
+      expect(within(rowOf("gpt-4o")).getByText("Opik")).toBeVisible();
       expect(rowAction("gpt-4o", /^(Delete|Restore)/)).toBeNull();
 
       openRow("gpt-4o");
       const drawer = screen.getByRole("dialog");
-      expect(within(drawer).getAllByText("Default").length).toBeGreaterThan(0);
-      expect(within(drawer).queryByText("Override")).toBeNull();
+      expect(within(drawer).getAllByText("Opik").length).toBeGreaterThan(0);
+      expect(within(drawer).queryByText("Your price")).toBeNull();
       expect(
         within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
       ).toBeNull();
@@ -4725,9 +4734,8 @@ describe("CostCenterTab", () => {
         fireEvent.blur(addPrice("tool_calls"));
         editFieldOf("Tool calls");
         expect(popover()).toHaveTextContent("Only this model uses it");
-        const [amount, unit] = within(popover()).getAllByRole("combobox");
-        await pick(amount, "1K");
-        await pick(unit, "requests");
+        await pick(screen.getByLabelText("Amount"), "1K");
+        await pick(screen.getByLabelText("Unit"), "requests");
         fireEvent.click(screen.getByRole("button", { name: "Done" }));
         fireEvent.change(rateInput("Tool calls"), { target: { value: "3" } });
         expect(rateLine("Tool calls")).toHaveTextContent("/ 1K requests");

@@ -26,6 +26,8 @@ export const CATALOG_TYPES: CatalogType[] = [
   "alias",
 ];
 
+// How a price file names each type. An upload reads these back, so they stay as files already have them; the page
+// says it in plainer words.
 export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
   default: "Default",
   override: "Override",
@@ -36,15 +38,29 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
 export const isCatalogType = (type: string): type is CatalogType =>
   Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
 
+export const PRICE_FROM_LABELS: Record<CatalogType, string> = {
+  default: "Opik",
+  override: "Your price",
+  custom: "Your price",
+  alias: "Same as another model",
+};
+
+export const PRICE_FROM_FILTER_LABELS: Record<CatalogType, string> = {
+  default: "Opik",
+  override: "Your price, instead of Opik's",
+  custom: "Your price, new model",
+  alias: "Same as another model",
+};
+
 // The catalog comes from the backend, which can be newer than this page, so a
 // type it adds later still gets a name.
 export const catalogTypeLabel = (type: string): string =>
   isCatalogType(type)
-    ? CATALOG_TYPE_LABELS[type]
+    ? PRICE_FROM_LABELS[type]
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Not default";
+export const NOT_DEFAULT_LABEL = "Your prices";
 
 export interface CatalogEntry {
   key: string;
@@ -264,12 +280,20 @@ export interface CatalogFilter {
   filters?: CatalogFieldFilter[];
 }
 
+// Filters saved in a link or a browser can name a type by any label it has had, and the names the page shows now.
 const TYPE_BY_LABEL: Record<string, string> = {
   default: "default",
   override: "override",
   custom: "custom",
   alias: "alias",
+  "not default": NOT_DEFAULT_TYPE,
   [NOT_DEFAULT_LABEL.toLowerCase()]: NOT_DEFAULT_TYPE,
+  ...Object.fromEntries(
+    CATALOG_TYPES.map((type) => [
+      PRICE_FROM_FILTER_LABELS[type].toLowerCase(),
+      type,
+    ]),
+  ),
 };
 
 const PRICE_FILTER_FIELDS: Record<string, PriceField> = {
