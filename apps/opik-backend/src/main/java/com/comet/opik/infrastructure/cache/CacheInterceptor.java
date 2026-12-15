@@ -346,8 +346,8 @@ public class CacheInterceptor implements MethodInterceptor {
         }
 
         var compiledKey = compiledKeys.computeIfAbsent(key, MVEL::compileExpression);
-        String evaluatedKey = Objects.requireNonNull(
-                Objects.toString(MVEL.executeExpression(compiledKey, params), null),
+        // String.valueOf, as MVEL.evalToString does, so a null result still fails the "null" check below.
+        String evaluatedKey = Objects.requireNonNull(String.valueOf(MVEL.executeExpression(compiledKey, params)),
                 "Key expression cannot return be null");
         if (evaluatedKey.isEmpty() || evaluatedKey.equals("null")) {
             throw new IllegalArgumentException("Key expression cannot return an empty string");
