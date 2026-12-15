@@ -4668,6 +4668,21 @@ describe("CostCenterTab", () => {
       expect(formula).toHaveTextContent("+N2·$12.51,000");
     });
 
+    it("scrolls the cost formula only sideways", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+
+      expect(screen.getByTestId("price-formula-scroll")).toHaveClass(
+        "overflow-x-auto",
+        "overflow-y-hidden",
+      );
+    });
+
     it("leaves custom rates out of the cost formula while they are off", () => {
       withRates(false);
       renderTab(ADMIN);

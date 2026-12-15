@@ -107,8 +107,12 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
       icon={<Lightbulb className="size-3.5 shrink-0" />}
       contentTestId="price-formula"
     >
-      {/* A long formula, e.g. one term per custom rate, scrolls rather than running out of the box. */}
-      <div className="comet-custom-scrollbar overflow-x-auto">
+      {/* A long formula, e.g. one term per custom rate, scrolls rather than running out of the box. MathML lays out a
+          few pixels taller than its box, which would add a vertical scrollbar even to a formula that fits. */}
+      <div
+        className="comet-custom-scrollbar overflow-x-auto overflow-y-hidden"
+        data-testid="price-formula-scroll"
+      >
         <math
           display="block"
           className="w-max min-w-full text-sm text-foreground"
