@@ -75,7 +75,9 @@ import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils
 public class JsonEachRowBulkInsert {
 
     private static final SerializedString EMPTY_ROOT_SEPARATOR = new SerializedString("");
-    private static final char ROW_SEPARATOR = '\n';
+    // What BufferedWriter.newLine() wrote before: the platform's line separator. ClickHouse accepts the \r\n it
+    // gives on Windows, as JSONEachRow treats the \r as whitespace between rows.
+    private static final String ROW_SEPARATOR = System.lineSeparator();
 
     private final Client clickHouseClient;
 
@@ -210,7 +212,8 @@ public class JsonEachRowBulkInsert {
 
     /**
      * Writes the batch as newline-delimited JSON rows into {@code writer}, which the caller owns, and flushes it.
-     * Each row is followed by {@code '\n'}, written through the generator so it can't overtake its row.
+     * Each row is followed by the platform's line separator, written through the generator so it can't overtake its
+     * row.
      */
     private <T> void writeRows(Writer writer, Collection<T> items, Function<T, ObjectNode> rowMapper)
             throws IOException {
@@ -223,7 +226,7 @@ public class JsonEachRowBulkInsert {
             // would close the writer under it.
             generator.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
             // Jackson's default root separator is a space, which would prepend one to every row
-            // after the first. The separator that matters is the '\n' written after each row.
+            // after the first. The separator that matters is the line separator written after each row.
             generator.setRootValueSeparator(EMPTY_ROOT_SEPARATOR);
 
             for (T item : items) {
