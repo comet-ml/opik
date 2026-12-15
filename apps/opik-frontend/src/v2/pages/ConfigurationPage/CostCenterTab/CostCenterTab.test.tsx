@@ -4732,7 +4732,6 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         fireEvent.blur(addPrice("tool_calls"));
-        editFieldOf("Tool calls");
         expect(popover()).toHaveTextContent("Only this model uses it");
         await pick(screen.getByLabelText("Amount"), "1K");
         await pick(screen.getByLabelText("Unit"), "requests");
@@ -4748,6 +4747,40 @@ describe("CostCenterTab", () => {
           unit: "request",
           rate_per: 1000,
         });
+      });
+
+      it("opens a new field's editor once, as soon as its key is typed", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        const name = addPrice("tool_calls");
+        fireEvent.blur(name);
+        expect(
+          screen.getByRole("dialog", { name: "Edit field" }),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText("Name")).toHaveValue("Tool calls");
+        fireEvent.click(
+          within(popover()).getByRole("button", { name: "Cancel" }),
+        );
+        fireEvent.blur(name);
+
+        expect(screen.queryByRole("dialog", { name: "Edit field" })).toBeNull();
+      });
+
+      it("opens the editor from the unit next to a rate, fixed for a saved field", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.click(
+          screen.getByRole("button", { name: "Priced per: 1K requests" }),
+        );
+
+        expect(popover()).toHaveTextContent(
+          "1K requestsCan't change once a model prices it.",
+        );
+        expect(screen.queryByLabelText("Unit")).toBeNull();
       });
 
       it("offers no edit on a built-in field", () => {

@@ -300,6 +300,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const [autoFocusId, setAutoFocusId] = useState<number>();
   const [focusRateId, setFocusRateId] = useState<number>();
+  // A field typed here opens its editor once, so its unit is picked before a rate is typed in it.
+  const [fieldEditorId, setFieldEditorId] = useState<number>();
+  const openedFieldEditors = useRef(new Set<string>());
+  const openFieldEditor = (id: number, key: string) => {
+    const opened = `${id}:${key.toLowerCase()}`;
+    if (openedFieldEditors.current.has(opened)) return;
+    openedFieldEditors.current.add(opened);
+    setFieldEditorId(id);
+  };
   const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
   const ownFieldCount = list.fields?.length ?? 0;
@@ -585,6 +594,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       );
       return;
     }
+    if (option.value === NEW_FIELD_OPTION) {
+      const key = canonicalFieldKey(line.fieldKey);
+      changeRate(line.id, { fieldKey: key });
+      openFieldEditor(line.id, key);
+      return;
+    }
     setFocusRateId(line.id);
     changeRate(
       line.id,
@@ -616,6 +631,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         label: "",
         detail: "",
       });
+      return;
+    }
+    const { key, isNew } = resolveRate(line);
+    if (isNew && !validateNewFieldKey(key, ownFieldCount)) {
+      openFieldEditor(line.id, key);
     }
   };
   const rateGroupsOf = (line: RateLine): PriceFieldGroup[] => {
@@ -1420,6 +1440,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                         ? {
                             usedBy: usedByOf(field.field_key, line),
                             onDone: (edit) => editField(field.field_key, edit),
+                            autoOpen: line.id === fieldEditorId,
+                            onAutoOpened: () => setFieldEditorId(undefined),
                           }
                         : undefined
                     }
