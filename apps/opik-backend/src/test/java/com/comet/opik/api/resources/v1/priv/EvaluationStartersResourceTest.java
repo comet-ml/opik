@@ -1590,6 +1590,24 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void reportBuildWithATraceAnExperimentLoggedReturnsBadRequest() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            var experimentTrace = trace(project).toBuilder().source(Source.EXPERIMENT).build();
+            traceResourceClient.batchCreateTraces(List.of(experimentTrace), API_KEY, TEST_WORKSPACE);
+
+            try (var actualResponse = startersClient.callReportBuild(build.id(),
+                    readyReport(List.of(loggedTraceCase(project), traceCase(experimentTrace.id())),
+                            List.of(assertion())),
+                    API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "Some proposed traces were not logged by the application, count '1'");
+            }
+            assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(build);
+        }
+
+        @Test
         void reportBuildIsNotServedOnThePrivatePath() {
             var project = createProject();
             var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,

@@ -21,6 +21,7 @@ import com.comet.opik.api.EvaluationStarterOption;
 import com.comet.opik.api.EvaluationStarterProposal;
 import com.comet.opik.api.EvaluatorItem;
 import com.comet.opik.api.InstantToUUIDMapper;
+import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceField;
@@ -383,7 +384,19 @@ public class EvaluationStarterService {
                         ? Mono.just(traces)
                         : Mono.error(new BadRequestException(
                                 "Some proposed traces are not in this project, missing '%d'"
-                                        .formatted(traceIds.size() - traces.size()))));
+                                        .formatted(traceIds.size() - traces.size()))))
+                .flatMap(traces -> {
+                    // A case is something the user's application handled. What an experiment, the playground or
+                    // an optimization run logged says nothing about it, as in the offer's counts.
+                    long notTheApplications = traces.stream()
+                            .filter(trace -> trace.source() != null && trace.source() != Source.SDK)
+                            .count();
+                    return notTheApplications == 0
+                            ? Mono.just(traces)
+                            : Mono.error(new BadRequestException(
+                                    "Some proposed traces were not logged by the application, count '%d'"
+                                            .formatted(notTheApplications)));
+                });
     }
 
     // The last traces of the same thread that ended before this one started, oldest first. One that was still
