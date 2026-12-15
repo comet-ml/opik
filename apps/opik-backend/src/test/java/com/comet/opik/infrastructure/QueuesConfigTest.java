@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure;
 
 import com.comet.opik.infrastructure.queues.Queue;
+import com.comet.opik.infrastructure.queues.RqQueueConfig;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.jersey.validation.Validators;
@@ -27,11 +28,12 @@ class QueuesConfigTest {
                 """.formatted(OPTIMIZER_QUEUE));
 
         assertThat(Validators.newValidator().validate(config)).isEmpty();
-        var queue = config.getQueueOrDefault(OPTIMIZER_QUEUE);
-        assertThat(queue.getJobTTl()).isEqualTo(Duration.hours(2));
-        assertThat(queue.getResultTtl()).isEqualTo(Duration.minutes(7));
-        assertThat(queue.getFailureTtl()).isEqualTo(Duration.hours(3));
-        assertThat(queue.getJobTimeout()).isEqualTo(Duration.minutes(95));
+        assertThat(config.getQueueOrDefault(OPTIMIZER_QUEUE)).isEqualTo(RqQueueConfig.builder()
+                .jobTTl(Duration.hours(2))
+                .resultTtl(Duration.minutes(7))
+                .failureTtl(Duration.hours(3))
+                .jobTimeout(Duration.minutes(95))
+                .build());
     }
 
     @Test
@@ -50,10 +52,12 @@ class QueuesConfigTest {
                     jobTimeout: 400 minutes
                 """.formatted(OPTIMIZER_QUEUE));
 
-        var queue = config.getQueueOrDefault(OPTIMIZER_QUEUE);
-        assertThat(queue.getResultTtl()).isEqualTo(Duration.minutes(1));
-        assertThat(queue.getFailureTtl()).isEqualTo(Duration.minutes(30));
-        assertThat(queue.getJobTimeout()).isEqualTo(Duration.minutes(400));
+        assertThat(config.getQueueOrDefault(OPTIMIZER_QUEUE)).isEqualTo(RqQueueConfig.builder()
+                .jobTTl(Duration.hours(2))
+                .resultTtl(Duration.minutes(1))
+                .failureTtl(Duration.minutes(30))
+                .jobTimeout(Duration.minutes(400))
+                .build());
     }
 
     @Test
@@ -66,9 +70,12 @@ class QueuesConfigTest {
                 defaultJobTimeout: 95 minutes
                 """);
 
-        var queue = config.getQueueOrDefault(OPTIMIZER_QUEUE);
-        assertThat(queue.getJobTTl()).isEqualTo(Duration.days(14));
-        assertThat(queue.getJobTimeout()).isEqualTo(Duration.minutes(95));
+        assertThat(config.getQueueOrDefault(OPTIMIZER_QUEUE)).isEqualTo(RqQueueConfig.builder()
+                .jobTTl(Duration.days(14))
+                .resultTtl(Duration.minutes(7))
+                .failureTtl(Duration.hours(3))
+                .jobTimeout(Duration.minutes(95))
+                .build());
     }
 
     private static QueuesConfig bind(String yaml) throws Exception {

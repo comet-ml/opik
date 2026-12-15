@@ -1,5 +1,7 @@
 package com.comet.opik.infrastructure;
 
+import io.dropwizard.jersey.validation.Validators;
+import jakarta.validation.ConstraintViolation;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -35,6 +37,15 @@ class OptimizerJobCredentialConfigTest {
         var config = new OptimizerJobCredentialConfig();
         config.setKey(key);
 
-        assertThat(config.isKeyValid()).isEqualTo(valid);
+        var violatedProperties = Validators.newValidator().validate(config).stream()
+                .map(ConstraintViolation::getPropertyPath)
+                .map(Object::toString)
+                .toList();
+
+        if (valid) {
+            assertThat(violatedProperties).isEmpty();
+        } else {
+            assertThat(violatedProperties).containsExactly("keyValid");
+        }
     }
 }
