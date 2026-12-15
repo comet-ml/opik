@@ -547,6 +547,7 @@ const CostCenterTab: React.FC = () => {
           }}
           canEdit={canEdit}
           onRemove={removeEntry}
+          customRatesEnabled={customRatesEnabled}
         />
         {visible.length > 0 && (
           <div className="pt-4">

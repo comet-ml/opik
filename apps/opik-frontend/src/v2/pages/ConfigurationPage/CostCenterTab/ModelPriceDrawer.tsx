@@ -64,6 +64,7 @@ import {
   findField,
   followInheritedCache,
   identityOf,
+  isSetAsideRow,
   inheritedPrice,
   isInformational,
   isSameSavedRow,
@@ -785,12 +786,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
-  // With custom rates off the server leaves them out, so a row priced by its rates alone looks priceless, and saving
-  // it as shown would delete it with the rates it still has.
-  const isSetAside =
-    !list.custom_rates_enabled &&
-    loaded.row?.kind === "fixed" &&
-    PRICE_FIELDS.every((field) => !canonicalPrice(loaded.row?.[field]));
+  const isSetAside = isSetAsideRow(loaded.row, list.custom_rates_enabled);
   const isUnchanged =
     !isNew &&
     (isSetAside ||
@@ -1623,7 +1619,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving}
+                disabled={isSaving || isSetAside}
                 onClick={() => save(true)}
               >
                 <RotateCcw className="mr-1.5 size-3.5" />
@@ -1634,7 +1630,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving}
+                disabled={isSaving || isSetAside}
                 onClick={() => setIsRemoveOpen(true)}
               >
                 <Trash className="mr-1.5 size-3.5" />

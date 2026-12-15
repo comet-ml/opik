@@ -1208,6 +1208,30 @@ describe("CostCenterTab", () => {
       ).toBeDisabled();
       expect(mutateAsync).not.toHaveBeenCalled();
     });
+
+    it("can't be deleted from the table or its panel", () => {
+      catalogState.current = catalogOf(3, [
+        GPT_4O_ENTRY,
+        customEntry({
+          id: "row-9",
+          model: "acme-transcribe",
+          provider: "",
+          kind: "fixed",
+        }),
+      ]);
+      renderTab(ADMIN);
+
+      expect(
+        screen.getByRole("button", { name: "Delete: acme-transcribe" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Restore all defaults: gpt-4o" }),
+      ).toBeEnabled();
+      openRow("acme-transcribe");
+      expect(
+        screen.getByRole("button", { name: "Delete model" }),
+      ).toBeDisabled();
+    });
   });
 
   describe("pinning", () => {

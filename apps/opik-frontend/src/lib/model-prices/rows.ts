@@ -202,3 +202,13 @@ export const inheritedPrice = (
   const price = builtIn?.[field];
   return price && isFreeCache(row, field) ? "0" : price;
 };
+
+// With custom rates off the server leaves them out, so a fixed row with no token price is one its rates alone price:
+// saving or deleting it as shown would drop rates it still has.
+export const isSetAsideRow = (
+  row: ModelPriceRow | undefined,
+  customRatesEnabled: boolean | undefined,
+) =>
+  !customRatesEnabled &&
+  row?.kind === "fixed" &&
+  PRICE_FIELDS.every((field) => !canonicalPrice(row[field]));
