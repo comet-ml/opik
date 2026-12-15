@@ -785,11 +785,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
+  // With custom rates off the server leaves them out, so a row priced by its rates alone looks priceless, and saving
+  // it as shown would delete it with the rates it still has.
+  const isSetAside =
+    !list.custom_rates_enabled &&
+    loaded.row?.kind === "fixed" &&
+    PRICE_FIELDS.every((field) => !canonicalPrice(loaded.row?.[field]));
   const isUnchanged =
     !isNew &&
-    !hasOwnFieldEdit &&
-    ((Boolean(pricedBy) && !isDirty) ||
-      isSameSavedRow(rowToSaveOf(false), loaded.row));
+    (isSetAside ||
+      (!hasOwnFieldEdit &&
+        ((Boolean(pricedBy) && !isDirty) ||
+          isSameSavedRow(rowToSaveOf(false), loaded.row))));
 
   // The backend and validateRates number rates in the order they're sent, a stable sort by usage key. A problem is
   // matched to the line at its place in that order, not by key, as new lines with no field picked share the key "".
@@ -1586,6 +1593,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               {notes.map((savedNote, i) => (
                 <p key={i}>{savedNote.message}</p>
               ))}
+            </AlertDescription>
+          </Alert>
+        )}
+        {canEdit && isSetAside && (
+          <Alert variant="callout" size="sm">
+            <Info />
+            <AlertDescription size="sm">
+              Custom rates price this model, and they&apos;re off for your
+              organization, so it can&apos;t be changed here.
             </AlertDescription>
           </Alert>
         )}
