@@ -3,8 +3,6 @@ import type {
   ModelPriceList,
   ModelPriceProblem,
   ModelPriceRate,
-  ModelPriceReplace,
-  ModelPriceRow,
   PricedFieldCategory,
   PricedFieldUnit,
 } from "./types";
@@ -13,7 +11,6 @@ import {
   isDecimal,
   isPriceEdited,
   shiftDecimalLeft,
-  toEditableRow,
 } from "./rows";
 import { describeRatePer, unitName } from "./units";
 
@@ -21,8 +18,6 @@ import { describeRatePer, unitName } from "./units";
 export const MAX_FIELDS = 50;
 export const MAX_RATES_PER_ROW = 20;
 export const MAX_FIELD_KEY_LENGTH = 100;
-export const MAX_LABEL_LENGTH = 100;
-export const MAX_FIELD_NOTE_LENGTH = 500;
 export const MAX_RATE_PER = 1_000_000_000;
 export const MAX_RATE = 1_000_000;
 export const MAX_RATE_DECIMALS = 10;
@@ -80,47 +75,6 @@ const RESERVED_USAGE_KEYS = new Set([
   "prompt_details.cache_read",
   "prompt_details.cache_write",
 ]);
-
-export interface UsageKeyRead {
-  key: string;
-  source?: string;
-}
-
-// Built-in token fields are read from the provider's own usage keys, never from the field's key.
-const BUILT_IN_READ_KEYS: Record<string, UsageKeyRead[]> = {
-  audio_input_tokens: [
-    {
-      key: "prompt_tokens_details.audio_tokens",
-      source: "OpenAI Chat Completions",
-    },
-    { key: "input_tokens_details.audio_tokens", source: "OpenAI Responses" },
-  ],
-  audio_output_tokens: [
-    {
-      key: "completion_tokens_details.audio_tokens",
-      source: "OpenAI Chat Completions",
-    },
-    { key: "output_tokens_details.audio_tokens", source: "OpenAI Responses" },
-  ],
-  reasoning_tokens: [
-    {
-      key: "completion_tokens_details.reasoning_tokens",
-      source: "OpenAI Chat Completions",
-    },
-    {
-      key: "output_tokens_details.reasoning_tokens",
-      source: "OpenAI Responses",
-    },
-    { key: "thoughtsTokenCount", source: "Gemini" },
-  ],
-};
-
-export const usageKeysRead = (
-  field: Pick<ModelPriceFieldDef, "field_key" | "built_in">,
-): UsageKeyRead[] =>
-  (field.built_in && BUILT_IN_READ_KEYS[field.field_key]) || [
-    { key: field.field_key },
-  ];
 
 const text = (value?: string | null) => (value ?? "").trim();
 
@@ -186,23 +140,6 @@ export const toEditableField = (
   if (note) editable.note = note;
   return editable;
 };
-
-// Rows are sent with their rates, so the backend refuses removing a field a row still rates.
-export const replaceFields = (
-  list: ModelPriceList,
-  fields: ModelPriceFieldDef[],
-): ModelPriceReplace => ({
-  rows: list.rows.map(toEditableRow),
-  fields: fields.map(toEditableField),
-  expected_version: list.version,
-});
-
-export const rowsRating = (rows: ModelPriceRow[], fieldKey: string) =>
-  rows.filter(
-    (row) =>
-      row.kind !== "alias" &&
-      (row.custom_rates ?? []).some((rate) => rate.field_key === fieldKey),
-  );
 
 export const validateFieldKey = (
   key: string,
@@ -282,7 +219,7 @@ export const labelOfKey = (key: string) => {
 };
 
 // A field typed into a model's prices is saved with that save, and the backend needs a label, category, unit and
-// what its rates are quoted per, all read from the key. They can be changed later in Manage fields.
+// what its rates are quoted per, all read from the key.
 export const newFieldOf = (key: string): ModelPriceFieldDef => {
   const fieldKey = canonicalFieldKey(key);
   const words = wordsOf(fieldKey);
@@ -318,7 +255,7 @@ export const findField = (
 };
 
 export const describeFieldLimit = () =>
-  `Your organization has ${MAX_FIELDS} fields of its own, the most allowed. Pick one of them, or remove one in Manage fields.`;
+  `Your organization has ${MAX_FIELDS} fields of its own, the most allowed. Pick one of them.`;
 
 export const validateNewFieldKey = (
   key: string,
@@ -350,64 +287,6 @@ export const describePerUnit = (
 ) => {
   const perUnit = perUnitRate(rate, field.rate_per);
   return perUnit ? `= $${perUnit} / ${unitName(field.unit, 1)}` : undefined;
-};
-
-export const validateField = (
-  field: ModelPriceFieldDef,
-  others: ModelPriceFieldDef[],
-): ModelPriceProblem[] => {
-  const problems: ModelPriceProblem[] = [];
-  const add = (found?: ModelPriceProblem) => found && problems.push(found);
-  const key = canonicalFieldKey(field.field_key);
-  add(validateFieldKey(key, { forField: true }));
-  const clash = others.find(
-    (other) => canonicalFieldKey(other.field_key) === key,
-  );
-  if (key && clash) {
-    add(
-      problem(
-        "field_key",
-        clash.built_in ? "reserved_key" : "duplicate_field",
-        clash.built_in
-          ? "This is a built-in field: set its rate on a model without adding it"
-          : "Another field already reads this key",
-      ),
-    );
-  }
-  const label = text(field.label);
-  if (!label) add(problem("label", "missing_label", "Enter a name"));
-  if (label.length > MAX_LABEL_LENGTH) {
-    add(
-      problem(
-        "label",
-        "label_too_long",
-        `At most ${MAX_LABEL_LENGTH} characters`,
-      ),
-    );
-  }
-  if (
-    !Number.isInteger(field.rate_per) ||
-    field.rate_per < 1 ||
-    field.rate_per > MAX_RATE_PER
-  ) {
-    add(
-      problem(
-        "rate_per",
-        "invalid_rate_per",
-        `A whole number from 1 to ${MAX_RATE_PER.toLocaleString("en-US")}`,
-      ),
-    );
-  }
-  if (text(field.note).length > MAX_FIELD_NOTE_LENGTH) {
-    add(
-      problem(
-        "note",
-        "note_too_long",
-        `At most ${MAX_FIELD_NOTE_LENGTH} characters`,
-      ),
-    );
-  }
-  return problems;
 };
 
 export const validateRate = (
@@ -490,22 +369,6 @@ export const validateRates = (
   });
   return problems;
 };
-
-export const describeBilling = (field: Pick<ModelPriceFieldDef, "built_in">) =>
-  field.built_in
-    ? "Opik's built-in price unless a model sets a rate"
-    : "Added on top of the token cost";
-
-const IN_USE_CODE = /(^|_)in_use(_|$)/;
-const RATED_FIELD_CHANGED = "rated_field_changed";
-
-// Refusals because models rate the field: the in-use family, including codes added after this screen, and a
-// billing change on a rated field. Their messages quote request row numbers.
-export const isFieldInUseProblem = (found: ModelPriceProblem) =>
-  IN_USE_CODE.test(found.code) || found.code === RATED_FIELD_CHANGED;
-
-export const countModels = (count: number) =>
-  count === 1 ? "1 model" : `${count} models`;
 
 // For where the field's label and unit aren't at hand.
 export const describeRawRate = (rate: ModelPriceRate) =>

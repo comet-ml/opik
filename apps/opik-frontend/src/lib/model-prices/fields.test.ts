@@ -1,23 +1,17 @@
 import {
   canonicalFieldKey,
-  describeBilling,
   describePerUnit,
   describeRateUnit,
   describeFieldChanges,
   fieldByKey,
   fieldsOf,
   findField,
-  isFieldInUseProblem,
   labelOfKey,
   newFieldOf,
   normalizeFieldKey,
   rebaseRates,
-  replaceFields,
-  rowsRating,
   toEditableField,
   unitOfKey,
-  usageKeysRead,
-  validateField,
   validateFieldKey,
   validateRate,
   validateNewFieldKey,
@@ -182,29 +176,22 @@ describe("priced fields", () => {
     expect(fieldsOf(undefined)).toEqual([]);
   });
 
-  it("saves fields without ids or audit stamps and keeps every row as it is", () => {
-    const request = replaceFields(list(), [
-      { ...WEB_SEARCH, label: " Searches ", note: " " },
-    ]);
-    expect(request.expected_version).toBe(7);
-    expect(request.fields).toEqual([
-      {
-        field_key: "web_search_requests",
-        label: "Searches",
-        category: "request",
-        unit: "request",
-        rate_per: 1000,
-      },
-    ]);
-    expect(request.rows[0].custom_rates).toHaveLength(2);
+  it("saves a field without its id, audit stamps or a blank note", () => {
+    expect(
+      toEditableField({ ...WEB_SEARCH, label: " Searches ", note: " " }),
+    ).toEqual({
+      field_key: "web_search_requests",
+      label: "Searches",
+      category: "request",
+      unit: "request",
+      rate_per: 1000,
+    });
   });
 
   it("never sends part_of, which the backend refuses, even when an older server listed it", () => {
     const listed = { ...WEB_SEARCH, part_of: "input" } as ModelPriceFieldDef;
 
-    expect(replaceFields(list(), [listed]).fields?.[0]).not.toHaveProperty(
-      "part_of",
-    );
+    expect(toEditableField(listed)).not.toHaveProperty("part_of");
   });
 
   it("drops the original_usage prefix spans report usage under", () => {
@@ -215,18 +202,6 @@ describe("priced fields", () => {
       toEditableField({ ...WEB_SEARCH, field_key: "original_usage.x" })
         .field_key,
     ).toBe("x");
-  });
-
-  it("finds the rows that rate a field, leaving out aliases", () => {
-    const alias: ModelPriceRow = {
-      model: "a",
-      provider: "",
-      kind: "alias",
-      alias_of: { model: "gpt-4o", provider: "openai" },
-      custom_rates: [{ field_key: "web_search_requests", rate: "1" }],
-    };
-    expect(rowsRating([ROW, alias], "web_search_requests")).toEqual([ROW]);
-    expect(rowsRating([ROW], "nothing")).toEqual([]);
   });
 
   it("refuses keys Opik already bills as tokens, in any spelling", () => {
@@ -250,36 +225,6 @@ describe("priced fields", () => {
         forField: true,
       }),
     ).toBeUndefined();
-  });
-
-  it("checks a field's name, key and what its rates are quoted per", () => {
-    const codes = (field: ModelPriceFieldDef, others = [AUDIO, WEB_SEARCH]) =>
-      validateField(field, others).map((problem) => problem.code);
-    expect(codes({ ...WEB_SEARCH, field_key: "searches" })).toEqual([]);
-    expect(codes(WEB_SEARCH)).toEqual(["duplicate_field"]);
-    expect(codes({ ...AUDIO, built_in: false })).toEqual(["reserved_key"]);
-    expect(
-      codes({ ...WEB_SEARCH, field_key: "s", label: " ", rate_per: 1.5 }),
-    ).toEqual(["missing_label", "invalid_rate_per"]);
-    expect(codes({ ...WEB_SEARCH, field_key: "s", rate_per: 0 })).toEqual([
-      "invalid_rate_per",
-    ]);
-  });
-
-  it("describes built-in fields at Opik's price and the others on top of the tokens", () => {
-    expect(describeBilling(AUDIO)).toBe(
-      "Opik's built-in price unless a model sets a rate",
-    );
-    expect(describeBilling(WEB_SEARCH)).toBe("Added on top of the token cost");
-  });
-
-  it("recognizes every in-use refusal, including codes added later", () => {
-    const of = (code: string) =>
-      isFieldInUseProblem({ row: null, field: null, code, message: "" });
-    expect(of("rate_field_in_use")).toBe(true);
-    expect(of("field_in_use_billing")).toBe(true);
-    expect(of("rated_field_changed")).toBe(true);
-    expect(of("unknown_rate_field")).toBe(false);
   });
 
   it("checks rates like the backend", () => {
@@ -477,33 +422,6 @@ describe("rebaseRates", () => {
   });
 });
 
-describe("usageKeysRead", () => {
-  it("names the provider keys a built-in token field is read from", () => {
-    expect(
-      usageKeysRead({ field_key: "reasoning_tokens", built_in: true }),
-    ).toEqual([
-      {
-        key: "completion_tokens_details.reasoning_tokens",
-        source: "OpenAI Chat Completions",
-      },
-      {
-        key: "output_tokens_details.reasoning_tokens",
-        source: "OpenAI Responses",
-      },
-      { key: "thoughtsTokenCount", source: "Gemini" },
-    ]);
-  });
-
-  it("reads other built-in fields and own fields by their key", () => {
-    expect(
-      usageKeysRead({ field_key: "video_duration_seconds", built_in: true }),
-    ).toEqual([{ key: "video_duration_seconds" }]);
-    expect(usageKeysRead({ field_key: "reasoning_tokens" })).toEqual([
-      { key: "reasoning_tokens" },
-    ]);
-  });
-});
-
 describe("a field typed into a model's prices", () => {
   it("reads its unit from the key's last word", () => {
     expect(unitOfKey("web_search_requests")).toBe("request");
@@ -580,7 +498,7 @@ describe("a field typed into a model's prices", () => {
     expect(validateNewFieldKey("prompt_tokens", 0)?.code).toBe("reserved_key");
     expect(validateNewFieldKey("platform_fee", 49)).toBeUndefined();
     expect(validateNewFieldKey("platform_fee", 50)?.message).toBe(
-      "Your organization has 50 fields of its own, the most allowed. Pick one of them, or remove one in Manage fields.",
+      "Your organization has 50 fields of its own, the most allowed. Pick one of them.",
     );
   });
 

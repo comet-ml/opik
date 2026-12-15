@@ -8,13 +8,7 @@ import React, {
 import useLocalStorageState from "use-local-storage-state";
 import { JsonParam } from "use-query-params";
 import { ColumnSort, OnChangeFn } from "@tanstack/react-table";
-import {
-  ArrowLeft,
-  History as HistoryIcon,
-  Layers,
-  Plus,
-  Settings2,
-} from "lucide-react";
+import { History as HistoryIcon, Layers, Plus } from "lucide-react";
 import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStorageState";
 import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
@@ -69,7 +63,6 @@ import ModelPriceDrawer, {
   DrawerTarget,
 } from "./ModelPriceDrawer";
 import BatchUpdateDrawer from "./BatchUpdateDrawer";
-import PricedFieldsPanel from "./PricedFieldsPanel";
 import PriceColumnsButton from "./PriceColumnsButton";
 
 const HISTORY_PAGE = { size: 1000 };
@@ -87,7 +80,6 @@ const IS_LABEL = { "=": "is" } as const;
 
 const CostCenterTab: React.FC = () => {
   const access = useModelPricesAccess();
-  const [view, setView] = useState<"prices" | "fields">("prices");
   const canEdit = access.canEdit && !access.isPending;
   const { data: priceCatalog, isPending, isError } = useModelPriceCatalog();
   const list = useMemo(
@@ -469,128 +461,101 @@ const CostCenterTab: React.FC = () => {
         {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
       />
 
-      {customRatesEnabled && view === "fields" ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Back to model prices"
-              onClick={() => setView("prices")}
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-            <h3 className="comet-title-xs">Manage fields</h3>
+      <>
+        <div className="mb-4 flex flex-wrap items-start gap-1.5">
+          <div className="min-w-0 flex-[1_1_510px]">
+            <FilterChipBar
+              chipsPinned={chips.chipsPinned}
+              chipsUnpinned={chips.chipsUnpinned}
+              values={chips.values}
+              managerOpen={chips.managerOpen}
+              onManagerOpenChange={chips.setManagerOpen}
+              onApplyValue={chips.applyValue}
+              onClearValue={chips.clearValue}
+              onPinChip={chips.pinChip}
+              onUnpinChip={chips.unpinChip}
+              onClearAll={chips.clearAll}
+              openChipId={chips.openChipId}
+              onOpenChipIdChange={chips.setOpenChipId}
+              prefix={
+                <SearchInput
+                  searchText={search}
+                  setSearchText={resetPage(setSearch)}
+                  className="w-[320px] max-w-full shrink-0"
+                  placeholder="Search models or providers"
+                  dimension="sm"
+                />
+              }
+            />
           </div>
-          <PricedFieldsPanel list={list} canEdit={canEdit} />
-        </div>
-      ) : (
-        <>
-          <div className="mb-4 flex flex-wrap items-start gap-1.5">
-            <div className="min-w-0 flex-[1_1_510px]">
-              <FilterChipBar
-                chipsPinned={chips.chipsPinned}
-                chipsUnpinned={chips.chipsUnpinned}
-                values={chips.values}
-                managerOpen={chips.managerOpen}
-                onManagerOpenChange={chips.setManagerOpen}
-                onApplyValue={chips.applyValue}
-                onClearValue={chips.clearValue}
-                onPinChip={chips.pinChip}
-                onUnpinChip={chips.unpinChip}
-                onClearAll={chips.clearAll}
-                openChipId={chips.openChipId}
-                onOpenChipIdChange={chips.setOpenChipId}
-                prefix={
-                  <SearchInput
-                    searchText={search}
-                    setSearchText={resetPage(setSearch)}
-                    className="w-[320px] max-w-full shrink-0"
-                    placeholder="Search models or providers"
-                    dimension="sm"
-                  />
-                }
-              />
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              <ExportToButton
-                disabled={visible.length === 0}
-                tooltipContent="Nothing to export"
-                getData={() => toExportRows(sorted, customRatesEnabled, fields)}
-                getCsvData={() =>
-                  toCsvExportRows(sorted, fields, customRatesEnabled)
-                }
-                generateFileName={(extension) => `model-prices.${extension}`}
-              />
-              <PriceColumnsButton
-                columns={priceColumns}
-                selectedColumns={selectedColumns}
-                onSelectionChange={setSelectedColumns}
-                order={shownColumnsOrder}
-                onOrderChange={setColumnsOrder}
-              />
-              {customRatesEnabled && (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <ExportToButton
+              disabled={visible.length === 0}
+              tooltipContent="Nothing to export"
+              getData={() => toExportRows(sorted, customRatesEnabled, fields)}
+              getCsvData={() =>
+                toCsvExportRows(sorted, fields, customRatesEnabled)
+              }
+              generateFileName={(extension) => `model-prices.${extension}`}
+            />
+            <PriceColumnsButton
+              columns={priceColumns}
+              selectedColumns={selectedColumns}
+              onSelectionChange={setSelectedColumns}
+              order={shownColumnsOrder}
+              onOrderChange={setColumnsOrder}
+            />
+            {historyEntries.length > 0 && (
+              <TooltipWrapper content="History">
                 <Button
                   variant="outline"
-                  size="sm"
-                  onClick={() => setView("fields")}
+                  size="icon-sm"
+                  aria-label="History"
+                  onClick={() => {
+                    rememberFocus();
+                    setIsHistoryOpen(true);
+                  }}
                 >
-                  <Settings2 className="mr-1.5 size-3.5" />
-                  Manage fields
+                  <HistoryIcon className="size-3.5" />
                 </Button>
-              )}
-              {historyEntries.length > 0 && (
-                <TooltipWrapper content="History">
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label="History"
-                    onClick={() => {
-                      rememberFocus();
-                      setIsHistoryOpen(true);
-                    }}
-                  >
-                    <HistoryIcon className="size-3.5" />
-                  </Button>
-                </TooltipWrapper>
-              )}
-            </div>
+              </TooltipWrapper>
+            )}
           </div>
+        </div>
 
-          <PricesTable
-            entries={pageEntries}
-            priceColumns={priceColumns}
-            selectedColumns={selectedColumns}
-            columnsOrder={shownColumnsOrder}
-            columnsWidth={columnsWidth}
-            onColumnsWidthChange={setColumnsWidth}
-            sorting={sorting}
-            onSortingChange={changeSorting}
-            pinnedKeys={pinned}
-            onPinnedKeysChange={setPinned}
-            activeKey={drawerEntry?.key}
-            onOpen={openEntry}
-            onClearFilters={() => {
-              chips.clearAll();
-              resetPage(setSearch)("");
-            }}
-            canEdit={canEdit}
-            onRemove={removeEntry}
-          />
-          {visible.length > 0 && (
-            <div className="pt-4">
-              <DataTablePagination
-                page={page}
-                pageChange={setPage}
-                size={size}
-                sizeChange={resetPage(setSize)}
-                total={visible.length}
-                itemsPerPage={PAGE_SIZES}
-              />
-            </div>
-          )}
-        </>
-      )}
+        <PricesTable
+          entries={pageEntries}
+          priceColumns={priceColumns}
+          selectedColumns={selectedColumns}
+          columnsOrder={shownColumnsOrder}
+          columnsWidth={columnsWidth}
+          onColumnsWidthChange={setColumnsWidth}
+          sorting={sorting}
+          onSortingChange={changeSorting}
+          pinnedKeys={pinned}
+          onPinnedKeysChange={setPinned}
+          activeKey={drawerEntry?.key}
+          onOpen={openEntry}
+          onClearFilters={() => {
+            chips.clearAll();
+            resetPage(setSearch)("");
+          }}
+          canEdit={canEdit}
+          onRemove={removeEntry}
+        />
+        {visible.length > 0 && (
+          <div className="pt-4">
+            <DataTablePagination
+              page={page}
+              pageChange={setPage}
+              size={size}
+              sizeChange={resetPage(setSize)}
+              total={visible.length}
+              itemsPerPage={PAGE_SIZES}
+            />
+          </div>
+        )}
+      </>
 
       {drawerTarget && (
         <ModelPriceDrawer
