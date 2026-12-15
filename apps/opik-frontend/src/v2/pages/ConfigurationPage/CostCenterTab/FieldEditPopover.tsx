@@ -98,7 +98,7 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
       <p className="comet-body-xs text-muted-slate">
         {usedBy > 1
           ? `Changes it for all ${usedBy} models`
-          : "Only this model uses it"}
+          : "Only this model reuses this field"}
       </p>
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onCancel}>

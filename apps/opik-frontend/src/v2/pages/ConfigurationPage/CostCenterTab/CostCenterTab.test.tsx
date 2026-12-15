@@ -4799,7 +4799,9 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         fireEvent.blur(addPrice("tool_calls"));
-        expect(popover()).toHaveTextContent("Only this model uses it");
+        expect(popover()).toHaveTextContent(
+          "Only this model reuses this field",
+        );
         await pick(screen.getByLabelText("Amount"), "1K");
         await pick(screen.getByLabelText("Unit"), "requests");
         fireEvent.click(screen.getByRole("button", { name: "Done" }));
