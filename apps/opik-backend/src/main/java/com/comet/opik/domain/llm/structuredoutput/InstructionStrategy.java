@@ -40,10 +40,11 @@ public class InstructionStrategy implements StructuredOutputStrategy {
     private final boolean alwaysInSystemMessage;
 
     public static InstructionStrategy forProvider(@NonNull LlmProvider provider) {
-        // A custom provider is where users put a gateway in front of the judge model. Gateways that screen user
-        // messages for prompt injection, such as Bedrock Guardrails' prompt attack filter, block this instruction
-        // in a user message. Other providers keep it in the user message of a rule without a system message, so
-        // what existing rules send doesn't change.
+        // Custom, Bedrock and Ollama provider keys all resolve to CUSTOM_LLM (their models are named custom-llm/...),
+        // and that is where users put a gateway in front of the judge model. Gateways that screen user messages for
+        // prompt injection, such as Bedrock Guardrails' prompt attack filter, block this instruction in a user
+        // message. Other providers keep it in the user message of a rule without a system message, so what existing
+        // rules send doesn't change.
         return new InstructionStrategy(provider == LlmProvider.CUSTOM_LLM);
     }
 
