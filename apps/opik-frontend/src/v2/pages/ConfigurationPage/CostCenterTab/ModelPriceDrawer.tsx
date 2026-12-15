@@ -961,8 +961,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
     return isPriceShownByItsField(field);
   };
+  // The backend files a rate's warning under custom_rates, naming the field, so it's shown with the rates.
+  const isRateWarning = (warning: ModelPriceProblem) =>
+    customRatesEnabled &&
+    kind === "fixed" &&
+    Boolean(
+      warning.field === "custom_rates" ||
+      warning.field?.startsWith("custom_rates["),
+    );
   const listedWarnings = warnings.filter(
-    (warning) => !isPriceShownByItsField(warning.field),
+    (warning) =>
+      !isPriceShownByItsField(warning.field) && !isRateWarning(warning),
   );
   const priceProblems = problems.filter(
     (problem) => problem.code === "no_price",
@@ -1491,6 +1500,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     {problem.message}
                   </p>
                 ))}
+            {warnings.filter(isRateWarning).map((warning, i) => (
+              <p
+                key={i}
+                className="comet-body-xs text-warning-box-text"
+                data-testid="custom-rate-warning"
+              >
+                {warning.message}
+              </p>
+            ))}
             {canAddPrice && (
               <Button
                 variant="outline"

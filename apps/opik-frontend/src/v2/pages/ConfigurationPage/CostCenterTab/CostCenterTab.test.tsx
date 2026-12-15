@@ -4918,6 +4918,30 @@ describe("CostCenterTab", () => {
       ]);
     });
 
+    it("shows a rate's warning with the rates, still asking to save anyway", async () => {
+      withRates();
+      const message =
+        "OpenAI usage doesn't report reasoning tokens on their own, so this rate bills nothing";
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          { row: 0, field: "custom_rates", code: "rate_never_bills", message },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), { target: { value: "11" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await screen.findByRole("button", { name: "Save anyway" }),
+      ).toBeVisible();
+      expect(screen.getByTestId("custom-rate-warning")).toHaveTextContent(
+        message,
+      );
+      expect(screen.queryByTestId("model-price-warnings")).toBeNull();
+    });
+
     it("removes a model's rate", async () => {
       withRates();
       renderTab(ADMIN);
