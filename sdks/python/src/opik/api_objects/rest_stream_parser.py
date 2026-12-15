@@ -82,10 +82,10 @@ def read_and_parse_full_stream(
                 last_id_out=page_last_id,
             )
         except _SIZE_CORRELATED_ERRORS as exc:
-            if batch_size <= MIN_ENDPOINT_BATCH_SIZE:
+            if current_batch_size <= MIN_ENDPOINT_BATCH_SIZE:
                 # Already at the floor — the failure isn't size-correlated.
                 raise
-            batch_size = max(batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
+            batch_size = max(current_batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
             LOGGER.warning(
                 "Stream read failed with %s; halving page size to %d and "
                 "retrying from the same cursor.",
