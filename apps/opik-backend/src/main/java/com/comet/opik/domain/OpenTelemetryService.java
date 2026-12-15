@@ -348,7 +348,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      */
     private static Map<String, ProjectIdName> groupByName(List<ProjectIdName> projects) {
         return projects.stream().collect(Collectors.toMap(
-                project -> project.name().strip(),
+                WorkspaceUtils::stripProjectName,
                 Function.identity(),
                 BinaryOperatorUtils.last(),
                 () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
@@ -488,7 +488,20 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 .map(com.comet.opik.api.Span::traceId)
                 .collect(Collectors.toSet());
 
-        Mono<Void> createTraceRows = traceService.getProjectIdsByTraceIds(rootTraceIds)
+        Mono<Long> createSpans = Mono.defer(() -> {
+            var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
+
+            log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", projectName,
+                    dedupedSpans.size());
+
+            return spanService.create(spanBatch, project);
+        });
+
+        if (rootSpansByTraceId.isEmpty()) {
+            return createSpans;
+        }
+
+        return traceService.getProjectIdsByTraceIds(rootTraceIds)
                 .flatMap(storedProjectIds -> {
                     var rootsByStored = rootSpansByTraceId.stream()
                             .collect(Collectors.partitioningBy(span -> storedProjectIds.containsKey(span.traceId())));
@@ -496,7 +509,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
-                            : traceService.create(new TraceBatch(newTraces), project).then();
+                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project).then();
 
                     // Exporters batch by time, so another top-level span of a trace that an earlier batch created can
                     // arrive later; the trace exists and the batch's spans still belong to it. Failing would drop the
@@ -512,23 +525,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                     }))
                             .then();
 
-                    return Mono.when(createNewTraces, createOnStoredTraces);
+                    // A stored trace in another project fails the request before any span is written, as when traces
+                    // were all created before spans. New traces can't conflict, so their batch and the spans are
+                    // written concurrently: a span row does not need its trace row.
+                    return createOnStoredTraces.then(Mono.zip(createNewTraces.thenReturn(Boolean.TRUE), createSpans,
+                            (__, spans) -> spans));
                 });
-
-        // Traces and spans are written concurrently: a span row does not need its trace row, and exporters already
-        // send spans before their root, so readers never rely on the trace landing first.
-        Mono<Void> createTraces = rootSpansByTraceId.isEmpty() ? Mono.empty() : createTraceRows;
-
-        Mono<Long> createSpans = Mono.defer(() -> {
-            var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
-
-            log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", projectName,
-                    dedupedSpans.size());
-
-            return spanService.create(spanBatch, project);
-        });
-
-        return Mono.zip(createTraces.thenReturn(Boolean.TRUE), createSpans, (__, spans) -> spans);
     }
 
     private static Trace toTrace(com.comet.opik.api.Span rootSpan) {
@@ -616,15 +618,16 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Void> onRedisError(String operation, String redisKey, RedisException error) {
-        log.warn("Redis operation failed, continuing without the mapping, operation '{}', redisKey '{}'",
-                operation, redisKey, error);
-        TRACE_ID_MAPPING_REDIS_ERRORS.add(1, Attributes.of(OPERATION_KEY, operation));
-        return Mono.empty();
+        return onRedisError(operation, "redisKey", redisKey, error);
     }
 
     private Mono<Void> onRedisError(String operation, int keys, RedisException error) {
-        log.warn("Redis operation failed, continuing without the mapping, operation '{}', keys '{}'",
-                operation, keys, error);
+        return onRedisError(operation, "keys", keys, error);
+    }
+
+    private Mono<Void> onRedisError(String operation, String targetName, Object target, RedisException error) {
+        log.warn("Redis operation failed, continuing without the mapping, operation '{}', {} '{}'",
+                operation, targetName, target, error);
         TRACE_ID_MAPPING_REDIS_ERRORS.add(1, Attributes.of(OPERATION_KEY, operation));
         return Mono.empty();
     }

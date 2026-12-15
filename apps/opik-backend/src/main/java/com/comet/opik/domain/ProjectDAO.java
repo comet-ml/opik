@@ -104,7 +104,7 @@ interface ProjectDAO {
     List<Project> findByNames(@Bind("workspaceId") String workspaceId, @BindList("names") Collection<String> names);
 
     @SqlQuery("SELECT id, name FROM projects WHERE workspace_id = :workspaceId AND name IN (<names>)")
-    @UseRowMapper(ProjectIdName.Mapper.class)
+    @UseRowMapper(ProjectIdNameRowMapper.class)
     List<ProjectIdName> findIdNamesByNames(@Bind("workspaceId") String workspaceId,
             @BindList("names") Collection<String> names);
 

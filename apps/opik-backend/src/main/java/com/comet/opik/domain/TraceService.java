@@ -348,7 +348,7 @@ class TraceServiceImpl implements TraceService {
     private List<Trace> bindTraceToProjectAndId(List<Trace> traces, List<ProjectIdName> projects) {
         Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
-                        project -> project.name().strip(),
+                        WorkspaceUtils::stripProjectName,
                         Function.identity(),
                         BinaryOperatorUtils.last(),
                         () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));

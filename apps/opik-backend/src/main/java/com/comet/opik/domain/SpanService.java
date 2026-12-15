@@ -547,7 +547,7 @@ public class SpanService {
     private List<Span> bindSpanToProjectAndId(List<Span> spans, List<ProjectIdName> projects) {
         Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
-                        project -> project.name().strip(),
+                        WorkspaceUtils::stripProjectName,
                         Function.identity(),
                         BinaryOperatorUtils.last(),
                         () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
