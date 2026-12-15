@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import numbers
 import random
 from collections import Counter
-from typing import Any, Hashable, List, Sequence
+from typing import Any, Hashable, List, Literal, Optional, Sequence
 
 from opik.evaluation.metrics.base_metric import BaseMetric
 from opik.evaluation.metrics.score_result import ScoreResult
 from opik.exceptions import MetricComputationError
+
+_SHAPE_HINT = (
+    "human_labels must hold one list of human labels per item, for example "
+    '[["pass", "fail"], ["pass", "pass"]].'
+)
 
 
 class JudgeHumanAgreement(BaseMetric):
@@ -16,32 +22,55 @@ class JudgeHumanAgreement(BaseMetric):
     Compare an LLM judge with the human raters it is meant to stand in for.
 
     A judge that agrees with people 80% of the time may be as good as a person or
-    much worse: it depends on how often the people agree with each other. For each
-    item the judge's label is compared with every human label (judge agreement), and
-    each human label with the other humans' labels on the same item (human
-    agreement). Both are averaged over items, so the judge is held to the ceiling
-    set by the same raters on the same items.
+    much worse: it depends on how often the people agree with each other. This
+    metric holds the judge to the agreement the same raters reach on the same
+    items.
 
-    The score is the human-ceiling agreement, ``(J - C) / (H - C)``, where ``J`` is
-    judge agreement, ``H`` human agreement and ``C`` the agreement two labels drawn
-    at random from the pooled human labels would reach by chance. ``1.0`` means the
-    judge agrees with the raters as often as they agree with each other, ``0.0``
-    means no better than chance.
+    This is a dataset-level metric: pass every item's labels in one call, like
+    ``CorpusBLEU``, rather than using it per item in ``evaluate``. A single item
+    never has human agreement above the random reference, so it always raises.
 
-    ``metadata`` also carries a replacement check: a seeded bootstrap over items
-    gives a one-sided lower bound for ``J - H``, and ``can_replace_a_human`` is true
-    when that bound is above ``-margin``.
+    The score is the human-centered agreement (HCA, Eq. 8 in He et al.). For each
+    item ``i`` it uses three average distances: ``D_i`` between the judge and each
+    human, ``C_i`` between distinct humans, and ``R_i`` between each human and a
+    random scorer that draws labels from the overall frequency of the human labels
+    across all items. Each item is weighted by ``w_i = max(0, R_i - C_i)``, so
+    items where humans agree no better than the random scorer drop out and items
+    with strong consensus count more::
 
-    The ceiling follows He et al., "When Agreement Hides Disagreement" (arXiv
-    2611.40719); the replacement check is a simplified, item-level version of the
-    non-inferiority test in Omar et al., "AltRA-Test" (arXiv 2611.26073).
+        HCA = sum(w_i * (R_i - D_i)) / sum(w_i * (R_i - C_i))
+
+    ``1.0`` means the judge is as close to the humans as they are to each other.
+    ``0.0`` means it is only as close as the random scorer above, which draws
+    labels from the overall human label frequencies. The score is
+    not bounded to ``[0, 1]``: it is negative when the judge is further from the
+    humans than the random scorer, and above ``1.0`` when it is closer to them than
+    they are to each other.
+
+    With ``scale="nominal"`` (the default) the distance between two labels is 0
+    when they match and 1 otherwise. With ``scale="ordinal"`` labels must be
+    numbers and the distance is their absolute difference, as in the paper.
+
+    ``metadata`` also carries a replacement check, a simplified, item-level
+    version of the non-inferiority test in Omar et al., "AltRA-Test" (arXiv
+    2611.26073). A seeded bootstrap over items gives a one-sided lower bound for
+    the mean of ``C_i - D_i``, and ``can_replace_a_human`` is true when that bound
+    is above ``-margin``. With fewer than ``min_items`` items the check is not
+    made and ``can_replace_a_human`` is ``None``.
+
+    Reference: He et al., "When Agreement Hides Disagreement" (arXiv 2611.40719).
 
     Args:
-        margin: Largest shortfall of judge agreement below human agreement that still
-            counts as able to replace a human. Defaults to ``0.05``.
+        scale: ``"nominal"`` for exact-match distances or ``"ordinal"`` for
+            absolute differences between numeric labels. Defaults to ``"nominal"``.
+        margin: Largest shortfall, in units of distance, of the judge below the
+            humans that still counts as able to replace a human. Defaults to
+            ``0.05``.
         confidence_level: One-sided confidence level of the replacement check.
             Defaults to ``0.95``.
         n_resamples: Bootstrap resamples. Defaults to ``2000``.
+        min_items: Fewest items for the replacement check. The AltRA-Test authors
+            report that about 100 items often suffice. Defaults to ``100``.
         seed: Bootstrap seed, so the same labels give the same result. Defaults to ``0``.
         name: Display name for the metric result.
         track: Whether to automatically track metric results. Defaults to ``True``.
@@ -51,38 +80,47 @@ class JudgeHumanAgreement(BaseMetric):
         >>> from opik.evaluation.metrics import JudgeHumanAgreement
         >>> metric = JudgeHumanAgreement()
         >>> result = metric.score(
-        ...     judge_labels=["pass", "fail", "pass", "pass"],
+        ...     judge_labels=["pass", "fail", "pass", "pass", "fail"],
         ...     human_labels=[
-        ...         ["pass", "pass", "fail"],
-        ...         ["fail", "fail", "fail"],
         ...         ["pass", "pass", "pass"],
-        ...         ["fail", "pass", "fail"],
+        ...         ["fail", "fail", "fail"],
+        ...         ["pass", "pass", "fail"],
+        ...         ["fail", "fail", "pass"],
+        ...         ["pass", "pass", "pass"],
         ...     ],
         ... )
-        >>> result.metadata["judge_agreement"]
-        0.75
+        >>> round(result.value, 3)
+        0.412
     """
 
     def __init__(
         self,
+        scale: Literal["nominal", "ordinal"] = "nominal",
         margin: float = 0.05,
         confidence_level: float = 0.95,
         n_resamples: int = 2000,
+        min_items: int = 100,
         seed: int = 0,
         name: str = "judge_human_agreement_metric",
         track: bool = True,
-        project_name: str | None = None,
+        project_name: Optional[str] = None,
     ) -> None:
         super().__init__(name=name, track=track, project_name=project_name)
+        if scale not in ("nominal", "ordinal"):
+            raise ValueError('scale must be "nominal" or "ordinal".')
         if not 0.0 < confidence_level < 1.0:
             raise ValueError("confidence_level must be between 0 and 1.")
         if margin < 0.0:
             raise ValueError("margin must not be negative.")
         if n_resamples < 1:
             raise ValueError("n_resamples must be at least 1.")
+        if min_items < 2:
+            raise ValueError("min_items must be at least 2.")
+        self._scale = scale
         self._margin = margin
         self._confidence_level = confidence_level
         self._n_resamples = n_resamples
+        self._min_items = min_items
         self._seed = seed
 
     def score(
@@ -94,16 +132,107 @@ class JudgeHumanAgreement(BaseMetric):
         """
         Args:
             judge_labels: The judge's label for each item.
-            human_labels: For each item, the labels given by two or more humans.
+            human_labels: For each item, a list of the labels given by two or more
+                humans.
         """
+        self._validate(judge_labels, human_labels)
+        distance = _nominal_distance if self._scale == "nominal" else _ordinal_distance
+
+        pooled = Counter(label for humans in human_labels for label in humans)
+        total = sum(pooled.values())
+        frequencies = [(label, count / total) for label, count in pooled.items()]
+
+        judge_distances: List[float] = []
+        human_distances: List[float] = []
+        random_distances: List[float] = []
+        for judge, humans in zip(judge_labels, human_labels):
+            n = len(humans)
+            judge_distances.append(sum(distance(judge, h) for h in humans) / n)
+            human_distances.append(
+                sum(
+                    distance(humans[k], humans[m])
+                    for k in range(n)
+                    for m in range(n)
+                    if k != m
+                )
+                / (n * (n - 1))
+            )
+            random_distances.append(
+                sum(p * sum(distance(c, h) for h in humans) / n for c, p in frequencies)
+            )
+
+        weights = [max(0.0, r - c) for r, c in zip(random_distances, human_distances)]
+        denominator = sum(w * w for w in weights)
+        if denominator <= 0.0:
+            raise MetricComputationError(
+                "No item has human agreement above the random reference, so there "
+                "is no ceiling to compare the judge with. This metric scores a "
+                "whole dataset in one call."
+            )
+        numerator = sum(
+            w * (r - d) for w, r, d in zip(weights, random_distances, judge_distances)
+        )
+        hca = numerator / denominator
+
+        differences = [c - d for c, d in zip(human_distances, judge_distances)]
+        n_items = len(differences)
+        lower_bound: Optional[float] = None
+        can_replace: Optional[bool] = None
+        if n_items >= self._min_items:
+            lower_bound = _bootstrap_lower_bound(
+                differences, self._confidence_level, self._n_resamples, self._seed
+            )
+            can_replace = lower_bound > -self._margin
+
+        judge_distance = _mean(judge_distances)
+        human_distance = _mean(human_distances)
+        random_distance = _mean(random_distances)
+        return ScoreResult(
+            value=hca,
+            name=self.name,
+            reason=(
+                f"Mean distance to the humans: judge {judge_distance:.3f}, other "
+                f"humans {human_distance:.3f}, random scorer {random_distance:.3f}; "
+                f"human-centered agreement {hca:.3f}."
+            ),
+            metadata={
+                "judge_distance": judge_distance,
+                "human_distance": human_distance,
+                "random_distance": random_distance,
+                "weighted_items": sum(w > 0.0 for w in weights),
+                "difference": _mean(differences),
+                "difference_lower_bound": lower_bound,
+                "margin": self._margin,
+                "can_replace_a_human": can_replace,
+                "n_items": n_items,
+                "scale": self._scale,
+            },
+        )
+
+    def _validate(
+        self,
+        judge_labels: Sequence[Hashable],
+        human_labels: Sequence[Sequence[Hashable]],
+    ) -> None:
         if judge_labels is None or human_labels is None:
             raise MetricComputationError(
                 "judge_labels and human_labels are both required."
             )
-        if any(labels is None for labels in human_labels):
+        if isinstance(judge_labels, (str, bytes)) or isinstance(
+            human_labels, (str, bytes)
+        ):
             raise MetricComputationError(
-                "Every item needs at least two human labels to measure human agreement."
+                "judge_labels and human_labels must be lists, not strings. "
+                + _SHAPE_HINT
             )
+        for labels in human_labels:
+            if labels is None:
+                raise MetricComputationError(
+                    "Every item needs at least two human labels to measure human "
+                    "agreement."
+                )
+            if isinstance(labels, (str, bytes)) or not isinstance(labels, Sequence):
+                raise MetricComputationError(_SHAPE_HINT)
         if len(judge_labels) != len(human_labels):
             raise MetricComputationError(
                 "judge_labels and human_labels must have one entry per item."
@@ -114,57 +243,24 @@ class JudgeHumanAgreement(BaseMetric):
             raise MetricComputationError(
                 "Every item needs at least two human labels to measure human agreement."
             )
+        if self._scale == "ordinal":
+            labels = list(judge_labels) + [h for hs in human_labels for h in hs]
+            if not all(_is_number(label) for label in labels):
+                raise MetricComputationError(
+                    'scale="ordinal" needs numeric labels, such as ratings from 1 to 5.'
+                )
 
-        judge_per_item: List[float] = []
-        human_per_item: List[float] = []
-        for judge, humans in zip(judge_labels, human_labels):
-            judge_per_item.append(sum(judge == h for h in humans) / len(humans))
-            n = len(humans)
-            pairs = sum(
-                humans[k] == humans[m] for k in range(n) for m in range(n) if k != m
-            )
-            human_per_item.append(pairs / (n * (n - 1)))
 
-        judge_agreement = _mean(judge_per_item)
-        human_agreement = _mean(human_per_item)
-        pooled = Counter(label for humans in human_labels for label in humans)
-        total = sum(pooled.values())
-        chance_agreement = sum((count / total) ** 2 for count in pooled.values())
+def _nominal_distance(a: Hashable, b: Hashable) -> float:
+    return 0.0 if a == b else 1.0
 
-        if human_agreement <= chance_agreement:
-            raise MetricComputationError(
-                "Human agreement is no better than chance, so there is no ceiling "
-                "to compare the judge with."
-            )
-        ceiling = (judge_agreement - chance_agreement) / (
-            human_agreement - chance_agreement
-        )
 
-        differences = [j - h for j, h in zip(judge_per_item, human_per_item)]
-        lower_bound = _bootstrap_lower_bound(
-            differences, self._confidence_level, self._n_resamples, self._seed
-        )
-        can_replace = lower_bound > -self._margin
+def _ordinal_distance(a: Any, b: Any) -> float:
+    return float(abs(a - b))
 
-        return ScoreResult(
-            value=ceiling,
-            name=self.name,
-            reason=(
-                f"Judge agreement {judge_agreement:.3f} against human agreement "
-                f"{human_agreement:.3f} (chance {chance_agreement:.3f}); "
-                f"human-ceiling agreement {ceiling:.3f}."
-            ),
-            metadata={
-                "judge_agreement": judge_agreement,
-                "human_agreement": human_agreement,
-                "chance_agreement": chance_agreement,
-                "difference": judge_agreement - human_agreement,
-                "difference_lower_bound": lower_bound,
-                "margin": self._margin,
-                "can_replace_a_human": can_replace,
-                "n_items": len(judge_labels),
-            },
-        )
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -176,8 +272,6 @@ def _bootstrap_lower_bound(
 ) -> float:
     rng = random.Random(seed)
     n = len(values)
-    means = sorted(
-        _mean([values[rng.randrange(n)] for _ in range(n)]) for _ in range(n_resamples)
-    )
+    means = sorted(_mean(rng.choices(values, k=n)) for _ in range(n_resamples))
     index = int((1.0 - confidence_level) * n_resamples)
     return means[min(index, n_resamples - 1)]
