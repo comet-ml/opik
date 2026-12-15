@@ -1,5 +1,7 @@
 export type ModelPriceKind = "fixed" | "alias";
 
+export type PriceSource = "organization" | "built_in" | "none";
+
 export type PriceField =
   | "input_price"
   | "output_price"
@@ -55,6 +57,32 @@ export interface ModelPriceList {
   rows: ModelPriceRow[];
 }
 
+export type CatalogType = "default" | "override" | "custom" | "alias";
+
+export type ModelPriceRates = Record<PriceField, string | null>;
+
+export interface ModelPriceCatalogEntry {
+  model: string;
+  provider: string;
+  type: CatalogType;
+  mode: string | null;
+  built_in: ModelPriceRates | null;
+  prices: ModelPriceRates;
+  alias_prices: ModelPriceRates | null;
+  row: ModelPriceRow | null;
+  priced_by?: ModelPriceRowRef | null;
+}
+
+export interface ModelPriceRowRef {
+  model: string;
+  provider: string;
+}
+
+export interface ModelPriceCatalog {
+  version: number;
+  entries: ModelPriceCatalogEntry[];
+}
+
 export interface ModelPriceReplace {
   rows: ModelPriceRow[];
   expected_version: number;
@@ -104,4 +132,39 @@ export interface ModelPriceHistoryPage {
   size: number;
   total: number;
   content: ModelPriceHistoryEntry[];
+}
+
+export type ModelPriceResolveRequest = {
+  model: string;
+  provider?: string | null;
+  usage?: Record<string, number>;
+  // Prices with the organization's rows as they were at this version; 0 for built-in prices only.
+  list_version?: number;
+};
+
+export interface ModelPriceResolutionLine {
+  name: string;
+  rate_per_million: string;
+  source: PriceSource;
+}
+
+export interface ModelPriceMatch {
+  provider: string;
+  name_form: string;
+  row?: ModelPriceRow | null;
+  target_row?: ModelPriceRow | null;
+}
+
+export interface ModelPriceResolution {
+  model: string;
+  provider?: string | null;
+  cost: string;
+  cost_source: PriceSource;
+  list_version: number;
+  // The total_estimated_cost_version a span priced this way gets; absent from older servers.
+  cost_version?: string;
+  // For a model with no provider and no price: the providers of the organization's rows for it.
+  row_providers?: string[] | null;
+  match?: ModelPriceMatch | null;
+  lines: ModelPriceResolutionLine[];
 }

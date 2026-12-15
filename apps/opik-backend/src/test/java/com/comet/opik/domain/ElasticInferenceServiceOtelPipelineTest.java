@@ -27,8 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   values, and</li>
  *   <li>the resulting span's cost is non-zero (a pricing row exists for the rewritten key).</li>
  * </ol>
- * One known gap is parameterized as well: {@code jina-reranker-v3} has no pricing data yet,
- * so the mapper must still resolve provider/model correctly but cost is expected to be zero.
  * <p>
  * This test is intentionally coarse — it isn't trying to assert specific cost figures, just
  * that nothing in the supported list silently falls through to {@code DEFAULT_COST}. If a
@@ -116,8 +114,7 @@ class ElasticInferenceServiceOtelPipelineTest {
                 // --- rerankers ---
                 Arguments.of("jina-reranker-v2-base-multilingual", "jina_ai", "jina-reranker-v2-base-multilingual",
                         true),
-                // Known gap: pricing for jina-reranker-v3 hasn't been published; mapper must still resolve cleanly.
-                Arguments.of("jina-reranker-v3", "jina_ai", "jina-reranker-v3", false));
+                Arguments.of("jina-reranker-v3", "jina_ai", "jina-reranker-v3", true));
     }
 
     private static KeyValue stringAttr(String key, String value) {

@@ -68,11 +68,17 @@ export const getMessageContent = (
     role = "assistant";
   } else if (message.getType() === "system") {
     role = "system";
+  } else if (message.getType() === "tool") {
+    role = "tool";
   }
 
   const additionalProps: Record<string, unknown> = {};
 
   const msg = message as unknown as Record<string, unknown>;
+  if (role === "tool") {
+    additionalProps.name = message.name;
+    additionalProps.tool_call_id = msg.tool_call_id;
+  }
   if ("tool_calls" in msg) additionalProps.tool_calls = msg.tool_calls;
   if ("status" in msg) additionalProps.status = msg.status;
   if ("artifact" in msg) additionalProps.artifact = msg.artifact;

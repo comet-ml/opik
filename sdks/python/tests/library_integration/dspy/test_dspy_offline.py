@@ -24,7 +24,7 @@ ANY_USAGE_DICT = ANY_DICT.containing(
 )
 
 
-def _stub_lm(cache: bool) -> dspy.LM:
+def _stub_lm(cache: bool, model: str = "openai/gpt-5-nano") -> dspy.LM:
     if Version(dspy.__version__) >= Version("3.5.0"):
         from dspy import lm15
 
@@ -38,10 +38,10 @@ def _stub_lm(cache: bool) -> dspy.LM:
                     usage=lm15.Usage(input_tokens=11, output_tokens=7, total_tokens=18),
                 )
 
-        return dspy.LM("openai/gpt-5-nano", engine=StubEngine(), cache=cache)
+        return dspy.LM(model, engine=StubEngine(), cache=cache)
 
     return dspy.LM(
-        "openai/gpt-5-nano",
+        model,
         mock_response="[[ ## answer ## ]]\n4\n\n[[ ## completed ## ]]",
         cache=cache,
     )
@@ -102,6 +102,23 @@ def test_dspy_offline__adapter_call__lm_span_has_usage(fake_backend):
     assert len(lm_spans) == 1
     assert lm_spans[0].usage == ANY_USAGE_DICT
     assert lm_spans[0].metadata["cache_hit"] is False
+
+
+def test_dspy_offline__model_without_provider_prefix__lm_span_logged_as_openai(
+    fake_backend,
+):
+    opik_callback = OpikCallback()
+    lm = _stub_lm(cache=False, model="gpt-5-nano")
+    with dspy.context(lm=lm, callbacks=[opik_callback]):
+        dspy.Predict("question -> answer")(question="What is 2+2?")
+    opik_callback.flush()
+
+    assert len(fake_backend.trace_trees) == 1
+    lm_spans = _lm_spans(fake_backend.trace_trees[0])
+    assert len(lm_spans) == 1
+    assert lm_spans[0].provider == "openai"
+    assert lm_spans[0].model == "gpt-5-nano"
+    assert lm_spans[0].usage == ANY_USAGE_DICT
 
 
 def test_dspy_offline__string_prompt_call__lm_span_has_usage(fake_backend):

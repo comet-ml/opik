@@ -7,6 +7,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .custom_model_price_line import CustomModelPriceLine
 from .custom_model_price_match import CustomModelPriceMatch
 from .custom_model_price_resolution_cost_source import CustomModelPriceResolutionCostSource
+from .custom_model_price_unit_line import CustomModelPriceUnitLine
 
 
 class CustomModelPriceResolution(UniversalBaseModel):
@@ -27,6 +28,11 @@ class CustomModelPriceResolution(UniversalBaseModel):
     lines: typing.Optional[typing.List[CustomModelPriceLine]] = pydantic.Field(default=None)
     """
     The rates that went into the cost
+    """
+
+    unit_lines: typing.Optional[typing.List[CustomModelPriceUnitLine]] = pydantic.Field(default=None)
+    """
+    What each custom rate added; absent when none applied
     """
 
     if IS_PYDANTIC_V2:

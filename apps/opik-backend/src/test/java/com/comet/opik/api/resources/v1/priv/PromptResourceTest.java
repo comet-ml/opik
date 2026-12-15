@@ -26,6 +26,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -107,6 +108,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironments;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
@@ -1017,6 +1019,15 @@ class PromptResourceTest {
                 });
     }
 
+    private void assertEventSentAs(String eventType, String property, String value, String identity) {
+        var event = AnalyticsService.EVENT_PREFIX + eventType;
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(
+                () -> wireMock.server().verify(postRequestedFor(urlPathEqualTo("/v1/notify/event"))
+                        .withRequestBody(matchingJsonPath("$.event_type", equalTo(event))
+                                .and(matchingJsonPath("$.event_properties." + property, equalTo(value)))
+                                .and(matchingJsonPath("$.anonymous_id", equalTo(identity))))));
+    }
+
     private CreatePromptVersion createPromptVersionRequest(String name, PromptVersion version,
             TemplateStructure templateStructure) {
         return CreatePromptVersion.builder()
@@ -1654,17 +1665,16 @@ class PromptResourceTest {
         private Stream<Arguments> getPrompts__whenSortingByValidFields__thenReturnTracePromptsSorted() {
             // Comparators for all sortable fields
             Comparator<Prompt> idComparator = Comparator.comparing(Prompt::id);
-            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, String.CASE_INSENSITIVE_ORDER);
+            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, MySQLTextOrder.TEXT);
             Comparator<Prompt> descriptionComparator = Comparator.comparing(
-                    prompt -> prompt.description() != null ? prompt.description().toLowerCase() : "",
-                    String.CASE_INSENSITIVE_ORDER);
+                    prompt -> prompt.description() != null ? prompt.description() : "", MySQLTextOrder.TEXT);
             Comparator<Prompt> createdAtComparator = Comparator.comparing(Prompt::createdAt);
             Comparator<Prompt> lastUpdatedAtComparator = Comparator.comparing(Prompt::lastUpdatedAt);
             Comparator<Prompt> createdByComparator = Comparator.comparing(Prompt::createdBy,
                     String.CASE_INSENSITIVE_ORDER);
             Comparator<Prompt> lastUpdatedByComparator = Comparator.comparing(Prompt::lastUpdatedBy,
                     String.CASE_INSENSITIVE_ORDER);
-            Comparator<Prompt> tagsComparator = Comparator.comparing(prompt -> prompt.tags().toString().toLowerCase());
+            Comparator<Prompt> tagsComparator = Comparator.comparing(Prompt::tags, MySQLTextOrder.TAGS);
             Comparator<Prompt> versionCountComparator = Comparator.comparing(Prompt::versionCount);
 
             Comparator<Prompt> idComparatorReversed = Comparator.comparing(Prompt::id).reversed();
@@ -4579,7 +4589,7 @@ class PromptResourceTest {
                     .comparing((PromptVersion v) -> v.type().ordinal(), Comparator.reverseOrder())
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var tagsComparator = Comparator
-                    .comparing((PromptVersion v) -> v.tags().toString(), String.CASE_INSENSITIVE_ORDER)
+                    .comparing(PromptVersion::tags, MySQLTextOrder.TAGS)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var createdAtComparator = Comparator.comparing(PromptVersion::createdAt)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
@@ -5434,6 +5444,57 @@ class PromptResourceTest {
 
             getPromptVersionAndAssert(saved.id(), saved, API_KEY, TEST_WORKSPACE);
             assertWorkspaceContainsEnvironment(env);
+        }
+
+        @Test
+        void createVersionWithEnvironmentAndNewProjectSendsEventsAsUser() {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var env = uniqueEnvName("identity");
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER).versionType(PromptVersionType.PROMPT_VERSION).environments(Set.of(env)).build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectName(projectName)
+                    .version(version)
+                    .build();
+
+            createPromptVersion(request, API_KEY, TEST_WORKSPACE);
+
+            assertEventSentAs("environment_created", "environment_name", env, USER);
+            assertEventSentAs("project_created", "project_name", projectName, USER);
+        }
+
+        @Test
+        @DisplayName("Create version with environments and non-existing project_id returns not found and registers no environment")
+        void createPromptVersionWithEnvironmentsAndNonExistingProjectId() {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectId = factory.manufacturePojo(UUID.class);
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER)
+                    .versionType(PromptVersionType.PROMPT_VERSION)
+                    .environments(Set.of(uniqueEnvName("first"), uniqueEnvName("second")))
+                    .build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectId(projectId)
+                    .version(version)
+                    .build();
+
+            try (var response = promptResourceClient.callCreatePromptVersion(request, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                        .isEqualTo(new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_NOT_FOUND,
+                                "Project id: %s not found".formatted(projectId)));
+            }
+
+            try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+                assertEnvironments(List.of(), response.readEntity(Environment.EnvironmentPage.class).content(), USER);
+            }
         }
 
         @Test

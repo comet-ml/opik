@@ -134,6 +134,53 @@ class ModelPriceMergerTest {
     }
 
     @Test
+    void mergeWithAFreeInputRateMakesCachedInputFree() {
+        var base = randomTextPrice().toBuilder()
+                .cacheCreationInputTokenPrice(randomRate())
+                .cacheCreationInputTokenPriceAbove1hr(randomRate())
+                .build();
+        var row = fixedRow().inputPerMillion(BigDecimal.ZERO).outputPerMillion(BigDecimal.ZERO).build();
+        int promptTokens = RandomUtils.secure().randomInt(2, 100_000);
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", promptTokens,
+                "completion_tokens", RandomUtils.secure().randomInt(1, 100_000),
+                "prompt_tokens_details.cached_tokens", promptTokens / 2));
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row);
+
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0");
+        assertThat(merged).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(base.toBuilder()
+                        .inputPrice(BigDecimal.ZERO)
+                        .outputPrice(BigDecimal.ZERO)
+                        .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPriceAbove1hr(BigDecimal.ZERO)
+                        .build());
+    }
+
+    @Test
+    void mergeWithAFreeInputRateKeepsTheCacheRateTheRowSets() {
+        var base = randomTextPrice().toBuilder()
+                .cacheCreationInputTokenPrice(randomRate())
+                .cacheCreationInputTokenPriceAbove1hr(randomRate())
+                .build();
+        var cacheReadPerMillion = randomPerMillion();
+        var row = fixedRow().inputPerMillion(BigDecimal.ZERO).cacheReadPerMillion(cacheReadPerMillion).build();
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row);
+
+        assertThat(merged).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(base.toBuilder()
+                        .inputPrice(BigDecimal.ZERO)
+                        .cacheReadInputTokenPrice(perToken(cacheReadPerMillion))
+                        .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                        .cacheCreationInputTokenPriceAbove1hr(BigDecimal.ZERO)
+                        .build());
+    }
+
+    @Test
     void mergeOverAnEmptyBasePricesTheTokens() {
         var inputPerMillion = randomPerMillion();
         var outputPerMillion = randomPerMillion();
@@ -149,6 +196,49 @@ class ModelPriceMergerTest {
         ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row);
 
         assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo(expected);
+    }
+
+    @Test
+    void audioAndReasoningRatesOverAnEmptyBaseAreBilled() {
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("40")).build(),
+                CustomRate.builder().fieldKey("reasoning_tokens").rate(new BigDecimal("8")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 1_000, "completion_tokens", 500,
+                "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.reasoning_tokens", 200));
+
+        ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row, PriceLayers.BUILT_IN_ONLY);
+
+        // 600 × $40/1M + 200 × $8/1M; the text tokens have no price.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0.0256");
+    }
+
+    @Test
+    void customAudioRateIsFlatAboveAPromptTier() {
+        var tier = ModelPrice.PromptTier.builder()
+                .threshold(200_000)
+                .inputPrice(new BigDecimal("0.000005"))
+                .outputPrice(BigDecimal.ZERO)
+                .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                .build();
+        var base = ModelPrice.defaultBuilder()
+                .inputPrice(new BigDecimal("0.0000025"))
+                .inputAudioTokenPrice(new BigDecimal("0.00004"))
+                .calculator(SpanCostCalculator::textGenerationCost)
+                .promptTiers(List.of(tier))
+                .build();
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("20")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 300_000, "completion_tokens", 0,
+                "prompt_tokens_details.audio_tokens", 100_000));
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row, PriceLayers.BUILT_IN_ONLY);
+
+        // Text 200K × $5/1M above the tier. The custom audio rate stays $20/1M; the built-in $40/1M doubles with it.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("3");
+        assertThat(base.calculator().apply(base, usage)).isEqualByComparingTo("9");
     }
 
     @Test

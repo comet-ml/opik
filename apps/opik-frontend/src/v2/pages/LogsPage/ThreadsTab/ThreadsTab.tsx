@@ -66,6 +66,7 @@ import IdCell from "@/shared/DataTableCells/IdCell";
 import DurationCell from "@/shared/DataTableCells/DurationCell";
 import PrettyCell from "@/shared/DataTableCells/PrettyCell";
 import CostCell from "@/shared/DataTableCells/CostCell";
+import { threadCostTarget } from "@/shared/CostBreakdown/types";
 import RefreshButton from "@/shared/RefreshButton/RefreshButton";
 import ThreadDetailsPanel from "@/v2/pages-shared/traces/ThreadDetailsPanel/ThreadDetailsPanel";
 import TraceDetailsPanel from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceDetailsPanel";
@@ -230,6 +231,7 @@ const DEFAULT_COLUMNS: ColumnData<Thread>[] = [
     label: "Estimated cost",
     type: COLUMN_TYPE.cost,
     cell: CostExplainCell as never,
+    customMeta: { costBreakdownTarget: threadCostTarget },
     explainer: EXPLAINERS_MAP[EXPLAINER_ID.hows_the_thread_cost_estimated],
     size: 160,
     statisticKey: "total_estimated_cost",

@@ -7,7 +7,6 @@ import com.comet.opik.domain.alerts.AlertWebhookSender;
 import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.lock.LockService;
 import io.dropwizard.jobs.Job;
-import io.dropwizard.jobs.annotations.Every;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -28,7 +27,8 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
  * Scheduled job responsible for managing alert buckets and triggering webhooks.
  *
  * This job:
- * 1. Checks alert buckets in Redis every 5 seconds
+ * 1. Checks alert buckets in Redis at the interval set in {@code webhook.debouncing.alertJobInterval}; it is
+ *    scheduled programmatically in OpikGuiceyLifecycleEventListener
  * 2. For buckets that have passed the debouncing window:
  *    - Retrieves alert configuration
  *    - Creates consolidated webhook event
@@ -38,7 +38,6 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
 @Slf4j
 @Singleton
 @DisallowConcurrentExecution
-@Every("5s")
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AlertJob extends Job {
 
@@ -64,7 +63,7 @@ public class AlertJob extends Job {
                         .doOnComplete(() -> log.debug("Alert job finished processing all ready buckets"))
                         .then()),
                 Mono.defer(() -> {
-                    log.info("Could not acquire lock for scanning buckets, another job instance is running");
+                    log.debug("Could not acquire lock for scanning buckets, another job instance is running");
                     return Mono.empty();
                 }),
                 webhookConfig.getDebouncing().getAlertJobTimeout().toJavaDuration(),

@@ -5,6 +5,7 @@ import logging
 import dataclasses
 
 from . import score_statistics, test_result
+from .engine import helpers as engine_helpers
 from .metrics import score_result
 
 if TYPE_CHECKING:
@@ -37,7 +38,9 @@ def compute_experiment_scores(
                 exc_info=True,
             )
 
-    return all_scores
+    # Checked like per-item scores: a NaN, infinity or None can't be shown as a
+    # number and the backend rejects it, after every item has been evaluated.
+    return engine_helpers.mark_invalid_score_values_as_failed(all_scores)
 
 
 def merge_resume_results(

@@ -1,6 +1,7 @@
 package com.comet.opik.domain.topics;
 
 import com.clickhouse.client.ClickHouseException;
+import com.comet.opik.api.error.ConflictException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.google.common.base.Throwables;
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -13,6 +14,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
 import static com.comet.opik.infrastructure.db.ClickHouseErrorCodes.MEMORY_LIMIT_EXCEEDED;
@@ -81,6 +83,25 @@ public class TopicsReadErrors {
         }
         return read.onErrorMap(TopicsReadErrors::isLimit, error -> {
             log.warn("Trace query filtered by topic hit a guard", error);
+            return busy();
+        });
+    }
+
+    /**
+     * Answers a guard trip of a run by hand's window count ({@code topics.run.read}) as the read API classifies it: a
+     * size trip ({@link #isTooLarge}) fails the same way on a retry, so it is a 409; a time trip or the client timeout
+     * ({@link #isBusy}) is {@link #busy}. Other errors pass as they are.
+     */
+    static <T> Mono<T> byHandOnGuard(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull Mono<T> run) {
+        return run.onErrorMap(error -> isTooLarge(error) || isBusy(error), error -> {
+            if (isTooLarge(error)) {
+                log.warn("Topics run by hand: the window is too large to count, workspace '{}', project '{}'",
+                        workspaceId, projectId, error);
+                return new ConflictException(("Project's window is too large to count under the topics.run.read "
+                        + "guards, project '%s'").formatted(projectId));
+            }
+            log.warn("Topics run by hand: the window count is busy, workspace '{}', project '{}'", workspaceId,
+                    projectId, error);
             return busy();
         });
     }

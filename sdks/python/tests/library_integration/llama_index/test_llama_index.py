@@ -39,6 +39,7 @@ EXPECTED_OPENAI_USAGE_LOGGED_FORMAT = {
     "original_usage.completion_tokens_details.rejected_prediction_tokens": ANY_BUT_NONE,
     "original_usage.prompt_tokens_details.audio_tokens": ANY_BUT_NONE,
     "original_usage.prompt_tokens_details.cached_tokens": ANY_BUT_NONE,
+    "original_usage.prompt_tokens_details.cache_write_tokens": ANY_BUT_NONE,
 }
 
 
@@ -88,7 +89,7 @@ def test_llama_index__happyflow(
     from llama_index.embeddings.openai import OpenAIEmbedding
 
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -171,7 +172,7 @@ def test_llama_index__no_index_construction_logging_happyflow(
     from llama_index.embeddings.openai import OpenAIEmbedding
 
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -237,7 +238,7 @@ def test_llama_index_chat__happyflow(
     from llama_index.core.llms import ChatMessage
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     messages = [
@@ -284,7 +285,7 @@ def test_llama_index_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -327,7 +328,7 @@ def test_llama_index_stream_chat__happyflow(
 
     # Configure OpenAI LLM with stream_options to include usage information
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         additional_kwargs={"stream_options": {"include_usage": True}},
     )
@@ -379,7 +380,7 @@ def test_llama_index_stream_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -415,7 +416,7 @@ async def test_llama_index_async_chat__happyflow(
     from llama_index.core.llms import ChatMessage
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     messages = [
@@ -458,7 +459,7 @@ async def test_llama_index_async_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -495,7 +496,7 @@ async def test_llama_index_async_stream_chat__happyflow(
 
     # Configure OpenAI LLM with stream_options to include usage information
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         additional_kwargs={"stream_options": {"include_usage": True}},
     )
@@ -544,7 +545,7 @@ async def test_llama_index_async_stream_chat__happyflow(
                     end_time=ANY_BUT_NONE,
                     project_name=expected_project_name,
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -583,7 +584,7 @@ def test_llama_index__used_inside_tracked_function__attached_to_existing_trace(
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -670,7 +671,7 @@ def test_llama_index__used_inside_tracked_function__attached_to_existing_trace(
                                 project_name=expected_project_name,
                                 spans=[],
                                 model=ANY_STRING.starting_with(
-                                    llm_constants.OPENAI_GPT_NANO
+                                    llm_constants.OPENAI_GPT_5_LUNA
                                 ),
                                 provider=LLMProvider.OPENAI,
                                 source="sdk",
@@ -721,7 +722,7 @@ def test_llama_index__used_inside_tracked_function_with_existing_span__attached_
             Settings.transformations = None
 
             llm = OpenAI(
-                model=llm_constants.OPENAI_GPT_NANO,
+                model=llm_constants.OPENAI_GPT_5_LUNA,
                 reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             )
             messages = [
@@ -815,7 +816,7 @@ def test_llama_index__used_inside_tracked_function_with_existing_span__attached_
                                         project_name=expected_project_name,
                                         spans=[],
                                         model=ANY_STRING.starting_with(
-                                            llm_constants.OPENAI_GPT_NANO
+                                            llm_constants.OPENAI_GPT_5_LUNA
                                         ),
                                         provider=LLMProvider.OPENAI,
                                         source="sdk",
@@ -854,7 +855,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
     Settings.transformations = None
 
     llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
 
@@ -897,7 +898,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
                     end_time=ANY_BUT_NONE,
                     project_name="llama-index-integration-test",
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -928,7 +929,7 @@ def test_llama_index__callback_reused_multiple_times__creates_separate_traces(
                     end_time=ANY_BUT_NONE,
                     project_name="llama-index-integration-test",
                     spans=[],
-                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                    model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                     provider=LLMProvider.OPENAI,
                     source="sdk",
                 )
@@ -970,7 +971,7 @@ def test_llama_index__used_with_start_as_current_trace__attached_to_external_tra
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -1025,7 +1026,7 @@ def test_llama_index__used_with_start_as_current_trace__attached_to_external_tra
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     )
@@ -1070,7 +1071,7 @@ async def test_llama_index_async__used_with_start_as_current_trace__attached_to_
         Settings.transformations = None
 
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [
@@ -1125,7 +1126,7 @@ async def test_llama_index_async__used_with_start_as_current_trace__attached_to_
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     )
@@ -1167,7 +1168,7 @@ def test_llama_index__query_engine_with_complex_spans__creates_embedding_retriev
 
     # Use OpenAI for both LLM and embeddings
     Settings.llm = OpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_5_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
     Settings.embed_model = OpenAIEmbedding(model="text-embedding-3-small")
@@ -1303,7 +1304,7 @@ def test_llama_index__query_engine_with_complex_spans__creates_embedding_retriev
                         end_time=ANY_BUT_NONE,
                         project_name=expected_project_name,
                         spans=[],
-                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                        model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_5_LUNA),
                         provider=LLMProvider.OPENAI,
                         source="sdk",
                     ),
@@ -1344,7 +1345,7 @@ def test_llama_index__concurrent_pipelines__thread_safe(
     def run_pipeline(pipeline_id: int):
         """Run a LlamaIndex pipeline with unique messages"""
         llm = OpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_5_LUNA,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         )
         messages = [

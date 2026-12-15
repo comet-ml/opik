@@ -40,8 +40,8 @@ tags:
   description: Internal auto-first-run rollout enrollment
 - name: System analytics queries
   description: Internal endpoints to run free-form analytics SQL
-- name: Dashboard saved queries
-  description: Internal endpoints for the queries Ollie chart widgets run
+- name: System dashboard saved queries
+  description: Internal endpoints for the queries Ollie chart and view widgets run
 - name: Topics
   description: Internal topics operations
 - name: System usage
@@ -68,6 +68,8 @@ tags:
   description: Automation rule evaluators resource
 - name: Chat Completions
   description: Chat Completions related resources
+- name: Dashboard saved queries
+  description: Saved queries Ollie chart and view widgets run
 - name: Dashboards
   description: Workspace Dashboard resources
 - name: Datasets
@@ -448,10 +450,11 @@ paths:
   /v1/internal/dashboard-saved-queries:
     post:
       tags:
-      - Dashboard saved queries
+      - System dashboard saved queries
       summary: Save a chart query
-      description: Saves the query of an Ollie chart so a dashboard widget can reference
-        it by id.
+      description: "Saves the query of an Ollie chart so a dashboard widget can reference\
+        \ it by id. The SQL is checked as a widget run would check it, and rejected\
+        \ with 400 if a run would reject it."
       operationId: createDashboardSavedQuery
       requestBody:
         content:
@@ -472,18 +475,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardSavedQuery"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "422":
           description: Unprocessable Content
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: Too many queries running in ClickHouse; retry after the Retry-After
+            delay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "501":
           description: Ollie or Custom Charts is not enabled for this workspace
+        "503":
+          description: The query could not be checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/internal/dashboard-saved-queries/{id}:
     get:
       tags:
-      - Dashboard saved queries
+      - System dashboard saved queries
       summary: Get a chart query
       description: Gets a dashboard saved query by id.
       operationId: getDashboardSavedQuery
@@ -606,10 +628,12 @@ paths:
             \ than the vectors backfill window"
         "409":
           description: "The workspace is not opted in at stage build or later, or\
-            \ topics are off, the window is too small, a run is in flight, the project\
-            \ has a list, or its vectors backfill has not drained"
+            \ topics are off, the window is too small or too large to count, a run\
+            \ is in flight, the project has a list, or its vectors backfill has not\
+            \ drained"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/topics/projects/{projectId}/night:
     post:
       tags:
@@ -651,9 +675,11 @@ paths:
         "409":
           description: "The workspace is not opted in at stage nightly or later, or\
             \ topics are off, the night would skip the project (reason no_list, deleted,\
-            \ already_saved or small, named in the message), or a run is in flight"
+            \ already_saved or small, named in the message), the window is too large\
+            \ to count, or a run is in flight"
         "503":
-          description: "The run could not be started; nothing is queued, try again"
+          description: "The window count is busy, or the run could not be started;\
+            \ nothing is queued, try again"
   /v1/internal/usage/projects:
     post:
       tags:
@@ -2796,6 +2822,114 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChatCompletionResponse"
+  /v1/private/dashboard-saved-queries/{id}:
+    get:
+      tags:
+      - Dashboard saved queries
+      summary: Get a chart query
+      description: "Gets a saved chart query of the caller's workspace by id, its\
+        \ SQL as saved, placeholders included. Returns 501 when Custom Charts or its\
+        \ public endpoints are not enabled."
+      operationId: getDashboardQuery
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Dashboard saved query
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSavedQuery"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: Too many requests; retry after the RateLimit-Reset delay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "501":
+          description: Custom Charts or its public endpoints are not enabled
+  /v1/private/dashboard-saved-queries:
+    post:
+      tags:
+      - Dashboard saved queries
+      summary: Save a chart query
+      description: "Saves the SQL of a chart so an ollie_chart dashboard widget or\
+        \ a view input can reference it by id and run it over the dashboard's date\
+        \ range, through the {{window_start}} and {{window_end}} placeholders. The\
+        \ SQL is checked as a widget run would check it, and rejected with 400 if\
+        \ a run would reject it. Returns 501 when Custom Charts or its public endpoints\
+        \ are not enabled."
+      operationId: saveDashboardQuery
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DashboardSavedQuery"
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              required: true
+              style: simple
+              schema:
+                type: string
+              example: "${basePath}/v1/private/dashboard-saved-queries/{id}"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSavedQuery"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "422":
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: "Too many analytics queries, retry after the RateLimit-Reset\
+            \ delay; or too many running in the workspace, retry after the Retry-After\
+            \ delay"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "501":
+          description: Custom Charts or its public endpoints are not enabled
+        "503":
+          description: The query could not be checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/private/dashboards:
     get:
       tags:
@@ -2828,6 +2962,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: dashboard_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter dashboards by a JSON array of ids, at most 100. An\
+            \ empty array returns no dashboards; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -2843,6 +2983,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Dashboards
@@ -5017,8 +5163,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5099,7 +5245,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailModelPage"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5146,8 +5292,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5167,8 +5313,8 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5214,7 +5360,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailModel"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5251,8 +5397,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5295,8 +5441,8 @@ paths:
           description: No Content
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5316,6 +5462,96 @@ paths:
         "503":
           description: Could not verify with the platform that guardrails are enabled
             for the workspace's organization; retry later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/models/delete:
+    post:
+      tags:
+      - Guardrail models
+      summary: Delete guardrail models
+      description: "Delete guardrail models by id, with their runs: all of them or\
+        \ none. Ids the workspace does not have are skipped"
+      operationId: deleteGuardrailModels
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDelete"
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: "The caller lacks the workspace settings permission, or guardrail\
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: "A policy rule uses one of the models, named in the errors;\
+            \ none is deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Could not verify with the platform that guardrails are enabled
+            for the workspace's organization; retry later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/models/{id}/runs/{runId}/dataset:
+    get:
+      tags:
+      - Guardrail models
+      summary: Download guardrail model training run dataset
+      description: "The labelled rows the run trained on, as stored for the trainer:\
+        \ JSON Lines in UTF-8, one {\"text\", \"label\"} object per line, sent as\
+        \ an attachment. An attempt after the first serves the file of the attempt\
+        \ it trains on. The file stays until the model is deleted"
+      operationId: downloadGuardrailTrainingRunDataset
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: The dataset
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
+            \ or guardrails are not enabled for the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Training run or its dataset not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: "Could not verify with the platform that guardrails are enabled\
+            \ for the workspace's organization, or could not read the training data\
+            \ from storage; retry later"
           content:
             application/json:
               schema:
@@ -5356,7 +5592,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailTrainingRunPage"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5401,8 +5637,8 @@ paths:
                   type: object
                   description: "JSON Lines in UTF-8, one {\"text\": \"...\", \"label\"\
                     : \"yes\" | \"no\"} object per line, yes meaning the text violates.\
-                    \ The deployment sets the limits; by default 20 to 50,000 rows,\
-                    \ at least 5 per label, up to 12,000 characters each, 50 MB"
+                    \ The deployment sets the limits; by default 20 to 5,000 rows,\
+                    \ at least 5 per label, up to 12,000 characters each, 10 MB"
       responses:
         "201":
           description: Created
@@ -5422,8 +5658,8 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "403":
           description: "The caller lacks the workspace settings permission, or guardrail\
-            \ model training is not enabled for this deployment, or guardrails are\
-            \ not enabled for the workspace's organization"
+            \ fine-tuning is not enabled for this deployment, or guardrails are not\
+            \ enabled for the workspace's organization"
           content:
             application/json:
               schema:
@@ -5481,7 +5717,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/GuardrailTrainingRun"
         "403":
-          description: "Guardrail model training is not enabled for this deployment,\
+          description: "Guardrail fine-tuning is not enabled for this deployment,\
             \ or guardrails are not enabled for the workspace's organization"
           content:
             application/json:
@@ -5627,6 +5863,36 @@ paths:
                 $ref: "#/components/schemas/ErrorMessage"
         "429":
           description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/guardrails/policies/delete:
+    post:
+      tags:
+      - Guardrail policies
+      summary: Delete guardrail policies
+      description: "Delete guardrail policies by id, with their rules. Ids the workspace\
+        \ does not have are skipped"
+      operationId: deleteGuardrailPolicies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDelete"
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: "The caller lacks the guardrail policy update permission, or\
+            \ guardrails are not enabled for this deployment or the workspace's organization"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Could not verify with the platform that guardrails are enabled
+            for the workspace's organization; retry later
           content:
             application/json:
               schema:
@@ -5878,6 +6144,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: insights_view_ids
+        in: query
+        schema:
+          type: string
+          description: "Filter insights views by a JSON array of ids, at most 100.\
+            \ An empty array returns no insights views; omit it to skip the filter"
       - name: sorting
         in: query
         schema:
@@ -5893,6 +6165,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardPage_Public"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage_Public"
     post:
       tags:
       - Insights Views
@@ -6000,6 +6278,47 @@ paths:
       responses:
         "204":
           description: No content
+  /v1/private/insights-views/pinned:
+    get:
+      tags:
+      - Insights Views
+      summary: Find pinned insights views
+      description: "Find the requested insights views of a project and the project's\
+        \ default insights views. Not read-only: the first call for a project creates\
+        \ its default insights views, once per project, also for a user who may only\
+        \ view dashboards. A default that was deleted is not created again"
+      operationId: findPinnedInsightsViews
+      parameters:
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: insights_view_ids
+        in: query
+        schema:
+          type: string
+          description: "JSON array of insights view ids, at most 100"
+      responses:
+        "200":
+          description: Pinned and default insights views
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PinnedInsightsViews"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/private/insights-views/{insightsViewId}/widgets/{widgetId}/query:
     post:
       tags:
@@ -7076,6 +7395,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/catalog:
+    get:
+      tags:
+      - Model Prices
+      summary: Find the model price catalog
+      description: "Every model the organization can price with: its rows by model\
+        \ and provider, then the built-in prices no row replaces, by provider and\
+        \ model, each with its type and the rates a new span pays. Only the built-in\
+        \ prices, at version 0, when the workspace has no organization"
+      operationId: findModelPriceCatalog
+      responses:
+        "200":
+          description: Model price catalog
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceCatalog"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/private/model-prices/history:
     get:
       tags:
@@ -7133,6 +7476,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceResolution"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/resolve/batch:
+    post:
+      tags:
+      - Model Prices
+      summary: Resolve model prices
+      description: "resolve for up to 100 spans, priced with one load of the prices,\
+        \ in the order sent"
+      operationId: resolveModelPrices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomModelPriceResolveBatch"
+      responses:
+        "200":
+          description: The price that applies to each span
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceResolutions"
         "503":
           description: "Custom model prices are disabled, or the organization could\
             \ not be looked up"
@@ -16263,6 +16633,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16318,6 +16691,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -16382,6 +16758,9 @@ components:
           type: string
         type:
           type: string
+          description: "Deprecated: the dashboard type will be removed and dashboards\
+            \ will accept any widget type"
+          deprecated: true
           enum:
           - multi_project
           - experiments
@@ -21082,6 +21461,8 @@ components:
           description: "Which attempt of one training the run is, 1 for the first"
           format: int32
           readOnly: true
+        metadata:
+          $ref: "#/components/schemas/JsonNode"
         finished_at:
           type: string
           description: "When the run reached completed, failed or cancelled; null\
@@ -21526,6 +21907,25 @@ components:
         \ decision service, asked in up to two calls of 32: each PII class and each\
         \ topic list is one question, prompt injection and a custom classifier are\
         \ one each"
+    PinnedInsightsView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    PinnedInsightsViews:
+      type: object
+      properties:
+        pinned:
+          type: array
+          items:
+            $ref: "#/components/schemas/PinnedInsightsView"
+        defaults:
+          type: array
+          items:
+            $ref: "#/components/schemas/PinnedInsightsView"
     EffortParam:
       type: object
       properties:
@@ -22547,6 +22947,67 @@ components:
         provider:
           type: string
           description: Empty means the span's own provider
+    CustomModelPriceField:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        field_key:
+          type: string
+          description: "The usage key spans carry, as sent; original_usage. is dropped"
+          example: web_search_requests
+        label:
+          type: string
+        category:
+          type: string
+          enum:
+          - audio
+          - video
+          - image
+          - request
+          - other
+        unit:
+          type: string
+          enum:
+          - second
+          - millisecond
+          - minute
+          - character
+          - image
+          - frame
+          - request
+          - token
+          - unit
+        rate_per:
+          type: integer
+          description: The rates on rows are quoted per this many units
+          format: int64
+          example: 1000
+        note:
+          type: string
+        built_in:
+          type: boolean
+          description: True for a field every organization has; it can be rated but
+            not edited
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by:
+          type: string
+          readOnly: true
+        last_updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_updated_by:
+          type: string
+          readOnly: true
+      description: "A usage key the organization prices, in the shape the replace\
+        \ endpoint accepts back"
     CustomModelPriceList:
       type: object
       properties:
@@ -22558,6 +23019,35 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CustomModelPriceRow"
+        fields:
+          type: array
+          description: The organization's priced fields; absent when custom rates
+            are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        built_in_fields:
+          type: array
+          description: Fields every organization can rate without defining them; absent
+            when custom rates are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        custom_rates_enabled:
+          type: boolean
+          description: Whether this organization can define fields and set custom
+            rates
+    CustomModelPriceRate:
+      type: object
+      properties:
+        field_key:
+          type: string
+          description: "A priced field's usage key, or a built-in field's"
+          example: video_duration_seconds
+        rate:
+          type: string
+          description: USD per the field's rate_per units
+          example: "0.1"
+      description: "A custom rate on a price row: rate per the field's rate_per units\
+        \ of its usage key"
     CustomModelPriceRow:
       type: object
       properties:
@@ -22595,6 +23085,12 @@ components:
           $ref: "#/components/schemas/CustomModelPriceAliasOf"
         note:
           type: string
+        custom_rates:
+          type: array
+          description: "Rates for priced fields; absent when custom rates are off.\
+            \ Left out of a replace, the saved rates stay"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceRate"
         created_at:
           type: string
           format: date-time
@@ -22611,6 +23107,97 @@ components:
           readOnly: true
       description: "One of the organization's price rows, in the shape the replace\
         \ endpoint accepts back"
+    CustomModelPriceCatalog:
+      type: object
+      properties:
+        version:
+          type: integer
+          description: "The list's version, as the list returns it; send it back as\
+            \ expected_version"
+          format: int64
+        entries:
+          type: array
+          description: "The organization's rows by model and provider, then the built-in\
+            \ prices, by provider and model, less those a row of the same model and\
+            \ provider replaces"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceCatalogEntry"
+        fields:
+          type: array
+          description: "The organization's priced fields, as the list returns them;\
+            \ absent when custom rates are off"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        built_in_fields:
+          type: array
+          description: Fields every organization can rate without defining them; absent
+            when custom rates are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        custom_rates_enabled:
+          type: boolean
+          description: Whether this organization can define fields and set custom
+            rates
+    CustomModelPriceCatalogEntry:
+      type: object
+      properties:
+        model:
+          type: string
+          description: "The row's model as saved, or the built-in price's model as\
+            \ its price file spells it"
+        provider:
+          type: string
+          description: Empty means any provider
+        type:
+          type: string
+          enum:
+          - default
+          - override
+          - custom
+          - alias
+        mode:
+          type: string
+          description: "The built-in price's mode, such as chat or embedding; null\
+            \ without a built-in price"
+        built_in:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        prices:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        alias_prices:
+          $ref: "#/components/schemas/CustomModelPriceRates"
+        row:
+          $ref: "#/components/schemas/CustomModelPriceRow"
+        priced_by:
+          $ref: "#/components/schemas/CustomModelPriceRowRef"
+      description: "A model the organization can price with: one of its rows, or a\
+        \ built-in price no row of the same model and provider replaces"
+    CustomModelPriceRates:
+      type: object
+      properties:
+        input_price:
+          type: string
+          example: "2.5"
+        output_price:
+          type: string
+          example: "10"
+        cache_read_price:
+          type: string
+          description: Cached input tokens read
+        cache_write_price:
+          type: string
+          description: Input tokens written to the cache
+      description: "Rates in USD per 1M tokens, in the format price rows use; null\
+        \ when not set"
+    CustomModelPriceRowRef:
+      type: object
+      properties:
+        model:
+          type: string
+        provider:
+          type: string
+          description: Empty means any provider
+      description: "For a default, the organization's row under another name or provider\
+        \ that prices its spans now; null otherwise"
     CustomModelPriceHistoryEntry:
       type: object
       properties:
@@ -22627,10 +23214,20 @@ components:
           - created
           - updated
           - deleted
+        entity:
+          type: string
+          description: "price for a row's change, field for a priced field's"
+          enum:
+          - price
+          - field
         before:
           $ref: "#/components/schemas/CustomModelPriceRow"
         after:
           $ref: "#/components/schemas/CustomModelPriceRow"
+        before_field:
+          $ref: "#/components/schemas/CustomModelPriceField"
+        after_field:
+          $ref: "#/components/schemas/CustomModelPriceField"
         created_at:
           type: string
           format: date-time
@@ -22659,6 +23256,13 @@ components:
           $ref: "#/components/schemas/CustomModelPriceRow"
         after:
           $ref: "#/components/schemas/CustomModelPriceRow"
+    CustomModelPriceFieldChange:
+      type: object
+      properties:
+        before:
+          $ref: "#/components/schemas/CustomModelPriceField"
+        after:
+          $ref: "#/components/schemas/CustomModelPriceField"
     CustomModelPriceReplaceResult:
       type: object
       properties:
@@ -22684,6 +23288,20 @@ components:
         unchanged:
           type: integer
           format: int32
+        fields_created:
+          type: array
+          description: Fields this save adds; absent when it leaves the fields as
+            they are
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        fields_updated:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceFieldChange"
+        fields_deleted:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
         warnings:
           type: array
           items:
@@ -22723,10 +23341,27 @@ components:
           - alias_target_unpriced
           - name_normalized
           - provider_unpriced
+          - alias_target_needs_provider
           - shadows_builtin
           - no_base
           - priced_per_unit
           - price_out_of_range
+          - not_a_list
+          - custom_rates_disabled
+          - too_many_rates
+          - too_many_fields
+          - duplicate_field
+          - invalid_field_key
+          - reserved_key
+          - missing_label
+          - unknown_category
+          - unknown_unit
+          - invalid_rate_per
+          - unknown_rate_field
+          - rate_not_positive
+          - rate_field_in_use
+          - rated_field_changed
+          - rate_never_bills
         message:
           type: string
     CustomModelPriceProblems:
@@ -22748,6 +23383,12 @@ components:
         rows:
           type: array
           description: The whole list after the change; rows left out are deleted
+          items:
+            $ref: "#/components/schemas/JsonNode"
+        fields:
+          type: array
+          description: "The whole list of priced fields after the change; absent keeps\
+            \ the saved fields, empty deletes them"
           items:
             $ref: "#/components/schemas/JsonNode"
         expected_version:
@@ -22814,6 +23455,35 @@ components:
           description: The rates that went into the cost
           items:
             $ref: "#/components/schemas/CustomModelPriceLine"
+        unit_lines:
+          type: array
+          description: What each custom rate added; absent when none applied
+          items:
+            $ref: "#/components/schemas/CustomModelPriceUnitLine"
+    CustomModelPriceUnitLine:
+      type: object
+      properties:
+        field_key:
+          type: string
+        label:
+          type: string
+        unit:
+          type: string
+        rate:
+          type: string
+          description: USD per rate_per units
+        rate_per:
+          type: integer
+          format: int64
+        amount:
+          type: integer
+          description: The amount the usage carries under the key
+          format: int64
+        cost:
+          type: string
+          description: "amount × rate ÷ rate_per, in USD"
+      description: What one of the organization's custom rates added on top of the
+        token cost
     CustomModelPriceResolveRequest:
       required:
       - model
@@ -22832,6 +23502,26 @@ components:
               \ nothing"
             format: int32
           description: "A span's usage, with the keys an SDK sends; empty prices nothing"
+      description: "Up to 100 spans, priced with one load of the prices"
+    CustomModelPriceResolutions:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceResolution"
+    CustomModelPriceResolveBatch:
+      required:
+      - items
+      type: object
+      properties:
+        items:
+          maxItems: 100
+          minItems: 1
+          type: array
+          description: "Up to 100 spans, priced with one load of the prices"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceResolveRequest"
     OllamaModel:
       required:
       - name
@@ -25070,6 +25760,7 @@ components:
       - anthropicProviderEnabled
       - bedrockProviderEnabled
       - costIntelligenceEnabled
+      - customRatesEnabled
       - customllmProviderEnabled
       - datasetExportEnabled
       - datasetVersioningEnabled
@@ -25078,7 +25769,7 @@ components:
       - exportEnabled
       - geminiProviderEnabled
       - guardrailsEnabled
-      - guardrailsTrainingEnabled
+      - guardrailsFineTuningEnabled
       - guardrailsValidationsEnabled
       - modelPricesEnabled
       - ollamaProviderEnabled
@@ -25107,7 +25798,7 @@ components:
           type: boolean
         guardrailsValidationsEnabled:
           type: boolean
-        guardrailsTrainingEnabled:
+        guardrailsFineTuningEnabled:
           type: boolean
         opikAIEnabled:
           type: boolean
@@ -25121,6 +25812,11 @@ components:
           type: boolean
         modelPricesEnabled:
           type: boolean
+        customRatesEnabled:
+          type: boolean
+        customRatesOrganizations:
+          type: string
+          writeOnly: true
         datasetVersioningEnabled:
           type: boolean
         datasetExportEnabled:

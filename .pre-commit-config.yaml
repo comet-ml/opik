@@ -175,7 +175,8 @@ repos:
         entry: jnorwood/helm-docs:v1.14.2
         args:
           - --chart-search-root=deployment/helm_chart/opik
-        files: (README\.md\.gotmpl|values\.yaml|Chart\.yaml)$
+        # The generated README is in scope too, so a hand edit to it fails the check.
+        files: ^deployment/helm_chart/opik/(README\.md|README\.md\.gotmpl|values\.yaml|Chart\.yaml)$
         pass_filenames: false
       - id: no-private-fe-plugins
         name: block non-public FE plugins
@@ -459,6 +460,18 @@ repos:
         entry: python3 .github/scripts/test_check_reports_for_secrets.py
         language: system
         files: ^\.github/scripts/(test_)?check_reports_for_secrets\.py$
+        pass_filenames: false
+      - id: close-superseded-bot-prs-tests
+        name: 🧪 superseded bot PR closer tests
+        entry: .github/scripts/test-close-superseded-bot-prs.sh
+        language: system
+        files: ^\.github/scripts/(test-)?close-superseded-bot-prs\.sh$
+        pass_filenames: false
+      - id: discover-backend-tests-tests
+        name: 🧪 backend test split tests
+        entry: .github/scripts/test-discover-backend-tests.sh
+        language: system
+        files: ^\.github/scripts/(test-)?discover-backend-tests\.sh$
         pass_filenames: false
       - id: workflow-artifact-secret-scan
         name: 🔒 artifact secret scan — github workflows

@@ -39,6 +39,33 @@ describe("detectOpenAIFormat", () => {
       expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(true);
     });
 
+    it("should detect GenAI semantic-convention messages, including tool responses", () => {
+      const data = {
+        messages: [
+          {
+            role: "user",
+            parts: [{ type: "text", content: "Weather in Paris?" }],
+          },
+          {
+            role: "assistant",
+            parts: [{ type: "tool_call", id: "call_1", name: "get_weather" }],
+          },
+          {
+            role: "tool",
+            parts: [
+              { type: "tool_call_response", id: "call_1", response: "rain" },
+            ],
+          },
+        ],
+      };
+      expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(true);
+    });
+
+    it("should reject a tool message with neither content nor parts", () => {
+      const data = { messages: [{ role: "tool", tool_call_id: "call_1" }] };
+      expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(false);
+    });
+
     it("should reject invalid input format", () => {
       const data = { invalid: "format" };
       expect(detectOpenAIFormat(data, { fieldType: "input" })).toBe(false);

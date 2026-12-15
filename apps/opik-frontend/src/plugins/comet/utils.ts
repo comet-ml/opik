@@ -1,3 +1,5 @@
+import isString from "lodash/isString";
+
 const BASE_URL = import.meta.env.VITE_BASE_COMET_URL || "/";
 const FROM_PARAM = "?from=llm";
 
@@ -19,6 +21,14 @@ export const buildUrl = (
     : "";
 
   return `${BASE_URL}${path}${FROM_PARAM}${workspaceNameParameter}${search}`;
+};
+
+// The Comet logout response may carry the identity provider logout URL to continue to.
+export const getLogoutRedirectUrl = (data: unknown): string | undefined => {
+  const url = (data as { logoutRedirectUrl?: unknown } | null | undefined)
+    ?.logoutRedirectUrl;
+
+  return isString(url) && url ? url : undefined;
 };
 
 export const loadScript = (url: string) => {

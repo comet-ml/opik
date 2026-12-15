@@ -13,6 +13,7 @@ import com.comet.opik.domain.ExperimentService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -57,6 +58,8 @@ public class UsageResource {
     public Response getTracesCountForWorkspaces() {
         return traceService.countTracesPerWorkspace()
                 .map(tracesCountResponse -> Response.ok(tracesCountResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 
@@ -67,6 +70,8 @@ public class UsageResource {
     public Response getSpansCountForWorkspaces() {
         return spanService.countSpansPerWorkspace()
                 .map(spansCountResponse -> Response.ok(spansCountResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 
@@ -77,6 +82,8 @@ public class UsageResource {
     public Response getSpansCountBreakdownForWorkspaces() {
         return spanService.getSpanBreakdownPerWorkspace()
                 .map(breakdownResponse -> Response.ok(breakdownResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 
@@ -101,6 +108,8 @@ public class UsageResource {
     public Response getTracesBiInfo() {
         return traceService.getTraceBIInformation()
                 .map(traceBiInfoResponse -> Response.ok(traceBiInfoResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 
@@ -111,6 +120,8 @@ public class UsageResource {
     public Response getExperimentBiInfo() {
         return experimentService.getExperimentBIInformation()
                 .map(experimentBiInfoResponse -> Response.ok(experimentBiInfoResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 
@@ -129,6 +140,8 @@ public class UsageResource {
     public Response getSpansBiInfo() {
         return spanService.getSpanBIInformation()
                 .map(spanBiInfoResponse -> Response.ok(spanBiInfoResponse).build())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
     }
 }

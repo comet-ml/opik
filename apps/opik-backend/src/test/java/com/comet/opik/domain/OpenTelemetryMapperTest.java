@@ -859,7 +859,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             // trace ID should be the override, not the mapped one
             assertThat(opikSpan.traceId()).isEqualTo(overrideTraceId);
@@ -888,7 +889,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             assertThat(opikSpan.traceId()).isEqualTo(overrideTraceId);
             assertThat(opikSpan.parentSpanId()).isEqualTo(overrideParentSpanId);
@@ -905,7 +907,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             // should use the mapped trace ID (not overridden)
             assertThat(opikSpan.traceId()).isEqualTo(mappedTraceId);
@@ -923,7 +926,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             assertThat(opikSpan.traceId()).isEqualTo(mappedTraceId);
             assertThat(opikSpan.parentSpanId()).isNull();
@@ -954,7 +958,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             // opik.trace_id and opik.parent_span_id should NOT appear in input, output, or metadata
             if (opikSpan.input() != null) {
@@ -974,7 +979,7 @@ class OpenTelemetryMapperTest {
         }
 
         @Test
-        void extractOpikTraceId_returnsUUID_whenAttributePresent() {
+        void extractOpikIdAttributes_traceId_returnsUUID_whenAttributePresent() {
             var expectedId = uuidV7Generator.generate();
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
@@ -985,24 +990,23 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(expectedId.toString()))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            assertThat(result).isPresent().contains(expectedId);
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().traceId(expectedId).build());
         }
 
         @Test
-        void extractOpikTraceId_returnsEmpty_whenAttributeAbsent() {
+        void extractOpikIdAttributes_traceId_returnsEmpty_whenAttributeAbsent() {
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
                     UUID.randomUUID().toString().getBytes(),
                     null,
                     List.of());
 
-            var result = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            assertThat(result).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan)).isEqualTo(OpikIdAttributes.NONE);
         }
 
         @Test
-        void extractOpikParentSpanId_returnsUUID_whenAttributePresent() {
+        void extractOpikIdAttributes_parentSpanId_returnsUUID_whenAttributePresent() {
             var expectedId = uuidV7Generator.generate();
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
@@ -1013,24 +1017,23 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(expectedId.toString()))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikParentSpanId(otelSpan);
-            assertThat(result).isPresent().contains(expectedId);
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().parentSpanId(expectedId).build());
         }
 
         @Test
-        void extractOpikParentSpanId_returnsEmpty_whenAttributeAbsent() {
+        void extractOpikIdAttributes_parentSpanId_returnsEmpty_whenAttributeAbsent() {
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
                     UUID.randomUUID().toString().getBytes(),
                     null,
                     List.of());
 
-            var result = OpenTelemetryMapper.extractOpikParentSpanId(otelSpan);
-            assertThat(result).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan)).isEqualTo(OpikIdAttributes.NONE);
         }
 
         @Test
-        void extractOpikTraceId_returnsEmpty_whenNotUUIDv7() {
+        void extractOpikIdAttributes_traceId_isFlaggedInvalid_whenNotUUIDv7() {
             // UUID v4 should be rejected
             var v4Uuid = UUID.randomUUID();
             var otelSpan = buildOtelSpan(
@@ -1042,12 +1045,12 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(v4Uuid.toString()))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            assertThat(result).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().invalid(true).build());
         }
 
         @Test
-        void extractOpikTraceId_returnsEmpty_whenInvalidUUIDString() {
+        void extractOpikIdAttributes_traceId_isFlaggedInvalid_whenInvalidUUIDString() {
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
                     UUID.randomUUID().toString().getBytes(),
@@ -1057,12 +1060,12 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue("not-a-uuid"))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            assertThat(result).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().invalid(true).build());
         }
 
         @Test
-        void extractOpikTraceId_returnsEmpty_whenAttributeBlank() {
+        void extractOpikIdAttributes_traceId_returnsEmpty_whenAttributeBlank() {
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
                     UUID.randomUUID().toString().getBytes(),
@@ -1072,8 +1075,7 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(""))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikTraceId(otelSpan);
-            assertThat(result).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan)).isEqualTo(OpikIdAttributes.NONE);
         }
 
         @Test
@@ -1094,7 +1096,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             // trace ID should use normal mapping (no override)
             assertThat(opikSpan.traceId()).isEqualTo(mappedTraceId);
@@ -1115,7 +1118,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             assertThat(opikSpan.traceId()).isEqualTo(mappedTraceId);
             // parent_span_id == trace_id must resolve to null so the span renders as top-level
@@ -1144,7 +1148,7 @@ class OpenTelemetryMapperTest {
         }
 
         @Test
-        void extractOpikSpanId_returnsUUID_whenAttributePresent() {
+        void extractOpikIdAttributes_spanId_returnsUUID_whenAttributePresent() {
             var expectedId = uuidV7Generator.generate();
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
@@ -1155,23 +1159,23 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(expectedId.toString()))
                             .build()));
 
-            var result = OpenTelemetryMapper.extractOpikSpanId(otelSpan);
-            assertThat(result).isPresent().contains(expectedId);
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().spanId(expectedId).build());
         }
 
         @Test
-        void extractOpikSpanId_returnsEmpty_whenAttributeAbsent() {
+        void extractOpikIdAttributes_spanId_returnsEmpty_whenAttributeAbsent() {
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
                     UUID.randomUUID().toString().getBytes(),
                     null,
                     List.of());
 
-            assertThat(OpenTelemetryMapper.extractOpikSpanId(otelSpan)).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan)).isEqualTo(OpikIdAttributes.NONE);
         }
 
         @Test
-        void extractOpikSpanId_returnsEmpty_whenNotUUIDv7() {
+        void extractOpikIdAttributes_spanId_isFlaggedInvalid_whenNotUUIDv7() {
             var v4 = UUID.randomUUID();
             var otelSpan = buildOtelSpan(
                     UUID.randomUUID().toString().getBytes(),
@@ -1182,7 +1186,8 @@ class OpenTelemetryMapperTest {
                             .setValue(AnyValue.newBuilder().setStringValue(v4.toString()))
                             .build()));
 
-            assertThat(OpenTelemetryMapper.extractOpikSpanId(otelSpan)).isEmpty();
+            assertThat(OpenTelemetryMapper.extractOpikIdAttributes(otelSpan))
+                    .isEqualTo(OpikIdAttributes.builder().invalid(true).build());
         }
 
         @Test
@@ -1203,7 +1208,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             assertThat(opikSpan.id()).isEqualTo(overrideSpanId);
             assertThat(opikSpan.traceId()).isEqualTo(mappedTraceId);
@@ -1238,7 +1244,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             assertThat(opikSpan.id()).isEqualTo(overrideSpanId);
             assertThat(opikSpan.traceId()).isEqualTo(overrideTraceId);
@@ -1284,8 +1291,10 @@ class OpenTelemetryMapperTest {
             var mappedTraceIdB = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceIdB,
                     System.currentTimeMillis());
 
-            var opikParent = OpenTelemetryMapper.toOpikSpan(parentSpan, mappedTraceIdA, null);
-            var opikChild = OpenTelemetryMapper.toOpikSpan(childSpan, mappedTraceIdB, null);
+            var opikParent = OpenTelemetryMapper.toOpikSpan(parentSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(parentSpan), mappedTraceIdA, null);
+            var opikChild = OpenTelemetryMapper.toOpikSpan(childSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(childSpan), mappedTraceIdB, null);
 
             // Both spans land in the override trace, regardless of which OTEL trace they came from.
             assertThat(opikParent.traceId()).isEqualTo(overrideTraceId);
@@ -1310,7 +1319,8 @@ class OpenTelemetryMapperTest {
             var mappedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
                     System.currentTimeMillis());
 
-            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan, mappedTraceId, null);
+            var opikSpan = OpenTelemetryMapper.toOpikSpan(otelSpan,
+                    OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), mappedTraceId, null);
 
             if (opikSpan.input() != null) {
                 assertThat(opikSpan.input().has("opik.span_id")).isFalse();
@@ -1932,7 +1942,8 @@ class OpenTelemetryMapperTest {
         }
 
         private Span map(io.opentelemetry.proto.trace.v1.Span otelSpan) {
-            return OpenTelemetryMapper.toOpikSpan(otelSpan, uuidV7Generator.generate(), null);
+            return OpenTelemetryMapper.toOpikSpan(otelSpan, OpenTelemetryMapper.extractOpikIdAttributes(otelSpan),
+                    uuidV7Generator.generate(), null);
         }
 
         @Test

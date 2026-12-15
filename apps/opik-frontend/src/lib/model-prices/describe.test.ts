@@ -1,6 +1,7 @@
 import type { ModelPriceHistoryEntry, ModelPriceRow } from "./types";
 import {
   describeChanges,
+  describeHistoryEntry,
   describeReplaceResult,
   describeRowPrice,
   groupHistory,
@@ -192,6 +193,29 @@ describe("describe", () => {
         ],
       },
     ]);
+  });
+
+  it("calls removing an override restoring its defaults, and removing anything else a removal", () => {
+    const deleted = (before: ModelPriceRow): ModelPriceHistoryEntry => ({
+      list_version: 4,
+      row_id: before.model,
+      action: "deleted",
+      before,
+      after: null,
+      created_at: "2026-11-04T10:00:00Z",
+      created_by: "maria",
+    });
+    const noBuiltIn = () => undefined;
+
+    expect(describeHistoryEntry(deleted(GPT_4O), hasBuiltIn)).toBe(
+      "restored the defaults of gpt-4o on openai",
+    );
+    expect(describeHistoryEntry(deleted(GPT_4O), noBuiltIn)).toBe(
+      "removed gpt-4o on openai",
+    );
+    expect(describeHistoryEntry(deleted(ALIAS), hasBuiltIn)).toBe(
+      "removed bifrost/gpt-4o on any provider",
+    );
   });
 
   it("describes a dry-run result", () => {

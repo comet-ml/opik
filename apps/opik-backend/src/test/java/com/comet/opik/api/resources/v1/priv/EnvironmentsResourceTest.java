@@ -37,7 +37,6 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
-import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -46,6 +45,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.IGNORED_FIELDS_ENVIRONMENT;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -53,9 +54,6 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @DisplayName("Environments Resource Test")
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class EnvironmentsResourceTest {
-
-    private static final String[] ENVIRONMENT_IGNORED_FIELDS = new String[]{
-            "id", "createdAt", "lastUpdatedAt", "createdBy", "lastUpdatedBy"};
 
     private static final String USER = UUID.randomUUID().toString();
     private static final String API_KEY = UUID.randomUUID().toString();
@@ -130,19 +128,6 @@ class EnvironmentsResourceTest {
                 "user-" + RandomStringUtils.secure().nextAlphanumeric(8));
     }
 
-    private void assertCreatedMatches(Environment actual, Environment expected) {
-        assertThat(actual)
-                .usingRecursiveComparison(RecursiveComparisonConfiguration.builder()
-                        .withIgnoredFields(ENVIRONMENT_IGNORED_FIELDS)
-                        .build())
-                .isEqualTo(expected);
-        assertThat(actual.id()).isNotNull();
-        assertThat(actual.createdBy()).isEqualTo(USER);
-        assertThat(actual.lastUpdatedBy()).isEqualTo(USER);
-        assertThat(actual.createdAt()).isNotNull().isInstanceOf(Instant.class);
-        assertThat(actual.lastUpdatedAt()).isNotNull().isInstanceOf(Instant.class);
-    }
-
     @Nested
     @DisplayName("Create:")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -168,7 +153,7 @@ class EnvironmentsResourceTest {
                     assertThat(getResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var fetched = getResponse.readEntity(Environment.class);
 
-                    assertCreatedMatches(fetched, input);
+                    assertEnvironment(input, fetched, USER);
                     assertThat(fetched.id()).isEqualTo(id);
                 }
             }
@@ -187,7 +172,7 @@ class EnvironmentsResourceTest {
 
             try (var response = environmentsClient.callGet(id, API_KEY, WORKSPACE_NAME)) {
                 var fetched = response.readEntity(Environment.class);
-                assertCreatedMatches(fetched, expected);
+                assertEnvironment(expected, fetched, USER);
                 assertThat(fetched.color()).isIn(EnvironmentService.AUTO_COLORS);
             }
         }
@@ -204,7 +189,7 @@ class EnvironmentsResourceTest {
 
             try (var response = environmentsClient.callGet(providedId, API_KEY, WORKSPACE_NAME)) {
                 var fetched = response.readEntity(Environment.class);
-                assertCreatedMatches(fetched, input);
+                assertEnvironment(input, fetched, USER);
                 assertThat(fetched.id()).isEqualTo(providedId);
             }
         }
@@ -397,7 +382,7 @@ class EnvironmentsResourceTest {
                 var fetched = response.readEntity(Environment.class);
                 assertThat(fetched)
                         .usingRecursiveComparison(RecursiveComparisonConfiguration.builder()
-                                .withIgnoredFields(ENVIRONMENT_IGNORED_FIELDS)
+                                .withIgnoredFields(IGNORED_FIELDS_ENVIRONMENT)
                                 .build())
                         .isEqualTo(expected);
                 assertThat(fetched.id()).isEqualTo(id);
