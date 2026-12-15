@@ -977,7 +977,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const title = entry
     ? entry.model
     : kind === "alias"
-      ? "New alias"
+      ? "New model priced like another"
       : type === "override"
         ? "New override"
         : "New custom model";

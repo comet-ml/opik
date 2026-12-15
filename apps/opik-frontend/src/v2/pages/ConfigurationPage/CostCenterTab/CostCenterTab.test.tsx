@@ -1532,7 +1532,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("radio", { name: "Same as another model" }),
       );
-      expect(title()).toBe("New alias");
+      expect(title()).toBe("New model priced like another");
 
       fireEvent.click(
         screen.getByRole("radio", { name: /^Your (price|model)$/ }),
