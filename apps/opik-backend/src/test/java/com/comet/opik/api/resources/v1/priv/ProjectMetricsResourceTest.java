@@ -2847,8 +2847,10 @@ class ProjectMetricsResourceTest {
         return Instant.now().truncatedTo(interval == TimeInterval.HOURLY ? ChronoUnit.HOURS : ChronoUnit.DAYS);
     }
 
-    // The request ends with the marker's bucket, not at the time of the call: a second reading of the clock can fall in
-    // the next bucket, or so early in the marker's bucket that the data the test created there comes after the end.
+    /**
+     * The request ends with the marker's bucket, not at the time of the call: a second reading of the clock can fall
+     * in the next bucket, or so early in the marker's bucket that the data the test created there comes after the end.
+     */
     private static Instant getIntervalEnd(Instant marker, TimeInterval interval) {
         return subtract(marker, -1, interval).minusMillis(1);
     }

@@ -176,4 +176,42 @@ final class SpanMetricsQueries {
             WHERE value > 0
             SETTINGS log_comment = '<log_comment>';
             """;
+
+    /**
+     * The clamp on each bucketed time: the requested end, else now, cut to the second. Without a requested end the
+     * id-range has no upper bound, so far-future ids are read; clamping them to now counts them in the latest bucket,
+     * and keeps {@code toStartOfInterval} inside the narrow types it would otherwise wrap.
+     */
+    static String fillTo(boolean hasEnd) {
+        return hasEnd
+                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)), 0, 'UTC')"
+                : "toDateTime64(now64(0, 'UTC'), 0, 'UTC')";
+    }
+
+    /**
+     * The end of the fill frame: the requested end, else now, rounded up to the whole second from its millisecond.
+     * {@code WITH FILL} leaves its {@code TO} bound out, so an end cut down to the second drops the bucket the window
+     * ends in when the end is less than a second into it. An end exactly on a bucket start still leaves that bucket
+     * out.
+     */
+    static String fillFrameEnd(boolean hasEnd) {
+        return hasEnd
+                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)) + toIntervalMillisecond(999), 0, 'UTC')"
+                : "toDateTime64(now64(3, 'UTC') + toIntervalMillisecond(999), 0, 'UTC')";
+    }
+
+    /**
+     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
+     * {@code fill_from} and the {@code TO} clause of {@link #fillFrameEnd} share one width: ClickHouse rejects a
+     * {@code WITH FILL} whose three disagree (code 475). Every interval needs it, because {@code toStartOfInterval}
+     * returns a {@code Date} for a week and a {@code DateTime} for a day or hour.
+     * <p>
+     * It makes the fill frame width-consistent, not the bucket <em>value</em> honest: {@code toStartOfInterval}
+     * narrows internally, so a far-future id still buckets into a wrapped week and no outer cast recovers it. That
+     * needs {@code enable_extended_results_for_datetime_functions}. With a requested end it cannot happen, since the
+     * id-range then excludes far-future rows before bucketing.
+     */
+    static String pinBucket(String stmt) {
+        return "toDateTime64(%s, 0, 'UTC')".formatted(stmt);
+    }
 }

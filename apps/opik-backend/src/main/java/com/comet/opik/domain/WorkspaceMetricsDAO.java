@@ -49,6 +49,9 @@ import static com.comet.opik.api.metrics.BreakdownQueryBuilder.getBreakdownGroup
 import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToMono;
 import static com.comet.opik.domain.SpanMetricsQueries.SPAN_FILTERED_PREFIX;
 import static com.comet.opik.domain.SpanMetricsQueries.TOKEN_USAGE_NAMES;
+import static com.comet.opik.domain.SpanMetricsQueries.fillFrameEnd;
+import static com.comet.opik.domain.SpanMetricsQueries.fillTo;
+import static com.comet.opik.domain.SpanMetricsQueries.pinBucket;
 import static com.comet.opik.infrastructure.FilterUtils.getSTWithLogComment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.endSegment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.startSegment;
@@ -616,30 +619,6 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
         });
     }
 
-    /** See {@code ProjectMetricsDAO#fillTo}. */
-    private String fillTo(boolean hasEnd) {
-        return hasEnd
-                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)), 0, 'UTC')"
-                : "toDateTime64(now64(0, 'UTC'), 0, 'UTC')";
-    }
-
-    /** See {@code ProjectMetricsDAO#fillFrameEnd}. */
-    private String fillFrameEnd(boolean hasEnd) {
-        return hasEnd
-                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)) + toIntervalMillisecond(999), 0, 'UTC')"
-                : "toDateTime64(now64(3, 'UTC') + toIntervalMillisecond(999), 0, 'UTC')";
-    }
-
-    /**
-     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
-     * {@code fill_from} and the {@code TO} clause share one width; ClickHouse rejects a {@code WITH FILL} whose
-     * three disagree (code 475). See {@code ProjectMetricsDAO.pinBucket} for why every interval needs it, and for
-     * what it does <em>not</em> fix.
-     */
-    private String pinBucket(String stmt) {
-        return "toDateTime64(%s, 0, 'UTC')".formatted(stmt);
-    }
-
     private String intervalToSql(TimeInterval interval) {
         return Optional.ofNullable(INTERVAL_TO_SQL.get(interval))
                 .orElseThrow(() -> new IllegalArgumentException("Invalid interval: " + interval));
@@ -740,9 +719,9 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
 
     /**
      * Both bucket shapes this DAO produces, read as one {@code Instant}: the span-metric buckets are
-     * {@code DateTime64} — {@link #pinBucket} casts them — and arrive as {@code OffsetDateTime}, while the daily
-     * cost and feedback buckets are a bare {@code toStartOfInterval} and arrive as {@code LocalDateTime}. Both
-     * represent UTC.
+     * {@code DateTime64} — {@link SpanMetricsQueries#pinBucket} casts them — and arrive as {@code OffsetDateTime},
+     * while the daily cost and feedback buckets are a bare {@code toStartOfInterval} and arrive as
+     * {@code LocalDateTime}. Both represent UTC.
      */
     private Instant toInstant(Object bucket) {
         return switch (bucket) {

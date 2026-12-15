@@ -1009,6 +1009,28 @@ class WorkspacesResourceTest {
         }
 
         @Test
+        void spanTokenUsage_whenWindowEndsOnABucketStart_leavesThatBucketOut() {
+            var workspaceName = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+            var projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            projectResourceClient.createProject(projectName, apiKey, workspaceName);
+
+            var bucketAtEnd = Instant.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
+            var spansBucket = bucketAtEnd.minus(Duration.ofHours(1));
+            var usageKey = "completion_tokens";
+            createSpansWithUsage(projectName, apiKey, workspaceName, spansBucket, usageKey, List.of("openai"));
+
+            var actual = workspaceResourceClient.getWorkspaceSpanMetric(
+                    spanRequest(MetricType.SPAN_TOKEN_USAGE, null, spansBucket, bucketAtEnd, null),
+                    apiKey, workspaceName);
+
+            var expected = Map.of(usageKey, Map.of(spansBucket.toString(), (double) TOKENS_PER_SPAN));
+            assertThat(seriesFromWorkspace(actual.results())).isEqualTo(expected);
+        }
+
+        @Test
         void allProjects_returnsEmpty_whenWorkspaceHasNoData() {
             var workspaceName = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
