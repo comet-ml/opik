@@ -310,8 +310,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    tmpfs:
-      - /tmp
 
   python-backend:
     image: ghcr.io/comet-ml/opik/opik-python-backend:${OPIK_VERSION:-latest}
