@@ -1,27 +1,36 @@
 package com.comet.opik.infrastructure.db;
 
+import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.extension.Extensions;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.testcontainers.mysql.MySQLContainer;
 
-import java.sql.Connection;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JdbiExtensionMetadataWarmupTest {
+
+    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
+
+    @BeforeAll
+    void setUp() {
+        mysql.start();
+    }
 
     /**
      * JDBI applies handler customizers once per method while it builds a DAO's extension metadata, so the count of
-     * their calls for {@link WarmupTestDao} is the number of times its metadata was built. Attaching a DAO opens no
-     * statement, so the handles run on a mock connection.
+     * their calls for {@link WarmupTestDao} is the number of times its metadata was built.
      */
-    private static Jdbi jdbiCountingMetadataBuilds(AtomicInteger builds) {
-        var jdbi = Jdbi.create(() -> mock(Connection.class));
-        jdbi.installPlugin(new SqlObjectPlugin());
+    private Jdbi jdbiCountingMetadataBuilds(AtomicInteger builds) {
+        var jdbi = Jdbi.create(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword())
+                .installPlugin(new SqlObjectPlugin());
         jdbi.getConfig(Extensions.class).registerHandlerCustomizer((handler, extensionType, method) -> {
             if (extensionType == WarmupTestDao.class) {
                 builds.incrementAndGet();
@@ -31,6 +40,10 @@ class JdbiExtensionMetadataWarmupTest {
         return jdbi;
     }
 
+    private static int queryOnANewHandle(Jdbi jdbi) {
+        return jdbi.withHandle(handle -> handle.attach(WarmupTestDao.class).one());
+    }
+
     @Test
     void daoAttachedOnAHandleReusesTheMetadataBuiltAtStartUp() {
         var builds = new AtomicInteger();
@@ -38,15 +51,13 @@ class JdbiExtensionMetadataWarmupTest {
 
         new JdbiExtensionMetadataWarmup(jdbi).start();
         int builtAtStartUp = builds.get();
-        try (var handle = jdbi.open()) {
-            handle.attach(WarmupTestDao.class);
-        }
-        try (var handle = jdbi.open()) {
-            handle.attach(WarmupTestDao.class);
-        }
+        int first = queryOnANewHandle(jdbi);
+        int second = queryOnANewHandle(jdbi);
 
         assertThat(builtAtStartUp).isEqualTo(1);
         assertThat(builds.get()).isEqualTo(builtAtStartUp);
+        assertThat(first).isEqualTo(1);
+        assertThat(second).isEqualTo(1);
     }
 
     @Test
@@ -61,11 +72,10 @@ class JdbiExtensionMetadataWarmupTest {
         });
 
         new JdbiExtensionMetadataWarmup(jdbi).start();
-        try (var handle = jdbi.open()) {
-            handle.attach(WarmupTestDao.class);
-        }
+        int result = queryOnANewHandle(jdbi);
 
         assertThat(builds.get()).isEqualTo(1);
+        assertThat(result).isEqualTo(1);
     }
 
     @Test
@@ -73,12 +83,8 @@ class JdbiExtensionMetadataWarmupTest {
         var builds = new AtomicInteger();
         var jdbi = jdbiCountingMetadataBuilds(builds);
 
-        try (var handle = jdbi.open()) {
-            handle.attach(WarmupTestDao.class);
-        }
-        try (var handle = jdbi.open()) {
-            handle.attach(WarmupTestDao.class);
-        }
+        queryOnANewHandle(jdbi);
+        queryOnANewHandle(jdbi);
 
         assertThat(builds.get()).isEqualTo(2);
     }
