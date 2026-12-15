@@ -94,7 +94,11 @@ import RatePriceLine, {
   READ_ONLY_INPUT,
   RateLine,
 } from "./RatePriceLine";
-import { PriceFieldGroup, PriceFieldOption } from "./PriceFieldCombobox";
+import {
+  PriceFieldGroup,
+  PriceFieldOption,
+  sureOptionOf,
+} from "./PriceFieldCombobox";
 import { FieldEdit } from "./FieldEditPopover";
 import UsageHint from "./UsageHint";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
@@ -344,13 +348,80 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const hasOwnFieldEdit = (list.fields ?? []).some(
     (field) => fieldEdits[field.field_key.toLowerCase()],
   );
+  const keyOfRate = (line: RateLine) =>
+    findField(fields, line.fieldKey)?.field_key ??
+    canonicalFieldKey(line.fieldKey);
+  const usedFields = new Set(lines.map((line) => line.field));
+  const freeFields = PRICE_FIELDS.filter((field) => !usedFields.has(field));
+  const isRatedElsewhere = (line: RateLine, key: string) =>
+    rateLines.some(
+      (other) =>
+        other.id !== line.id &&
+        keyOfRate(other).toLowerCase() === key.toLowerCase(),
+    );
+  // The saved fields and prices a line's text matches, without the offer to add it as a new field.
+  const optionGroupsOf = (line: RateLine): PriceFieldGroup[] => {
+    const query = line.fieldKey.trim().toLowerCase();
+    const matches = (...names: string[]) =>
+      !query || names.some((name) => name.toLowerCase().includes(query));
+    const canRateMore =
+      rateLines.filter((other) => other.id !== line.id).length <
+      MAX_RATES_PER_ROW;
+    const fieldOption = (field: ModelPriceFieldDef): PriceFieldOption => ({
+      value: `${FIELD_OPTION}${field.field_key}`,
+      label: field.label,
+      key: field.field_key,
+      detail: `${field.field_key} · per ${describeRatePer(
+        field.rate_per,
+        field.unit,
+      )}`,
+    });
+    const open = canRateMore
+      ? fields.filter(
+          (field) =>
+            !isRatedElsewhere(line, field.field_key) &&
+            matches(field.label, field.field_key),
+        )
+      : [];
+    return [
+      {
+        heading: "Token prices",
+        options: freeFields
+          .filter((field) => matches(PRICE_LABELS[field], LITELLM_KEYS[field]))
+          .map((field) => ({
+            value: `${PRICE_OPTION}${field}`,
+            label: PRICE_LABELS[field],
+            key: LITELLM_KEYS[field],
+            detail: `${LITELLM_KEYS[field]} · per ${describeRatePer(1_000_000, "token")}`,
+          })),
+      },
+      {
+        heading: "Built-in fields",
+        options: open.filter((field) => field.built_in).map(fieldOption),
+      },
+      {
+        heading: "Your fields",
+        options: open.filter((field) => !field.built_in).map(fieldOption),
+      },
+    ];
+  };
+  const optionsOf = (line: RateLine) =>
+    optionGroupsOf(line).flatMap((group) => group.options);
   const resolveRate = (line: RateLine) => {
     const known = findField(fields, line.fieldKey);
     if (known) {
       return { key: known.field_key, field: withEdit(known), isNew: false };
     }
     const key = canonicalFieldKey(line.fieldKey);
-    if (!line.isTyped || !key) return { key, field: undefined, isNew: false };
+    // Text that still matches a saved field or a price may be part of its name, so it becomes a new field only once
+    // nothing matches it, or when "Add as a new field" is picked.
+    if (
+      !line.isTyped ||
+      !key ||
+      (!line.pickedAsNew && optionsOf(line).length > 0)
+    ) {
+      return { key, field: undefined, isNew: false };
+    }
     const field = withEdit(newFieldOf(key));
     return {
       key,
@@ -469,14 +540,21 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           field_key: line.fieldKey,
           rate: line.rate,
           isTyped: line.isTyped,
+          pickedAsNew: line.pickedAsNew,
         })),
         ratesOf(latestRow),
-        (rate) => ({ ...rate, id: (nextId.current += 1), isTyped: false }),
+        (rate) => ({
+          ...rate,
+          id: (nextId.current += 1),
+          isTyped: false,
+          pickedAsNew: false,
+        }),
       ).map((rate) => ({
         id: rate.id,
         fieldKey: rate.field_key,
         rate: rate.rate,
         isTyped: rate.isTyped,
+        pickedAsNew: rate.pickedAsNew,
       })),
     );
     setLoaded({ row: latestRow, values: theirs });
@@ -621,16 +699,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       fieldKey,
     ) + (line.rate.trim() ? 1 : 0);
 
-  const usedFields = new Set(lines.map((line) => line.field));
-  const freeFields = PRICE_FIELDS.filter((field) => !usedFields.has(field));
-
-  const isRatedElsewhere = (line: RateLine, key: string) =>
-    rateLines.some(
-      (other) =>
-        other.id !== line.id &&
-        resolveRate(other).key.toLowerCase() === key.toLowerCase(),
-    );
-  const pickRate = (line: RateLine, option: PriceFieldOption) => {
+  const pickRate = (
+    line: RateLine,
+    option: PriceFieldOption,
+    focusRate = true,
+  ) => {
     if (option.value.startsWith(PRICE_OPTION)) {
       const field = option.value.slice(PRICE_OPTION.length) as PriceField;
       nextId.current += 1;
@@ -650,11 +723,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
     if (option.value === NEW_FIELD_OPTION) {
       const key = canonicalFieldKey(line.fieldKey);
-      changeRate(line.id, { fieldKey: key });
+      changeRate(line.id, { fieldKey: key, pickedAsNew: true });
       openFieldEditor(line.id, key);
       return;
     }
-    setFocusRateId(line.id);
+    if (focusRate) setFocusRateId(line.id);
     changeRate(
       line.id,
       option.value.startsWith(FIELD_OPTION)
@@ -665,26 +738,19 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         : { fieldKey: canonicalFieldKey(line.fieldKey) },
     );
   };
-  // A key or name typed in full means that field, as if it were picked from the list.
+  // A key typed in full, or a name no other option shares, means that option, as if it were picked from the list.
   const commitRate = (line: RateLine) => {
-    const typed = line.fieldKey.trim().toLowerCase();
-    if (!line.isTyped || !typed) return;
-    const known =
-      findField(fields, line.fieldKey) ??
-      fields.find((field) => field.label.toLowerCase() === typed);
-    if (known && !isRatedElsewhere(line, known.field_key)) {
-      changeRate(line.id, { fieldKey: known.field_key, isTyped: false });
+    if (!line.isTyped || !line.fieldKey.trim()) return;
+    const known = findField(fields, line.fieldKey);
+    if (known) {
+      if (!isRatedElsewhere(line, known.field_key)) {
+        changeRate(line.id, { fieldKey: known.field_key, isTyped: false });
+      }
       return;
     }
-    const price = freeFields.find(
-      (field) => PRICE_LABELS[field].toLowerCase() === typed,
-    );
-    if (price) {
-      pickRate(line, {
-        value: `${PRICE_OPTION}${price}`,
-        label: "",
-        detail: "",
-      });
+    const sure = sureOptionOf(optionsOf(line), line.fieldKey);
+    if (sure) {
+      pickRate(line, sure, false);
       return;
     }
     const { key, isNew } = resolveRate(line);
@@ -694,47 +760,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   };
   const rateGroupsOf = (line: RateLine): PriceFieldGroup[] => {
     const query = line.fieldKey.trim().toLowerCase();
-    const matches = (...names: string[]) =>
-      !query || names.some((name) => name.toLowerCase().includes(query));
     const others = rateLines.filter((other) => other.id !== line.id);
     const canRateMore = others.length < MAX_RATES_PER_ROW;
-    const fieldOption = (field: ModelPriceFieldDef): PriceFieldOption => ({
-      value: `${FIELD_OPTION}${field.field_key}`,
-      label: field.label,
-      key: field.field_key,
-      detail: `${field.field_key} · per ${describeRatePer(
-        field.rate_per,
-        field.unit,
-      )}`,
-    });
-    const open = canRateMore
-      ? fields.filter(
-          (field) =>
-            !isRatedElsewhere(line, field.field_key) &&
-            matches(field.label, field.field_key),
-        )
-      : [];
-    const groups: PriceFieldGroup[] = [
-      {
-        heading: "Token prices",
-        options: freeFields
-          .filter((field) => matches(PRICE_LABELS[field], LITELLM_KEYS[field]))
-          .map((field) => ({
-            value: `${PRICE_OPTION}${field}`,
-            label: PRICE_LABELS[field],
-            key: LITELLM_KEYS[field],
-            detail: `${LITELLM_KEYS[field]} · per ${describeRatePer(1_000_000, "token")}`,
-          })),
-      },
-      {
-        heading: "Built-in fields",
-        options: open.filter((field) => field.built_in).map(fieldOption),
-      },
-      {
-        heading: "Your fields",
-        options: open.filter((field) => !field.built_in).map(fieldOption),
-      },
-    ];
+    const groups = optionGroupsOf(line);
     const key = canonicalFieldKey(line.fieldKey);
     const isTokenName = PRICE_FIELDS.some(
       (field) => PRICE_LABELS[field].toLowerCase() === query,
@@ -1510,7 +1538,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     autoFocus={line.id === autoFocusId}
                     focusRate={line.id === focusRateId}
                     onKeyChange={(fieldKey) =>
-                      changeRate(line.id, { fieldKey })
+                      changeRate(line.id, { fieldKey, pickedAsNew: false })
                     }
                     onPick={(option) => pickRate(line, option)}
                     onCommit={() => commitRate(line)}

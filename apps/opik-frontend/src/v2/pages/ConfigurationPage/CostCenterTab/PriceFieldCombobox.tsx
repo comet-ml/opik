@@ -34,6 +34,17 @@ type PriceFieldComboboxProps = {
 
 export const TYPE_ANY_KEY = "You can type any usage key your spans report.";
 
+// A usage key names one option, but two fields can share a name, so a name picks only when no other option has it.
+export const sureOptionOf = (options: PriceFieldOption[], text: string) => {
+  const typed = text.trim().toLowerCase();
+  const byKey = options.find((option) => option.key?.toLowerCase() === typed);
+  if (byKey) return byKey;
+  const byName = options.filter(
+    (option) => option.label.toLowerCase() === typed,
+  );
+  return byName.length === 1 ? byName[0] : undefined;
+};
+
 const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
   label,
   value,
@@ -50,21 +61,19 @@ const PriceFieldCombobox: React.FC<PriceFieldComboboxProps> = ({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const shown = groups.filter((group) => group.options.length > 0);
   const hasMatches = shown.some((group) => group.isMatch !== false);
-  const selectable = shown.flatMap((group) =>
-    group.options.filter((option) => !option.disabled),
-  );
-  const typed = value.trim().toLowerCase();
-  const exact = selectable.find(
-    (option) =>
-      option.label.toLowerCase() === typed ||
-      option.key?.toLowerCase() === typed,
-  );
-  // The list highlights its first option, so Enter only picks when that can't be a guess: the text names one, one is
-  // left, or the list was moved through.
+  const enabledIn = (from: PriceFieldGroup[]) =>
+    from.flatMap((group) => group.options.filter((option) => !option.disabled));
+  const selectable = enabledIn(shown);
+  const matched = enabledIn(shown.filter((group) => group.isMatch !== false));
+  // The list highlights its first option, so Enter only picks when that can't be a guess: the text names one, it
+  // matches a single field or price (an offer to add it as a new field doesn't count), or the list was moved through.
   const pickOnEnter = (event: React.KeyboardEvent) => {
-    if (exact) {
+    const sure =
+      sureOptionOf(selectable, value) ??
+      (!hasNavigated && matched.length === 1 ? matched[0] : undefined);
+    if (sure) {
       event.preventDefault();
-      onPick(exact);
+      onPick(sure);
       setOpen(false);
     } else if (!hasNavigated && selectable.length > 1) {
       event.preventDefault();

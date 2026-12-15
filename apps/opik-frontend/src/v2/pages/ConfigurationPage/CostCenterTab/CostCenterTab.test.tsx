@@ -4730,6 +4730,60 @@ describe("CostCenterTab", () => {
         expect(rateInput("Web searches (Anthropic)")).toBeInTheDocument();
       });
 
+      it("picks the one field the text matches, past the offer to add it as a new field", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        const name = addPrice("web");
+        expect(
+          screen.getByRole("option", { name: /Add “web” as a new field/ }),
+        ).toBeInTheDocument();
+        fireEvent.keyDown(name, { key: "Enter" });
+
+        expect(rateLine("Web searches")).toHaveTextContent(
+          "web_search_requests",
+        );
+      });
+
+      it("picks nothing on a name two fields share, but still the key typed in full", () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          fields: [
+            ...(loaded.fields ?? []),
+            {
+              field_key: "server_tool_use.web_search_requests",
+              label: "Web searches",
+              category: "request",
+              unit: "request",
+              rate_per: 1000,
+            },
+          ],
+        });
+        renderTab(ADMIN);
+
+        openRow("acme-llama-70b");
+        const name = addPrice("web searches");
+        fireEvent.keyDown(name, { key: "Enter" });
+        fireEvent.blur(name);
+        expect(name).toHaveValue("web searches");
+        expect(
+          screen.queryByRole("dialog", { name: /^(New|Edit) field$/ }),
+        ).toBeNull();
+
+        fireEvent.focus(name);
+        fireEvent.change(name, {
+          target: { value: "server_tool_use.web_search_requests" },
+        });
+        fireEvent.keyDown(name, { key: "Enter" });
+
+        expect(rateLine("Web searches")).toHaveTextContent(
+          "server_tool_use.web_search_requests",
+        );
+      });
+
       it("picks the option moved to with the arrow keys", () => {
         withTwoWebFields();
         renderTab(ADMIN);
@@ -4758,6 +4812,35 @@ describe("CostCenterTab", () => {
       expect(
         screen.queryByRole("combobox", { name: "Field or usage key" }),
       ).toBeNull();
+    });
+
+    it("makes no new field of text a saved field still matches when leaving the box", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+      const name = addPrice("web");
+      fireEvent.blur(name);
+
+      expect(
+        screen.queryByRole("dialog", { name: /^(New|Edit) field$/ }),
+      ).toBeNull();
+      expect(name).toHaveValue("web");
+      expect(screen.queryByText(/^New field:/)).toBeNull();
+      fireEvent.change(rateInput("web"), { target: { value: "0.01" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(rateInput("web")).toHaveAccessibleDescription(
+        "No field reads this key",
+      );
+      expect(mutateAsync).not.toHaveBeenCalled();
+
+      fireEvent.focus(name);
+      fireEvent.click(
+        screen.getByRole("option", { name: /Add “web” as a new field/ }),
+      );
+      expect(
+        screen.getByRole("dialog", { name: "New field" }),
+      ).toBeInTheDocument();
     });
 
     it("turns a token price picked from the list into its token row", () => {

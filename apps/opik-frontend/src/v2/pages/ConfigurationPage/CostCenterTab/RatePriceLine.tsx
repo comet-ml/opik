@@ -21,6 +21,7 @@ export type RateLine = {
   fieldKey: string;
   rate: string;
   isTyped?: boolean;
+  pickedAsNew?: boolean;
 };
 
 export const KeyName: React.FC<{ name: string }> = ({ name }) => (
