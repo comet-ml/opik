@@ -94,6 +94,9 @@ public interface ProjectService {
 
     List<Project> findByNames(String workspaceId, List<String> names);
 
+    /** The id and name of the projects with these names, without the rest of each project. */
+    List<ProjectIdName> findIdNamesByNames(String workspaceId, List<String> names);
+
     Optional<UUID> findProjectIdByName(String workspaceId, String projectName);
 
     Mono<Optional<UUID>> resolveProjectId(String projectName);
@@ -495,6 +498,15 @@ class ProjectServiceImpl implements ProjectService {
                         handle -> handle.attach(ProjectDAO.class)
                                 .findIdsByWorkspaceId(ctx.get(RequestContext.WORKSPACE_ID))))
                 .subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    @Override
+    public List<ProjectIdName> findIdNamesByNames(@NonNull String workspaceId, @NonNull List<String> names) {
+        if (names.isEmpty()) {
+            return List.of();
+        }
+        return template.inTransaction(READ_ONLY,
+                handle -> handle.attach(ProjectDAO.class).findIdNamesByNames(workspaceId, names));
     }
 
     @Override

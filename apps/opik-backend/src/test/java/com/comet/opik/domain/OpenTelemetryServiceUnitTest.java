@@ -108,9 +108,9 @@ class OpenTelemetryServiceUnitTest {
         doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
         lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
         lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
-        lenient().when(traceService.create(any(TraceBatch.class), any(Project.class)))
+        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<TraceBatch>getArgument(0).traces().size()));
-        lenient().when(spanService.create(any(SpanBatch.class), any(Project.class)))
+        lenient().when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<SpanBatch>getArgument(0).spans().size()));
     }
 
@@ -147,7 +147,7 @@ class OpenTelemetryServiceUnitTest {
         StepVerifier.create(parseAndStore(System.currentTimeMillis()))
                 .verifyError(IllegalStateException.class);
 
-        verify(spanService, never()).create(any(SpanBatch.class), any(Project.class));
+        verify(spanService, never()).create(any(SpanBatch.class), any(ProjectIdName.class));
     }
 
     @Test
@@ -216,7 +216,7 @@ class OpenTelemetryServiceUnitTest {
                 .toList();
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
-        verify(spanService).create(batchCaptor.capture(), any(Project.class));
+        verify(spanService).create(batchCaptor.capture(), any(ProjectIdName.class));
         assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
     }
 
@@ -247,14 +247,14 @@ class OpenTelemetryServiceUnitTest {
                 .verifyComplete();
 
         var traceBatchCaptor = ArgumentCaptor.forClass(TraceBatch.class);
-        verify(traceService).create(traceBatchCaptor.capture(), any(Project.class));
+        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class));
         assertThat(traceBatchCaptor.getValue().traces()).hasSize(1);
         var traceId = traceBatchCaptor.getValue().traces().getFirst().id();
         assertThat(traceId.version()).isEqualTo(7);
         assertThat(traceId.getMostSignificantBits() >>> 16).isEqualTo(startMillis);
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
-        verify(spanService).create(batchCaptor.capture(), any(Project.class));
+        verify(spanService).create(batchCaptor.capture(), any(ProjectIdName.class));
         assertThat(batchCaptor.getValue().spans())
                 .hasSize(2)
                 .allSatisfy(span -> assertThat(span.traceId()).isEqualTo(traceId));

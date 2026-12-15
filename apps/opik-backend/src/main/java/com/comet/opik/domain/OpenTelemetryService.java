@@ -11,6 +11,7 @@ import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.BinaryOperatorUtils;
 import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.inject.ImplementedBy;
@@ -50,6 +51,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -210,8 +212,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             // One MySQL read for every project name the request can resolve to; only a name it misses goes through
             // getOrCreate, which creates the project.
             var candidateNames = projectNameCandidates(parsedSpans, fallbackProjectName);
-            return Offload.blocking(() -> ProjectService.groupByName(
-                    projectService.findByNames(workspaceId, List.copyOf(candidateNames))))
+            return Offload.blocking(() -> groupByName(
+                    projectService.findIdNamesByNames(workspaceId, List.copyOf(candidateNames))))
                     .flatMapMany(knownProjects -> otelTracesInHeaderProject(parsedSpans, fallbackProjectName,
                             knownProjects, workspaceId)
                             .flatMap(inHeaderProject -> Offload.cpu(() -> spansByProjectName(parsedSpans,
@@ -220,7 +222,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             .flatMap(entry -> Optional.ofNullable(knownProjects.get(entry.getKey()))
                                     .map(Mono::just)
                                     .orElseGet(
-                                            () -> projectService.getOrCreate(entry.getKey()))
+                                            () -> projectService.getOrCreate(entry.getKey()).map(ProjectIdName::from))
                                     .map(project -> Map.entry(project, entry.getValue()))))
                     .collect(Collectors.toMap(entry -> entry.getKey().id(), Function.identity(),
                             OpenTelemetryServiceImpl::mergeSpans))
@@ -247,7 +249,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * OTel trace, so a lookup never splits a trace across projects.
      */
     private Mono<Set<ByteString>> otelTracesInHeaderProject(List<ParsedOtelSpan> parsedSpans,
-            String fallbackProjectName, Map<String, Project> knownProjects, String workspaceId) {
+            String fallbackProjectName, Map<String, ProjectIdName> knownProjects, String workspaceId) {
         var headerProject = WorkspaceUtils.getProjectName(fallbackProjectName);
         Set<ByteString> otelTraceIds = new HashSet<>();
         for (var span : parsedSpans) {
@@ -260,9 +262,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             return Mono.just(Set.of());
         }
         var knownHeaderProject = knownProjects.get(headerProject);
-        Mono<List<Project>> headerProjects = knownHeaderProject != null
+        Mono<List<ProjectIdName>> headerProjects = knownHeaderProject != null
                 ? Mono.just(List.of(knownHeaderProject))
-                : Offload.blocking(() -> projectService.findByNames(workspaceId, List.of(headerProject)));
+                : Offload.blocking(() -> projectService.findIdNamesByNames(workspaceId, List.of(headerProject)));
         return headerProjects
                 .flatMap(projects -> projects.isEmpty()
                         ? Mono.just(Set.<ByteString>of())
@@ -342,6 +344,17 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     /**
+     * Keyed like {@link ProjectService#groupByName}: by the stripped name, case-insensitively, as MySQL matches it.
+     */
+    private static Map<String, ProjectIdName> groupByName(List<ProjectIdName> projects) {
+        return projects.stream().collect(Collectors.toMap(
+                project -> project.name().strip(),
+                Function.identity(),
+                BinaryOperatorUtils.last(),
+                () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
+    }
+
+    /**
      * Every name {@link #spansByProjectName} can put a span under: the header project's and each span's own.
      */
     private static Set<String> projectNameCandidates(List<ParsedOtelSpan> parsedSpans, String fallbackProjectName) {
@@ -355,8 +368,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return names;
     }
 
-    private static Map.Entry<Project, List<ParsedOtelSpan>> mergeSpans(
-            Map.Entry<Project, List<ParsedOtelSpan>> left, Map.Entry<Project, List<ParsedOtelSpan>> right) {
+    private static Map.Entry<ProjectIdName, List<ParsedOtelSpan>> mergeSpans(
+            Map.Entry<ProjectIdName, List<ParsedOtelSpan>> left, Map.Entry<ProjectIdName, List<ParsedOtelSpan>> right) {
         return Map.entry(left.getKey(), Stream.concat(left.getValue().stream(), right.getValue().stream()).toList());
     }
 
@@ -370,7 +383,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private static String describeProjects(
-            Collection<Map.Entry<Project, List<ParsedOtelSpan>>> spansByProject) {
+            Collection<Map.Entry<ProjectIdName, List<ParsedOtelSpan>>> spansByProject) {
         var described = spansByProject.stream()
                 .sorted(Map.Entry.comparingByValue(Comparator.comparingInt(List<ParsedOtelSpan>::size).reversed()))
                 .limit(MAX_LOGGED_PROJECT_NAMES)
@@ -386,7 +399,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return count + (count == 1 ? " span" : " spans");
     }
 
-    private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, Project project,
+    private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, ProjectIdName project,
             String integrationName) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
@@ -418,7 +431,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
-            Map<String, UUID> traceIdMapper, Project project, String integrationName) {
+            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
         String projectName = project.name();
 
         // Track trace IDs that came from opik.trace_id attribute overrides.

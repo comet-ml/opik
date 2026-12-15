@@ -85,7 +85,7 @@ public interface TraceService {
     /**
      * Creates the trace in a project the caller already resolved, for callers that store many traces of one project.
      */
-    Mono<UUID> create(Trace trace, Project project);
+    Mono<UUID> create(Trace trace, ProjectIdName project);
 
     Mono<Long> create(TraceBatch batch);
 
@@ -93,7 +93,7 @@ public interface TraceService {
      * Creates the traces of one project the caller already resolved, for callers that store many batches of one
      * project.
      */
-    Mono<Long> create(TraceBatch batch, Project project);
+    Mono<Long> create(TraceBatch batch, ProjectIdName project);
 
     /** The project of each of the given traces that is stored, in the request's workspace. */
     Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(Set<UUID> traceIds);
@@ -197,19 +197,19 @@ class TraceServiceImpl implements TraceService {
 
         return idGenerator.validateIdAsync(id, TRACE_KEY)
                 .then(Mono.defer(() -> projectService.getOrCreate(projectName)))
-                .flatMap(project -> createInProject(trace, id, project));
+                .flatMap(project -> createInProject(trace, id, ProjectIdName.from(project)));
     }
 
     @Override
     @WithSpan
-    public Mono<UUID> create(@NonNull Trace trace, @NonNull Project project) {
+    public Mono<UUID> create(@NonNull Trace trace, @NonNull ProjectIdName project) {
         UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
 
         return idGenerator.validateIdAsync(id, TRACE_KEY)
                 .then(Mono.defer(() -> createInProject(trace, id, project)));
     }
 
-    private Mono<UUID> createInProject(Trace trace, UUID id, Project project) {
+    private Mono<UUID> createInProject(Trace trace, UUID id, ProjectIdName project) {
         String projectName = WorkspaceUtils.getProjectName(trace.projectName());
 
         return Mono.deferContextual(ctx -> {
@@ -244,6 +244,7 @@ class TraceServiceImpl implements TraceService {
     public Mono<Long> create(TraceBatch batch) {
         return create(batch, projectNames -> Flux.fromIterable(projectNames)
                 .flatMap(projectService::getOrCreate)
+                .map(ProjectIdName::from)
                 .collectList());
     }
 
@@ -254,12 +255,12 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     @WithSpan
-    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull Project project) {
+    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull ProjectIdName project) {
         return create(batch, __ -> Mono.just(List.of(project)));
     }
 
     private Mono<Long> create(TraceBatch batch,
-            Function<List<String>, Mono<List<Project>>> projectsByNames) {
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.traces().isEmpty(), "Batch traces cannot be empty");
 
@@ -344,10 +345,10 @@ class TraceServiceImpl implements TraceService {
         return result;
     }
 
-    private List<Trace> bindTraceToProjectAndId(List<Trace> traces, List<Project> projects) {
-        Map<String, Project> projectPerName = projects.stream()
+    private List<Trace> bindTraceToProjectAndId(List<Trace> traces, List<ProjectIdName> projects) {
+        Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
-                        WorkspaceUtils::stripProjectName,
+                        project -> project.name().strip(),
                         Function.identity(),
                         BinaryOperatorUtils.last(),
                         () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
@@ -356,7 +357,7 @@ class TraceServiceImpl implements TraceService {
                 .stream()
                 .map(trace -> {
                     String projectName = WorkspaceUtils.getProjectName(trace.projectName());
-                    Project project = projectPerName.get(projectName);
+                    ProjectIdName project = projectPerName.get(projectName);
 
                     // Ids are already validated up-front in create(TraceBatch); generated ids are inherently valid.
                     UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
@@ -366,7 +367,7 @@ class TraceServiceImpl implements TraceService {
                 .toList();
     }
 
-    private Mono<UUID> insertTrace(Trace newTrace, Project project, UUID id) {
+    private Mono<UUID> insertTrace(Trace newTrace, ProjectIdName project, UUID id) {
         return dao.getPartialById(id)
                 .flatMap(existingTrace -> insertTrace(newTrace, project, id, existingTrace))
                 .switchIfEmpty(Mono.defer(() -> create(newTrace, project, id)))
@@ -396,7 +397,7 @@ class TraceServiceImpl implements TraceService {
         });
     }
 
-    private Mono<UUID> insertTrace(Trace newTrace, Project project, UUID id, Trace existingTrace) {
+    private Mono<UUID> insertTrace(Trace newTrace, ProjectIdName project, UUID id, Trace existingTrace) {
         return Mono.defer(() -> {
             // check if a partial trace exists caused by a patch request
             if (existingTrace.startTime().equals(Instant.EPOCH)
@@ -415,7 +416,7 @@ class TraceServiceImpl implements TraceService {
         });
     }
 
-    private Mono<UUID> create(Trace trace, Project project, UUID id) {
+    private Mono<UUID> create(Trace trace, ProjectIdName project, UUID id) {
         return template.nonTransaction(connection -> {
             var newTrace = trace.toBuilder().id(id).projectId(project.id()).build();
             return dao.insert(newTrace, connection);

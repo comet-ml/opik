@@ -405,6 +405,7 @@ public class SpanService {
     public Mono<Long> create(@NonNull SpanBatch batch) {
         return create(batch, projectNames -> Flux.fromIterable(projectNames)
                 .flatMap(projectService::getOrCreate)
+                .map(ProjectIdName::from)
                 .collectList());
     }
 
@@ -412,12 +413,12 @@ public class SpanService {
      * Creates spans of one project the caller already resolved, for callers that store many batches of one project.
      */
     @WithSpan
-    public Mono<Long> create(@NonNull SpanBatch batch, @NonNull Project project) {
+    public Mono<Long> create(@NonNull SpanBatch batch, @NonNull ProjectIdName project) {
         return create(batch, __ -> Mono.just(List.of(project)));
     }
 
     private Mono<Long> create(SpanBatch batch,
-            Function<List<String>, Mono<List<Project>>> projectsByNames) {
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.spans().isEmpty(), "Batch spans must not be empty");
 
@@ -543,10 +544,10 @@ public class SpanService {
         });
     }
 
-    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<Project> projects) {
-        Map<String, Project> projectPerName = projects.stream()
+    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<ProjectIdName> projects) {
+        Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
-                        WorkspaceUtils::stripProjectName,
+                        project -> project.name().strip(),
                         Function.identity(),
                         BinaryOperatorUtils.last(),
                         () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
@@ -555,7 +556,7 @@ public class SpanService {
                 .stream()
                 .map(span -> {
                     String projectName = WorkspaceUtils.getProjectName(span.projectName());
-                    Project project = projectPerName.get(projectName);
+                    ProjectIdName project = projectPerName.get(projectName);
 
                     if (project == null) {
                         log.warn("Project not found for span project '{}' and default '{}'", span.projectName(),
