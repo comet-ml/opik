@@ -1138,6 +1138,10 @@ export type PROVIDER_MODELS_TYPE = {
   }[];
 };
 
+export type HIDDEN_PROVIDER_MODELS_TYPE = Partial<
+  Record<PROVIDER_TYPE, PROVIDER_MODEL_TYPE[]>
+>;
+
 /** OpenAI (OPIK-6833): canonical set of pipeline-mode values. Lives in this lower-layer types/
  * module, so the persisted-config type, the form schema's Zod enum, and the runtime normaliser all
  * derive from the same source — adding a third mode requires editing only this tuple. */
