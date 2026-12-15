@@ -1,0 +1,532 @@
+---
+title: SDK Anonymizers
+headline: SDK Anonymizers
+og:title: SDK Anonymizers - Opik
+og:description: Remove emails, phone numbers, and other personal data from traces in your Python application, before the Opik SDK sends them.
+og:site_name: Opik Documentation
+subtitle: Remove personal data in your Python application, before the SDK sends it to Opik
+---
+
+SDK anonymizers replace personal data and other sensitive values in your traces before the Opik Python SDK sends them. The original values never leave your application, so Opik never stores them. Anonymizers work with every Opik deployment: Opik Cloud, Enterprise, and self-hosted.
+
+To compare SDK anonymizers with the other ways to protect personal data, see [PII Data Redaction](/production/pii-redaction/overview).
+
+<Frame>
+  <img src="/img/production/anonymizers_example.png" />
+</Frame>
+
+## How it works
+
+1. You register one or more anonymizers with `opik.hooks.add_anonymizer()`.
+2. Before the SDK sends a trace or a span, each anonymizer processes its `input`, `output`, and `metadata` fields. The anonymizers run in the order that you registered them.
+3. The SDK sends only the anonymized data to Opik.
+
+<Note>
+  Anonymizers do not change the other fields of a trace or span, such as its name, tags, feedback scores, and
+  attachments. Do not put personal data in these fields.
+</Note>
+
+## Rules-based anonymizers
+
+A rules-based anonymizer finds sensitive values with rules and replaces them. You can write rules in several formats.
+
+### Regex rules
+
+A regex rule replaces each match of a regular expression:
+
+```python wordWrap
+import opik
+from opik.anonymizer import create_anonymizer
+
+# Dictionary format
+email_rule = {"regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "replace": "[EMAIL]"}
+
+# Tuple format
+phone_rule = (r"\b\d{3}-\d{3}-\d{4}\b", "[PHONE]")
+
+# Create an anonymizer with both rules
+anonymizer = create_anonymizer([email_rule, phone_rule])
+
+# Register it for all traces and spans
+opik.hooks.add_anonymizer(anonymizer)
+```
+
+### Function rules
+
+A function rule is a Python function that takes the text and returns the anonymized text:
+
+```python wordWrap
+import hashlib
+import re
+
+import opik
+from opik.anonymizer import create_anonymizer
+
+API_KEY_PATTERN = re.compile(r"\b(sk-[a-zA-Z0-9]{32,}|pk_[a-zA-Z0-9]{24,})\b")
+EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+
+
+def mask_api_keys(text: str) -> str:
+    return API_KEY_PATTERN.sub("[API_KEY]", text)
+
+
+def hash_emails(text: str) -> str:
+    # The same email address always gets the same token, so you can group traces by user
+    def hash_replace(match):
+        hash_val = hashlib.md5(match.group(0).encode()).hexdigest()[:8]
+        return f"[EMAIL_{hash_val}]"
+
+    return EMAIL_PATTERN.sub(hash_replace, text)
+
+
+anonymizer = create_anonymizer([mask_api_keys, hash_emails])
+opik.hooks.add_anonymizer(anonymizer)
+```
+
+### Mixed rules
+
+You can put dictionary, tuple, and function rules in the same anonymizer:
+
+```python wordWrap
+import opik
+from opik.anonymizer import create_anonymizer
+
+mixed_rules = [
+    {"regex": r"\b\d{3}-\d{2}-\d{4}\b", "replace": "[SSN]"},  # US Social Security numbers
+    (r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b", "[CARD]"),  # Card numbers
+    lambda text: text.replace("CONFIDENTIAL", "[REDACTED]"),  # Fixed text
+]
+
+anonymizer = create_anonymizer(mixed_rules)
+opik.hooks.add_anonymizer(anonymizer)
+```
+
+## Custom anonymizers
+
+For more control, extend the `Anonymizer` base class and implement the `anonymize()` method:
+
+```python wordWrap
+def anonymize(self, data, **kwargs):
+    # Your anonymization logic
+    return anonymized_data
+```
+
+The SDK passes two keyword arguments to `anonymize()`:
+
+- `field_name`: the field that the SDK processes: `"input"`, `"output"`, or `"metadata"`.
+- `object_type`: the type of the object, `"span"` or `"trace"`.
+
+Use them to anonymize each field in a different way. If you do not need this, ignore them.
+
+### Anonymize each field in a different way
+
+```python wordWrap
+import re
+
+import opik
+from opik.anonymizer import Anonymizer
+
+
+class FieldAwareAnonymizer(Anonymizer):
+    def anonymize(self, data, **kwargs):
+        field_name = kwargs.get("field_name", "")
+
+        # Anonymize the output only, and keep the input for debugging
+        if field_name == "output" and isinstance(data, str):
+            data = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[EMAIL]", data)
+            data = re.sub(r"\b\d{3}-\d{3}-\d{4}\b", "[PHONE]", data)
+        elif field_name == "metadata" and isinstance(data, dict):
+            # Replace the values of some metadata keys
+            for key in ["user_id", "session_token", "api_key"]:
+                if key in data:
+                    data[key] = "[REDACTED]"
+
+        return data
+
+
+opik.hooks.add_anonymizer(FieldAwareAnonymizer())
+```
+
+### Anonymize nested data
+
+To apply the same logic to every text value in nested data, extend the `RecursiveAnonymizer` base class. Implement the `anonymize_text()` method, not `anonymize()`. The SDK calls `anonymize_text()` for each text value, with the path of the value as `field_name`, such as `"metadata.ssn"`:
+
+```python wordWrap
+from typing import Any, Optional
+
+import opik
+from opik.anonymizer import RecursiveAnonymizer
+
+
+class SSNAnonymizer(RecursiveAnonymizer):
+    def anonymize_text(self, data: str, field_name: Optional[str] = None, **kwargs: Any) -> str:
+        if field_name == "metadata.ssn":
+            return "[SSN_REMOVED]"
+
+        return data
+
+
+opik.hooks.add_anonymizer(SSNAnonymizer())
+```
+
+### Remove and replace keys
+
+This anonymizer removes some keys, replaces the values of other keys, and replaces names and street addresses in text:
+
+```python wordWrap
+import re
+
+import opik
+from opik.anonymizer import Anonymizer
+
+
+class KeyAndTextAnonymizer(Anonymizer):
+    def anonymize(self, data, **kwargs):
+        if isinstance(data, dict):
+            # Remove sensitive keys
+            data.pop("api_key", None)
+            data.pop("password", None)
+
+            # Replace the values of personal data keys
+            for key in data:
+                if key.lower() in ["email", "user_email"]:
+                    data[key] = "[EMAIL_REDACTED]"
+                elif key.lower() in ["phone", "telephone", "mobile"]:
+                    data[key] = "[PHONE_REDACTED]"
+
+        elif isinstance(data, str):
+            # Simple patterns for street addresses and names. Addresses run first, so that
+            # the name pattern does not match a street name such as "Main Street".
+            data = re.sub(r"\d+\s+\w+\s+(Street|St|Avenue|Ave|Road|Rd|Drive|Dr)\b", "[ADDRESS]", data)
+            data = re.sub(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", "[NAME]", data)
+
+        return data
+
+
+opik.hooks.add_anonymizer(KeyAndTextAnonymizer())
+```
+
+<Warning>
+  Simple patterns for names and addresses miss many values and also match text that is not personal data. To find
+  names and addresses reliably, use a [PII detection library](#use-third-party-pii-libraries).
+</Warning>
+
+## Examples
+
+### Anonymize a tracked function
+
+```python wordWrap
+import opik
+from opik.anonymizer import create_anonymizer
+
+pii_rules = [
+    {"regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "replace": "[EMAIL]"},
+    {"regex": r"\b\d{3}-\d{3}-\d{4}\b", "replace": "[PHONE]"},  # US phone numbers
+    {"regex": r"\b\d{3}-\d{2}-\d{4}\b", "replace": "[SSN]"},  # US Social Security numbers
+    {"regex": r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b", "replace": "[CARD]"},  # Card numbers
+]
+
+opik.hooks.add_anonymizer(create_anonymizer(pii_rules))
+
+
+@opik.track
+def process_customer_data(customer_info):
+    return f"Processed customer: {customer_info}"
+
+
+# The trace shows "[EMAIL]" and "[PHONE]" in place of the values
+result = process_customer_data("John Doe, email: john@example.com, phone: 555-123-4567")
+```
+
+### Use several anonymizers
+
+Each anonymizer can handle one concern. The SDK runs them in the order that you register them:
+
+```python wordWrap
+import re
+
+import opik
+from opik.anonymizer import Anonymizer, create_anonymizer
+
+
+class ComplianceAnonymizer(Anonymizer):
+    def __init__(self, compliance_level="standard"):
+        self.compliance_level = compliance_level
+        self.sensitive_keys = {
+            "standard": ["email", "phone", "ssn"],
+            "strict": ["email", "phone", "ssn", "name", "address", "dob"],
+            "minimal": ["ssn", "password"],
+        }
+
+    def anonymize(self, data, **kwargs):
+        if isinstance(data, dict):
+            for key in list(data):
+                if key.lower() in self.sensitive_keys[self.compliance_level]:
+                    data[key] = f"[{key.upper()}_REDACTED]"
+        elif isinstance(data, str) and self.compliance_level == "strict":
+            data = re.sub(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", "[NAME]", data)
+
+        return data
+
+
+def remove_employee_ids(text):
+    return re.sub(r"\bEMP-\d{6}\b", "[EMPLOYEE_ID]", text)
+
+
+opik.hooks.clear_anonymizers()
+
+# 1. Common personal data patterns
+opik.hooks.add_anonymizer(
+    create_anonymizer(
+        [
+            (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[EMAIL]"),
+            (r"\b\d{3}-\d{3}-\d{4}\b", "[PHONE]"),
+        ]
+    )
+)
+
+# 2. Keys that your compliance policy lists
+opik.hooks.add_anonymizer(ComplianceAnonymizer(compliance_level="standard"))
+
+# 3. Identifiers that are specific to your organization
+opik.hooks.add_anonymizer(create_anonymizer(remove_employee_ids))
+```
+
+## Use third-party PII libraries
+
+Regex rules find values by their format. To find personal data such as names and addresses, call a PII detection tool from an anonymizer:
+
+- **A library that runs in your application**, such as Microsoft Presidio or `scrubadub`.
+- **A managed cloud service**, such as AWS Comprehend, Google Cloud DLP, or Azure AI Language.
+
+The anonymizer calls the tool in `anonymize()`, `anonymize_text()`, or a function rule, and returns the redacted data.
+
+### Example: Microsoft Presidio
+
+Install Presidio:
+
+```bash wordWrap
+pip install presidio-analyzer presidio-anonymizer
+```
+
+Create an anonymizer that calls Presidio for each text value:
+
+```python wordWrap
+from typing import Any
+
+import opik
+from opik.anonymizer import RecursiveAnonymizer
+from presidio_analyzer import AnalyzerEngine
+from presidio_anonymizer import AnonymizerEngine
+from presidio_anonymizer.entities import OperatorConfig
+
+
+class PresidioPIIAnonymizer(RecursiveAnonymizer):
+    def __init__(self, language: str = "en", max_depth: int = 10):
+        super().__init__(max_depth=max_depth)
+        self.language = language
+        self.analyzer = AnalyzerEngine()
+        self.anonymizer = AnonymizerEngine()
+
+    def anonymize_text(self, data: str, **kwargs: Any) -> str:
+        # Find the personal data in the text
+        results = self.analyzer.analyze(text=data, language=self.language)
+        if not results:
+            return data
+
+        # Replace each value that Presidio found
+        operators = {
+            "DEFAULT": OperatorConfig("replace", {"new_value": "[PII]"}),
+            # You can set an operator for each entity type, for example:
+            # "PHONE_NUMBER": OperatorConfig("mask", {"masking_char": "*", "chars_to_mask": 8}),
+        }
+        return self.anonymizer.anonymize(text=data, analyzer_results=results, operators=operators).text
+
+
+opik.hooks.add_anonymizer(PresidioPIIAnonymizer())
+```
+
+<Tip>
+  You can register a Presidio anonymizer together with regex and function rules. The SDK runs all of them in sequence.
+</Tip>
+
+## Use with integrations
+
+Anonymizers apply to all the traces and spans that the Python SDK sends, including the traces from Opik integrations.
+
+### OpenAI
+
+```python wordWrap
+import openai
+import opik
+from opik.anonymizer import create_anonymizer
+from opik.integrations.openai import track_openai
+
+opik.hooks.add_anonymizer(
+    create_anonymizer(
+        [
+            {"regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "replace": "[EMAIL]"},
+            {"regex": r"\b\d{3}-\d{3}-\d{4}\b", "replace": "[PHONE]"},
+        ]
+    )
+)
+
+client = track_openai(openai.OpenAI())
+
+# The trace shows "[EMAIL]" and "[PHONE]" in the prompt
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[
+        {
+            "role": "user",
+            "content": "Help me draft an email to john.doe@company.com about his phone number 555-123-4567",
+        }
+    ],
+)
+```
+
+### LangChain
+
+```python wordWrap
+import re
+
+import opik
+from langchain_core.messages import HumanMessage
+from langchain_openai import ChatOpenAI
+from opik.anonymizer import create_anonymizer
+from opik.integrations.langchain import OpikTracer
+
+
+def mask_card_numbers(text: str) -> str:
+    # Keep the first 4 and the last 4 digits, and mask the others
+    def partial_mask(match):
+        card = match.group(0).replace("-", "").replace(" ", "")
+        return card[:4] + "*" * (len(card) - 8) + card[-4:]
+
+    return re.sub(r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b", partial_mask, text)
+
+
+opik.hooks.add_anonymizer(
+    create_anonymizer(
+        [
+            (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[EMAIL]"),
+            mask_card_numbers,
+        ]
+    )
+)
+
+llm = ChatOpenAI(callbacks=[OpikTracer()])
+
+# The trace shows "[EMAIL]" and "4532********9010"
+result = llm.invoke([HumanMessage(content="Contact sarah@example.com about card 4532-1234-5678-9010")])
+```
+
+## Configuration
+
+### Maximum depth
+
+An anonymizer processes nested data down to `max_depth` levels. The default is `10`:
+
+```python wordWrap
+from opik.anonymizer import create_anonymizer
+
+rules = [{"regex": r"\b\d{3}-\d{3}-\d{4}\b", "replace": "[PHONE]"}]
+
+anonymizer = create_anonymizer(rules, max_depth=5)
+```
+
+The SDK replaces the data that is nested `max_depth` levels deep, or deeper, with `[max depth reached]` and logs a warning. It never sends this data to Opik as it is.
+
+### Manage registered anonymizers
+
+```python wordWrap
+import opik
+from opik.anonymizer import create_anonymizer
+
+# Remove all the registered anonymizers
+opik.hooks.clear_anonymizers()
+
+# Register anonymizers in the order that they must run
+opik.hooks.add_anonymizer(
+    create_anonymizer([{"regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "replace": "[EMAIL]"}])
+)
+opik.hooks.add_anonymizer(create_anonymizer([{"regex": r"\b\d{3}-\d{3}-\d{4}\b", "replace": "[PHONE]"}]))
+
+# List the registered anonymizers
+if opik.hooks.has_anonymizers():
+    print(f"Active anonymizers: {len(opik.hooks.get_anonymizers())}")
+```
+
+## Best practices
+
+### Put specific rules first
+
+The rules of an anonymizer run in the order that you define them. Put a rule for a specific format before a rule for a more general format:
+
+```python wordWrap
+rules = [
+    # Specific: Visa card numbers
+    {"regex": r"\b4\d{3}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b", "replace": "[VISA_CARD]"},
+    # More general: all card numbers
+    {"regex": r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b", "replace": "[CARD]"},
+    # Most general: all long numbers
+    {"regex": r"\b\d{4,}\b", "replace": "[NUMBER]"},
+]
+```
+
+### Keep anonymizers fast
+
+Anonymizers run on every trace and span that the SDK sends.
+
+- Compile the regular expressions in your function rules once, outside the function. The SDK compiles the patterns of regex rules when it creates them.
+- Use as few rules as you need.
+- Use specific patterns. They run faster and match fewer values that are not personal data.
+
+### Test your anonymizers
+
+Run your anonymizer on sample data before you use it in production:
+
+```python wordWrap
+from opik.anonymizer import create_anonymizer
+
+anonymizer = create_anonymizer(
+    [
+        {"regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "replace": "[EMAIL]"},
+        {"regex": r"\b\d{3}-\d{3}-\d{4}\b", "replace": "[PHONE]"},
+    ]
+)
+
+print(anonymizer.anonymize("Contact John at john.doe@company.com or call 555-123-4567"))
+# Contact John at [EMAIL] or call [PHONE]
+
+print(anonymizer.anonymize({"user": {"email": "user@example.com", "notes": "Called about john@company.com"}}))
+# {'user': {'email': '[EMAIL]', 'notes': 'Called about [EMAIL]'}}
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The traces still show personal data">
+    - Make sure that you register the anonymizer with `opik.hooks.add_anonymizer()` before your application logs its
+      first trace.
+    - Make sure that the data is in the `input`, `output`, or `metadata` field. Anonymizers do not change the other
+      fields.
+    - Test your patterns on the data, as shown in [Test your anonymizers](#test-your-anonymizers).
+  </Accordion>
+  <Accordion title="Anonymizers replace values that are not personal data">
+    Make your patterns more specific, for example with word boundaries (`\b`) or lookahead and lookbehind assertions.
+    Test them on data that represents your traffic.
+  </Accordion>
+  <Accordion title="Logging is slow">
+    Use simpler patterns and fewer anonymizers. See [Keep anonymizers fast](#keep-anonymizers-fast).
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+  Anonymization cannot be undone. Opik never receives the original values, so it cannot recover them.
+</Warning>
+
+## Next steps
+
+- Remove personal data from spans that you send with OpenTelemetry with an [OpenTelemetry Collector](/production/pii-redaction/opentelemetry-collector).
+- Mask data for some users only, and keep the original data, with [Data anonymization](/production/pii-redaction/data-anonymization).

@@ -5,10 +5,12 @@ import com.comet.opik.api.error.JsonProcessingExceptionMapper;
 import com.comet.opik.api.resources.oauth.McpOAuthBundle;
 import com.comet.opik.api.resources.oauth.OAuthExceptionMapper;
 import com.comet.opik.api.resources.v1.events.tools.ToolsModule;
+import com.comet.opik.api.resources.v1.session.RelativeLocationFilter;
 import com.comet.opik.infrastructure.ConfigurationModule;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FilterUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.WorkspaceFeaturesModule;
 import com.comet.opik.infrastructure.auth.AuthModule;
 import com.comet.opik.infrastructure.aws.AwsModule;
 import com.comet.opik.infrastructure.bi.OpikGuiceyLifecycleEventListener;
@@ -31,6 +33,9 @@ import com.comet.opik.infrastructure.llm.ollama.OllamaModule;
 import com.comet.opik.infrastructure.llm.openai.OpenAIModule;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterModule;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModule;
+import com.comet.opik.infrastructure.otel.OtelProtobufDropwizardErrorMessageBodyWriter;
+import com.comet.opik.infrastructure.otel.OtelProtobufErrorMessageBodyWriter;
+import com.comet.opik.infrastructure.otel.OtelProtobufValidationErrorMessageBodyWriter;
 import com.comet.opik.infrastructure.ratelimit.RateLimitModule;
 import com.comet.opik.infrastructure.redaction.RedactionModule;
 import com.comet.opik.infrastructure.redis.RedisModule;
@@ -40,6 +45,7 @@ import com.comet.opik.infrastructure.web.JsonUploadFormatMessageBodyReader;
 import com.comet.opik.infrastructure.web.LocalDateParamConverter;
 import com.comet.opik.utils.JsonBigDecimalDeserializer;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.OpenAiMessageJsonDeserializer;
 import com.comet.opik.utils.StrictDurationDeserializer;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -51,9 +57,13 @@ import dev.langchain4j.model.openai.internal.chat.Message;
 import io.dropwizard.configuration.EnvironmentVariableSubstitutor;
 import io.dropwizard.configuration.SubstitutingSourceProvider;
 import io.dropwizard.core.Application;
+import io.dropwizard.core.server.AbstractServerFactory;
+import io.dropwizard.core.server.DefaultServerFactory;
 import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.forms.MultiPartBundle;
+import jakarta.servlet.DispatcherType;
+import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.server.ServerProperties;
 import org.jdbi.v3.jackson2.Jackson2Plugin;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
@@ -62,12 +72,15 @@ import ru.vyarus.guicey.jdbi3.JdbiBundle;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.EnumSet;
+import java.util.List;
 
 import static com.comet.opik.infrastructure.bundle.LiquibaseBundle.DB_APP_ANALYTICS_MIGRATIONS_FILE_NAME;
 import static com.comet.opik.infrastructure.bundle.LiquibaseBundle.DB_APP_ANALYTICS_NAME;
 import static com.comet.opik.infrastructure.bundle.LiquibaseBundle.DB_APP_STATE_MIGRATIONS_FILE_NAME;
 import static com.comet.opik.infrastructure.bundle.LiquibaseBundle.DB_APP_STATE_NAME;
 
+@Slf4j
 public class OpikApplication extends Application<OpikConfiguration> {
 
     public static void main(String[] args) throws Exception {
@@ -79,9 +92,17 @@ public class OpikApplication extends Application<OpikConfiguration> {
         return "Opik";
     }
 
+    /**
+     * Fills {@code ${VAR:-default}} in the config from the environment. Substitution in variables lets a default be
+     * another variable, {@code ${NEW_NAME:-${OLD_NAME:-}}}, so a renamed variable can fall back to its old name.
+     */
+    public static EnvironmentVariableSubstitutor newSubstitutor() {
+        return new EnvironmentVariableSubstitutor(false, true);
+    }
+
     @Override
     public void initialize(Bootstrap<OpikConfiguration> bootstrap) {
-        var substitutor = new EnvironmentVariableSubstitutor(false);
+        var substitutor = newSubstitutor();
         var provider = new SubstitutingSourceProvider(bootstrap.getConfigurationSourceProvider(), substitutor);
         bootstrap.setConfigurationSourceProvider(provider);
         bootstrap.addBundle(new MultiPartBundle());
@@ -110,7 +131,7 @@ public class OpikApplication extends Application<OpikConfiguration> {
                         new ConfigurationModule(), new CacheModule(), new JobModule(), new AnthropicModule(),
                         new GeminiModule(), new OpenAIModule(), new OpenRouterModule(), new LlmModule(),
                         new AwsModule(), new UsageLimitModule(), new VertexAIModule(), new CustomLlmModule(),
-                        new OllamaModule(), new FreeModelModule(), new ToolsModule())
+                        new OllamaModule(), new FreeModelModule(), new ToolsModule(), new WorkspaceFeaturesModule())
                 .installers(JobGuiceyInstaller.class)
                 .listen(new OpikGuiceyLifecycleEventListener(), new EventListenerRegistrar())
                 .enableAutoConfig()
@@ -120,6 +141,8 @@ public class OpikApplication extends Application<OpikConfiguration> {
     @Override
     public void run(OpikConfiguration configuration, Environment environment) {
         EncryptionUtils.setConfig(configuration);
+        configureOffload(configuration);
+        disableAdminServerUnlessEnabled(configuration);
 
         // Resources
         var jersey = environment.jersey();
@@ -154,11 +177,48 @@ public class OpikApplication extends Application<OpikConfiguration> {
 
         jersey.property(ServerProperties.RESPONSE_SET_STATUS_OVER_SEND_ERROR, true);
 
+        environment.servlets()
+                .addFilter(RelativeLocationFilter.class.getSimpleName(), new RelativeLocationFilter())
+                .addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), true, RelativeLocationFilter.URL_PATTERN);
+
         jersey.register(JsonProcessingExceptionMapper.class);
         jersey.register(OAuthExceptionMapper.class);
         jersey.register(InvalidUUIDExceptionMapper.class);
         jersey.register(InstantParamConverter.class);
         jersey.register(LocalDateParamConverter.class);
         jersey.register(JsonUploadFormatMessageBodyReader.class);
+        jersey.register(OtelProtobufErrorMessageBodyWriter.class);
+        jersey.register(OtelProtobufDropwizardErrorMessageBodyWriter.class);
+        jersey.register(OtelProtobufValidationErrorMessageBodyWriter.class);
+    }
+
+    /**
+     * Before the server starts, so the configured request scheduler is the only one started. Its cap follows Jetty's
+     * {@code server.maxThreads}: every resource chain starts on it while its Jetty thread waits.
+     */
+    private static void configureOffload(OpikConfiguration configuration) {
+        if (!(configuration.getServerFactory() instanceof AbstractServerFactory serverFactory)) {
+            throw new IllegalStateException(
+                    "The request scheduler needs a server factory with a thread pool, factory '%s'"
+                            .formatted(configuration.getServerFactory().getClass().getSimpleName()));
+        }
+        var offload = configuration.getOffload();
+        Offload.configure(offload.threadCap(serverFactory.getMaxThreads()), offload.virtualThreadsQueueSize());
+    }
+
+    /**
+     * Without admin connectors, nothing listens on the admin port. Runs before Dropwizard builds the server from the
+     * server factory, which it does once run returns.
+     */
+    private static void disableAdminServerUnlessEnabled(OpikConfiguration configuration) {
+        if (configuration.getAdminServer().getEnabled()) {
+            return;
+        }
+        if (!(configuration.getServerFactory() instanceof DefaultServerFactory serverFactory)) {
+            throw new IllegalStateException("adminServer.enabled false needs the default server factory, factory '%s'"
+                    .formatted(configuration.getServerFactory().getClass().getSimpleName()));
+        }
+        serverFactory.setAdminConnectors(List.of());
+        log.info("Admin server disabled: no admin connector is started");
     }
 }

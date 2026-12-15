@@ -25,7 +25,7 @@ def enable_haystack_content_tracing():
         yield
 
 
-MODEL_NAME = llm_constants.OPENAI_GPT_NANO
+MODEL_NAME = llm_constants.OPENAI_GPT_LUNA
 
 
 @pytest.mark.parametrize(
@@ -59,6 +59,7 @@ def test_haystack__happyflow(
             model=MODEL_NAME,
             generation_kwargs={
                 "reasoning_effort": llm_constants.OPENAI_REASONING_EFFORT,
+                "max_completion_tokens": 64,
             },
         ),
     )
@@ -69,7 +70,7 @@ def test_haystack__happyflow(
         ChatMessage.from_system(
             "Always respond in German even if some input data is in other languages."
         ),
-        ChatMessage.from_user("Tell me about {{location}}"),
+        ChatMessage.from_user("Tell me about {{location}} in one sentence."),
     ]
 
     pipe.run(
@@ -152,6 +153,7 @@ def test_haystack__happyflow(
                     "original_usage.completion_tokens_details.rejected_prediction_tokens": ANY_BUT_NONE,
                     "original_usage.prompt_tokens_details.audio_tokens": ANY_BUT_NONE,
                     "original_usage.prompt_tokens_details.cached_tokens": ANY_BUT_NONE,
+                    "original_usage.prompt_tokens_details.cache_write_tokens": ANY_BUT_NONE,
                 },
                 model=ANY_STRING.starting_with(MODEL_NAME),
                 provider="openai",
@@ -187,6 +189,7 @@ def test_haystack__context_aware_tracing(fake_backend):
                 model=MODEL_NAME,
                 generation_kwargs={
                     "reasoning_effort": llm_constants.OPENAI_REASONING_EFFORT,
+                    "max_completion_tokens": 64,
                 },
             ),
         )

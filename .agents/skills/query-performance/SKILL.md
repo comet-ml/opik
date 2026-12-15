@@ -24,7 +24,9 @@ negative results so nobody retries them.
    evidence that explains *why* they moved. A variant can read fewer rows and still cost more memory,
    more CPU and the same wall time — so no single number decides anything on its own.
 4. **Two data shapes minimum**, since rankings flip with density and skew. A win on one shape is a
-   hypothesis.
+   hypothesis. On a real environment, A/B over 10 to 20 workspaces across size tiers, and report the median, the
+   range and how many workspaces improved. The public PR gets relative numbers by size tier, never workspace ids,
+   names or absolute production figures; per-workspace figures go in the internal ticket.
 5. **One variable per variant**, including deleting a clause outright to see if it earns its keep.
 6. **≥5 runs; report p50, p90, p95 and min.** Differences smaller than the spread are not
    differences, and the tail is where a polled endpoint hurts. Tail quantiles are only as good as the
@@ -109,7 +111,8 @@ one row per variant (or per revision), one column per measured dimension:
 The scan columns are not optional: they are what makes the other three explainable, so carry the
 pruning evidence into the table rather than only the totals.
 
-One table per call site and per shape, with the shape named (entity counts, run count). A verdict
+One table per call site and per shape, with the shape named (entity counts, run count). For a query that runs
+on a schedule, scale the per-run cost to a daily cost: rows read × runs per day × workspaces. A verdict
 without its table is an opinion, and prose alone hides exactly the trade a reviewer needs to see.
 
 Lead with what the change itself costs against `main`, per call site — a tuning delta of a few percent
@@ -120,6 +123,8 @@ Then per clause: **change** (the replacement, why, before → after table), **ke
 the number that killed it), or **caller's call** (both options, trade named). Then the equivalence
 evidence and the caveats. Do not include optimizations you did not measure, or a mechanism you did not
 verify.
+
+For a new table, run the loop for every query on it, listed in the migration PR (see `opik-backend/migrations.md`).
 
 ## Related
 

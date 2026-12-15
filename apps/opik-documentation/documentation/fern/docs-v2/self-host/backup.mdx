@@ -221,6 +221,48 @@ clickhouse:
           name: "clickhouse-backup-tool-secret"
 ```
 
+#### ClickHouse user for the backup server
+
+By default the backup server logs in to ClickHouse as the user set in `backupServer.env`
+(`CLICKHOUSE_USERNAME` / `CLICKHOUSE_PASSWORD`), or as clickhouse-backup's own default, `default`, when
+neither is set.
+
+With `dedicatedUser`, the chart creates a ClickHouse user for the backup server, `opikbackup`, and
+passes its login to it:
+
+```yaml wordWrap
+clickhouse:
+  backupServer:
+    enabled: true
+    dedicatedUser:
+      enabled: true
+```
+
+The password comes from:
+
+- **With `clickhouse.adminUser.useSecret.enabled`:** the Secret the admin password is read from, key
+  `opikbackup_pass` (`<username>_pass`). Set `dedicatedUser.secretname` / `dedicatedUser.password_key`
+  to read it from elsewhere.
+- **Otherwise:** `dedicatedUser.password`.
+
+<Warning>
+Add the Secret key before you enable `dedicatedUser`. Without it the backup server container cannot start,
+so the ClickHouse pod never becomes Ready. If you manage the Secret yourself:
+
+```bash wordWrap
+kubectl patch secret <admin-secret> -n <namespace> --type merge \
+  -p '{"stringData":{"opikbackup_pass":"<password>"}}'
+```
+</Warning>
+
+Enabling `dedicatedUser` restarts the ClickHouse pods once, because the backup server's environment
+changes. Changing its grants later does not. The user gets:
+
+- `grants` and your `additionalGrants`: what a backup needs.
+- `integrationTablesGrants`, while `env.API_CREATE_INTEGRATION_TABLES` is true.
+- `restoreGrants`, while `clickhouse.backup.restore.createJob` is true. See
+  [Automated Restore](#automated-restore-with-kubernetes-job).
+
 ### Using the Backup Tool
 
 #### Create Backup
@@ -295,7 +337,7 @@ The restore **replaces data**. `clickhouse-backup` drops and recreates every tab
 
 One exception: if `restore_schema_on_cluster` is set through a config file while the `RESTORE_SCHEMA_ON_CLUSTER` environment variable is empty, `clickhouse-backup` refuses to drop tables that still hold data and the restore aborts. Set it as an environment variable, as the values example below does.
 
-The job does not retry (`backoffLimit: 0`) and is capped by `activeDeadlineSeconds` — 24 hours by default. Raise it for large restores, or Kubernetes will kill the job mid-restore.
+Kubernetes does not re-run the job (`backoffLimit: 0`), and it is capped by `activeDeadlineSeconds` — 24 hours by default. Raise it for large restores, or Kubernetes will kill the job mid-restore. With `dedicatedUser`, the job itself starts the restore again when ClickHouse refuses it for missing privileges (code 497), up to 20 times, while the restore grants load.
 </Warning>
 
 <Steps>
@@ -364,6 +406,14 @@ The job does not retry (`backoffLimit: 0`) and is capped by `activeDeadlineSecon
 
     `helm template` does not write a namespace into the manifest, so either add `namespace:` to the
     job's metadata or pass `-n` when you apply it.
+
+    <Warning>
+    With `clickhouse.backupServer.dedicatedUser` enabled, don't render the job on its own: the restore
+    grants reach the backup server's user only through a release upgrade, so every attempt would be
+    refused. Instead, run `helm upgrade` with `-f restore-values.yaml` added, which also creates the job,
+    and go to **Watch the restore**. Once it has finished, run `helm upgrade` without
+    `restore-values.yaml` to remove the job and the restore grants.
+    </Warning>
   </Step>
   <Step title="Create the job">
     ```bash wordWrap
@@ -390,8 +440,8 @@ The job does not retry (`backoffLimit: 0`) and is capped by `activeDeadlineSecon
     kubectl logs -f job/opik-clickhouse-restore -n <namespace>
     ```
 
-    The job polls every 15 minutes, so the log stays quiet between checks — a large `restore_remote`
-    runs for hours. It prints the final status and fails the job if the restore failed.
+    The job checks every 30 seconds for the first 10 minutes, then every 15 minutes, so the log stays
+    quiet between checks — a large `restore_remote` runs for hours. It prints the final status and fails the job if the restore failed.
   </Step>
 </Steps>
 

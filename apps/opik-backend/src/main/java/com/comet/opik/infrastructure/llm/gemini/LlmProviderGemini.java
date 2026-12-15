@@ -9,6 +9,7 @@ import com.comet.opik.infrastructure.llm.LlmProviderLangChainMapper;
 import com.comet.opik.infrastructure.llm.LoggingChunkedResponseHandler;
 import com.comet.opik.infrastructure.llm.StreamingResponseLogger;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.output.FinishReason;
@@ -31,7 +32,7 @@ public class LlmProviderGemini implements LlmProviderService {
 
     @Override
     public ChatCompletionResponse generate(@NonNull ChatCompletionRequest request, @NonNull String workspaceId) {
-        var mappedMessages = GeminiLangChainMapper.INSTANCE.mapMessagesForGemini(request);
+        var mappedMessages = llmProviderClientGenerator.mapMessages(request);
         var response = llmProviderClientGenerator.generate(config, request).chat(mappedMessages);
         return LlmProviderLangChainMapper.INSTANCE.toChatCompletionResponse(request, response);
     }
@@ -48,7 +49,7 @@ public class LlmProviderGemini implements LlmProviderService {
                                 config.apiKey(),
                                 request);
 
-                        var mappedMessages = GeminiLangChainMapper.INSTANCE.mapMessagesForGemini(request);
+                        var mappedMessages = llmProviderClientGenerator.mapMessages(request);
 
                         // Create a simple summary of the request for logging
                         String requestSummary = String.format("model=%s, messages=%d",
@@ -86,7 +87,7 @@ public class LlmProviderGemini implements LlmProviderService {
     // MAX_TOKENS. Asking for thought summaries keeps that chunk, but it delays every answer and models that cannot
     // think reject it, so the empty stream is read as the limit running out instead.
     static ChatResponse withCutOffWhileThinking(ChatCompletionRequest request, ChatResponse response) {
-        var outputLimit = GeminiMaxOutputTokens.firstPositive(request);
+        var outputLimit = GeminiMaxOutputTokens.effective(request);
         if (response.finishReason() != null
                 || response.tokenUsage() != null
                 || StringUtils.isNotEmpty(response.aiMessage().text())
@@ -110,6 +111,8 @@ public class LlmProviderGemini implements LlmProviderService {
 
     @Override
     public void validateRequest(@NonNull ChatCompletionRequest request) {
+        // The builder is dropped: AI Studio's refusals are raised while the custom parameters are mapped onto it.
+        GeminiChatModelMapper.INSTANCE.applyCustomParameters(request, GoogleAiGeminiChatModel.builder());
     }
 
     /// gemini throws RuntimeExceptions with message structure as follows:

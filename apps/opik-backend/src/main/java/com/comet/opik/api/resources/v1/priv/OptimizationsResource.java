@@ -11,10 +11,12 @@ import com.comet.opik.domain.EntityType;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.OptimizationSearchCriteria;
 import com.comet.opik.domain.OptimizationService;
+import com.comet.opik.domain.StudioModelParameters;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -77,7 +79,11 @@ public class OptimizationsResource {
         var workspaceId = requestContext.get().getWorkspaceId();
         log.info("Upserting optimization with id '{}', name '{}', datasetName '{}', workspaceId '{}'",
                 optimization.id(), optimization.name(), optimization.datasetName(), workspaceId);
+        if (optimization.studioConfig() != null) {
+            StudioModelParameters.validate(optimization.studioConfig());
+        }
         var id = optimizationService.upsert(optimization)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -119,6 +125,7 @@ public class OptimizationsResource {
 
         log.info("Finding optimizations by '{}', page '{}', size '{}'", searchCriteria, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -137,6 +144,7 @@ public class OptimizationsResource {
     public Response get(@PathParam("id") UUID id) {
         log.info("Getting optimization by id '{}'", id);
         var optimization = optimizationService.getById(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Got optimization by id '{}', datasetId '{}'", optimization.id(), optimization.datasetId());
@@ -159,6 +167,7 @@ public class OptimizationsResource {
         // For Studio optimizations, inject the API key from the request header
         var optimizationToCreate = optimization;
         if (optimization.studioConfig() != null) {
+            StudioModelParameters.validate(optimization.studioConfig());
             var opikApiKey = requestContext.get().getHeaders().getFirst(RequestContext.OPIK_API_KEY);
             var enrichedConfig = optimization.studioConfig().toBuilder()
                     .opikApiKey(opikApiKey)
@@ -169,6 +178,7 @@ public class OptimizationsResource {
         }
 
         var id = optimizationService.upsert(optimizationToCreate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -187,6 +197,7 @@ public class OptimizationsResource {
             @RequestBody(content = @Content(schema = @Schema(implementation = DeleteIdsHolder.class))) @NotNull @Valid DeleteIdsHolder request) {
         log.info("Deleting optimizations, count '{}'", request.ids().size());
         optimizationService.delete(request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted optimizations, count '{}'", request.ids().size());
@@ -203,6 +214,7 @@ public class OptimizationsResource {
         log.info("Update optimization with id '{}', with request '{}'", id, request);
 
         optimizationService.update(id, request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -224,6 +236,7 @@ public class OptimizationsResource {
         log.info("Getting logs for Studio optimization id: '{}'", id);
 
         var logs = optimizationService.generateStudioLogsResponse(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

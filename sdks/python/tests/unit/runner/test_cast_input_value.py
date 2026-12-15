@@ -61,6 +61,7 @@ def test_cast_input_value__bool__native_bool_input__passthrough(value: bool) -> 
         ("42", 42),
         ("-7", -7),
         ("0", 0),
+        ("9007199254740993", 9007199254740993),
     ],
 )
 def test_cast_input_value__int__string_input__returns_int(

@@ -5,28 +5,31 @@ import com.comet.opik.domain.llm.langchain4j.OpikOpenAiChatModel;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderClientGenerator;
+import com.comet.opik.infrastructure.llm.ProviderHeadersHttpClient;
+import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
-import dev.langchain4j.http.client.jdk.JdkHttpClient;
-import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
+import io.dropwizard.util.Duration;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
-import java.net.http.HttpClient;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+
+import static dev.langchain4j.model.openai.internal.OpenAiUtils.DEFAULT_USER_AGENT;
 
 @RequiredArgsConstructor
 @Slf4j
 public class CustomLlmClientGenerator implements LlmProviderClientGenerator<OpenAiClient> {
 
     private final @NonNull LlmProviderClientConfig llmProviderClientConfig;
+    private final @NonNull ProviderBaseUrlGuard providerBaseUrlGuard;
     private final @NonNull AuthTokenProvider authTokenProvider;
+    private final @NonNull LlmHttpClientBuilders httpClientBuilders;
 
     public OpenAiClient newCustomLlmClient(@NonNull LlmProviderClientApiConfig config) {
         var baseUrl = Optional.ofNullable(config.baseUrl())
@@ -40,17 +43,13 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
                 .logRequests(llmProviderClientConfig.getLogRequests())
                 .logResponses(llmProviderClientConfig.getLogResponses());
 
-        Optional.ofNullable(config.headers())
-                .filter(MapUtils::isNotEmpty)
-                .ifPresent(openAiClientBuilder::customHeaders);
-
         Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
                 .ifPresent(connectTimeout -> openAiClientBuilder.connectTimeout(connectTimeout.toJavaDuration()));
         Optional.ofNullable(llmProviderClientConfig.getReadTimeout())
                 .ifPresent(readTimeout -> openAiClientBuilder.readTimeout(readTimeout.toJavaDuration()));
 
         return openAiClientBuilder
-                .apiKey(config.apiKey())
+                .apiKey(clientApiKey(config))
                 .build();
     }
 
@@ -72,27 +71,56 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
         log.debug("Cleaned model name from '{}' to '{}' (providerName='{}') for ChatModel",
                 modelParameters.name(), actualModelName, providerName);
 
+        var maxRetries = llmProviderClientConfig.getJudgeMaxRetries();
+        var timeout = Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
+                .map(Duration::toJavaDuration);
         var builder = OpikOpenAiChatModel.builder()
                 .baseUrl(baseUrl)
+                .maxRetries(maxRetries)
                 .httpClientBuilder(newHttpClientBuilder(config))
                 .modelName(actualModelName)
-                .apiKey(config.apiKey())
-                .logRequests(true)
-                .logResponses(true);
+                .apiKey(clientApiKey(config))
+                .logRequests(llmProviderClientConfig.getLogRequests())
+                .logResponses(llmProviderClientConfig.getLogResponses());
 
-        Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
-                .ifPresent(connectTimeout -> builder.timeout(connectTimeout.toJavaDuration()));
+        timeout.ifPresent(builder::timeout);
 
-        Optional.ofNullable(config.headers())
-                .filter(MapUtils::isNotEmpty)
-                .ifPresent(builder::customHeaders);
+        // The parent builds its own client from the builder above but keeps it private, so the judge's client is built
+        // here as the parent builds its own: the same timeout for connecting and reading, and the parent's user agent.
+        var clientBuilder = OpenAiClient.builder()
+                .baseUrl(baseUrl)
+                .httpClientBuilder(newHttpClientBuilder(config))
+                .apiKey(clientApiKey(config))
+                .logRequests(llmProviderClientConfig.getLogRequests())
+                .logResponses(llmProviderClientConfig.getLogResponses())
+                .userAgent(DEFAULT_USER_AGENT);
+        timeout.ifPresent(duration -> clientBuilder.connectTimeout(duration).readTimeout(duration));
 
         Optional.ofNullable(modelParameters.temperature()).ifPresent(builder::temperature);
         Optional.ofNullable(modelParameters.seed()).ifPresent(builder::seed);
 
         // Pass custom parameters directly to constructor since builder inheritance
         // doesn't allow us to chain our custom methods cleanly
-        return new OpikOpenAiChatModel(builder, modelParameters.customParameters());
+        return new OpikOpenAiChatModel(builder, modelParameters.customParameters(), clientBuilder.build(),
+                maxRetries);
+    }
+
+    /**
+     * The key the OpenAI client sends as {@code Authorization: Bearer <key>} whenever it isn't null. A token-auth
+     * provider stores a blank one, and InterceptingHttpClient supplies the fetched token instead, so the client gets
+     * none rather than sending an empty bearer that would then have to be dropped.
+     */
+    private static String clientApiKey(LlmProviderClientApiConfig config) {
+        return config.authConfig() != null ? null : config.apiKey();
+    }
+
+    HttpClient newHttpClient(@NonNull LlmProviderClientApiConfig config) {
+        var builder = newHttpClientBuilder(config);
+        Optional.ofNullable(llmProviderClientConfig.getConnectTimeout())
+                .ifPresent(connectTimeout -> builder.connectTimeout(connectTimeout.toJavaDuration()));
+        Optional.ofNullable(llmProviderClientConfig.getReadTimeout())
+                .ifPresent(readTimeout -> builder.readTimeout(readTimeout.toJavaDuration()));
+        return builder.build();
     }
 
     @Override
@@ -107,29 +135,22 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
     }
 
     /**
-     * Builds the HTTP client builder passed to LangChain4j. The underlying
-     * {@code JdkHttpClientBuilder} is always returned (HTTP/1.1 pinning for
-     * vLLM / FastAPI servers is pre-OPIK-4551 behaviour that must be preserved
-     * for every Custom LLM provider). Only the
-     * {@link InterceptingHttpClientBuilder} wrapper is conditional — applied
-     * when the provider actually needs request mutation (OPIK-4551 config keys
-     * or {@code {model}} placeholder). Legacy providers therefore see a plain
-     * {@code JdkHttpClientBuilder} — the same object LangChain4j received
-     * before OPIK-4551.
+     * Builds the HTTP client builder passed to LangChain4j: the shared HTTP/1.1 client, which checks each address
+     * connected to, behind a check of the final request URL. Only the {@link InterceptingHttpClientBuilder} wrapper is
+     * conditional, applied when the provider needs request mutation (its configuration keys, a {@code {model}}
+     * placeholder or token auth).
      */
-    private HttpClientBuilder newHttpClientBuilder(LlmProviderClientApiConfig config) {
-        // Force HTTP/1.1 to avoid upgrade. For example, vLLM is built on FastAPI and explicitly uses HTTP/1.1
-        HttpClient.Builder httpClientBuilder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1);
+    HttpClientBuilder newHttpClientBuilder(LlmProviderClientApiConfig config) {
+        // innermost, so it sees the URL after InterceptingHttpClient's mutations
+        var guardedBuilder = new DestinationGuardHttpClientBuilder(httpClientBuilders.builder(), providerBaseUrlGuard);
 
-        JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
-                .httpClientBuilder(httpClientBuilder);
-
+        // outermost, so the provider's headers are on the request before InterceptingHttpClient's mutations
         if (!requiresInterceptingBuilder(config)) {
-            return jdkHttpClientBuilder;
+            return ProviderHeadersHttpClient.builder(guardedBuilder, config.headers());
         }
-        return new InterceptingHttpClientBuilder(jdkHttpClientBuilder, config.configuration(), config.apiKey(),
-                bearerSupplier(config), tokenInvalidator(config));
+        return ProviderHeadersHttpClient.builder(new InterceptingHttpClientBuilder(guardedBuilder,
+                config.configuration(), config.apiKey(), bearerSupplier(config), tokenInvalidator(config)),
+                config.headers());
     }
 
     /**

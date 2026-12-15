@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, List, Optional, TYPE_CHECKING
 
+from . import dataset_item
+
 if TYPE_CHECKING:
     from opik.evaluation.suite_evaluators.llm_judge import LLMJudge
 
@@ -48,7 +50,8 @@ def resolve_evaluators(
 
     Raises:
         ValueError: If both assertions and evaluators are provided.
-        TypeError: If any evaluator is not an LLMJudge instance.
+        TypeError: If assertions is not a list of strings, or if any evaluator
+            is not an LLMJudge instance.
     """
     if assertions is not None and evaluators is not None:
         raise ValueError(
@@ -58,6 +61,12 @@ def resolve_evaluators(
         )
 
     if assertions is not None:
+        # LLMJudge does list(assertions), which would turn a single string into
+        # one assertion per character.
+        if not isinstance(assertions, list) or not all(
+            isinstance(a, str) for a in assertions
+        ):
+            raise TypeError(f"{context} must be a list of strings")
         if not assertions:
             return []
         from opik.evaluation.suite_evaluators import llm_judge
@@ -117,6 +126,16 @@ def validate_suite_items(items: List[Any]) -> None:
             raise TypeError(
                 f"Item at index {i} 'data' must be a dict, "
                 f"got {type(item['data']).__name__}"
+            )
+
+        # The item is built as DatasetItem(**data), so these keys would set the
+        # item's own fields (or clash with them) instead of being stored as data.
+        reserved_keys = item["data"].keys() & dataset_item.DatasetItem.model_fields
+        if reserved_keys:
+            raise ValueError(
+                f"Item at index {i} 'data' has keys that are reserved for "
+                f"dataset item fields: {sorted(reserved_keys)}. "
+                f"Rename these keys to store them in the test case data."
             )
 
         if "assertions" in item:

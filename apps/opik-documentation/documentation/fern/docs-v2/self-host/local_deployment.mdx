@@ -93,7 +93,7 @@ The `opik.sh` and `opik.ps1` scripts support the following options:
 | -------------- | ----------------------------------------------------------------------------------------- |
 | `--infra`      | Start only the infrastructure services (MySQL, Redis, ClickHouse, ZooKeeper, MinIO etc.)   |
 | `--backend`    | Start the infrastructure and backend services                                              |
-| `--guardrails` | Enable guardrails, can be combined with the other start options                            |
+| `--guardrails` | Also start the standalone guardrails backend container. The SDK's guardrails do not use it |
 | `--build`      | Build the containers from source before starting                                           |
 | `--verify`     | Check that all containers are healthy                                                      |
 | `--stop`       | Stop all containers                                                                        |

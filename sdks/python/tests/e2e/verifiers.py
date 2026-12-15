@@ -301,7 +301,6 @@ def verify_dashboard(
     opik_client: opik.Opik,
     dashboard_id: str,
     name: str = mock.ANY,
-    type: str = mock.ANY,
     version: int = mock.ANY,
     section_count: int = mock.ANY,
     expected_widget_configs: Optional[Dict[str, Dict[str, Any]]] = None,
@@ -316,7 +315,6 @@ def verify_dashboard(
     config = fetched.config
 
     testlib.assert_equal(name, fetched.name)
-    testlib.assert_equal(type, fetched.type)
     if version is not mock.ANY:
         assert config["version"] == version
     if section_count is not mock.ANY:

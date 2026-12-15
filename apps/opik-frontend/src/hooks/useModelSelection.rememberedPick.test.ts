@@ -43,6 +43,14 @@ vi.mock("@/api/llm/useLlmModels", () => ({
   }),
 }));
 
+vi.mock("@/api/provider-keys/useOpenRouterRegion", () => ({
+  default: () => ({ data: undefined, isFetched: true }),
+}));
+
+vi.mock("@/api/llm/useLlmModelProfiles", () => ({
+  default: () => ({ data: undefined }),
+}));
+
 vi.mock("@/store/AppStore", () => ({
   default: vi.fn((selector) => selector({ activeWorkspaceName: "default" })),
 }));

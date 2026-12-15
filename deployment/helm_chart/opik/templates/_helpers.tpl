@@ -103,6 +103,12 @@ bind. Inert until a later, environment-gated migration attaches the
 {{- if not $s3.endpoint -}}
 {{- fail "clickhouse.tieredStorage.cold.s3.endpoint must be set to the cold bucket's S3 URL when tiered storage is enabled" -}}
 {{- end -}}
+{{- /* Without it, clickhouse-backup fails every backup once a part reaches cold. envFrom can't be inspected, so it is trusted. */ -}}
+{{- $bs := .Values.clickhouse.backupServer -}}
+{{- $objectDiskPathKey := "S3_OBJECT_DISK_PATH" -}}
+{{- if and $bs.enabled (not $bs.envFrom) (not (get ($bs.env | default dict) $objectDiskPathKey)) -}}
+{{- fail (printf "clickhouse.backupServer.env.%s must be set (outside S3_PATH) when tiered storage and backupServer are both enabled, or every backup fails once a part reaches cold" $objectDiskPathKey) -}}
+{{- end -}}
 {{- $endpoint := printf "%s/%s/" (trimSuffix "/" $s3.endpoint) (trimSuffix "/" (trimPrefix "/" $s3.prefix)) -}}
 <clickhouse>
   <storage_configuration>
@@ -309,3 +315,96 @@ the pod. REGION is left out when empty so the backend resolves it from the ARN o
 {{- end -}}
 {{- toYaml $env -}}
 {{- end }}
+
+{{/*
+"true" when the clickhouse-backup sidecar gets its own ClickHouse user; fails on values that would clash with it.
+*/}}
+{{- define "opik.clickhouse.backupUser.enabled" -}}
+{{- $bs := .Values.clickhouse.backupServer -}}
+{{- $bu := $bs.dedicatedUser | default dict -}}
+{{- if not (kindIs "bool" (default false $bu.enabled)) -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.enabled must be true or false" -}}
+{{- end -}}
+{{- if and $bu.enabled (not $bs.enabled) -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.enabled needs clickhouse.backupServer.enabled; the user is the backup sidecar's login" -}}
+{{- end -}}
+{{- if $bu.enabled -}}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString $bu.username)) -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.username must be a plain identifier" -}}
+{{- end -}}
+{{- if has $bu.username (list "default" .Values.clickhouse.adminUser.username .Values.clickhouse.monitoring.username) -}}
+{{- fail (printf "clickhouse.backupServer.dedicatedUser.username %q is another user's name" $bu.username) -}}
+{{- end -}}
+{{- range .Values.clickhouse.additionalUsers -}}
+{{- if eq .username $bu.username -}}
+{{- fail (printf "clickhouse.additionalUsers also defines %q; remove it, clickhouse.backupServer.dedicatedUser renders that user" $bu.username) -}}
+{{- end -}}
+{{- end -}}
+{{- range $name := list "CLICKHOUSE_USERNAME" "CLICKHOUSE_PASSWORD" -}}
+{{- if hasKey ($bs.env | default dict) $name -}}
+{{- fail (printf "clickhouse.backupServer.env.%s is set by clickhouse.backupServer.dedicatedUser; remove it" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not .Values.clickhouse.adminUser.useSecret.enabled) (not $bu.password) -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.password is required unless clickhouse.adminUser.useSecret.enabled" -}}
+{{- end -}}
+{{- if and .Values.clickhouse.adminUser.useSecret.enabled $bu.password -}}
+{{- fail "clickhouse.backupServer.dedicatedUser.password is unused while clickhouse.adminUser.useSecret.enabled; the password comes from the Secret" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+The Secret reference of a user that follows clickhouse.adminUser.useSecret: its own secretname and password_key,
+defaulting to the admin Secret and <username>_pass. YAML, for fromYaml.
+*/}}
+{{- define "opik.clickhouse.adminSecretRef" -}}
+secretname: {{ .user.secretname | default .context.Values.clickhouse.adminUser.secretname | quote }}
+password_key: {{ .user.password_key | default (printf "%s_pass" .user.username) | quote }}
+{{- end -}}
+
+{{/*
+One ClickHouse user's <user>/<setting> entries. Keys: context, name, networks; secret {secretname, password_key},
+or password when the key is present (nil renders null); optional profile, settings, grants. extraGrants join the
+grants after their empty check, so conditional lists can't satisfy it. what and role name the user in errors.
+*/}}
+{{- define "opik.clickhouse.user" -}}
+{{- $name := .name -}}
+{{- if .secret }}
+{{ $name }}/k8s_secret_password: {{ include "opik.name" .context }}-{{ .secret.secretname }}/{{ .secret.password_key }}
+{{- else if hasKey . "password" }}
+{{ $name }}/password: {{ .password | quote }}
+{{- end }}
+{{- with .profile }}
+{{ $name }}/profile: {{ . }}
+{{- end }}
+{{- range $key, $value := .settings }}
+{{ $name }}/{{ $key }}: {{ $value }}
+{{- end }}
+{{- if not .networks }}
+{{- fail (printf "%s.networks is empty; list the networks the %s user may log in from" .what .role) }}
+{{- end }}
+{{ $name }}/networks/ip:
+{{- toYaml .networks | nindent 2 }}
+{{- if hasKey . "grants" }}
+{{- if not .grants }}
+{{- fail (printf "%s.grants and additionalGrants are both empty; a users.xml user without grants holds every privilege" .what) }}
+{{- end }}
+{{ $name }}/grants/query:
+{{- include "opik.clickhouse.renderGrants" (dict "grants" (concat .grants (.extraGrants | default list)) "what" .what "context" .context) | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/*
+A grant list rendered with tpl. A grant whose templated database name rendered empty is refused here.
+*/}}
+{{- define "opik.clickhouse.renderGrants" -}}
+{{- $out := include "common.tplvalues.render" (dict "value" .grants "context" .context) -}}
+{{- range fromYamlArray $out -}}
+{{- if regexMatch "(?i)\\sON\\s+\\." (toString .) -}}
+{{- fail (printf "%s: %q names no database; check what its template renders" $.what .) -}}
+{{- end -}}
+{{- end -}}
+{{- $out -}}
+{{- end -}}

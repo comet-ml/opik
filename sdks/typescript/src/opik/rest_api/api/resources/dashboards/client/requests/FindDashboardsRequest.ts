@@ -9,6 +9,7 @@ export interface FindDashboardsRequest {
     size?: number;
     name?: string;
     projectId?: string;
+    dashboardIds?: string;
     sorting?: string;
     filters?: string;
 }

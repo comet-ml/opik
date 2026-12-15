@@ -4,8 +4,10 @@ import isString from "lodash/isString";
 import uniq from "lodash/uniq";
 import omit from "lodash/omit";
 import isEmpty from "lodash/isEmpty";
+import isPlainObject from "lodash/isPlainObject";
 import {
   LLMJudgeObject,
+  LLMJudgeModelApi,
   EVALUATORS_RULE_SCOPE,
   UI_EVALUATORS_RULE_TYPE,
   EVALUATORS_RULE_TYPE,
@@ -16,12 +18,17 @@ import {
   AnthropicThinkingEffort,
   COMPOSED_PROVIDER_TYPE,
   GeminiThinkingLevel,
+  OPENAI_REASONING_EFFORT_VALUES,
+  OpenAIReasoningEffort,
+  OpenAiPipelineMode,
   PROVIDER_MODEL_TYPE,
   PROVIDER_TYPE,
 } from "@/types/providers";
 import {
   getAnthropicThinkingEffortOptions,
   getNestedThinkingEffort,
+  getOpenAIReasoningEffortOptions,
+  getOpenRouterReasoningEffortOptions,
   getThinkingLevelOptions,
   knowsAnthropicEffortLevels,
   leavesThinkingToModel,
@@ -41,6 +48,10 @@ import {
   LLMMessage,
   ProviderMessageType,
 } from "@/types/llm";
+import {
+  EXAMPLE_VARIABLE,
+  WHOLE_OBJECT_VARIABLE,
+} from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 import { generateRandomString } from "@/lib/utils";
 import { COLUMN_TYPE } from "@/types/shared";
 import {
@@ -60,7 +71,7 @@ import {
 
 const RuleNameSchema = z
   .string({
-    required_error: "Rule name is required",
+    error: "Rule name is required",
   })
   .min(1, { message: "Rule name is required" });
 
@@ -154,6 +165,7 @@ export const FiltersSchema = z
 
 type LLMJudgeRefineData = {
   model: string;
+  api?: LLMJudgeModelApi;
   messages: LLMMessage[];
   variables: Record<string, string>;
   parsingVariablesError?: boolean;
@@ -174,6 +186,13 @@ const isTextOnlyMessage = (message: LLMMessage) =>
   isString(message.content) ||
   message.content.every((part) => part.type === "text");
 
+// The user prompt is the last message: a judge's system prompt comes before it.
+const getUserPromptPath = (messages: LLMMessage[]) => [
+  "messages",
+  Math.max(messages.length - 1, 0),
+  "content",
+];
+
 const requirePrompt = (
   data: { messages: LLMMessage[]; parsingVariablesError?: boolean },
   ctx: z.RefinementCtx,
@@ -187,7 +206,30 @@ const requirePrompt = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message,
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
+  });
+};
+
+const requireDataToJudge = (
+  data: LLMJudgeRefineData,
+  ctx: z.RefinementCtx,
+  scope: EVALUATORS_RULE_SCOPE,
+) => {
+  const message = isDecisionModel(data.model, data.api)
+    ? `Data to judge is required, for example ${EXAMPLE_VARIABLE[scope]}.`
+    : `Data to judge is required. Try ${WHOLE_OBJECT_VARIABLE[scope]} to send the whole ${scope}.`;
+  data.messages.forEach((judgeMessage, index) => {
+    // A judge's system prompt is optional: an empty one is left out on save.
+    if (
+      judgeMessage.role === LLM_MESSAGE_ROLE.system ||
+      judgeMessage.content.length
+    )
+      return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message,
+      path: ["messages", index, "content"],
+    });
   });
 };
 
@@ -199,7 +241,7 @@ const requirePromptVariable = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message: "Add at least one variable, for example {{input}}",
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
   });
 };
 
@@ -208,7 +250,7 @@ const refineDecisionModelRule = (
   ctx: z.RefinementCtx,
   scope: EVALUATORS_RULE_SCOPE,
 ) => {
-  if (!isDecisionModel(data.model) || !data.messages.length) {
+  if (!isDecisionModel(data.model, data.api) || !data.messages.length) {
     return;
   }
 
@@ -271,14 +313,16 @@ const refineDecisionModelRule = (
 const LLMJudgeBaseSchema = z.object({
   model: z
     .string({
-      required_error: "Model is required",
+      error: "Model is required",
     })
     .min(1, { message: "Model is required" }),
+  // Set by Decision model rules: gpt-6-luna is a chat model too, so its rules say which API to call.
+  api: z.literal("decisions").optional(),
   config: z.object({
     temperature: z.number().optional(),
     seed: z
       .number()
-      .int()
+      .int({ message: "Seed must be a non-negative integer" })
       .min(0, { message: "Seed must be a non-negative integer" })
       .optional()
       .nullable(),
@@ -291,32 +335,33 @@ const LLMJudgeBaseSchema = z.object({
     thinkingEffort: z
       .enum(["off", ...ANTHROPIC_THINKING_EFFORT_VALUES])
       .optional(),
+    // OpenAI's sits under custom_parameters.reasoning_effort (or reasoning.effort, next to other
+    // reasoning keys), OpenRouter's under custom_parameters.reasoning.effort.
+    reasoningEffort: z.enum(OPENAI_REASONING_EFFORT_VALUES).optional(),
   }),
   template: z.nativeEnum(LLM_JUDGE),
   messages: z.array(
     z.object({
       id: z.string(),
       content: z.union([
-        z.string().min(1, { message: "Prompt is required" }),
-        z
-          .array(
-            z.union([
-              z.object({ type: z.literal("text"), text: z.string() }),
-              z.object({
-                type: z.literal("image_url"),
-                image_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("video_url"),
-                video_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("audio_url"),
-                audio_url: z.object({ url: z.string() }),
-              }),
-            ]),
-          )
-          .min(1, { message: "Prompt is required" }),
+        z.string(),
+        z.array(
+          z.union([
+            z.object({ type: z.literal("text"), text: z.string() }),
+            z.object({
+              type: z.literal("image_url"),
+              image_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("video_url"),
+              video_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("audio_url"),
+              audio_url: z.object({ url: z.string() }),
+            }),
+          ]),
+        ),
       ]),
       role: z.nativeEnum(LLM_MESSAGE_ROLE),
     }),
@@ -331,8 +376,7 @@ const LLMJudgeBaseSchema = z.object({
         unsaved: z
           .boolean()
           .optional()
-          .default(false)
-          .refine((value) => !value, {
+          .refine((value): boolean => !value, {
             message: "Changes not saved",
           }),
       }),
@@ -363,6 +407,7 @@ export const LLMJudgeDetailsTraceFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePromptVariable(data, ctx);
@@ -418,6 +463,7 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePromptVariable(data, ctx);
@@ -465,8 +511,9 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
 export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
   variables: z.record(z.string(), z.string()),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.thread);
   requirePrompt(data, ctx);
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message:
@@ -516,7 +563,7 @@ export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
 export const BasePythonCodeFormSchema = z.object({
   metric: z
     .string({
-      required_error: "Code is required",
+      error: "Code is required",
     })
     .min(1, { message: "Code is required" }),
 });
@@ -557,11 +604,9 @@ export const BaseEvaluationRuleFormSchema = z.object({
   samplingRate: SamplingRateSchema,
   scope: ScopeSchema,
   uiType: z.nativeEnum(UI_EVALUATORS_RULE_TYPE),
-  enabled: z.boolean().default(true),
-  triggerScope: z
-    .nativeEnum(EVAL_TRIGGER_SCOPE)
-    .default(EVAL_TRIGGER_SCOPE.production),
-  filters: FiltersSchema.default([]),
+  enabled: z.boolean(),
+  triggerScope: z.nativeEnum(EVAL_TRIGGER_SCOPE),
+  filters: FiltersSchema,
 });
 
 export const LLMJudgeTraceEvaluationRuleFormSchema =
@@ -671,19 +716,113 @@ const convertProviderToLLMMessages = (
     id: generateRandomString(),
   }));
 
+const getReasoningEffortProvider = (model: string) => {
+  const provider = getProviderFromModel(model as PROVIDER_MODEL_TYPE);
+  return provider === PROVIDER_TYPE.OPEN_AI ||
+    provider === PROVIDER_TYPE.OPEN_ROUTER
+    ? provider
+    : undefined;
+};
+
+// An unknown mode (keys still loading) gets the Responses API list, a superset of the Chat Completions
+// one: assuming Chat Completions would drop a stored max for good on a save made before the keys load.
+const getRuleReasoningEffortOptions = (
+  model: string,
+  openAiPipelineMode?: OpenAiPipelineMode,
+) => {
+  const provider = getReasoningEffortProvider(model);
+  if (provider === PROVIDER_TYPE.OPEN_AI) {
+    return getOpenAIReasoningEffortOptions(
+      model as PROVIDER_MODEL_TYPE,
+      openAiPipelineMode ?? "responses_api",
+    );
+  }
+  return provider === PROVIDER_TYPE.OPEN_ROUTER
+    ? getOpenRouterReasoningEffortOptions(model as PROVIDER_MODEL_TYPE)
+    : [];
+};
+
+const getPersistedReasoningEffort = (
+  model: string,
+  customParameters: unknown,
+): OpenAIReasoningEffort | undefined => {
+  if (!getReasoningEffortProvider(model) || !isPlainObject(customParameters)) {
+    return undefined;
+  }
+  const params = customParameters as Record<string, unknown>;
+  const toLevel = (value: unknown) =>
+    OPENAI_REASONING_EFFORT_VALUES.find((level) => level === value);
+  // Nested first: on the Responses API a stored reasoning object replaces the one built from
+  // reasoning_effort, so of two copies the nested one is what the model runs at.
+  return (
+    toLevel((params.reasoning as { effort?: unknown } | undefined)?.effort) ??
+    toLevel(params.reasoning_effort)
+  );
+};
+
+const withOpenAIReasoningEffort = (
+  customParameters: Record<string, unknown>,
+  effort: OpenAIReasoningEffort | undefined,
+): Record<string, unknown> => {
+  const rest = omit(customParameters, "reasoning_effort");
+  const reasoning = isPlainObject(rest.reasoning)
+    ? omit(rest.reasoning as Record<string, unknown>, "effort")
+    : undefined;
+  // On the Responses API a stored reasoning object replaces the one built from reasoning_effort as a
+  // whole, so next to other keys such as summary the effort has to sit inside it to reach the model.
+  if (reasoning && !isEmpty(reasoning)) {
+    return {
+      ...rest,
+      reasoning: effort ? { ...reasoning, effort } : reasoning,
+    };
+  }
+  const flat = reasoning ? omit(rest, "reasoning") : rest;
+  return effort ? { ...flat, reasoning_effort: effort } : flat;
+};
+
+const withReasoningEffort = (
+  model: string,
+  customParameters: Record<string, unknown>,
+  effort: OpenAIReasoningEffort | undefined,
+): Record<string, unknown> => {
+  if (getReasoningEffortProvider(model) === PROVIDER_TYPE.OPEN_AI) {
+    return withOpenAIReasoningEffort(customParameters, effort);
+  }
+  // Rebuilding a non-object reasoning would hide the 400 OpenRouter gives the malformed value.
+  if (
+    customParameters.reasoning != null &&
+    !isPlainObject(customParameters.reasoning)
+  ) {
+    return customParameters;
+  }
+  // OpenRouter also takes a flat reasoning_effort, and answers 400 when it differs from reasoning.effort.
+  const rest = omit(customParameters, "reasoning_effort");
+  const reasoning = omit(
+    (rest.reasoning ?? {}) as Record<string, unknown>,
+    "effort",
+  );
+  const nextReasoning = effort ? { ...reasoning, effort } : reasoning;
+  return isEmpty(nextReasoning)
+    ? omit(rest, "reasoning")
+    : { ...rest, reasoning: nextReasoning };
+};
+
 export const updateConfigForModelChange = <
   T extends {
     thinkingEffort?: AnthropicThinkingEffort;
+    reasoningEffort?: OpenAIReasoningEffort;
     custom_parameters?: Record<string, unknown> | null;
   },
 >(
   config: T,
   previous: { model: string; provider: COMPOSED_PROVIDER_TYPE | "" },
   next: { model: PROVIDER_MODEL_TYPE; provider: COMPOSED_PROVIDER_TYPE },
+  openAiPipelineMode?: OpenAiPipelineMode,
 ): T => {
   const adjusted =
     updateProviderConfig(config, {
       ...next,
+      openAiPipelineMode,
       previousModel: previous.model as PROVIDER_MODEL_TYPE,
     }) ?? config;
 
@@ -700,8 +839,8 @@ export const updateConfigForModelChange = <
   // updateProviderConfig leaves custom_parameters alone because opening a rule must keep the effort
   // stored for a Claude model with no row. On a switch that copy belongs to the previous model; the
   // flat thinkingEffort, already fitted to the next model, is what carries the user's choice. The
-  // same goes for a Gemini level nested under thinking: left in, the save would send the old level
-  // while the form shows the new one.
+  // same goes for a Gemini level nested under thinking and an OpenAI or OpenRouter effort: left in,
+  // the save would send the old level while the form shows the new one.
   let customParameters = adjusted.custom_parameters;
   if (
     previous.provider &&
@@ -717,6 +856,18 @@ export const updateConfigForModelChange = <
     customParameters = withoutNestedThinkingLevel(
       customParameters as Record<string, unknown>,
     );
+  }
+  if (
+    customParameters &&
+    getRuleReasoningEffortOptions(previous.model).length > 0 &&
+    getPersistedReasoningEffort(previous.model, customParameters)
+  ) {
+    const rest = withReasoningEffort(
+      previous.model,
+      customParameters,
+      undefined,
+    );
+    customParameters = isEmpty(rest) ? null : rest;
   }
 
   return customParameters === adjusted.custom_parameters
@@ -755,17 +906,25 @@ export const convertLLMJudgeObjectToLLMJudgeData = (data: LLMJudgeObject) => {
     thinkingEffort: ANTHROPIC_THINKING_EFFORT_VALUES.find(
       (e) => e === persistedEffort,
     ),
+    reasoningEffort: getPersistedReasoningEffort(
+      model,
+      persistedCustomParameters,
+    ),
   };
   const config = model
-    ? updateProviderConfig(rawConfig, {
+    ? (updateProviderConfig(rawConfig, {
         model: model as PROVIDER_MODEL_TYPE,
         provider: getProviderFromModel(
           model as PROVIDER_MODEL_TYPE,
         ) as COMPOSED_PROVIDER_TYPE,
-      }) ?? rawConfig
+      }) ?? rawConfig)
     : rawConfig;
   return {
     model,
+    // Jev rules saved before api existed have none; give them one so that switching the model keeps the Decisions API.
+    api:
+      data.model?.api ??
+      (isDecisionModel(model) ? ("decisions" as const) : undefined),
     config,
     template: LLM_JUDGE.custom,
     messages: convertProviderToLLMMessages(data.messages),
@@ -781,6 +940,7 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
     | LLMJudgeDetailsTraceFormType
     | LLMJudgeDetailsThreadFormType
     | LLMJudgeDetailsSpanFormType,
+  openAiPipelineMode?: OpenAiPipelineMode,
 ) => {
   const {
     temperature,
@@ -788,14 +948,15 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
     custom_parameters,
     thinkingLevel,
     thinkingEffort,
+    reasoningEffort,
   } = data.config;
   const model: LLMJudgeObject["model"] = {
     name: data.model as PROVIDER_MODEL_TYPE,
   };
 
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     return {
-      model,
+      model: { ...model, api: "decisions" },
       messages: convertLLMToProviderMessages(data.messages),
       variables: data.variables,
       schema: data.schema,
@@ -871,6 +1032,13 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
   ).some((o) => o.value === thinkingEffort)
     ? thinkingEffort
     : undefined;
+  // A model with no levels to offer is one the form shows no effort for, so a stored one (an
+  // SDK-made rule, a model this build does not know yet) is sent as it is. A level the key's mode
+  // refuses (max on Chat Completions) is one the panel shows as the default, so it is not saved.
+  const reasoningEffortOptions = getRuleReasoningEffortOptions(
+    data.model,
+    openAiPipelineMode,
+  );
   const finalCustomParameters =
     getProviderFromModel(data.model as PROVIDER_MODEL_TYPE) ===
     PROVIDER_TYPE.ANTHROPIC
@@ -880,7 +1048,15 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
             ? formEffort
             : getNestedThinkingEffort(mergedCustomParameters),
         )
-      : mergedCustomParameters;
+      : reasoningEffortOptions.length > 0
+        ? withReasoningEffort(
+            data.model,
+            mergedCustomParameters,
+            reasoningEffortOptions.some((o) => o.value === reasoningEffort)
+              ? reasoningEffort
+              : undefined,
+          )
+        : mergedCustomParameters;
 
   if (finalCustomParameters && Object.keys(finalCustomParameters).length > 0) {
     model.custom_parameters = finalCustomParameters;

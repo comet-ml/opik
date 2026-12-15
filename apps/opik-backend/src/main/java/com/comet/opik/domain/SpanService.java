@@ -14,7 +14,6 @@ import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUs
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.IdentifierMismatchException;
-import com.comet.opik.api.events.PartialSpanCreated;
 import com.comet.opik.api.events.SpansCreated;
 import com.comet.opik.api.events.SpansDeleted;
 import com.comet.opik.api.events.SpansUpdated;
@@ -22,6 +21,8 @@ import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
 import com.comet.opik.domain.attachment.AttachmentUtils;
+import com.comet.opik.domain.cost.ModelPriceService;
+import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils.WorkspaceProjectCount;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -29,7 +30,6 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.BinaryOperatorUtils;
-import com.comet.opik.utils.WeeklyPartitions;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
@@ -40,6 +40,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -86,6 +87,7 @@ public class SpanService {
     private final @NonNull DeletionEventDAO deletionEventDAO;
     private final @NonNull SpanWeeksDAO spanWeeksDAO;
     private final @NonNull @Config OpikConfiguration config;
+    private final @NonNull ModelPriceService modelPriceService;
 
     @WithSpan
     public Mono<Span.SpanPage> find(int page, int size, @NonNull SpanSearchCriteria searchCriteria) {
@@ -96,9 +98,8 @@ public class SpanService {
                         .flatMap(spanPage -> {
                             // If stripAttachments=false, reinject attachments into all spans
                             if (!resolvedCriteria.stripAttachments()) {
-                                return Flux.fromIterable(spanPage.content())
-                                        .concatMap(span -> attachmentReinjectorService.reinjectAttachments(span,
-                                                !resolvedCriteria.stripAttachments()))
+                                return attachmentReinjectorService
+                                        .reinjectSpans(Flux.fromIterable(spanPage.content()))
                                         .collectList()
                                         .map(reinjectedSpans -> spanPage.toBuilder()
                                                 .content(reinjectedSpans)
@@ -147,8 +148,7 @@ public class SpanService {
 
         log.info("Getting spans for '{}' traces", traceIds.size());
 
-        return spanDAO.getByTraceIds(traceIds)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByTraceIds(traceIds));
     }
 
     /**
@@ -176,8 +176,7 @@ public class SpanService {
 
         log.info("Getting '{}' spans by IDs", ids.size());
 
-        return spanDAO.getByIds(ids)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByIds(ids));
     }
 
     @WithSpan
@@ -229,7 +228,8 @@ public class SpanService {
                                 .projectId(project.id())
                                 .projectName(projectName)
                                 .build();
-                        return spanDAO.insert(processedSpan)
+                        return priceLayersFor(List.of(processedSpan))
+                                .flatMap(priceLayers -> spanDAO.insert(processedSpan, priceLayers))
                                 .doOnSuccess(__ -> eventBus.post(
                                         new SpansCreated(List.of(savedSpan), workspaceId, userName, workspaceName)))
                                 .thenReturn(processedSpan.id());
@@ -296,31 +296,10 @@ public class SpanService {
             // Strip attachments OUTSIDE the database transaction
             return attachmentStripperService.stripAttachments(
                     spanUpdate, id, workspaceId, userName, projectName)
-                    .flatMap(processedUpdate -> spanDAO.partialInsert(id, project.id(), processedUpdate))
-                    .doOnSuccess(__ -> eventBus.post(
-                            new PartialSpanCreated(id, spanUpdate.traceId(), project.id(), workspaceId, userName)));
+                    .flatMap(processedUpdate -> priceLayersFor(processedUpdate)
+                            .flatMap(priceLayers -> spanDAO.partialInsert(id, project.id(), processedUpdate,
+                                    priceLayers)));
         });
-    }
-
-    /**
-     * Records in span_weeks the weekly partition each written span is stored in, one row per distinct
-     * (project, trace, week). Spans missing an id, trace or project carry nothing to index and are skipped. A no-op
-     * while {@code databaseAnalyticsDataModel.spanWeeksWriteEnabled} is off.
-     */
-    public Mono<Void> registerWeeks(List<Span> spans) {
-        if (CollectionUtils.isEmpty(spans) || !config.getDatabaseAnalyticsDataModel().spanWeeksWriteEnabled()) {
-            return Mono.empty();
-        }
-        List<SpanWeek> rows = spans.stream()
-                .filter(span -> span.id() != null && span.traceId() != null && span.projectId() != null)
-                .map(span -> SpanWeek.builder()
-                        .projectId(span.projectId())
-                        .traceId(span.traceId())
-                        .idWeek(WeeklyPartitions.storedPartitionOf(span.id()))
-                        .build())
-                .distinct()
-                .toList();
-        return spanWeeksDAO.insert(rows).then();
     }
 
     public Mono<List<SpanWeek>> getWeeksByTraceIds(Set<UUID> traceIds) {
@@ -390,7 +369,8 @@ public class SpanService {
                     spanUpdate, id, workspaceId, userName, projectName)
                     .flatMap(processedUpdate ->
             // Step 3: Update the span in database transaction
-            spanDAO.update(id, processedUpdate, existingSpan)
+            priceLayersFor(processedUpdate)
+                    .flatMap(priceLayers -> spanDAO.update(id, processedUpdate, existingSpan, priceLayers))
                     .flatMap(updateResult -> {
                         // Step 4: Delete only auto-stripped attachments from the old data
                         // User-uploaded attachments are preserved unless explicitly removed by user
@@ -470,10 +450,24 @@ public class SpanService {
 
                     return resolveProjects
                             .flatMap(this::stripAttachmentsFromSpanBatch)
-                            .flatMap(spans -> spanDAO.batchInsert(spans)
+                            .flatMap(spans -> priceLayersFor(spans)
+                                    .flatMap(priceLayers -> spanDAO.batchInsert(spans, priceLayers))
                                     .doOnSuccess(__ -> eventBus.post(
                                             new SpansCreated(spans, workspaceId, userName, workspaceName))));
                 }));
+    }
+
+    // Loaded once per write and only when a span has usage to price, so spans that need no price cost no lookup.
+    private Mono<PriceLayers> priceLayersFor(List<Span> spans) {
+        boolean anyToPrice = spans.stream()
+                .anyMatch(span -> span.totalEstimatedCost() == null && MapUtils.isNotEmpty(span.usage()));
+        return anyToPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
+    }
+
+    private Mono<PriceLayers> priceLayersFor(SpanUpdate spanUpdate) {
+        boolean toPrice = spanUpdate.totalEstimatedCost() == null
+                && (spanUpdate.usage() != null || spanUpdate.model() != null || spanUpdate.provider() != null);
+        return toPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<List<Span>> stripAttachmentsFromSpanBatch(List<Span> spans) {

@@ -7,6 +7,7 @@ import { GoogleColabCardCoreProps } from "@/types/shared";
 import { InviteDevButtonProps } from "@/plugins/comet/InviteDevButton";
 import { CollaboratorsTabTriggerProps } from "@/plugins/comet/CollaboratorsTabTrigger";
 import { BillingLinkProps } from "@/plugins/comet/BillingLink";
+import { OpikCostCenterLinkProps } from "@/plugins/comet/OpikCostCenterLink";
 import { BridgeSurface, ExplainButtonProps } from "@/types/assistant-sidebar";
 import type { McpInstallRoutesProps } from "@/v2/pages-shared/traces/TraceDetailsPanel/McpHint/types";
 import {
@@ -26,6 +27,7 @@ type PluginStore = {
   GoogleColabCard: React.ComponentType<GoogleColabCardCoreProps> | null;
   RetentionBanner: React.ComponentType<{
     onChangeHeight: (height: number) => void;
+    hidden?: boolean;
   }> | null;
   InviteDevButton: React.ComponentType<InviteDevButtonProps> | null;
   CollaboratorsTab: React.ComponentType | null;
@@ -43,8 +45,12 @@ type PluginStore = {
   AssistantDebugInfo: React.ComponentType | null;
   UpgradeButton: React.ComponentType | null;
   BillingLink: React.ComponentType<BillingLinkProps> | null;
+  OpikCostCenterLink: React.ComponentType<OpikCostCenterLinkProps> | null;
   sendOnboardingEmail: ((email: string) => Promise<void>) | null;
   getOllieCredits:
+    | ((workspaceName: string, signal?: AbortSignal) => Promise<boolean>)
+    | null;
+  getGuardrailsEnabled:
     | ((workspaceName: string, signal?: AbortSignal) => Promise<boolean>)
     | null;
   init: unknown;
@@ -74,8 +80,10 @@ const PLUGIN_NAMES = [
   "AssistantDebugInfo",
   "UpgradeButton",
   "BillingLink",
+  "OpikCostCenterLink",
   "sendOnboardingEmail",
   "getOllieCredits",
+  "getGuardrailsEnabled",
   "init",
 ];
 
@@ -121,8 +129,10 @@ const usePluginsStore = create<PluginStore>((set) => ({
   AssistantDebugInfo: null,
   UpgradeButton: null,
   BillingLink: null,
+  OpikCostCenterLink: null,
   sendOnboardingEmail: null,
   getOllieCredits: null,
+  getGuardrailsEnabled: null,
   init: null,
   collectRoutes: (parents) =>
     ACTIVE_MANIFESTS.flatMap((manifest) => manifest.routes?.(parents) ?? []),

@@ -31,6 +31,10 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean guardrailsEnabled;
     @JsonProperty
+    @NotNull boolean guardrailsValidationsEnabled;
+    @JsonProperty
+    @NotNull boolean guardrailsFineTuningEnabled;
+    @JsonProperty
     @NotNull boolean opikAIEnabled;
     @JsonProperty
     @NotNull boolean alertsEnabled;
@@ -40,6 +44,15 @@ public class ServiceTogglesConfig {
     @NotNull boolean exportEnabled;
     @JsonProperty
     @NotNull boolean costIntelligenceEnabled;
+    @JsonProperty
+    @NotNull boolean modelPricesEnabled;
+    // Needs modelPricesEnabled.
+    @JsonProperty
+    @NotNull boolean customRatesEnabled;
+    // Comma-separated organization ids custom rates are limited to; blank means every organization. Not sent to the
+    // frontend, which reads whether its own organization has custom rates from the model prices list.
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    String customRatesOrganizations;
     @JsonProperty
     @NotNull boolean datasetVersioningEnabled;
     @JsonProperty
@@ -73,8 +86,6 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
-    @NotNull boolean onlineScoringTracingEnabled;
-    @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
     @JsonProperty
     @NotNull boolean eventBridgeAlertsEnabled;
@@ -88,6 +99,13 @@ public class ServiceTogglesConfig {
     @With
     @Getter(AccessLevel.NONE)
     boolean customChartsEnabledForWorkspace;
+
+    // Set per request by the toggles endpoint, never from config, like customChartsEnabledForWorkspace: topics.enabled
+    // and the caller's workspace eligible for topics. False means the topics read API answers 501 or status disabled.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
+    boolean topicsEnabled;
 
     @JsonIgnore
     public boolean isAgentInsightsActive() {

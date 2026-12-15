@@ -50,7 +50,7 @@ def reconstruct_previous_test_results(
     dataset_items_by_id = {item["id"]: item for item in dataset_.get_items()}
     results: List[test_result_module.TestResult] = []
 
-    for experiment_item_content in experiment.get_items():
+    for experiment_item_content in experiment.get_items(max_results=None):
         # Direct ``output is None`` check (rather than going through
         # ``is_trial_fully_completed``) so mypy can narrow the type for
         # the ``TestCase(...)`` call below.

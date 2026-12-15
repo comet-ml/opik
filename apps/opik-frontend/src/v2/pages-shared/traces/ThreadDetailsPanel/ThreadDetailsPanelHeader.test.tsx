@@ -55,7 +55,7 @@ vi.mock("@/hooks/useThreadMedia", () => ({
 
 const THREAD_ID = "e5ff6303-d9af-45da-ab83-2f862e478ef0";
 
-const renderPanel = (props = {}) => {
+const renderPanel = (props = {}, permissions = DEFAULT_PERMISSIONS) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -63,7 +63,7 @@ const renderPanel = (props = {}) => {
   return render(
     <QueryClientProvider client={queryClient}>
       <QueryParamProvider adapter={WindowHistoryAdapter}>
-        <PermissionsProvider value={DEFAULT_PERMISSIONS}>
+        <PermissionsProvider value={permissions}>
           <TooltipProvider>
             <ThreadDetailsPanel
               projectId="test-project-id"
@@ -130,5 +130,24 @@ describe("ThreadDetailsPanel header", () => {
     openActionsMenu();
 
     expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+  });
+
+  it("hides the delete entry when the user cannot delete traces", () => {
+    renderPanel(
+      {},
+      {
+        ...DEFAULT_PERMISSIONS,
+        permissions: {
+          ...DEFAULT_PERMISSIONS.permissions,
+          canDeleteTraces: false,
+        },
+      },
+    );
+    openActionsMenu();
+
+    expect(screen.getByText("Export as CSV")).toBeTruthy();
+    expect(screen.getByText("Export as JSON")).toBeTruthy();
+    expect(screen.queryByText("Delete")).toBeNull();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
   });
 });

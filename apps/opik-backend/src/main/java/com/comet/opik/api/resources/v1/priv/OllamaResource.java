@@ -8,6 +8,8 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.OllamaService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -42,6 +44,7 @@ public class OllamaResource {
     private final @NonNull OllamaService ollamaService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull OpikConfiguration config;
+    private final @NonNull ProviderBaseUrlGuard providerBaseUrlGuard;
 
     private boolean isOllamaEnabled() {
         return config.getServiceToggles() != null
@@ -72,8 +75,11 @@ public class OllamaResource {
 
         log.info("Testing Ollama connection for workspace '{}'",
                 requestContext.get().getWorkspaceName());
+        providerBaseUrlGuard.validate(request.baseUrl());
 
         OllamaConnectionTestResponse response = ollamaService.testConnection(request.baseUrl(), request.apiKey())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
 
         if (response != null && !response.connected()) {
@@ -106,8 +112,11 @@ public class OllamaResource {
 
         log.info("Fetching Ollama models for workspace '{}'",
                 requestContext.get().getWorkspaceName());
+        providerBaseUrlGuard.validate(request.baseUrl());
 
         List<OllamaModel> models = ollamaService.listModels(request.baseUrl(), request.apiKey())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
                 .block();
         return Response.ok(models).build();
     }

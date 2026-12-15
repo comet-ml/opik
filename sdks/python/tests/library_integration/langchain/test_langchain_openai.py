@@ -29,7 +29,7 @@ LANGCHAIN_OPENAI_VERSION_NEWER_THAN_0_3_35 = (
 
 
 @pytest.mark.parametrize(
-    "llm_model, expected_input_prompt, expected_usage, stream_usage",
+    "llm_model, expected_input_prompt, expected_usage",
     [
         # Legacy langchain_openai.OpenAI is intentionally dropped — it hits the
         # v1/completions endpoint which doesn't serve chat-only models like
@@ -38,13 +38,6 @@ LANGCHAIN_OPENAI_VERSION_NEWER_THAN_0_3_35 = (
             langchain_openai.ChatOpenAI,
             "Given the title of play, write a synopsys for that. Title: Documentary about Bigfoot in Paris.",
             EXPECTED_FULL_OPENAI_USAGE_LOGGED_FORMAT,
-            False,
-        ),
-        (
-            langchain_openai.ChatOpenAI,
-            "Given the title of play, write a synopsys for that. Title: Documentary about Bigfoot in Paris.",
-            EXPECTED_FULL_OPENAI_USAGE_LOGGED_FORMAT,
-            True,
         ),
     ],
 )
@@ -54,16 +47,13 @@ def test_langchain__openai_llm_is_used__token_usage_is_logged__happyflow(
     llm_model,
     expected_input_prompt,
     expected_usage,
-    stream_usage,
 ):
     llm_args = {
-        "model": llm_constants.OPENAI_GPT_NANO,
+        "model": llm_constants.OPENAI_GPT_LUNA,
         "max_tokens": 10,
         "reasoning_effort": llm_constants.OPENAI_REASONING_EFFORT,
         "name": "custom-openai-llm-name",
     }
-    if stream_usage is True:
-        llm_args["stream_usage"] = stream_usage
 
     llm = llm_model(**llm_args)
 
@@ -127,7 +117,7 @@ def test_langchain__openai_llm_is_used__token_usage_is_logged__happyflow(
                 usage=expected_usage,
                 spans=[],
                 provider="openai",
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 source="sdk",
             ),
         ],
@@ -149,7 +139,7 @@ def test_langchain__openai_llm_is_used__sync_stream__token_usage_is_logged__happ
     )
 
     model = langchain_openai.ChatOpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_LUNA,
         max_tokens=10,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         name="custom-openai-llm-name",
@@ -231,7 +221,7 @@ def test_langchain__openai_llm_is_used__sync_stream__token_usage_is_logged__happ
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 type="llm",
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 usage=ANY_DICT.containing(EXPECTED_SHORT_OPENAI_USAGE_LOGGED_FORMAT),
                 source="sdk",
@@ -263,7 +253,7 @@ def test_langchain__openai_llm_is_used__async_astream__no_token_usage_is_logged_
     )
 
     model = langchain_openai.ChatOpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_LUNA,
         max_tokens=10,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         name="custom-openai-llm-name",
@@ -345,7 +335,7 @@ def test_langchain__openai_llm_is_used__async_astream__no_token_usage_is_logged_
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 type="llm",
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 usage=None,
                 spans=[],
@@ -374,7 +364,7 @@ def test_langchain__openai_llm_is_used__sync_stream__no_token_usage_is_logged__h
     )
 
     model = langchain_openai.ChatOpenAI(
-        model=llm_constants.OPENAI_GPT_NANO,
+        model=llm_constants.OPENAI_GPT_LUNA,
         max_tokens=10,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         name="custom-openai-llm-name",
@@ -460,7 +450,7 @@ def test_langchain__openai_llm_is_used__sync_stream__no_token_usage_is_logged__h
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 type="llm",
-                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_NANO),
+                model=ANY_STRING.starting_with(llm_constants.OPENAI_GPT_LUNA),
                 provider="openai",
                 usage=None,
                 spans=[],

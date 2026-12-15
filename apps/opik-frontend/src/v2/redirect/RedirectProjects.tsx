@@ -35,7 +35,12 @@ const RedirectProjects = () => {
   }, [projectByName?.id, workspaceName, navigate]);
 
   if (query.id) {
-    return <Navigate to={`/${workspaceName}/projects/${query.id}/home`} />;
+    return (
+      <Navigate
+        to="/$workspaceName/projects/$projectId/home"
+        params={{ workspaceName, projectId: query.id }}
+      />
+    );
   }
 
   if (!isPendingProjectByName && !projectByName) {

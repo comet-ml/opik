@@ -544,3 +544,261 @@ def test_aggregate__call_id_arrives_after_its_arguments__still_reported() -> Non
             "type": "function",
         }
     ]
+
+
+def test_aggregate__azure_filter_chunk_first__keeps_model_id_and_created() -> None:
+    """Azure OpenAI opens a stream with a prompt-annotation chunk: empty id and
+    model, created 0, no choices."""
+    azure_filter_chunk = ChatCompletionChunk.model_construct(
+        id="",
+        model="",
+        object="",
+        created=0,
+        choices=[],
+        system_fingerprint=None,
+        usage=None,
+    )
+    stream = [
+        azure_filter_chunk,
+        _chunk([(0, None, _delta(role="assistant", content="Hello"))]),
+        _chunk([(0, "stop", _delta())]),
+        _chunk(
+            [],
+            usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+        ),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    dumped = aggregated.model_dump()
+    assert dumped["model"] == MODEL
+    assert dumped["id"] == CHUNK_ID
+    assert dumped["created"] == CREATED
+    assert _message(aggregated) == {"role": "assistant", "content": "Hello"}
+    assert dumped["usage"]["total_tokens"] == 6
+
+
+def test_aggregate__metadata_split_across_chunks__first_non_empty_kept() -> None:
+    def metadata_chunk(**fields: Any) -> ChatCompletionChunk:
+        values: Dict[str, Any] = {
+            "id": "",
+            "model": "",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "choices": [],
+            "system_fingerprint": None,
+            "usage": None,
+        }
+        values.update(fields)
+        return ChatCompletionChunk.model_construct(**values)
+
+    stream = [
+        metadata_chunk(model=MODEL),
+        metadata_chunk(id=CHUNK_ID, created=CREATED),
+        metadata_chunk(
+            id="chatcmpl-later",
+            model="later-model",
+            created=CREATED + 1,
+            system_fingerprint="fp_first",
+        ),
+        metadata_chunk(system_fingerprint="fp_later"),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    dumped = aggregated.model_dump()
+    assert dumped["model"] == MODEL
+    assert dumped["id"] == CHUNK_ID
+    assert dumped["created"] == CREATED
+    assert dumped["system_fingerprint"] == "fp_first"
+
+
+def test_aggregate__stream_with_two_choices__keeps_each_choice_apart() -> None:
+    """With `n=2` each chunk carries one choice's delta, named by its index."""
+    stream = [
+        _chunk([(0, None, _delta(role="assistant", content=""))]),
+        _chunk([(1, None, _delta(role="assistant", content=""))]),
+        _chunk([(0, None, _delta(content="Hello"))]),
+        _chunk([(1, None, _delta(content="Hi"))]),
+        _chunk([(0, None, _delta(content=" world"))]),
+        _chunk([(1, None, _delta(content=" there"))]),
+        _chunk([(0, "stop", _delta())]),
+        _chunk([(1, "length", _delta())]),
+        _chunk(
+            [],
+            usage={"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+        ),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump()["choices"] == [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "Hello world"},
+            "finish_reason": "stop",
+        },
+        {
+            "index": 1,
+            "message": {"role": "assistant", "content": "Hi there"},
+            "finish_reason": "length",
+        },
+    ]
+
+
+def test_aggregate__two_choices_with_tool_calls__each_keeps_its_own_call() -> None:
+    """Tool call index 0 of choice 1 is a different call from index 0 of choice 0."""
+    stream = [
+        _chunk(
+            [
+                (
+                    0,
+                    None,
+                    _delta(
+                        role="assistant",
+                        tool_calls=[
+                            _tool_call(
+                                0,
+                                call_id="call_c0",
+                                call_type="function",
+                                name="get_weather",
+                                arguments=WEATHER_ARGS_PART_1,
+                            )
+                        ],
+                    ),
+                )
+            ]
+        ),
+        _chunk(
+            [
+                (
+                    1,
+                    None,
+                    _delta(
+                        role="assistant",
+                        tool_calls=[
+                            _tool_call(
+                                0,
+                                call_id="call_c1",
+                                call_type="function",
+                                name="get_weather",
+                                arguments=CITY_ARGS,
+                            )
+                        ],
+                    ),
+                )
+            ]
+        ),
+        _chunk(
+            [
+                (
+                    0,
+                    None,
+                    _delta(tool_calls=[_tool_call(0, arguments=WEATHER_ARGS_PART_2)]),
+                )
+            ]
+        ),
+        _chunk([(0, "tool_calls", _delta())]),
+        _chunk([(1, "tool_calls", _delta())]),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    choices = aggregated.model_dump()["choices"]
+    assert [choice["message"]["tool_calls"] for choice in choices] == [
+        [
+            {
+                "id": "call_c0",
+                "type": "function",
+                "function": {"name": "get_weather", "arguments": WEATHER_ARGS},
+            }
+        ],
+        [
+            {
+                "id": "call_c1",
+                "type": "function",
+                "function": {"name": "get_weather", "arguments": CITY_ARGS},
+            }
+        ],
+    ]
+
+
+def _compatible_chunk(
+    delta: Dict[str, Any], finish_reason: Optional[str] = None
+) -> ChatCompletionChunk:
+    """Parse a chunk the way the SDK does, keeping fields it does not declare."""
+    return ChatCompletionChunk.model_validate(
+        {
+            "id": CHUNK_ID,
+            "object": "chat.completion.chunk",
+            "created": CREATED,
+            "model": MODEL,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+    )
+
+
+def test_aggregate__compatible_stream_with_reasoning_content__keeps_the_reasoning() -> (
+    None
+):
+    chunks = [
+        _compatible_chunk({"role": "assistant", "reasoning_content": "2 + 2"}),
+        _compatible_chunk({"reasoning_content": " is 4."}),
+        _compatible_chunk({"content": "4"}),
+        _compatible_chunk({}, finish_reason="stop"),
+    ]
+
+    message = _message(chat_completion_chunks_aggregator.aggregate(chunks))
+
+    non_streamed_message = ChatCompletionMessage.model_validate(
+        {"role": "assistant", "content": "4", "reasoning_content": "2 + 2 is 4."}
+    ).model_dump(exclude_none=True)
+    assert message == non_streamed_message
+
+
+def test_aggregate__compatible_stream_with_reasoning__keeps_the_reasoning() -> None:
+    chunks = [
+        _compatible_chunk({"role": "assistant", "reasoning": "Think"}),
+        _compatible_chunk({"reasoning": "ing."}),
+        _compatible_chunk({"content": "Done"}),
+        _compatible_chunk({}, finish_reason="stop"),
+    ]
+
+    message = _message(chat_completion_chunks_aggregator.aggregate(chunks))
+
+    assert message["reasoning"] == "Thinking."
+    assert message["content"] == "Done"
+
+
+def test_aggregate__two_choices_with_reasoning__each_keeps_its_own_reasoning() -> None:
+    chunks = [
+        ChatCompletionChunk.model_validate(
+            {
+                "id": CHUNK_ID,
+                "object": "chat.completion.chunk",
+                "created": CREATED,
+                "model": MODEL,
+                "choices": [{"index": index, "delta": delta, "finish_reason": None}],
+            }
+        )
+        for index, delta in [
+            (0, {"role": "assistant", "reasoning_content": "First "}),
+            (1, {"role": "assistant", "reasoning_content": "Second "}),
+            (0, {"reasoning_content": "thought.", "content": "A"}),
+            (1, {"reasoning_content": "thought.", "content": "B"}),
+        ]
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(chunks)
+
+    assert aggregated is not None
+    messages = [choice["message"] for choice in aggregated.choices]
+    assert [m["reasoning_content"] for m in messages] == [
+        "First thought.",
+        "Second thought.",
+    ]
+    assert [m["content"] for m in messages] == ["A", "B"]

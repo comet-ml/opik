@@ -6,6 +6,7 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType.Constants;
+import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.resources.v1.events.tools.CompressionTier;
 import com.comet.opik.api.resources.v1.events.tools.EntityRef;
@@ -19,8 +20,10 @@ import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentUtils;
+import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
 import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
@@ -29,7 +32,7 @@ import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
+import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.utils.HttpStatusRetryability;
 import com.comet.opik.utils.JsonUtils;
@@ -92,6 +95,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     private final OnlineEvaluationRecorder onlineEvaluationRecorder;
     private final AttachmentService attachmentService;
     private final DecisionScoringService decisionScoringService;
+    private final OnlineScoringStatusService scoringStatusService;
+    private final ModelPriceService modelPriceService;
     private final LongCounter routingDecisions;
 
     @Inject
@@ -110,9 +115,12 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
             @NonNull OpikConfiguration opikConfiguration,
             @NonNull OnlineEvaluationRecorder onlineEvaluationRecorder,
             @NonNull AttachmentService attachmentService,
-            @NonNull DecisionScoringService decisionScoringService) {
+            @NonNull DecisionScoringService decisionScoringService,
+            @NonNull OnlineScoringStatusService scoringStatusService,
+            @NonNull ModelPriceService modelPriceService) {
         super(config, redisson, feedbackScoreService, traceService, spanService,
                 LLM_AS_JUDGE, Constants.LLM_AS_JUDGE);
+        this.modelPriceService = modelPriceService;
         this.aiProxyService = aiProxyService;
         this.userFacingLogger = UserFacingLoggingFactory.getLogger(OnlineScoringLlmAsJudgeScorer.class);
         this.llmProviderFactory = llmProviderFactory;
@@ -125,6 +133,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
         this.onlineEvaluationRecorder = onlineEvaluationRecorder;
         this.attachmentService = attachmentService;
         this.decisionScoringService = decisionScoringService;
+        this.scoringStatusService = scoringStatusService;
         this.routingDecisions = GlobalOpenTelemetry.getMeter(ONLINE_SCORING_NAMESPACE)
                 .counterBuilder("online_scoring_agentic_routing_total")
                 .setDescription("Agentic vs inline routing decisions per evaluation, by trigger and workspace")
@@ -214,12 +223,21 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                 .put(RequestContext.USER_NAME, message.userName())));
     }
 
+    @Override
+    protected Mono<Void> onRetrying(TraceToScoreLlmAsJudge message, Throwable error, int deliveryCount,
+            int maxDeliveries) {
+        return scoringStatusService.recordRetrying(message.trace(), message.workspaceId(), message.ruleId(),
+                isSuiteAssertion(message), OnlineScoringStatusService.reasonOf(error), deliveryCount, maxDeliveries);
+    }
+
     // Without this, a suite assertion the judge never scored leaves its item with no result and the
     // assertion counter above zero, so the experiment stays "running" forever.
     @Override
     protected Mono<Void> onRetired(TraceToScoreLlmAsJudge message, Throwable error) {
-        if (!TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY.equals(message.categoryName())) {
-            return Mono.empty();
+        var recordFailed = scoringStatusService.recordFailed(message.trace(), message.workspaceId(),
+                message.ruleId(), isSuiteAssertion(message), OnlineScoringStatusService.reasonOf(error));
+        if (!isSuiteAssertion(message)) {
+            return recordFailed;
         }
         var trace = message.trace();
         var reason = unevaluatedReason(message, error);
@@ -238,7 +256,23 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
         Mono<Void> storeUnevaluated = unevaluated.isEmpty()
                 ? Mono.empty()
                 : storeScores(unevaluated, trace, message.userName(), message.workspaceId()).then();
-        return storeUnevaluated.then(finishAssertion(message));
+        return recordFailed.then(storeUnevaluated).then(finishAssertion(message));
+    }
+
+    /** Whatever the judge left unscored, a retry would leave unscored too, so the rule is done with the trace. */
+    private Mono<Void> recordScoredOrSkipped(TraceToScoreLlmAsJudge message, List<FeedbackScoreBatchItem> scores) {
+        var stored = scores.stream().map(FeedbackScoreBatchItem::name).collect(Collectors.toSet());
+        boolean allScored = Optional.ofNullable(message.llmAsJudgeCode().schema()).orElse(List.of()).stream()
+                .map(score -> message.scoreNameMapping().getOrDefault(score.name(), score.name()))
+                .allMatch(stored::contains);
+        return allScored
+                ? scoringStatusService.clear(message.trace(), message.workspaceId(), message.ruleId())
+                : scoringStatusService.recordSkipped(message.trace(), message.workspaceId(), message.ruleId(),
+                        isSuiteAssertion(message), Reason.NO_SCORE);
+    }
+
+    private static boolean isSuiteAssertion(TraceToScoreLlmAsJudge message) {
+        return TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY.equals(message.categoryName());
     }
 
     private static String unevaluatedReason(TraceToScoreLlmAsJudge message, Throwable error) {
@@ -283,35 +317,34 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 .flatMap(fetched -> fetched.hasError()
                         ? recorder.<FeedbackScoreBatchItem>monitor(Mono.error(fetched.getThrowable()))
                         : judgeFallingBackToNextModel(message, fetched.get(), mdc, recorder))
+                .defaultIfEmpty(List.of())
                 // Nothing to store when the evaluation was skipped or yielded no readable score; the skip or the
                 // response issues were already logged, so don't follow them with a success line.
-                .filter(scores -> !scores.isEmpty())
-                .flatMap(scores -> storeScores(scores, trace, message.userName(), message.workspaceId()))
-                .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger
-                        .info("Scores for traceId '{}' stored successfully:\n\n{}", trace.id(), loggedScores)))
-                .doOnError(withMdc(mdc, error -> userFacingLogger
-                        .error("Unexpected error while scoring traceId '{}' with rule '{}': \n\n{}",
-                                trace.id(), message.ruleName(),
-                                Optional.ofNullable(error.getCause()).map(Throwable::getMessage)
-                                        .orElse(error.getMessage()))))
+                .flatMap(scores -> (scores.isEmpty()
+                        ? Mono.<Void>empty()
+                        : storeScores(scores, trace, message.userName(), message.workspaceId())
+                                .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger.info(
+                                        "Scores for traceId '{}' stored successfully:\n\n{}", trace.id(),
+                                        loggedScores)))
+                                .then())
+                        .then(recordScoredOrSkipped(message, scores)))
+                .doOnError(withMdc(mdc,
+                        error -> logScoringFailure(userFacingLogger, "traceId", trace.id(), message.ruleName(), error)))
                 .then();
     }
 
     // Monitoring recorder for the evaluation loop (OPIK-6994): one hidden source=evaluator trace per
-    // evaluation, one llm span per LLM round. NOOP when the toggle is off — the evaluation then runs
-    // exactly as before with no extra writes.
+    // evaluation, one llm span per LLM round.
     private EvaluationRecorder beginRecorder(TraceToScoreLlmAsJudge message) {
-        return serviceTogglesConfig.isOnlineScoringTracingEnabled()
-                ? onlineEvaluationRecorder.begin(message.trace(), message.ruleId(), message.ruleName(),
-                        message.llmAsJudgeCode().model().name(), message.workspaceId(), message.userName())
-                : EvaluationRecorder.NOOP;
+        return onlineEvaluationRecorder.begin(message.trace(), message.ruleId(), message.ruleName(),
+                message.llmAsJudgeCode().model().name(), message.workspaceId(), message.userName());
     }
 
     private Mono<List<FeedbackScoreBatchItem>> judge(TraceToScoreLlmAsJudge message, List<Span> spans,
             Map<String, String> mdc, EvaluationRecorder recorder) {
-        // Decisions models (Jev) have no chat, tools or structured output: one Decisions API call answers every
-        // score, so they skip the chat judge's agentic routing. Rule validation keeps {{trace}} out of their prompts.
-        boolean decisionModel = OpenRouterDecisionModel.isDecisionModel(message.llmAsJudgeCode().model().name());
+        // Decisions models have no chat, tools or structured output: one Decisions API call answers every score, so
+        // they skip the chat judge's agentic routing. Rule validation keeps {{trace}} out of their prompts.
+        boolean decisionModel = DecisionModels.isDecisionsRule(message.llmAsJudgeCode().model());
         return recorder.monitor(decisionModel
                 ? evaluateWithDecisionModel(message, spans, mdc, recorder)
                 : evaluateWithChatModel(message, spans, mdc, recorder));
@@ -434,11 +467,18 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     private Mono<List<FeedbackScoreBatchItem>> evaluate(TraceToScoreLlmAsJudge message, List<Span> spans,
             String traceStructureJson, JsonNode prebuiltFullJson, boolean referencesTrace, Map<String, String> mdc,
             EvaluationRecorder recorder) {
-        var trace = message.trace();
         // One guard per trace evaluation; UNLIMITED when the rule sets no maxCostUsd. Charges every
         // LLM call (initial + tool rounds + wrap-up) and tells the tool loop when to start wrapping up.
-        var costGuard = BudgetGuard.create(message.llmAsJudgeCode().maxCostUsd(),
-                message.llmAsJudgeCode().model().name(), llmProviderFactory);
+        return BudgetGuard.load(message.llmAsJudgeCode().maxCostUsd(), message.llmAsJudgeCode().model().name(),
+                llmProviderFactory, modelPriceService)
+                .flatMap(costGuard -> evaluate(message, spans, traceStructureJson, prebuiltFullJson, referencesTrace,
+                        mdc, recorder, costGuard));
+    }
+
+    private Mono<List<FeedbackScoreBatchItem>> evaluate(TraceToScoreLlmAsJudge message, List<Span> spans,
+            String traceStructureJson, JsonNode prebuiltFullJson, boolean referencesTrace, Map<String, String> mdc,
+            EvaluationRecorder recorder, BudgetGuard costGuard) {
+        var trace = message.trace();
         // Sync prep is CPU-bound (JSON serialization for the size estimate + prompt rendering)
         // — schedule on Schedulers.parallel() so we don't tax the R2DBC scheduler that emits
         // the spans fetch upstream, and don't pin a workersScheduler thread on the inline path.
@@ -523,11 +563,11 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 int estimatedTokens = DecisionScoringService.estimateTokens(request,
                         onlineScoringConfig.getAgenticToolsCharsPerToken());
                 recorder.recordPreparation(spans.size(), estimatedTokens, false);
-                if (DecisionScoringService.exceedsContext(estimatedTokens)) {
+                if (DecisionScoringService.exceedsContext(code.model().name(), estimatedTokens)) {
                     userFacingLogger.warn("Skipped evaluation, the prompt is too large for the decision model,"
                             + " traceId '{}', model '{}', estimated tokens '{}', limit '{}'", trace.id(),
                             code.model().name(),
-                            estimatedTokens, DecisionScoringService.MAX_CONTEXT_TOKENS);
+                            estimatedTokens, DecisionScoringService.maxContextTokens(code.model().name()));
                     return null;
                 }
                 userFacingLogger.info("Sending traceId '{}' to decision model '{}' with '{}' questions", trace.id(),
@@ -606,7 +646,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             + " expression='<path>') for a specific section")
                             .formatted(trace.id(), trace.id());
                     scoreRequest = OnlineScoringEngine.prepareLlmRequest(
-                            message.llmAsJudgeCode(), trace, new InstructionStrategy(),
+                            message.llmAsJudgeCode(), trace,
+                            InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
                             message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
                             traceStructureJson);
                     // The post-tool-loop wrap-up must use the provider-native structured-output
@@ -656,7 +697,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 // be forced to call a tool. Providers that reject a forced choice outright get
                 // AUTO here too — see firstRoundToolChoice.
                 scoreRequest = agenticScoringService.addToolSpecs(scoreRequest,
-                        agenticScoringService.firstRoundToolChoice(llmProviderFactory.getLlmProvider(modelName)));
+                        agenticScoringService.firstRoundToolChoice(llmProviderFactory.getLlmProvider(modelName),
+                                message.llmAsJudgeCode().model()));
             }
 
             // summarizeRequest is cheap (no per-message toString streaming since the chars-count
@@ -718,7 +760,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     boolean shouldFetchSpans(TraceToScoreLlmAsJudge message) {
         String modelName = message.llmAsJudgeCode().model().name();
         // Decisions models never take the agentic path, so only the template can need spans.
-        boolean agenticToolsPathPossible = !OpenRouterDecisionModel.isDecisionModel(modelName)
+        boolean agenticToolsPathPossible = !DecisionModels.isDecisionsRule(message.llmAsJudgeCode().model())
                 && agenticScoringService.supportsToolCalling(llmProviderFactory.getLlmProvider(modelName));
         boolean templateNeedsSpans = OnlineScoringEngine.templateReferencesSpans(
                 message.llmAsJudgeCode().messages(),

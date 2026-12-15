@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import mock_open, patch
 
 import pytest
+import pydantic
 
 from opik.config import CONFIG_FILE_PATH_DEFAULT, OpikConfig
 
@@ -76,6 +77,11 @@ def test_save_to_file_without_api_key(mock_expanduser, mock_open_file):
     assert parsed_config["opik"]["url_override"] == "http://test-url"
     assert parsed_config["opik"]["workspace"] == "test_workspace"
     assert "api_key" not in parsed_config["opik"]
+
+
+def test_default_llm__not_set__is_gpt_6_luna(monkeypatch):
+    monkeypatch.delenv("OPIK_DEFAULT_LLM", raising=False)
+    assert OpikConfig().default_llm == "openai/gpt-6-luna"
 
 
 def test_default_llm_loaded_from_env(monkeypatch):
@@ -157,6 +163,65 @@ def test_unset_opik_config_path_uses_default(monkeypatch):
     assert config.config_file_fullpath == Path(CONFIG_FILE_PATH_DEFAULT).expanduser()
 
 
+@pytest.mark.parametrize("blank_key", ["", "   ", "\t"])
+def test_blank_opik_api_key_from_env_is_treated_as_missing(monkeypatch, blank_key):
+    """
+    A blank assignment (Windows ``set OPIK_API_KEY=``, a `.env` line with
+    no value) must behave like no key at all; otherwise the key looks
+    configured while an empty Authorization header is sent.
+    """
+    monkeypatch.setenv("OPIK_API_KEY", blank_key)
+
+    config = OpikConfig()
+
+    assert config.api_key is None
+
+
+@pytest.mark.parametrize("blank_key", ["", "   ", "\t"])
+def test_blank_opik_api_key_passed_directly_is_treated_as_missing(blank_key):
+    config = OpikConfig(api_key=blank_key)
+
+    assert config.api_key is None
+
+
+def test_opik_api_key_with_surrounding_whitespace_is_stripped():
+    config = OpikConfig(api_key="  test_api_key  ")
+
+    assert config.api_key == "test_api_key"
+
+
+@pytest.mark.parametrize("non_string_key", [123, True, ["key"]])
+def test_non_string_opik_api_key_raises_validation_error(non_string_key):
+    with pytest.raises(pydantic.ValidationError):
+        OpikConfig(api_key=non_string_key)
+
+
+@pytest.mark.parametrize("blank_key", ["", "   ", "\t"])
+def test_blank_opik_api_key_is_misconfigured_for_cloud(monkeypatch, blank_key):
+    monkeypatch.delenv("OPIK_TRACK_DISABLE", raising=False)
+    monkeypatch.setenv("OPIK_API_KEY", blank_key)
+
+    config = OpikConfig()
+
+    is_misconfigured, diagnostic = config.get_misconfiguration_detection_results()
+    assert is_misconfigured is True
+    assert diagnostic is not None
+    assert "API key must be specified" in diagnostic
+
+
+def test_present_opik_api_key_is_not_misconfigured_for_cloud(monkeypatch):
+    # OPIK_TRACK_DISABLE may be inherited from the shell; remove it so the
+    # result depends only on the key being present.
+    monkeypatch.delenv("OPIK_TRACK_DISABLE", raising=False)
+    monkeypatch.setenv("OPIK_API_KEY", "test_api_key")
+
+    config = OpikConfig()
+
+    assert config.api_key == "test_api_key"
+    is_misconfigured, _ = config.get_misconfiguration_detection_results()
+    assert is_misconfigured is False
+
+
 def test_custom_opik_config_path_is_honored(monkeypatch, tmp_path):
     custom = tmp_path / "custom.opik.config"
     monkeypatch.setenv("OPIK_CONFIG_PATH", str(custom))
@@ -199,3 +264,51 @@ def test_read_config_file_value_with_percent_sign(tmp_path, monkeypatch):
 
     with patch("builtins.open", wraps=io.open):
         assert OpikConfig().project_name == "100% coverage"
+
+
+def test_read_config_file__utf8_bom__values_are_read(tmp_path, monkeypatch):
+    # opik.ps1 creates the file with `Out-File -Encoding UTF8`, which adds a BOM in
+    # Windows PowerShell 5.1. The BOM made every OpikConfig() raise
+    # MissingSectionHeaderError.
+    config_path = tmp_path / "opik.config"
+    config_path.write_bytes(
+        b"\xef\xbb\xbf[opik]\r\n"
+        b"url_override = http://localhost:5173/api/\r\n"
+        b"workspace = my-workspace\r\n"
+    )
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+
+    with patch("builtins.open", wraps=io.open):
+        config = OpikConfig()
+
+    assert config.url_override == "http://localhost:5173/api/"
+    assert config.workspace == "my-workspace"
+
+
+def test_save_to_file__non_ascii_value__read_back_unchanged(tmp_path, monkeypatch):
+    # save_to_file() writes UTF-8, but the file was read with the locale encoding,
+    # so "café" came back as "cafÃ©" where that encoding isn't UTF-8 (Windows).
+    config_path = tmp_path / "opik.config"
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.delenv("OPIK_PROJECT_NAME", raising=False)
+
+    with patch("builtins.open", wraps=io.open):
+        OpikConfig(project_name="café").save_to_file()
+        assert OpikConfig().project_name == "café"
+
+
+def test_read_config_file__legacy_ansi_encoding__values_are_read(tmp_path, monkeypatch):
+    # A file hand-edited in an ANSI editor is not valid UTF-8. It loaded before the
+    # switch to "utf-8-sig", so it must not start crashing OpikConfig().
+    config_path = tmp_path / "opik.config"
+    config_path.write_bytes(b"[opik]\r\nproject_name = caf\xe9\r\n")
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.delenv("OPIK_PROJECT_NAME", raising=False)
+
+    with (
+        patch("builtins.open", wraps=io.open),
+        patch("locale.getpreferredencoding", return_value="cp1252"),
+    ):
+        config = OpikConfig()
+
+    assert config.project_name == "café"

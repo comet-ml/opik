@@ -9,7 +9,8 @@ break existing functionality.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
+import os
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -22,8 +23,9 @@ import datetime
 from opik import exceptions as opik_exceptions
 from opik.api_objects.prompt import base_prompt
 from opik.api_objects.dataset import dataset
+from opik.api_objects.experiment import experiment_item
 from opik.rest_api.types import dataset_version_public
-from . import types as suite_types, converters
+from . import types as suite_types, converters, item_sync
 from .. import validators, execution_policy, rest_operations
 
 
@@ -318,6 +320,47 @@ class TestSuite:
             List of tag strings.
         """
         return self._dataset.get_tags()
+
+    def get_item_experiment_results(
+        self,
+        item_id: str,
+        dataset_versions: Optional[List[str]] = None,
+        max_results: int = 1000,
+    ) -> List[experiment_item.ExperimentItemContent]:
+        """
+        Returns one item's results across every experiment run on this suite.
+
+        Use it to see how a single test case scored over time. Each result is one
+        experiment's run of the item, with its ``experiment_id``, feedback scores,
+        assertion results, output and trace. Results span every version of the item
+        unless ``dataset_versions`` narrows them.
+
+        Args:
+            item_id: The test suite item's id. Must be a UUID.
+            dataset_versions: Test suite version hashes or tags. Only experiments run
+                against one of these versions are included. Defaults to every version.
+            max_results: The maximum number of results to return.
+
+        Returns:
+            List[ExperimentItemContent]: The item's results, one per run: an
+            experiment with ``runs_per_item`` above 1 contributes several.
+            Optimizer trial, mini-batch and mutation experiments are excluded.
+
+        Raises:
+            ValueError: If ``item_id`` is not a UUID.
+            DatasetVersionNotFound: If a version in ``dataset_versions`` does not exist.
+
+        Note:
+            For several items at once, such as every item with a tag, use
+            ``Opik.get_experiments_client().find_experiment_items_for_dataset`` with
+            the suite's name and a ``filter_string`` such as
+            ``'tags contains "team-x"'``.
+        """
+        return self._dataset.get_item_experiment_results(
+            item_id=item_id,
+            dataset_versions=dataset_versions,
+            max_results=max_results,
+        )
 
     def get_current_version_name(self) -> Optional[str]:
         """
@@ -726,6 +769,116 @@ class TestSuite:
         self._dataset.__internal_api__insert_items_as_dataclasses__(
             ds_items, deduplication=deduplication
         )
+
+    def sync(
+        self,
+        items: Union[List[suite_types.TestSuiteItem], str, os.PathLike],
+        *,
+        global_assertions: Optional[List[str]] = None,
+        global_execution_policy: Optional[execution_policy.ExecutionPolicy] = None,
+    ) -> None:
+        """
+        Make the test suite match ``items``, in one new version.
+
+        Items are matched on their ``data``:
+
+        - Same ``data``: the item keeps its id, so its experiment history
+          continues. Its assertions, execution policy and description are
+          updated when they changed.
+        - New or changed ``data``: a new item is created.
+        - Suite items whose ``data`` is not in ``items`` are deleted.
+
+        The suite-level assertions and execution policy are updated in the same
+        version when they are given. No version is created when nothing
+        changed, so it is safe to call on every run, for example to sync test
+        cases kept in a file next to the agent code.
+
+        Args:
+            items: The full list of test cases, or the path to a JSON or YAML
+                file (YAML needs ``pyyaml``). The file has the same item shape
+                as :meth:`insert`, under an ``items`` key, and can set
+                ``global_assertions`` and ``global_execution_policy``::
+
+                    global_assertions:
+                      - The agent is polite.
+                    items:
+                      - description: A refund request
+                        data: {question: How do I get a refund?}
+                        assertions: [The agent explains the refund policy.]
+
+            global_assertions: New suite-level assertions. Not allowed with a
+                file, which sets them itself.
+            global_execution_policy: New suite-level execution policy. Not
+                allowed with a file, which sets it itself.
+        """
+        if isinstance(items, (str, os.PathLike)):
+            if global_assertions is not None or global_execution_policy is not None:
+                raise ValueError(
+                    "Set global_assertions and global_execution_policy in the "
+                    "file when sync gets a file path."
+                )
+            sync_file = item_sync.read_sync_file(items)
+            items = sync_file.items
+            global_assertions = sync_file.global_assertions
+            global_execution_policy = sync_file.global_execution_policy
+
+        validators.validate_suite_items(items)
+        if global_execution_policy is not None:
+            validators.validate_execution_policy(global_execution_policy)
+        evaluators = validators.resolve_evaluators(
+            global_assertions, None, "suite-level assertions"
+        )
+
+        evaluators, global_execution_policy = self._changed_settings(
+            evaluators, global_execution_policy
+        )
+        plan = item_sync.plan_sync(self.get_items(), items)
+        if plan.is_empty() and evaluators is None and global_execution_policy is None:
+            return
+
+        version_info = (
+            self._dataset.get_version_info()
+            or rest_operations.create_initial_test_suite_version(
+                rest_client=self._dataset._rest_client,
+                dataset_id=self._dataset.id,
+                evaluators=evaluators or [],
+                exec_policy=global_execution_policy
+                or execution_policy.DEFAULT_EXECUTION_POLICY.copy(),
+            )
+        )
+
+        rest_operations.apply_test_suite_item_changes(
+            rest_client=self._dataset._rest_client,
+            dataset_id=self._dataset.id,
+            base_version_id=version_info.id,
+            added_items=[
+                self._dataset._item_payload(
+                    converters.suite_item_dict_to_dataset_item(item)
+                )
+                for item in plan.added
+            ],
+            edited_items=[
+                item_sync.edit_payload(item_id, item) for item_id, item in plan.edited
+            ],
+            deleted_ids=plan.deleted_ids,
+            change_description=plan.description(),
+            evaluators=evaluators,
+            exec_policy=global_execution_policy,
+        )
+        self._dataset.__internal_api__hashes_synced__ = False
+
+    def _changed_settings(
+        self,
+        evaluators: Optional[List[LLMJudge]],
+        policy: Optional[execution_policy.ExecutionPolicy],
+    ) -> Tuple[Optional[List[LLMJudge]], Optional[execution_policy.ExecutionPolicy]]:
+        if evaluators is not None and _evaluators_equal(
+            evaluators, self._dataset.get_evaluators()
+        ):
+            evaluators = None
+        if policy == self.get_global_execution_policy():
+            policy = None
+        return evaluators, policy
 
     def __internal_api__run_optimization_suite__(
         self,

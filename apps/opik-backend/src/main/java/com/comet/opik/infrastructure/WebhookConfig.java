@@ -4,10 +4,15 @@ import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.redis.RedisStreamCodec;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.dropwizard.util.DataSize;
+import io.dropwizard.util.DataSizeUnit;
 import io.dropwizard.util.Duration;
+import io.dropwizard.validation.MaxDataSize;
 import io.dropwizard.validation.MaxDuration;
+import io.dropwizard.validation.MinDataSize;
 import io.dropwizard.validation.MinDuration;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -78,9 +83,22 @@ public class WebhookConfig implements StreamConfiguration {
     @Builder.Default
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.RELAXED;
 
+    /** Schemes allowed for webhook URLs, checked in strict mode only. */
+    @Valid @JsonProperty
+    @NotNull private DestinationGuard.Scheme destinationScheme;
+
+    /**
+     * Maximum bytes read from a webhook response body; the rest is discarded. The destination is caller-supplied and the
+     * body is only logged, so it must not flood the logs or memory.
+     */
+    @Valid @JsonProperty
+    @NotNull @MinDataSize(1)
+    @MaxDataSize(value = 64, unit = DataSizeUnit.KIBIBYTES)
+    private DataSize responseBodyMaxSize;
+
     // Debouncing configuration
     @Valid @JsonProperty
-    private DebouncingConfig debouncing = new DebouncingConfig();
+    @NotNull private DebouncingConfig debouncing = new DebouncingConfig();
 
     // Metrics alert job configuration
     @Valid @JsonProperty
@@ -124,12 +142,25 @@ public class WebhookConfig implements StreamConfiguration {
         private Duration bucketTtl = Duration.minutes(3);
 
         @Valid @JsonProperty
+        @NotNull @MinDuration(value = 1, unit = TimeUnit.SECONDS)
+        @MaxDuration(value = 1, unit = TimeUnit.MINUTES)
+        private Duration alertJobInterval;
+
+        @Valid @JsonProperty
         @MinDuration(value = 1, unit = TimeUnit.SECONDS)
         private Duration alertJobTimeout = Duration.seconds(4);
 
         @Valid @JsonProperty
         @MaxDuration(value = 500, unit = TimeUnit.MILLISECONDS)
         private Duration alertJobLockWaitTimeout = Duration.milliseconds(100);
+
+        /** The job must run and finish between a bucket becoming ready and its expiry, or the bucket expires unsent. */
+        @JsonIgnore
+        @AssertTrue(message = "webhook.debouncing.windowSize plus alertJobInterval plus alertJobTimeout must be less than bucketTtl") public boolean isAlertJobIntervalValid() {
+            return windowSize == null || alertJobInterval == null || alertJobTimeout == null || bucketTtl == null
+                    || windowSize.toMilliseconds() + alertJobInterval.toMilliseconds()
+                            + alertJobTimeout.toMilliseconds() < bucketTtl.toMilliseconds();
+        }
     }
 
     /**
