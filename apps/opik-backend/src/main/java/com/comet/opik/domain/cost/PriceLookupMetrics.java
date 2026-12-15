@@ -7,6 +7,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
+import lombok.Builder;
 import lombok.NonNull;
 import org.apache.commons.lang3.StringUtils;
 
@@ -92,17 +93,19 @@ class PriceLookupMetrics {
     }
 
     /** The source a match came from, decided once: the duration's attributes and the counter's, with the name form. */
-    private LookupAttributes attributesOf(Optional<PriceMatch> match) {
+    private MatchAttributes attributesOf(Optional<PriceMatch> match) {
         if (match.isEmpty()) {
-            return new LookupAttributes(noPriceSource, noPrice);
+            return MatchAttributes.builder().source(noPriceSource).lookup(noPrice).build();
         }
         var nameForm = match.get().nameForm();
         return match.get().customRow() != null
-                ? new LookupAttributes(organizationSource, organizationMatches.get(nameForm))
-                : new LookupAttributes(builtInSource, builtInMatches.get(nameForm));
+                ? MatchAttributes.builder().source(organizationSource).lookup(organizationMatches.get(nameForm)).build()
+                : MatchAttributes.builder().source(builtInSource).lookup(builtInMatches.get(nameForm)).build();
     }
 
-    private record LookupAttributes(Attributes source, Attributes lookup) {
+    /** A match's attributes: {@code source} for the duration histogram, {@code lookup} for the counter. */
+    @Builder(toBuilder = true)
+    private record MatchAttributes(@NonNull Attributes source, @NonNull Attributes lookup) {
     }
 
     static void publishGauges(@NonNull Meter meter, @NonNull BooleanSupplier modelPricesEnabled) {
