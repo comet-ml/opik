@@ -146,7 +146,7 @@ def test_evaluate_prompt_supports_multimodal_images(
         messages=MESSAGES,
         scoring_metrics=[metrics.Contains(case_sensitive=False)],
         experiment_name=experiment_name,
-        model="gpt-5-mini",
+        model="gpt-6-luna",
     )
 
     flush_tracker()

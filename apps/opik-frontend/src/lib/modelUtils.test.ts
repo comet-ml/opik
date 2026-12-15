@@ -56,6 +56,7 @@ import {
   setLatestProviderModelsSnapshot,
 } from "@/lib/modelRegistryStore";
 import { getProviderFromModel } from "@/lib/provider";
+import { addRetiredModelsToSnapshot } from "@/testing/retiredModels";
 
 const ANTHROPIC = PROVIDER_TYPE.ANTHROPIC as COMPOSED_PROVIDER_TYPE;
 const OPEN_AI = PROVIDER_TYPE.OPEN_AI as COMPOSED_PROVIDER_TYPE;
@@ -2661,6 +2662,7 @@ describe("an OpenAI or Gemini model reached through OpenRouter", () => {
         })),
       ],
     });
+    addRetiredModelsToSnapshot();
   });
 
   afterEach(() => {
@@ -3404,6 +3406,12 @@ describe("OpenRouter request contract", () => {
     },
   };
 
+  beforeEach(addRetiredModelsToSnapshot);
+
+  afterEach(() => {
+    resetModelRegistryStoreForTesting();
+  });
+
   describe.each<{
     model: PROVIDER_MODEL_TYPE;
     maxTokens: number;
@@ -3611,26 +3619,7 @@ describe("OpenRouter parameters follow the model's OpenRouter lists", () => {
   };
 
   beforeEach(() => {
-    const snapshot = getLatestProviderModelsSnapshot();
-    // The app's store holds the whole registry, models out of the picker included; the static seed only holds the
-    // picker, which drops a model on the day its provider retires it.
-    setLatestProviderModelsSnapshot({
-      ...snapshot,
-      [PROVIDER_TYPE.OPEN_AI]: [
-        ...(snapshot[PROVIDER_TYPE.OPEN_AI] ?? []),
-        {
-          value: PROVIDER_MODEL_TYPE.GPT_O4_MINI,
-          label: PROVIDER_MODEL_TYPE.GPT_O4_MINI,
-        },
-      ],
-      [PROVIDER_TYPE.OPEN_ROUTER]: [
-        ...(snapshot[PROVIDER_TYPE.OPEN_ROUTER] ?? []),
-        {
-          value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
-          label: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
-        },
-      ],
-    });
+    addRetiredModelsToSnapshot();
     setLatestModelFlags(
       new Map(
         Object.entries(LISTS).map(([model, lists]) => [
