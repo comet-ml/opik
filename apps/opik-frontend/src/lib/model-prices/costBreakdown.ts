@@ -328,6 +328,7 @@ export const describePriceType = (tag: PriceTypeTag) => {
 
 const HINT_LABELS: Record<UsageHint, string> = {
   audio: "audio tokens",
+  image: "image tokens",
   reasoning: "reasoning tokens",
   one_hour_cache_write: "1-hour cache writes",
   long_prompt: "prompts above a size tier",
