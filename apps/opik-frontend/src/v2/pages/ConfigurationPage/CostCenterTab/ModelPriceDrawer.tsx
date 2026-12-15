@@ -1030,10 +1030,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const hasRates = customRatesEnabled && kind === "fixed";
-  const canAddPrice =
-    canEdit &&
-    (freeFields.length > 0 ||
-      (hasRates && rateLines.length < MAX_RATES_PER_ROW));
+  const showsAddPrice = canEdit && (freeFields.length > 0 || hasRates);
+  const isAtRateLimit =
+    hasRates && !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
   const lastUpdated =
     loaded.row?.last_updated_at ??
     loaded.row?.created_at ??
@@ -1542,15 +1541,26 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 {warning.message}
               </p>
             ))}
-            {canAddPrice && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={hasRates ? addRate : addLine}
+            {showsAddPrice && (
+              <TooltipWrapper
+                content={
+                  isAtRateLimit
+                    ? `At most ${MAX_RATES_PER_ROW} custom rates`
+                    : undefined
+                }
               >
-                <Plus className="mr-1.5 size-3.5" />
-                Add price
-              </Button>
+                <span className="inline-flex">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isAtRateLimit}
+                    onClick={hasRates ? addRate : addLine}
+                  >
+                    <Plus className="mr-1.5 size-3.5" />
+                    Add price
+                  </Button>
+                </span>
+              </TooltipWrapper>
             )}
           </div>
         )}

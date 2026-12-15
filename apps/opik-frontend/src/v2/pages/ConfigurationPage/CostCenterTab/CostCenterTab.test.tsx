@@ -4942,6 +4942,47 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("keeps Add price at 20 rates, turned off with the reason", async () => {
+      const fees = Array.from({ length: 20 }, (_, i) => ({
+        ...WEB_SEARCH,
+        id: `fee-${i}`,
+        field_key: `fee_${i}`,
+        label: `Fee ${i}`,
+      }));
+      catalogState.current = catalogOfList({
+        ...LIST,
+        rows: [
+          ...LIST.rows,
+          {
+            id: "fee-model-id",
+            model: "fee-model",
+            provider: "",
+            kind: "fixed",
+            input_price: "2",
+            output_price: "10",
+            cache_read_price: "1",
+            cache_write_price: "3",
+            custom_rates: fees.map((fee) => ({
+              field_key: fee.field_key,
+              rate: "1",
+            })),
+          },
+        ],
+        fields: fees,
+        custom_rates_enabled: true,
+      });
+      renderTab(ADMIN);
+
+      openRow("fee-model");
+      const addButton = screen.getByRole("button", { name: "Add price" });
+      expect(addButton).toBeDisabled();
+      fireEvent.pointerMove(addButton.parentElement!, { pointerType: "mouse" });
+
+      expect(
+        await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+      ).toHaveTextContent("At most 20 custom rates");
+    });
+
     it("says what was changed when closing with changes not saved", async () => {
       withRates();
       renderTab(ADMIN);
