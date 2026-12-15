@@ -54,6 +54,7 @@ const UsageHint: React.FC<UsageHintProps> = ({
       <pre className="comet-code overflow-x-auto rounded-md bg-background px-3 py-2 text-foreground">
         {usage}
       </pre>
+      <p>The numbers are only examples.</p>
       {(hasCacheRead || hasCacheWrite) && (
         <p>Cached tokens are counted inside prompt_tokens.</p>
       )}

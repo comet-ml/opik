@@ -4383,6 +4383,7 @@ describe("CostCenterTab", () => {
       const hint = screen.getByTestId("usage-hint");
       expect(hint).toHaveTextContent('"prompt_tokens": 1200');
       expect(hint).toHaveTextContent('"web_search_requests": 3');
+      expect(hint).toHaveTextContent("The numbers are only examples.");
       expect(hint).toHaveTextContent('"cache_read_input_tokens": 300');
       expect(hint).not.toHaveTextContent("cache_creation_input_tokens");
       expect(hint).toHaveTextContent(
