@@ -1002,11 +1002,14 @@ class TestDeploymentFlag:
             ) as probe,
         ):
             run = _run_unattended(
-                ["--deployment", "self-hosted", "--url", "https://opik.acme.com"]
+                ["--deployment", "self-hosted", "--url", "https://opik.acme.com"],
+                # Certificates off for another Opik must not reach this probe.
+                saved=_config(api_key=None, check_tls_certificate=False),
             )
 
         assert run.result.exit_code == 0, run.result.output
         assert probe.call_args.kwargs["api_url"] == "https://opik.acme.com/opik/api/"
+        assert probe.call_args.kwargs["check_tls_certificate"] is True
         assert run.params["api_key"] is None
 
     def test_self_hosted__no_hosted_server_and_no_api_key__names_the_variable(self):

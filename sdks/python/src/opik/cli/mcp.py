@@ -172,7 +172,8 @@ def _flag_params(
 
 
 def _runs_mcp_server(base_url: str, api_url: str) -> bool:
-    check_tls_certificate = opik_config.OpikConfig().check_tls_certificate
+    # The setting the run itself uses, not the saved one, which was for another Opik.
+    check_tls_certificate = _named_opik(api_url)["check_tls_certificate"]
     return (
         mcp_detection.detect_hosted_mcp_server(
             base_url=base_url,
