@@ -3361,3 +3361,190 @@ def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend)
     assert len(fake_backend.trace_trees) == 1
 
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__sync_runner_wrapping_async_function__returns_value_and_logs_trace(
+    fake_backend,
+):
+    def run_synchronously(async_function):
+        @functools.wraps(async_function)
+        def wrapper(*args, **kwargs):
+            return asyncio.run(async_function(*args, **kwargs))
+
+        return wrapper
+
+    @tracker.track
+    def nested_sync_helper(x):
+        return x * 2
+
+    @tracker.track
+    @run_synchronously
+    async def fetch(x):
+        return nested_sync_helper(x)
+
+    assert fetch(21) == 42
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="fetch",
+        input={"x": 21},
+        output={"output": 42},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="fetch",
+                input={"x": 21},
+                output={"output": 42},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="nested_sync_helper",
+                        input={"x": 21},
+                        output={"output": 42},
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                        source="sdk",
+                    )
+                ],
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+@pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__isolates_gather_calls(
+    fake_backend,
+):
+    def passthrough(async_function):
+        @functools.wraps(async_function)
+        def wrapper(*args, **kwargs):
+            return async_function(*args, **kwargs)
+
+        return wrapper
+
+    @tracker.track
+    async def child(x):
+        return x * 2
+
+    @tracker.track
+    @passthrough
+    async def fetch(x):
+        await asyncio.sleep(0)
+        return await child(x)
+
+    results = await asyncio.gather(fetch(1), fetch(2))
+    assert results == [2, 4]
+    assert opik_context.get_current_span_data() is None
+    assert opik_context.get_current_trace_data() is None
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 2
+    traces_by_input = {t.input["x"]: t for t in fake_backend.trace_trees}
+    assert set(traces_by_input.keys()) == {1, 2}
+
+    for x_val, expected_out in [(1, 2), (2, 4)]:
+        expected = TraceModel(
+            id=ANY_BUT_NONE,
+            name="fetch",
+            input={"x": x_val},
+            output={"output": expected_out},
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    name="fetch",
+                    input={"x": x_val},
+                    output={"output": expected_out},
+                    start_time=ANY_BUT_NONE,
+                    end_time=ANY_BUT_NONE,
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            name="child",
+                            input={"x": x_val},
+                            output={"output": expected_out},
+                            start_time=ANY_BUT_NONE,
+                            end_time=ANY_BUT_NONE,
+                            spans=[],
+                            source="sdk",
+                        )
+                    ],
+                    source="sdk",
+                )
+            ],
+            source="sdk",
+        )
+        assert_equal(expected, traces_by_input[x_val])
+
+
+@pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__nested_under_parent(
+    fake_backend,
+):
+    def passthrough(async_function):
+        @functools.wraps(async_function)
+        def wrapper(*args, **kwargs):
+            return async_function(*args, **kwargs)
+
+        return wrapper
+
+    @tracker.track
+    @passthrough
+    async def fetch(x):
+        await asyncio.sleep(0)
+        return x * 2
+
+    @tracker.track
+    async def outer():
+        return await asyncio.gather(fetch(1), fetch(2))
+
+    assert await outer() == [2, 4]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    outer_span = fake_backend.trace_trees[0].spans[0]
+    assert [s.input["x"] for s in outer_span.spans] == [1, 2]
+    assert [s.output for s in outer_span.spans] == [{"output": 2}, {"output": 4}]
+
+
+@pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__error_recorded_on_span(
+    fake_backend,
+):
+    def passthrough(async_function):
+        @functools.wraps(async_function)
+        def wrapper(*args, **kwargs):
+            return async_function(*args, **kwargs)
+
+        return wrapper
+
+    @tracker.track
+    @passthrough
+    async def fetch(x):
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        await fetch(1)
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    root_span = fake_backend.trace_trees[0].spans[0]
+    assert root_span.error_info is not None
+    assert root_span.error_info["exception_type"] == "ValueError"
+    assert root_span.error_info["message"] == "boom"

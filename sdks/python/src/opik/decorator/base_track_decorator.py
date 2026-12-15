@@ -4,14 +4,15 @@ import inspect
 import logging
 from typing import (
     Any,
+    Awaitable,
     Callable,
     Dict,
     List,
+    NamedTuple,
     Optional,
     Set,
     Tuple,
     Union,
-    NamedTuple,
 )
 
 from .. import context_storage, logging_messages, tracing_runtime_config
@@ -193,7 +194,7 @@ class BaseTrackDecorator(abc.ABC):
                 track_options=track_options,
             )
 
-        if inspect_helpers.is_async(func):
+        if inspect.iscoroutinefunction(func):
             return self._tracked_async(
                 func=func,
                 track_options=track_options,
@@ -350,34 +351,36 @@ class BaseTrackDecorator(abc.ABC):
             try:
                 result = func(*args, **kwargs)
             except Exception as exception:
-                LOGGER.debug(
-                    logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
-                    inspect_helpers.get_function_name(func),
-                    (args, kwargs),
-                    str(exception),
-                    exc_info=True,
+                error_info, func_exception = _record_call_exception(
+                    func, args, kwargs, exception
                 )
-                error_info = error_info_collector.collect(exception)
-                func_exception = exception
 
-            stream_or_stream_manager = self._streams_handler(
-                result,
-                track_options.capture_output,
-                track_options.generations_aggregator,
-            )
-            if stream_or_stream_manager is not None:
-                return stream_or_stream_manager
+            if func_exception is None:
+                stream_or_stream_manager = self._streams_handler(
+                    result,
+                    track_options.capture_output,
+                    track_options.generations_aggregator,
+                )
+                if stream_or_stream_manager is not None:
+                    return stream_or_stream_manager
 
-            self._after_call(
-                output=result,
+                if inspect.isawaitable(result):
+                    return self._wrap_awaitable_result(
+                        awaitable=result,
+                        func=func,
+                        args=args,
+                        kwargs=kwargs,
+                        track_options=track_options,
+                        should_process_span_data=should_process_span_data,
+                    )
+
+            return self._finish_tracked_call(
+                result=result,
                 error_info=error_info,
-                capture_output=track_options.capture_output,
-                flush=track_options.flush,
+                func_exception=func_exception,
+                track_options=track_options,
                 should_process_span_data=should_process_span_data,
             )
-            if func_exception is not None:
-                raise func_exception
-            return result
 
         wrapper.opik_tracked = True  # type: ignore
 
@@ -404,37 +407,113 @@ class BaseTrackDecorator(abc.ABC):
             try:
                 result = await func(*args, **kwargs)
             except Exception as exception:
-                LOGGER.debug(
-                    logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
-                    inspect_helpers.get_function_name(func),
-                    (args, kwargs),
-                    str(exception),
-                    exc_info=True,
+                error_info, func_exception = _record_call_exception(
+                    func, args, kwargs, exception
                 )
-                error_info = error_info_collector.collect(exception)
-                func_exception = exception
 
-            stream_or_stream_manager = self._streams_handler(
-                result,
-                track_options.capture_output,
-                track_options.generations_aggregator,
-            )
-            if stream_or_stream_manager is not None:
-                return stream_or_stream_manager
-
-            self._after_call(
-                output=result,
+            return self._finish_tracked_call(
+                result=result,
                 error_info=error_info,
-                capture_output=track_options.capture_output,
-                flush=track_options.flush,
+                func_exception=func_exception,
+                track_options=track_options,
                 should_process_span_data=should_process_span_data,
             )
-            if func_exception is not None:
-                raise func_exception
-            return result
 
         wrapper.opik_tracked = True  # type: ignore
         return wrapper
+
+    def _finish_tracked_call(
+        self,
+        *,
+        result: Any,
+        error_info: Optional[ErrorInfoDict],
+        func_exception: Optional[Exception],
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool,
+    ) -> Any:
+        stream_or_stream_manager = self._streams_handler(
+            result,
+            track_options.capture_output,
+            track_options.generations_aggregator,
+        )
+        if stream_or_stream_manager is not None:
+            return stream_or_stream_manager
+
+        self._after_call(
+            output=result,
+            error_info=error_info,
+            capture_output=track_options.capture_output,
+            flush=track_options.flush,
+            should_process_span_data=should_process_span_data,
+        )
+        if func_exception is not None:
+            raise func_exception
+        return result
+
+    def _wrap_awaitable_result(
+        self,
+        awaitable: Awaitable[Any],
+        func: Callable,
+        args: Tuple,
+        kwargs: Dict[str, Any],
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool,
+    ) -> Awaitable[Any]:
+        # Detach the span/trace pushed before func() ran so sibling calls
+        # created before awaiting (e.g. asyncio.gather(f(1), f(2))) do not
+        # inherit this call's context; re-attach inside the coroutine when awaited.
+        if should_process_span_data:
+            span_data_to_end: Optional[span.SpanData]
+            span_data_to_end, trace_data_to_end = pop_end_candidates()
+        else:
+            span_data_to_end = None
+            trace_data_to_end = pop_end_candidate_trace_data()
+
+        async def _await_tracked() -> Any:
+            original_trace = context_storage.get_trace_data()
+            if trace_data_to_end is not None:
+                context_storage.set_trace_data(trace_data_to_end)
+                TRACES_CREATED_BY_DECORATOR.add(trace_data_to_end.id)
+                if (
+                    not should_process_span_data
+                    and trace_data_to_end.project_name is not None
+                ):
+                    context_storage.try_acquire_context_project_name(
+                        trace_data_to_end.project_name, trace_data_to_end.id
+                    )
+            if should_process_span_data and span_data_to_end is not None:
+                context_storage.add_span_data(span_data_to_end)
+                if span_data_to_end.project_name is not None:
+                    context_storage.try_acquire_context_project_name(
+                        span_data_to_end.project_name, span_data_to_end.id
+                    )
+
+            result = None
+            error_info: Optional[ErrorInfoDict] = None
+            func_exception: Optional[Exception] = None
+            try:
+                result = await awaitable
+            except Exception as exception:
+                error_info, func_exception = _record_call_exception(
+                    func, args, kwargs, exception
+                )
+
+            try:
+                return self._finish_tracked_call(
+                    result=result,
+                    error_info=error_info,
+                    func_exception=func_exception,
+                    track_options=track_options,
+                    should_process_span_data=should_process_span_data,
+                )
+            finally:
+                if (
+                    original_trace is not None
+                    and context_storage.get_trace_data() is None
+                ):
+                    context_storage.set_trace_data(original_trace)
+
+        return _await_tracked()
 
     def _before_call(
         self,
@@ -634,6 +713,22 @@ class BaseTrackDecorator(abc.ABC):
         span/trace parameters from the function return value
         """
         pass
+
+
+def _record_call_exception(
+    func: Callable,
+    args: Tuple,
+    kwargs: Dict[str, Any],
+    exception: Exception,
+) -> Tuple[ErrorInfoDict, Exception]:
+    LOGGER.debug(
+        logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
+        inspect_helpers.get_function_name(func),
+        (args, kwargs),
+        str(exception),
+        exc_info=True,
+    )
+    return error_info_collector.collect(exception), exception
 
 
 def _apply_entrypoint(
