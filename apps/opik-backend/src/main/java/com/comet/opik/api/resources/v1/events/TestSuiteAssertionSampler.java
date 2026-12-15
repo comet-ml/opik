@@ -110,9 +110,8 @@ public class TestSuiteAssertionSampler {
                 .then();
 
         if (completeTraces.isEmpty()) {
-            decrementIncomplete
-                    .contextWrite(reactiveContext)
-                    .block();
+            decrementAssertionCounters(decrementIncomplete, completeTraces, tracesBatch.workspaceId(),
+                    reactiveContext);
             return;
         }
 
@@ -120,12 +119,8 @@ public class TestSuiteAssertionSampler {
         // none in the batch, every path below only decrements the counter of each trace's experiment.
         if (completeTraces.stream()
                 .noneMatch(trace -> getMetadataString(trace, TestSuiteMetadataKeys.DATASET_ID).isPresent())) {
-            decrementIncomplete
-                    .then(Flux.fromIterable(completeTraces)
-                            .flatMap(trace -> decrementAssertionCounterForTrace(trace, tracesBatch.workspaceId()))
-                            .then())
-                    .contextWrite(reactiveContext)
-                    .block();
+            decrementAssertionCounters(decrementIncomplete, completeTraces, tracesBatch.workspaceId(),
+                    reactiveContext);
             return;
         }
 
@@ -140,13 +135,8 @@ public class TestSuiteAssertionSampler {
             log.warn("No LLM model resolved for test suite batch in workspace '{}' — "
                     + "no supported provider connected and no test_suite_model in trace metadata",
                     tracesBatch.workspaceId());
-            decrementIncomplete
-                    .then(Flux.fromIterable(completeTraces)
-                            .flatMap(trace -> decrementAssertionCounterForTrace(trace,
-                                    tracesBatch.workspaceId()))
-                            .then())
-                    .contextWrite(reactiveContext)
-                    .block();
+            decrementAssertionCounters(decrementIncomplete, completeTraces, tracesBatch.workspaceId(),
+                    reactiveContext);
             return;
         }
 
@@ -339,6 +329,20 @@ public class TestSuiteAssertionSampler {
             log.warn("Invalid UUID for test_suite_dataset_item_id '{}' in trace '{}'", id, traceId);
             return Optional.empty();
         }
+    }
+
+    /**
+     * The early exits: decrements the counter of each incomplete trace's experiment, then of each complete one's, and
+     * scores nothing.
+     */
+    private void decrementAssertionCounters(Mono<Void> decrementIncomplete, List<Trace> completeTraces,
+            String workspaceId, Context reactiveContext) {
+        decrementIncomplete
+                .then(Flux.fromIterable(completeTraces)
+                        .flatMap(trace -> decrementAssertionCounterForTrace(trace, workspaceId))
+                        .then())
+                .contextWrite(reactiveContext)
+                .block();
     }
 
     private Mono<Void> decrementAssertionCounterForTrace(Trace trace, String workspaceId) {
