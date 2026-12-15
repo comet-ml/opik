@@ -3,10 +3,13 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   ModelCostGroup,
   SpanCostGroups,
+  billedListVersionOf,
   costsMatch,
   groupSpanCosts,
   hasCustomRates,
-  priceGroup,
+  parseCostVersion,
+  priceBilledGroup,
+  sharedCostVersionOf,
   usageForPrices,
   usageRequestOf,
 } from "@/lib/model-prices";
@@ -15,7 +18,7 @@ import { cn, formatCount } from "@/lib/utils";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { formatShare, formatTokens } from "./format";
 import { Span } from "@/types/traces";
-import useModelPriceResolve from "@/api/model-prices/useModelPriceResolve";
+import useBilledPriceResolve from "@/api/model-prices/useBilledPriceResolve";
 import useModelPriceResolveBatch from "@/api/model-prices/useModelPriceResolveBatch";
 import CostCard, { CostLinesSkeleton, CostNote, CostSection } from "./CostCard";
 import PriceDetails from "./PriceDetails";
@@ -35,21 +38,26 @@ type ModelGroupDetailsProps = {
 
 const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const usage = useMemo(() => usageForPrices(group.spans), [group]);
+  const costVersion = sharedCostVersionOf(group.spans);
   const {
-    data: resolution,
+    data: today,
+    billed,
     isPending,
     isRevalidating,
     isError,
-  } = useModelPriceResolve(
+  } = useBilledPriceResolve(
     {
       model: group.model,
       provider: group.provider || undefined,
       usage,
     },
+    costVersion,
     { enabled: Boolean(group.model) },
   );
   // Custom rates charge each span for its own usage, so the spans are priced one by one only when the row has them.
-  const needsSpanPrices = Boolean(resolution && hasCustomRates(resolution));
+  const needsSpanPrices = [today, billed].some(
+    (resolution) => resolution && hasCustomRates(resolution),
+  );
   const spanRequests = useMemo(
     () =>
       group.spans.map((span) => ({
@@ -59,18 +67,55 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
       })),
     [group],
   );
-  const spanPrices = useModelPriceResolveBatch(spanRequests, {
+  const billedSpanRequests = useMemo(() => {
+    const listVersion = billedListVersionOf(parseCostVersion(costVersion));
+    return spanRequests.map((request) => ({
+      ...request,
+      list_version: listVersion,
+    }));
+  }, [spanRequests, costVersion]);
+  const todaySpanPrices = useModelPriceResolveBatch(spanRequests, {
     enabled: needsSpanPrices,
   });
+  const billedSpanPrices = useModelPriceResolveBatch(billedSpanRequests, {
+    enabled: needsSpanPrices && Boolean(billed),
+  });
   // Without each span's prices the group's own explanation still shows the token lines, with a note where they don't
-  // add up.
-  const usesSpanPrices = needsSpanPrices && !spanPrices.isError;
-  const spanResolutions = usesSpanPrices ? spanPrices.data : undefined;
-  const breakdown = useMemo(
+  // add up. Without the billed ones it is explained with today's, as when the billed prices fail to load.
+  const usesTodaySpanPrices = needsSpanPrices && !todaySpanPrices.isError;
+  const usesBilledSpanPrices =
+    needsSpanPrices && Boolean(billed) && !billedSpanPrices.isError;
+  const isLoading =
+    isPending ||
+    (usesTodaySpanPrices && todaySpanPrices.isPending) ||
+    (usesBilledSpanPrices && billedSpanPrices.isPending);
+  const billedPrices =
+    needsSpanPrices && !usesBilledSpanPrices ? undefined : billed;
+  const todaySpanResolutions = usesTodaySpanPrices
+    ? todaySpanPrices.data
+    : undefined;
+  const billedSpanResolutions = usesBilledSpanPrices
+    ? billedSpanPrices.data
+    : undefined;
+  const prices = useMemo(
     () =>
-      resolution ? priceGroup(group, resolution, spanResolutions) : undefined,
-    [group, resolution, spanResolutions],
+      today && !isLoading
+        ? priceBilledGroup(group, today, billedPrices, {
+            today: todaySpanResolutions,
+            billed: billedSpanResolutions,
+          })
+        : undefined,
+    [
+      group,
+      today,
+      billedPrices,
+      isLoading,
+      todaySpanResolutions,
+      billedSpanResolutions,
+    ],
   );
+  const resolution = prices?.resolution;
+  const breakdown = prices?.breakdown;
 
   if (!group.model) {
     return (
@@ -84,13 +129,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   if (isError) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
-  if (
-    isPending ||
-    isRevalidating ||
-    !resolution ||
-    !breakdown ||
-    (usesSpanPrices && spanPrices.isPending)
-  ) {
+  if (isLoading || isRevalidating || !resolution || !breakdown) {
     return <CostLinesSkeleton />;
   }
 
@@ -106,8 +145,13 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
         unrecorded: breakdown.unrecordedSpans,
       }}
       fromVersions={breakdown.fromVersions}
-      showsPricesUsed={!breakdown.changedSpans && !breakdown.unrecordedSpans}
+      showsPricesUsed={
+        prices?.check === "billed" ||
+        (!breakdown.changedSpans && !breakdown.unrecordedSpans)
+      }
       mismatch={breakdown.unexplainedSpans > 0 ? breakdown.hints : undefined}
+      todayResolution={today}
+      builtInChanged={prices?.check === "built_in_changed"}
     />
   );
 };

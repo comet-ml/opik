@@ -91,11 +91,11 @@ const EDITOR_BASIC_SETUP = {
   highlightSelectionMatches: false,
 };
 
-const INSTALL_OPIK_SKILLS_COMMAND =
-  "npx skills add comet-ml/opik-skills -g --all";
+const INSTALL_OPIK_PRICE_SKILL_COMMAND =
+  "npx skills add comet-ml/opik-skills --skill opik-price";
 
 const ASK =
-  "Upload the model prices in ./acme-llm-contract.xlsx to my Opik organization. Include custom price fields. Show me what will change and any errors, then ask me to confirm before saving.";
+  "Upload the model prices in ./acme-llm-contract.xlsx to my Opik organization. Show me what will change and any errors, then ask me to confirm before saving.";
 
 const SKILL_STEPS = [
   "maps your columns to model, provider, prices in their original units, and notes;",
@@ -451,12 +451,15 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                 <TimelineStep number={1}>
                   <div className="flex flex-col gap-2.5">
                     <h4 className="comet-body-s-accented">
-                      Install the Opik skills once
+                      Install the opik-price skill once
                     </h4>
                     <CodeSnippet
                       title="Terminal"
-                      code={INSTALL_OPIK_SKILLS_COMMAND}
+                      code={INSTALL_OPIK_PRICE_SKILL_COMMAND}
                     />
+                    <p className="comet-body-xs text-muted-slate">
+                      The skill needs an Opik API key of an organization admin.
+                    </p>
                   </div>
                 </TimelineStep>
                 <TimelineStep number={2}>

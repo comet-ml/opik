@@ -203,6 +203,8 @@ export type ModelPriceResolveRequest = {
   model: string;
   provider?: string | null;
   usage?: Record<string, number>;
+  // Prices with the organization's rows as they were at this version; 0 for built-in prices only.
+  list_version?: number;
 };
 
 export interface ModelPriceResolutionLine {
@@ -226,6 +228,10 @@ export interface ModelPriceResolution {
   cost: string;
   cost_source: PriceSource;
   list_version: number;
+  // The total_estimated_cost_version a span priced this way gets; absent from older servers.
+  cost_version?: string;
+  // For a model with no provider and no price: the providers of the organization's rows for it.
+  row_providers?: string[] | null;
   match?: ModelPriceMatch | null;
   lines: ModelPriceResolutionLine[];
   // Only the organization's custom rates, each billed on top of the token cost; built-in audio and reasoning rates

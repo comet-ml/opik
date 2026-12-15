@@ -338,6 +338,7 @@ const describeFieldProblem = (
       "en-US",
     )} per 1M tokens. ${PER_TOKEN_HINT}`;
   }
+  if (problem.code === "far_from_saved") return problem.message;
   if (problem.code === "price_out_of_range") {
     const match = OUT_OF_RANGE.exec(problem.message);
     const detail = match

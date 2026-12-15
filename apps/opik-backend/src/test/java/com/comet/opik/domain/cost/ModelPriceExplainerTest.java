@@ -25,6 +25,7 @@ class ModelPriceExplainerTest {
     private static final String GATEWAY_HOST = "llm-gateway.example.com";
     private static final String ORGANIZATION_ID = RandomStringUtils.secure().nextAlphanumeric(10);
     private static final long LIST_VERSION = RandomUtils.secure().randomLong(1, 1_000);
+    private static final String ORGANIZATION_VERSION = "1.1;o" + LIST_VERSION;
 
     private static CustomModelPrice fixed(String modelName, String provider, String inputPerMillion,
             String outputPerMillion) {
@@ -83,6 +84,7 @@ class ModelPriceExplainerTest {
                 .cost("1.5125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
+                .costVersion(ORGANIZATION_VERSION)
                 .match(CustomModelPriceMatch.builder()
                         .provider("openai")
                         .nameForm("exact")
@@ -118,6 +120,7 @@ class ModelPriceExplainerTest {
                 .cost("0.003")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
+                .costVersion(ORGANIZATION_VERSION)
                 .match(CustomModelPriceMatch.builder()
                         .provider("azure")
                         .nameForm("exact")
@@ -161,6 +164,7 @@ class ModelPriceExplainerTest {
                 .cost("0.00125")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
+                .costVersion(ORGANIZATION_VERSION)
                 .match(CustomModelPriceMatch.builder()
                         .provider(GATEWAY_HOST)
                         .nameForm("exact")
@@ -187,6 +191,7 @@ class ModelPriceExplainerTest {
                 .cost("0.00125")
                 .costSource(CostSource.BUILT_IN)
                 .listVersion(0)
+                .costVersion(CostVersion.ESTIMATED)
                 .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -209,6 +214,7 @@ class ModelPriceExplainerTest {
                 .cost("0")
                 .costSource(CostSource.ORGANIZATION)
                 .listVersion(LIST_VERSION)
+                .costVersion(ORGANIZATION_VERSION)
                 .match(CustomModelPriceMatch.builder()
                         .provider("openai")
                         .nameForm("exact")
@@ -234,6 +240,7 @@ class ModelPriceExplainerTest {
                 .cost("0")
                 .costSource(CostSource.NONE)
                 .listVersion(0)
+                .costVersion("")
                 .lines(List.of())
                 .build());
     }
@@ -252,6 +259,7 @@ class ModelPriceExplainerTest {
                 .cost("0")
                 .costSource(CostSource.NONE)
                 .listVersion(LIST_VERSION)
+                .costVersion("")
                 .match(CustomModelPriceMatch.builder()
                         .provider("openai")
                         .nameForm("exact")
@@ -283,8 +291,48 @@ class ModelPriceExplainerTest {
                     .cost("0")
                     .costSource(CostSource.NONE)
                     .listVersion(LIST_VERSION)
+                    .costVersion("")
                     .lines(List.of())
                     .build());
         }
+    }
+
+    @Test
+    void builtInPriceUnderAnOrganizationIsStampedWithThePriceFiles() {
+        var resolution = ModelPriceExplainer.explain(request("gpt-5-mini", "openai", 1000, 0, 500),
+                layers(fixed("other-model", "openai", "1.00", "2.00")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+        assertThat(resolution.costVersion()).isEqualTo(BuiltInPricesVersion.VERSION);
+    }
+
+    @Test
+    void modelWithNoProviderNamesTheProvidersOfTheRowsItMisses() {
+        var resolution = ModelPriceExplainer.explain(request("gpt-4o-mini-2024-07-18", null, 1000, 0, 500),
+                layers(fixed("gpt-4o-mini", "openai", "0.12", "0.48"), fixed("gpt-4o-mini", "azure", "0.1", "0.4"),
+                        fixed("gpt-4o", "anthropic", "1.00", "2.00")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolution.match()).isNull();
+        assertThat(resolution.rowProviders()).containsExactly("azure", "openai");
+    }
+
+    @Test
+    void modelWithNoProviderPricedByAnAnyProviderRowNamesNoProviders() {
+        var resolution = ModelPriceExplainer.explain(request("gpt-4o-mini", null, 1000, 0, 500),
+                layers(fixed("gpt-4o-mini", "openai", "0.12", "0.48"),
+                        fixed("gpt-4o-mini", CustomModelPrice.ANY_PROVIDER, "0.1", "0.4")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.ORGANIZATION);
+        assertThat(resolution.rowProviders()).isNull();
+    }
+
+    @Test
+    void modelWithAProviderNamesNoOtherProviders() {
+        var resolution = ModelPriceExplainer.explain(request("acme-model", "acme", 1000, 0, 500),
+                layers(fixed("acme-model", "openai", "1.00", "2.00")));
+
+        assertThat(resolution.costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolution.rowProviders()).isNull();
     }
 }

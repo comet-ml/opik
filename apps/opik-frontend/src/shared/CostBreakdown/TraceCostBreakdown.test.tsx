@@ -17,6 +17,10 @@ vi.mock("./ModelCostBreakdown", () => ({
   default: () => null,
 }));
 
+vi.mock("@/api/model-prices/useModelPriceResolve", () => ({
+  default: () => ({ data: undefined }),
+}));
+
 vi.mock("@/store/PluginsStore", () => ({
   default: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({ CollaboratorsTab: null }),
@@ -86,6 +90,13 @@ describe("TraceCostBreakdown unpriced spans", () => {
       ),
     ).toBeTruthy();
     expect(section.queryByRole("listitem")).toBeNull();
+  });
+
+  it("leaves the Cost center link to the card's footer", () => {
+    renderBreakdown([span({ model: "stg-test-unknown-xyz" })]);
+
+    expect(unpricedSection()).toBeTruthy();
+    expect(screen.queryByText("Add a price in the Cost center")).toBeNull();
   });
 
   it("adds nothing when every LLM span has a cost or the spans aren't loaded", () => {

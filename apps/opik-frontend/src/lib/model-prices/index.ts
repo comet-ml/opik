@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./billedPrices";
 export * from "./rows";
 export * from "./validation";
 export * from "./describe";
