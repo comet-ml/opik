@@ -9,8 +9,12 @@ import {
   visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { CostNote } from "./CostCard";
 import { formatExactPrice, formatPrice, formatTokens } from "./format";
+
+const LINES_GRID =
+  "comet-body-xs grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 whitespace-nowrap tabular-nums";
 
 const rateOf = (line: CostLine) => formatPrice(line.ratePerMillion) ?? "$0";
 
@@ -39,14 +43,14 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
   return (
     <div className="flex flex-col gap-2">
       {lines.length > 0 && (
-        <div className="comet-body-xs grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-2 tabular-nums">
-          <span className="text-muted-slate">Field</span>
+        <div className={LINES_GRID}>
+          <span className="truncate text-muted-slate">Field</span>
           <span className="text-right text-muted-slate">Tokens</span>
           <span className="text-right text-muted-slate">Rate/1M tok</span>
           <span className="text-right text-muted-slate">Cost</span>
           {lines.map((line) => (
             <React.Fragment key={line.name}>
-              <span>{COST_LINE_LABELS[line.name]}</span>
+              <span className="truncate">{COST_LINE_LABELS[line.name]}</span>
               <span className="text-right">{formatTokens(line.tokens)}</span>
               <span className="text-right">
                 {rateOf(line)}
@@ -60,14 +64,16 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
         </div>
       )}
       {units.length > 0 && (
-        <div className="comet-body-xs grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-2 tabular-nums">
-          <span className="text-muted-slate">Priced on its own</span>
+        <div className={LINES_GRID}>
+          <span className="truncate text-muted-slate">Priced on its own</span>
           <span className="text-right text-muted-slate">Amount</span>
           <span className="text-right text-muted-slate">Rate</span>
           <span className="text-right text-muted-slate">Cost</span>
           {units.map((unit) => (
             <React.Fragment key={unit.fieldKey}>
-              <span>{unit.label}</span>
+              <TooltipWrapper content={unit.label}>
+                <span className="truncate">{unit.label}</span>
+              </TooltipWrapper>
               <span className="text-right">
                 {describeAmount(unit.amount, unit.unit)}
               </span>
