@@ -310,6 +310,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # exec: lz4-java loads its native library from /tmp, which a default (noexec) tmpfs blocks. size caps the RAM
+    # /tmp may use, including dataset uploads the backend buffers there.
+    tmpfs:
+      - /tmp:exec,size=${OPIK_BACKEND_TMPFS_SIZE:-1g}
 
   python-backend:
     image: ghcr.io/comet-ml/opik/opik-python-backend:${OPIK_VERSION:-latest}
