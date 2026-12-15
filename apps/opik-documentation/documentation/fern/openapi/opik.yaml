@@ -40,8 +40,8 @@ tags:
   description: Internal auto-first-run rollout enrollment
 - name: System analytics queries
   description: Internal endpoints to run free-form analytics SQL
-- name: Dashboard saved queries
-  description: Internal endpoints for the queries Ollie chart widgets run
+- name: System dashboard saved queries
+  description: Internal endpoints for the queries Ollie chart and view widgets run
 - name: Topics
   description: Internal topics operations
 - name: System usage
@@ -68,6 +68,8 @@ tags:
   description: Automation rule evaluators resource
 - name: Chat Completions
   description: Chat Completions related resources
+- name: Dashboard saved queries
+  description: Saved queries Ollie chart and view widgets run
 - name: Dashboards
   description: Workspace Dashboard resources
 - name: Datasets
@@ -448,10 +450,11 @@ paths:
   /v1/internal/dashboard-saved-queries:
     post:
       tags:
-      - Dashboard saved queries
+      - System dashboard saved queries
       summary: Save a chart query
-      description: Saves the query of an Ollie chart so a dashboard widget can reference
-        it by id.
+      description: "Saves the query of an Ollie chart so a dashboard widget can reference\
+        \ it by id. The SQL is checked as a widget run would check it, and rejected\
+        \ with 400 if a run would reject it."
       operationId: createDashboardSavedQuery
       requestBody:
         content:
@@ -472,18 +475,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DashboardSavedQuery"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "422":
           description: Unprocessable Content
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: Too many queries running in ClickHouse; retry after the Retry-After
+            delay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "501":
           description: Ollie or Custom Charts is not enabled for this workspace
+        "503":
+          description: The query could not be checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/internal/dashboard-saved-queries/{id}:
     get:
       tags:
-      - Dashboard saved queries
+      - System dashboard saved queries
       summary: Get a chart query
       description: Gets a dashboard saved query by id.
       operationId: getDashboardSavedQuery
@@ -2800,6 +2822,114 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChatCompletionResponse"
+  /v1/private/dashboard-saved-queries/{id}:
+    get:
+      tags:
+      - Dashboard saved queries
+      summary: Get a chart query
+      description: "Gets a saved chart query of the caller's workspace by id, its\
+        \ SQL as saved, placeholders included. Returns 501 when Custom Charts or its\
+        \ public endpoints are not enabled."
+      operationId: getDashboardQuery
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: Dashboard saved query
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSavedQuery"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: Too many requests; retry after the RateLimit-Reset delay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "501":
+          description: Custom Charts or its public endpoints are not enabled
+  /v1/private/dashboard-saved-queries:
+    post:
+      tags:
+      - Dashboard saved queries
+      summary: Save a chart query
+      description: "Saves the SQL of a chart so an ollie_chart dashboard widget or\
+        \ a view input can reference it by id and run it over the dashboard's date\
+        \ range, through the {{window_start}} and {{window_end}} placeholders. The\
+        \ SQL is checked as a widget run would check it, and rejected with 400 if\
+        \ a run would reject it. Returns 501 when Custom Charts or its public endpoints\
+        \ are not enabled."
+      operationId: saveDashboardQuery
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DashboardSavedQuery"
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              required: true
+              style: simple
+              schema:
+                type: string
+              example: "${basePath}/v1/private/dashboard-saved-queries/{id}"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSavedQuery"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "422":
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          description: "Too many analytics queries, retry after the RateLimit-Reset\
+            \ delay; or too many running in the workspace, retry after the Retry-After\
+            \ delay"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "501":
+          description: Custom Charts or its public endpoints are not enabled
+        "503":
+          description: The query could not be checked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
   /v1/private/dashboards:
     get:
       tags:
@@ -6153,9 +6283,10 @@ paths:
       tags:
       - Insights Views
       summary: Find pinned insights views
-      description: Find the requested insights views of a project and the project's
-        default insights views. The first call for a project creates its default insights
-        views
+      description: "Find the requested insights views of a project and the project's\
+        \ default insights views. Not read-only: the first call for a project creates\
+        \ its default insights views, once per project, also for a user who may only\
+        \ view dashboards. A default that was deleted is not created again"
       operationId: findPinnedInsightsViews
       parameters:
       - name: project_id
@@ -7345,6 +7476,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CustomModelPriceResolution"
+        "503":
+          description: "Custom model prices are disabled, or the organization could\
+            \ not be looked up"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /v1/private/model-prices/resolve/batch:
+    post:
+      tags:
+      - Model Prices
+      summary: Resolve model prices
+      description: "resolve for up to 100 spans, priced with one load of the prices,\
+        \ in the order sent"
+      operationId: resolveModelPrices
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomModelPriceResolveBatch"
+      responses:
+        "200":
+          description: The price that applies to each span
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelPriceResolutions"
         "503":
           description: "Custom model prices are disabled, or the organization could\
             \ not be looked up"
@@ -22789,6 +22947,67 @@ components:
         provider:
           type: string
           description: Empty means the span's own provider
+    CustomModelPriceField:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        field_key:
+          type: string
+          description: "The usage key spans carry, as sent; original_usage. is dropped"
+          example: web_search_requests
+        label:
+          type: string
+        category:
+          type: string
+          enum:
+          - audio
+          - video
+          - image
+          - request
+          - other
+        unit:
+          type: string
+          enum:
+          - second
+          - millisecond
+          - minute
+          - character
+          - image
+          - frame
+          - request
+          - token
+          - unit
+        rate_per:
+          type: integer
+          description: The rates on rows are quoted per this many units
+          format: int64
+          example: 1000
+        note:
+          type: string
+        built_in:
+          type: boolean
+          description: True for a field every organization has; it can be rated but
+            not edited
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_by:
+          type: string
+          readOnly: true
+        last_updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_updated_by:
+          type: string
+          readOnly: true
+      description: "A usage key the organization prices, in the shape the replace\
+        \ endpoint accepts back"
     CustomModelPriceList:
       type: object
       properties:
@@ -22800,6 +23019,35 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CustomModelPriceRow"
+        fields:
+          type: array
+          description: The organization's priced fields; absent when custom rates
+            are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        built_in_fields:
+          type: array
+          description: Fields every organization can rate without defining them; absent
+            when custom rates are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        custom_rates_enabled:
+          type: boolean
+          description: Whether this organization can define fields and set custom
+            rates
+    CustomModelPriceRate:
+      type: object
+      properties:
+        field_key:
+          type: string
+          description: "A priced field's usage key, or a built-in field's"
+          example: video_duration_seconds
+        rate:
+          type: string
+          description: USD per the field's rate_per units
+          example: "0.1"
+      description: "A custom rate on a price row: rate per the field's rate_per units\
+        \ of its usage key"
     CustomModelPriceRow:
       type: object
       properties:
@@ -22837,6 +23085,12 @@ components:
           $ref: "#/components/schemas/CustomModelPriceAliasOf"
         note:
           type: string
+        custom_rates:
+          type: array
+          description: "Rates for priced fields; absent when custom rates are off.\
+            \ Left out of a replace, the saved rates stay"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceRate"
         created_at:
           type: string
           format: date-time
@@ -22868,6 +23122,22 @@ components:
             \ provider replaces"
           items:
             $ref: "#/components/schemas/CustomModelPriceCatalogEntry"
+        fields:
+          type: array
+          description: "The organization's priced fields, as the list returns them;\
+            \ absent when custom rates are off"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        built_in_fields:
+          type: array
+          description: Fields every organization can rate without defining them; absent
+            when custom rates are off
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        custom_rates_enabled:
+          type: boolean
+          description: Whether this organization can define fields and set custom
+            rates
     CustomModelPriceCatalogEntry:
       type: object
       properties:
@@ -22944,10 +23214,20 @@ components:
           - created
           - updated
           - deleted
+        entity:
+          type: string
+          description: "price for a row's change, field for a priced field's"
+          enum:
+          - price
+          - field
         before:
           $ref: "#/components/schemas/CustomModelPriceRow"
         after:
           $ref: "#/components/schemas/CustomModelPriceRow"
+        before_field:
+          $ref: "#/components/schemas/CustomModelPriceField"
+        after_field:
+          $ref: "#/components/schemas/CustomModelPriceField"
         created_at:
           type: string
           format: date-time
@@ -22976,6 +23256,13 @@ components:
           $ref: "#/components/schemas/CustomModelPriceRow"
         after:
           $ref: "#/components/schemas/CustomModelPriceRow"
+    CustomModelPriceFieldChange:
+      type: object
+      properties:
+        before:
+          $ref: "#/components/schemas/CustomModelPriceField"
+        after:
+          $ref: "#/components/schemas/CustomModelPriceField"
     CustomModelPriceReplaceResult:
       type: object
       properties:
@@ -23001,6 +23288,20 @@ components:
         unchanged:
           type: integer
           format: int32
+        fields_created:
+          type: array
+          description: Fields this save adds; absent when it leaves the fields as
+            they are
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
+        fields_updated:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceFieldChange"
+        fields_deleted:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceField"
         warnings:
           type: array
           items:
@@ -23040,10 +23341,27 @@ components:
           - alias_target_unpriced
           - name_normalized
           - provider_unpriced
+          - alias_target_needs_provider
           - shadows_builtin
           - no_base
           - priced_per_unit
           - price_out_of_range
+          - not_a_list
+          - custom_rates_disabled
+          - too_many_rates
+          - too_many_fields
+          - duplicate_field
+          - invalid_field_key
+          - reserved_key
+          - missing_label
+          - unknown_category
+          - unknown_unit
+          - invalid_rate_per
+          - unknown_rate_field
+          - rate_not_positive
+          - rate_field_in_use
+          - rated_field_changed
+          - rate_never_bills
         message:
           type: string
     CustomModelPriceProblems:
@@ -23065,6 +23383,12 @@ components:
         rows:
           type: array
           description: The whole list after the change; rows left out are deleted
+          items:
+            $ref: "#/components/schemas/JsonNode"
+        fields:
+          type: array
+          description: "The whole list of priced fields after the change; absent keeps\
+            \ the saved fields, empty deletes them"
           items:
             $ref: "#/components/schemas/JsonNode"
         expected_version:
@@ -23131,6 +23455,35 @@ components:
           description: The rates that went into the cost
           items:
             $ref: "#/components/schemas/CustomModelPriceLine"
+        unit_lines:
+          type: array
+          description: What each custom rate added; absent when none applied
+          items:
+            $ref: "#/components/schemas/CustomModelPriceUnitLine"
+    CustomModelPriceUnitLine:
+      type: object
+      properties:
+        field_key:
+          type: string
+        label:
+          type: string
+        unit:
+          type: string
+        rate:
+          type: string
+          description: USD per rate_per units
+        rate_per:
+          type: integer
+          format: int64
+        amount:
+          type: integer
+          description: The amount the usage carries under the key
+          format: int64
+        cost:
+          type: string
+          description: "amount × rate ÷ rate_per, in USD"
+      description: What one of the organization's custom rates added on top of the
+        token cost
     CustomModelPriceResolveRequest:
       required:
       - model
@@ -23149,6 +23502,26 @@ components:
               \ nothing"
             format: int32
           description: "A span's usage, with the keys an SDK sends; empty prices nothing"
+      description: "Up to 100 spans, priced with one load of the prices"
+    CustomModelPriceResolutions:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelPriceResolution"
+    CustomModelPriceResolveBatch:
+      required:
+      - items
+      type: object
+      properties:
+        items:
+          maxItems: 100
+          minItems: 1
+          type: array
+          description: "Up to 100 spans, priced with one load of the prices"
+          items:
+            $ref: "#/components/schemas/CustomModelPriceResolveRequest"
     OllamaModel:
       required:
       - name
@@ -25387,6 +25760,7 @@ components:
       - anthropicProviderEnabled
       - bedrockProviderEnabled
       - costIntelligenceEnabled
+      - customRatesEnabled
       - customllmProviderEnabled
       - datasetExportEnabled
       - datasetVersioningEnabled
@@ -25438,6 +25812,11 @@ components:
           type: boolean
         modelPricesEnabled:
           type: boolean
+        customRatesEnabled:
+          type: boolean
+        customRatesOrganizations:
+          type: string
+          writeOnly: true
         datasetVersioningEnabled:
           type: boolean
         datasetExportEnabled:

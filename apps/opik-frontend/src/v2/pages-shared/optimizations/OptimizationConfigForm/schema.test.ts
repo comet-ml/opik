@@ -29,6 +29,7 @@ import {
   setLatestModelFlags,
   setLatestProviderModelsSnapshot,
 } from "@/lib/modelRegistryStore";
+import { addRetiredModelsToSnapshot } from "@/testing/retiredModels";
 
 const VALID_CODE_METRIC = `
 from opik.evaluation.metrics import BaseMetric
@@ -773,6 +774,7 @@ describe("convertOptimizationStudioToFormData — OpenRouter effort on re-run", 
         },
       ],
     });
+    addRetiredModelsToSnapshot();
   };
 
   const savedRun = (model: string, parameters: Record<string, unknown>) =>
@@ -886,6 +888,7 @@ describe("convertOptimizationStudioToFormData — OpenRouter effort on re-run", 
 
   it("keeps the effort when the registry arrives after the form is seeded", () => {
     resetModelRegistryStoreForTesting();
+    addRetiredModelsToSnapshot();
     const form = toForm(PROVIDER_MODEL_TYPE.OPENAI_GPT_5_NANO, {
       max_tokens: 700,
       custom_parameters: { reasoning: { effort: "low" } },

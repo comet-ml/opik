@@ -21,7 +21,7 @@ def test_guardrails__trace_and_span_per_one_validation_check(
     fake_backend, ensure_openai_configured, project_name, expected_project_name
 ):
     politeness_check = PolitenessCheck(
-        llm_callable=llm_constants.OPENAI_GPT_NANO, on_fail=OnFailAction.NOOP
+        llm_callable=llm_constants.OPENAI_GPT_LUNA, on_fail=OnFailAction.NOOP
     )
 
     guard: Guard = Guard()
@@ -46,7 +46,7 @@ def test_guardrails__trace_and_span_per_one_validation_check(
         },
         output=ANY_BUT_NONE,
         tags=["guardrails", expected_result_tag],
-        metadata={"created_from": "guardrails", "model": llm_constants.OPENAI_GPT_NANO},
+        metadata={"created_from": "guardrails", "model": llm_constants.OPENAI_GPT_LUNA},
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
@@ -64,12 +64,12 @@ def test_guardrails__trace_and_span_per_one_validation_check(
                 tags=["guardrails", expected_result_tag],
                 metadata={
                     "created_from": "guardrails",
-                    "model": llm_constants.OPENAI_GPT_NANO,
+                    "model": llm_constants.OPENAI_GPT_LUNA,
                 },
                 start_time=ANY_BUT_NONE,
                 end_time=ANY_BUT_NONE,
                 project_name=expected_project_name,
-                model=llm_constants.OPENAI_GPT_NANO,
+                model=llm_constants.OPENAI_GPT_LUNA,
                 spans=[],
                 source="sdk",
             )
