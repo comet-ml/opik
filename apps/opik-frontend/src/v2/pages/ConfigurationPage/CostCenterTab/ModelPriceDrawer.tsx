@@ -110,7 +110,7 @@ import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
   failureMessageOf,
 } from "./useSaveModelPrices";
-import PriceFormula from "./PriceFormula";
+import PriceFormula, { chargedPriceFieldsOf } from "./PriceFormula";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "@/shared/WarningCallout/WarningCallout";
@@ -1030,6 +1030,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         : "New custom model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const hasRates = customRatesEnabled && kind === "fixed";
+  const chargedPrices = chargedPriceFieldsOf(
+    Object.fromEntries(lines.map((line) => [line.field, line.value])),
+    builtIn,
+    loaded.row,
+  );
   const showsAddPrice = canEdit && (freeFields.length > 0 || hasRates);
   const isAtRateLimit =
     hasRates && !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
@@ -1610,15 +1615,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         {customRatesEnabled && kind === "fixed" && (
           <UsageHint
             fields={formulaRates.map(({ field }) => field)}
-            hasTokenPrices={lines.some((line) => Number(line.value) > 0)}
-            hasCacheRead={lines.some(
-              (line) =>
-                line.field === "cache_read_price" && Number(line.value) > 0,
-            )}
-            hasCacheWrite={lines.some(
-              (line) =>
-                line.field === "cache_write_price" && Number(line.value) > 0,
-            )}
+            hasTokenPrices={
+              chargedPrices.has("input_price") ||
+              chargedPrices.has("output_price")
+            }
+            hasCacheRead={chargedPrices.has("cache_read_price")}
+            hasCacheWrite={chargedPrices.has("cache_write_price")}
           />
         )}
 

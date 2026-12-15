@@ -4447,6 +4447,27 @@ describe("CostCenterTab", () => {
       expect(hint).not.toHaveTextContent("audio_input_tokens");
     });
 
+    it("asks for token counts in the usage example of a new model that pays built-in token prices", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      const provider = screen.getByLabelText("Provider");
+      fireEvent.focus(provider);
+      fireEvent.change(provider, { target: { value: "openai" } });
+      fireEvent.blur(provider);
+      typeModelName("gpt-4o-mini");
+      addPrice("web_search_requests");
+      fireEvent.change(rateInput("Web searches"), { target: { value: "10" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "What your spans should send" }),
+      );
+
+      const hint = screen.getByTestId("usage-hint");
+      expect(hint).toHaveTextContent('"prompt_tokens": 1200');
+      expect(hint).toHaveTextContent('"web_search_requests": 3');
+    });
+
     it("offers no usage example for a model without custom rates", () => {
       withRates();
       renderTab(ADMIN);

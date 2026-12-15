@@ -111,6 +111,22 @@ const rateTermsOf = (rates: FormulaRate[]) =>
       rate: canonicalPrice(rate),
     }));
 
+// The token prices a span of the model pays, as the formula reads them: its own or the built-in one, leaving out a
+// cache price that only falls back to the input price.
+export const chargedPriceFieldsOf = (
+  prices: Prices,
+  builtIn?: BuiltInPrice,
+  savedRow?: ModelPriceRow,
+) => {
+  const saved = builtIn ? overrideFields(builtIn, prices, savedRow) : prices;
+  return new Set(
+    PRICE_FIELDS.filter((field) => {
+      const term = termOf(field, saved, builtIn);
+      return term.source !== "input price" && isCharged(term.price);
+    }),
+  );
+};
+
 const PriceFormula: React.FC<PriceFormulaProps> = ({
   prices,
   builtIn,
