@@ -14,6 +14,8 @@ export interface ServiceTogglesConfig {
     exportEnabled: boolean;
     costIntelligenceEnabled: boolean;
     modelPricesEnabled: boolean;
+    customRatesEnabled: boolean;
+    customRatesOrganizations?: string;
     datasetVersioningEnabled: boolean;
     datasetExportEnabled: boolean;
     demoDataEnabled: boolean;
