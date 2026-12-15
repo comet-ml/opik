@@ -169,7 +169,10 @@ class MultiMetricObjective:
             return metric.score(**scoring_inputs)
         metric_callable = cast(MetricCallable, metric)
         if has_task_span_parameter(metric_callable):
-            return metric_callable(
+            span_metric = cast(
+                Callable[..., ScoreResult | float | list[ScoreResult]], metric_callable
+            )
+            return span_metric(
                 dataset_item,
                 llm_output,
                 task_span=dataset_item.get("task_span"),
