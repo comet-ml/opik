@@ -24,10 +24,15 @@ const canCallLiveLlm = (provider: Provider) =>
 async function lastLiveAnswer(test: string): Promise<LiveAnswer | undefined> {
   const url = process.env.OPIK_TEST_LLM_PROXY_URL;
   if (!url) return undefined;
-  const response = await fetch(`${url}/__llm/live?test=${test}`);
-  return response.ok
-    ? ((await response.json()) as LiveAnswer[]).at(-1)
-    : undefined;
+  // Never let this lookup hide the test's own error.
+  try {
+    const response = await fetch(`${url}/__llm/live?test=${test}`);
+    return response.ok
+      ? ((await response.json()) as LiveAnswer[]).at(-1)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // Sends the test's calls to the real provider, and skips the test, with the

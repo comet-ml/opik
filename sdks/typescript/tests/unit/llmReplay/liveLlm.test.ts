@@ -121,6 +121,16 @@ describe("liveLlm", () => {
       expect(context.skip).not.toHaveBeenCalled();
     });
 
+    it("fails with the test's own error when the proxy cannot be asked", async () => {
+      vi.stubEnv("OPIK_TEST_LLM_PROXY_URL", "http://127.0.0.1:9");
+
+      await expect(
+        run(async () => {
+          throw new Error("assertion failed");
+        }),
+      ).rejects.toThrow("assertion failed");
+    });
+
     it("fails when only another test's request failed on the provider's side", async () => {
       proxy.live.push({
         at: Date.now(),
