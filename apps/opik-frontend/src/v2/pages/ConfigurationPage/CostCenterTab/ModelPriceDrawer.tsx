@@ -93,6 +93,7 @@ import RatePriceLine, {
 } from "./RatePriceLine";
 import { PriceFieldGroup, PriceFieldOption } from "./PriceFieldCombobox";
 import { FieldEdit } from "./FieldEditPopover";
+import UsageHint from "./UsageHint";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
 import {
   DELETE_MODEL_LABEL,
@@ -1508,6 +1509,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             builtIn={builtIn}
             savedRow={loaded.row}
             rates={customRatesEnabled ? formulaRates : undefined}
+          />
+        )}
+
+        {customRatesEnabled && kind === "fixed" && (
+          <UsageHint
+            fields={formulaRates.map(({ field }) => field)}
+            hasTokenPrices={lines.some((line) => Number(line.value) > 0)}
           />
         )}
 

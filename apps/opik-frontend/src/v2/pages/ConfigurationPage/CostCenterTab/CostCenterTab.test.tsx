@@ -4287,6 +4287,46 @@ describe("CostCenterTab", () => {
       });
     });
 
+    it("shows what a span of the model should send, for its fields that aren't tokens", () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "web_search_requests", rate: "10" },
+              { field_key: "audio_input_tokens", rate: "40" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      });
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.click(
+        screen.getByRole("button", { name: "What your spans should send" }),
+      );
+
+      const hint = screen.getByTestId("usage-hint");
+      expect(hint).toHaveTextContent('"prompt_tokens": 1200');
+      expect(hint).toHaveTextContent('"web_search_requests": 3');
+      expect(hint).not.toHaveTextContent("audio_input_tokens");
+    });
+
+    it("offers no usage example for a model without custom rates", () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("acme-llama-70b");
+
+      expect(
+        screen.queryByRole("button", { name: "What your spans should send" }),
+      ).toBeNull();
+    });
+
     it("shows only the custom rate for a model priced by it alone", () => {
       withRates();
       const loaded = shownList();
