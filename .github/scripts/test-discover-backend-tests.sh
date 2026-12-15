@@ -22,7 +22,7 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do class "Filler${i}Test" 5;
 echo "class PlainTest {}" > src/test/java/x/PlainTest.java
 
 split() {
-  NUM_GROUPS=16 GITHUB_OUTPUT=output GITHUB_STEP_SUMMARY=summary TIMES_DIR=$1 "$script" > log 2>&1 || echo "the script failed" >> log
+  GITHUB_OUTPUT=output GITHUB_STEP_SUMMARY=summary TIMES_DIR=$1 "$script" > log 2>&1 || echo "the script failed" >> log
   matrix=$(sed -n 's/^matrix=//p' output)
   rm -f output
 }
