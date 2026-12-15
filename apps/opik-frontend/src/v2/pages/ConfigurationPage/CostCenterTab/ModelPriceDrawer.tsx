@@ -475,17 +475,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
-  // With custom rates off the server leaves them out, so a row priced by its rates alone looks priceless, and saving
-  // it as shown would delete it with the rates it still has.
-  const isSetAside =
-    !list.custom_rates_enabled &&
-    loaded.row?.kind === "fixed" &&
-    PRICE_FIELDS.every((field) => !canonicalPrice(loaded.row?.[field]));
+  const draftRow = rowToSaveOf(false);
+  const isRatesOnlyRow = Boolean(loaded.row && isSetAside(loaded.row));
+  const hasTokenPrice = PRICE_FIELDS.some((field) => draftRow?.[field]);
+  // The server keeps the saved custom rates a save leaves out, so such a row can be saved once it has a token price.
+  // Without one it would be sent with no price at all, and removed with its rates.
+  const isUnsavableRatesOnlyRow = isRatesOnlyRow && !hasTokenPrice;
   const isUnchanged =
     !isNew &&
-    (isSetAside ||
+    (isUnsavableRatesOnlyRow ||
       (Boolean(pricedBy) && !isDirty) ||
-      isSameSavedRow(rowToSaveOf(false), loaded.row));
+      isSameSavedRow(draftRow, loaded.row));
 
   const save = async (remove: boolean) => {
     setSaveFailure(undefined);
@@ -1131,12 +1131,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             </AlertDescription>
           </Alert>
         )}
-        {canEdit && isSetAside && (
+        {canEdit && isRatesOnlyRow && (
           <Alert variant="callout" size="sm">
             <Info />
             <AlertDescription size="sm">
-              Custom rates price this model, and they&apos;re off for your
-              organization, so it can&apos;t be changed here.
+              {hasTokenPrice
+                ? "Custom rates are off for your organization. This model's saved custom rates stay as they are."
+                : "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."}
             </AlertDescription>
           </Alert>
         )}

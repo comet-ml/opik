@@ -1150,7 +1150,7 @@ describe("CostCenterTab", () => {
   });
 
   describe("a row only custom rates price, while they are off", () => {
-    it("can't be saved, so the rates the server leaves out aren't deleted", () => {
+    it("can't be saved without a token price, so the rates the server leaves out aren't deleted", () => {
       catalogState.current = catalogOf(3, [
         GPT_4O_ENTRY,
         customEntry({
@@ -1164,7 +1164,7 @@ describe("CostCenterTab", () => {
 
       openRow("acme-transcribe");
       expect(
-        screen.getByText(/Custom rates price this model, and they're off/),
+        screen.getByText(/they're this model's only saved prices/),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Save changes" }),
@@ -1177,6 +1177,47 @@ describe("CostCenterTab", () => {
         screen.getByRole("button", { name: "Save changes" }),
       ).toBeDisabled();
       expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("saves once it has a token price, and leaves the rates to the server", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      catalogState.current = catalogOf(3, [
+        {
+          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
+          row: {
+            id: "row-5",
+            model: "gpt-4o",
+            provider: "openai",
+            kind: "fixed",
+          },
+        },
+        ACME_ENTRY,
+      ]);
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(screen.getByText(/Add a token price to save it/)).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
+
+      expect(screen.queryByText(/Add a token price to save it/)).toBeNull();
+      expect(
+        screen.getByText(/saved custom rates stay as they are/),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()).toContainEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+      });
     });
   });
 
