@@ -7,6 +7,7 @@ between them: which items get resolved, which get filtered as already-done,
 which trial counts get propagated, and how scoring is wired.
 """
 
+import dataclasses
 import logging
 from unittest import mock
 
@@ -230,15 +231,13 @@ class TestItemResolutionPathSelection:
             filter_string="tags contains 'eval'",
         )
 
-    def test_empty_checkpoint_ids__forwarded_as_empty_selection(self):
-        """A checkpoint with zero resolved ids is a real "select nothing" set.
-
-        It must reach the dataset stream as ``[]``, not ``None``: collapsing it
-        to ``None`` is what made a resume replay the whole dataset.
-        """
-        context = _make_context(
-            items_to_stream=[],
-            candidate_dataset_item_ids=[],
+    def test_evaluate_resume__empty_checkpoint__selects_no_items(
+        self, nonempty_dataset_version_with_mock_stream
+    ):
+        version, stream = nonempty_dataset_version_with_mock_stream
+        context = dataclasses.replace(
+            _make_context(items_to_stream=[], candidate_dataset_item_ids=[]),
+            dataset=version,
         )
         empty_new_result = _evaluation_result_from([], context.experiment)
 
@@ -248,24 +247,18 @@ class TestItemResolutionPathSelection:
             ),
             mock.patch.object(
                 evaluator, "_evaluate_task", return_value=empty_new_result
-            ) as mock_evaluate_task,
+            ) as evaluate_task,
             mock.patch.object(
                 evaluator.resume_merge,
                 "reconstruct_previous_test_results",
                 return_value=[],
             ),
         ):
-            evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "x"})
+            evaluator.evaluate_resume("exp-1", task=lambda _: {"output": "unused"})
 
-        context.dataset.__internal_api__stream_items_as_dataclasses__.assert_called_once_with(
-            nb_samples=None,
-            dataset_item_ids=[],
-            batch_size=mock.ANY,
-            filter_string=None,
-        )
-        call_kwargs = mock_evaluate_task.call_args.kwargs
-        assert list(call_kwargs["items_iter"]) == []
-        assert call_kwargs["total_items"] == 0
+        assert list(evaluate_task.call_args.kwargs["items_iter"]) == []
+        assert evaluate_task.call_args.kwargs["total_items"] == 0
+        stream.assert_not_called()
 
 
 class TestMergeWithPreviouslyCompleted:

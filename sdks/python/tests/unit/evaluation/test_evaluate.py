@@ -3322,6 +3322,25 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
     )
 
 
+def test_evaluate__empty_dataset_item_ids__selects_no_items(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version,
+            task=lambda _: {"output": "unused"},
+            dataset_item_ids=[],
+        )
+
+    assert list(evaluate_task.call_args.kwargs["items_iter"]) == []
+    assert evaluate_task.call_args.kwargs["total_items"] == 0
+    stream.assert_not_called()
+
+
 def test_evaluate__falls_back_to_non_streaming_with_dataset_sampler(fake_backend):
     """Test that evaluate falls back to non-streaming mode when dataset_sampler is provided."""
     mock_dataset = mock.MagicMock(
