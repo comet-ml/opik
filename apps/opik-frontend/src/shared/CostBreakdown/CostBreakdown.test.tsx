@@ -711,22 +711,30 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("3 requests")).toBeTruthy();
   });
 
-  it("shows the group's token lines when each span's prices fail to load", () => {
+  it("says the prices couldn't load, not that they changed, when today's span prices fail to load", () => {
     resolve.mockReturnValue({ data: customRated(3), isPending: false });
-    resolveBatch.mockReturnValue({
-      data: undefined,
-      isPending: false,
-      isError: true,
-    });
-    threadOf([{ ...span, total_estimated_cost: Number(customRated(3).cost) }]);
+    resolveBatch.mockImplementation((requests: { list_version?: number }[]) =>
+      requests[0].list_version === undefined
+        ? { data: undefined, isPending: false, isError: true }
+        : { data: [customRated(3)], isPending: false, isError: false },
+    );
+    threadOf([
+      {
+        ...span,
+        total_estimated_cost: Number(customRated(3).cost),
+        total_estimated_cost_version: "1.1;o1",
+      },
+    ]);
 
     renderThread(Number(customRated(3).cost));
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.queryByText(/Couldn't load/)).toBeNull();
-    expect(screen.getByText("Input")).toBeTruthy();
-    expect(screen.queryByText("Priced on its own")).toBeNull();
-    expect(screen.getByText(/may not add up/)).toBeTruthy();
+    expect(
+      screen.getByText("Couldn't load the prices for this model."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Prices changed/)).toBeNull();
+    expect(screen.queryByText(/today's prices/)).toBeNull();
+    expect(screen.queryByText("Input")).toBeNull();
   });
 
   it("doesn't price spans one by one for a row without custom rates", () => {

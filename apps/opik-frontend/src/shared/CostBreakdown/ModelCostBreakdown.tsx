@@ -80,18 +80,19 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
   const billedSpanPrices = useModelPriceResolveBatch(billedSpanRequests, {
     enabled: needsSpanPrices && Boolean(billed),
   });
-  // Without each span's prices the group's own explanation still shows the token lines, with a note where they don't
-  // add up. Without the billed ones it is explained with today's, as when the billed prices fail to load.
-  const usesTodaySpanPrices = needsSpanPrices && !todaySpanPrices.isError;
+  // Without today's span prices the custom rates would drop out of today's cost and read as a price change, so the
+  // group can't be explained. Without the billed ones it is explained with today's, as when the billed prices fail
+  // to load.
+  const todaySpanPricesFailed = needsSpanPrices && todaySpanPrices.isError;
   const usesBilledSpanPrices =
     needsSpanPrices && Boolean(billed) && !billedSpanPrices.isError;
   const isLoading =
     isPending ||
-    (usesTodaySpanPrices && todaySpanPrices.isPending) ||
+    (needsSpanPrices && todaySpanPrices.isPending) ||
     (usesBilledSpanPrices && billedSpanPrices.isPending);
   const billedPrices =
     needsSpanPrices && !usesBilledSpanPrices ? undefined : billed;
-  const todaySpanResolutions = usesTodaySpanPrices
+  const todaySpanResolutions = needsSpanPrices
     ? todaySpanPrices.data
     : undefined;
   const billedSpanResolutions = usesBilledSpanPrices
@@ -126,7 +127,7 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
       </CostNote>
     );
   }
-  if (isError) {
+  if (isError || todaySpanPricesFailed) {
     return <CostNote>Couldn&apos;t load the prices for this model.</CostNote>;
   }
   if (isLoading || isRevalidating || !resolution || !breakdown) {
