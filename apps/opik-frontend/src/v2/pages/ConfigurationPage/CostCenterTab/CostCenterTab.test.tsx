@@ -1149,6 +1149,37 @@ describe("CostCenterTab", () => {
     });
   });
 
+  describe("a row only custom rates price, while they are off", () => {
+    it("can't be saved, so the rates the server leaves out aren't deleted", () => {
+      catalogState.current = catalogOf(3, [
+        GPT_4O_ENTRY,
+        customEntry({
+          id: "row-9",
+          model: "acme-transcribe",
+          provider: "",
+          kind: "fixed",
+        }),
+      ]);
+      renderTab(ADMIN);
+
+      openRow("acme-transcribe");
+      expect(
+        screen.getByText(/Custom rates price this model, and they're off/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Edited" },
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);
