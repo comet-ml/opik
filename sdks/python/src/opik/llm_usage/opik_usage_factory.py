@@ -24,6 +24,10 @@ _PROVIDER_TO_OPIK_USAGE_BUILDERS: Dict[
     LLMProvider.OLLAMA: [opik_usage.OpikUsage.from_ollama_dict],
 }
 
+# Ollama's counters are optional and generically named (a lone `eval_count`
+# parses), so a payload of unknown origin is never assumed to be Ollama's.
+_PROVIDERS_NOT_DETECTABLE_BY_USAGE_SHAPE = {LLMProvider.OLLAMA}
+
 
 def build_opik_usage(
     provider: Union[str, LLMProvider],
@@ -57,7 +61,9 @@ def build_opik_usage_from_unknown_provider(
     whole contract is best effort - taking down whatever the caller was doing
     alongside the usage.
     """
-    for build_functions in _PROVIDER_TO_OPIK_USAGE_BUILDERS.values():
+    for provider, build_functions in _PROVIDER_TO_OPIK_USAGE_BUILDERS.items():
+        if provider in _PROVIDERS_NOT_DETECTABLE_BY_USAGE_SHAPE:
+            continue
         for build_function in build_functions:
             try:
                 opik_usage_ = build_function(usage)

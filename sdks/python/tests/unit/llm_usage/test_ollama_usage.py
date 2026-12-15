@@ -40,12 +40,16 @@ def test_build_opik_usage__ollama_provider__produces_opik_usage():
     assert isinstance(opik_usage.provider_usage, OllamaUsage)
 
 
-def test_build_opik_usage__ollama_prompt_cached__total_is_not_guessed():
+@pytest.mark.parametrize(
+    "usage",
+    [
+        pytest.param({"eval_count": 8}, id="key_omitted"),
+        pytest.param({"prompt_eval_count": None, "eval_count": 8}, id="key_none"),
+    ],
+)
+def test_build_opik_usage__ollama_prompt_cached__total_is_not_guessed(usage):
     # Ollama leaves prompt_eval_count out when the whole prompt was cached.
-    opik_usage = build_opik_usage(
-        provider=LLMProvider.OLLAMA,
-        usage={"prompt_eval_count": None, "eval_count": 8},
-    )
+    opik_usage = build_opik_usage(provider=LLMProvider.OLLAMA, usage=usage)
     assert opik_usage.prompt_tokens is None
     assert opik_usage.completion_tokens == 8
     assert opik_usage.total_tokens is None
