@@ -165,6 +165,20 @@ nginx config, and the backend's internal reverse-proxy URL. Use
 `OPIK_PORT_OFFSET=N` instead if you'd like to shift every Opik port (frontend,
 backend, MySQL, Redis, etc.) by the same delta.
 
+## Sizing the Backend `/tmp`
+
+The backend mounts `/tmp` as an in-memory tmpfs, capped at 1 GiB by default. It holds dataset uploads while they
+are processed and the native compression library the backend loads, so it uses up to that much RAM. Set
+`OPIK_BACKEND_TMPFS_SIZE` to change the cap, with a Docker size suffix (`k`, `m` or `g`):
+
+```bash
+# Give the backend's /tmp up to 2 GiB of RAM
+OPIK_BACKEND_TMPFS_SIZE=2g ./opik.sh
+```
+
+The mount is `exec` so the backend can load that native library from `/tmp`; keep it when overriding the
+compose file.
+
 ## Run Opik backend locally and the rest of the components with `docker compose`
 
 1. In `nginx_default_local.conf` replace:
