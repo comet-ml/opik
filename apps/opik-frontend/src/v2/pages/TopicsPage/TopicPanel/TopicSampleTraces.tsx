@@ -1,0 +1,79 @@
+import React, { useMemo } from "react";
+import { TopicStats } from "@/types/topics";
+import { LOGS_SOURCE } from "@/types/traces";
+import { TOPICS_STALE_TIME } from "@/constants/topics";
+import useTracesList from "@/api/traces/useTracesList";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
+import TraceSampleRows from "@/v2/pages-shared/traces/TraceSampleRows/TraceSampleRows";
+import TopicSection from "@/v2/pages/TopicsPage/TopicPanel/TopicSection";
+import TopicsLogsLink from "@/v2/pages/TopicsPage/TopicsLogsLink";
+import { formatTraceCount } from "@/v2/pages/TopicsPage/helpers/format";
+import { buildTopicFilters } from "@/v2/pages/TopicsPage/helpers/topicFilter";
+
+const SAMPLE_SIZE = 3;
+
+type TopicSampleTracesProps = {
+  topic: TopicStats;
+  projectId: string;
+  // The window's first UTC day.
+  windowFrom: string;
+};
+
+const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
+  topic,
+  projectId,
+  windowFrom,
+}) => {
+  // The same filter as the logs link, so the sample is a slice of what the link opens.
+  const filters = useMemo(() => buildTopicFilters(topic.id), [topic.id]);
+
+  // The window start bounds the trace id time, as the logs panel's range does.
+  const { data, isPending, isError } = useTracesList(
+    {
+      projectId,
+      filters,
+      fromTime: `${windowFrom}T00:00:00Z`,
+      page: 1,
+      size: SAMPLE_SIZE,
+      truncate: true,
+      stripAttachments: true,
+      logsSource: LOGS_SOURCE.sdk,
+    },
+    { staleTime: TOPICS_STALE_TIME, refetchOnWindowFocus: false },
+  );
+
+  return (
+    <TopicSection title="Sample traces" className="py-2">
+      {isError ? (
+        <p className="comet-body-xs text-muted-slate">
+          Couldn&apos;t load sample traces.
+        </p>
+      ) : (
+        <TraceSampleRows
+          traces={data?.content ?? []}
+          projectId={projectId}
+          isPending={isPending}
+          pendingRows={SAMPLE_SIZE}
+          variant="compact"
+        />
+      )}
+      <TopicsLogsLink
+        filters={filters}
+        scopeLabel={topic.name}
+        onClick={() =>
+          trackEvent(OpikEvent.TOPICS_VIEW_ALL_LOGS_CLICKED, {
+            project_id: projectId,
+            topic_id: topic.id,
+          })
+        }
+        className="mt-1 self-start"
+      >
+        {topic.count === 1
+          ? "View 1 log"
+          : `View all ${formatTraceCount(topic.count)} logs`}
+      </TopicsLogsLink>
+    </TopicSection>
+  );
+};
+
+export default TopicSampleTraces;

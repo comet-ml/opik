@@ -114,8 +114,9 @@ const SelectLabel = React.forwardRef<
 ));
 SelectLabel.displayName = SelectPrimitive.Label.displayName;
 
-interface SelectItemProps
-  extends React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item> {
+interface SelectItemProps extends React.ComponentPropsWithoutRef<
+  typeof SelectPrimitive.Item
+> {
   wrapperAsChild?: boolean;
   description?: React.ReactNode;
 }
@@ -138,7 +139,8 @@ const SelectItem = React.forwardRef<
     >
       <div className="flex items-center">
         <SelectPrimitive.ItemText asChild={wrapperAsChild}>
-          {children}
+          {/* A bare text node portaled into SelectValue crashes React after page translation */}
+          {wrapperAsChild ? children : <span>{children}</span>}
         </SelectPrimitive.ItemText>
       </div>
       {description && (

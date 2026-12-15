@@ -62,12 +62,12 @@ describe("LLMJudge", () => {
       expect(judge.name).toBe("llm_judge");
     });
 
-    it("should set default model to 'gpt-5-nano'", () => {
+    it("should set default model to 'gpt-6-luna'", () => {
       const judge = new LLMJudge({
         assertions: ["Is correct"],
         track: false,
       });
-      expect(judge.modelName).toBe("gpt-5-nano");
+      expect(judge.modelName).toBe("gpt-6-luna");
     });
 
     it("should default reasoningEffort to 'low'", () => {
@@ -314,6 +314,26 @@ describe("LLMJudge", () => {
       const judge = LLMJudge.fromConfig(config);
 
       expect(judge.reasoningEffort).toBe("low");
+    });
+
+    it("should replace a stored retired gpt-5-nano default with gpt-6-luna", () => {
+      const config: LLMJudgeConfig = {
+        version: "1.0.0",
+        name: "judge",
+        model: { name: "gpt-5-nano" },
+        messages: [
+          { role: "SYSTEM", content: "sys" },
+          { role: "USER", content: "usr" },
+        ],
+        variables: {},
+        schema: [
+          { name: "Is correct", type: "BOOLEAN", description: "Is correct" },
+        ],
+      };
+
+      const judge = LLMJudge.fromConfig(config);
+
+      expect(judge.modelName).toBe("gpt-6-luna");
     });
 
     it("should support model override via options", () => {

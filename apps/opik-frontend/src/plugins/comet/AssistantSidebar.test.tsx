@@ -5,12 +5,12 @@ import AssistantSidebar from "./AssistantSidebar";
 
 const hooks = vi.hoisted(() => ({
   useAssistantBackend: vi.fn(),
+  params: {} as Record<string, string>,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  useParams: () => ({}),
+  useParams: () => hooks.params,
   useRouter: () => ({ navigate: vi.fn() }),
-  useRouterState: () => undefined,
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -141,5 +141,33 @@ describe("AssistantSidebar — console listeners of a gone iframe document", () 
       bridge().startConversation("Edit this annotator view"),
     ).not.toThrow();
     expect(deadFrameListener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AssistantSidebar — the open dashboard in the bridge context", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    givenBackendReady(true);
+  });
+
+  afterEach(() => {
+    hooks.params = {};
+  });
+
+  const openDashboard = () =>
+    (bridge().getContext() as { dashboard?: unknown }).dashboard;
+
+  it("sends a workspace dashboard as a dashboard", () => {
+    hooks.params = { dashboardId: "dash-1" };
+    renderSidebar();
+
+    expect(openDashboard()).toEqual({ id: "dash-1", kind: "dashboard" });
+  });
+
+  it("sends a project dashboard as an insights view", () => {
+    hooks.params = { projectId: "project-1", dashboardId: "view-1" };
+    renderSidebar();
+
+    expect(openDashboard()).toEqual({ id: "view-1", kind: "insights_view" });
   });
 });

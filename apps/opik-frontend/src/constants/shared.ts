@@ -22,8 +22,6 @@ export const PROJECT_NAME_PLACEHOLDER = "PROJECT_NAME_PLACEHOLDER";
 export const PLAYGROUND_PROJECT_NAME = "playground";
 export const USER_FEEDBACK_NAME = "User feedback";
 export const PIP_INSTALL_OPIK_COMMAND = "pip install opik";
-export const INSTALL_OPIK_SKILLS_COMMAND =
-  "npx skills add comet-ml/opik-skills -g --all";
 export const INSTALL_OPIK_SECTION_TITLE =
   "1. Install Opik using pip from the command line";
 // Default copy for the install step in onboarding integration dialogs.
@@ -36,7 +34,8 @@ export const INSTALL_SDK_SECTION_TITLE = "2. Install the SDK";
 export const TRUNCATION_DISABLED_MAX_PAGE_SIZE = 10;
 
 export const TOOLTIP_DELAY_DURATION = 500;
-export const TOOLTIP_SKIP_DELAY_DURATION = 0;
+// Radix treats 0 as "never skip"; 1ms keeps the skip for a move straight onto the next trigger.
+export const TOOLTIP_SKIP_DELAY_DURATION = 1;
 
 export const TABLE_HEADER_Z_INDEX = 2;
 export const TABLE_ROW_Z_INDEX = 0;

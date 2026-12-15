@@ -2,9 +2,13 @@ package com.comet.opik.domain.mapping.otel;
 
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRule;
+import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Mapping rules for GenAI integration.
@@ -16,6 +20,22 @@ public final class GenAIMappingRules {
 
     /** Current semantic-convention provider attribute; replaced the deprecated {@code gen_ai.system}. */
     public static final String PROVIDER_NAME_ATTR = "gen_ai.provider.name";
+    public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
+
+    public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
+
+    // The well-known gen_ai.operation.name values. Agent, workflow and retrieval operations aren't model calls, even
+    // when they carry attributes that would type them llm (e.g. gen_ai.system_instructions on invoke_agent).
+    private static final Map<String, SpanType> SPAN_TYPE_BY_OPERATION = Map.of(
+            "chat", SpanType.llm,
+            "text_completion", SpanType.llm,
+            "generate_content", SpanType.llm,
+            "embeddings", SpanType.llm,
+            "execute_tool", SpanType.tool,
+            "invoke_agent", SpanType.general,
+            "create_agent", SpanType.general,
+            "invoke_workflow", SpanType.general,
+            "retrieval", SpanType.general);
 
     private static final List<OpenTelemetryMappingRule> RULES = List.of(
             OpenTelemetryMappingRule.builder()
@@ -43,6 +63,9 @@ public final class GenAIMappingRules {
                     .rule("gen_ai.response.model").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.MODEL)
                     .spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
+                    .rule(TIME_TO_FIRST_CHUNK_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.TTFT)
+                    .build(),
+            OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.response.finish_reasons").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
@@ -64,6 +87,16 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.usage.cost").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.COST).spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.amount").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.COST).spanType(SpanType.llm).build(),
+            // String `gen_ai.usage.cost.*` attributes must match before the `gen_ai.usage.` prefix, which rejects the request on non-numeric strings.
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.currency").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).spanType(SpanType.llm).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule("gen_ai.usage.cost.source").source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).spanType(SpanType.llm).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.usage.").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.USAGE).spanType(SpanType.llm).build(),
@@ -109,7 +142,7 @@ public final class GenAIMappingRules {
                     .rule("gen_ai.response").isPrefix(true).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.OUTPUT).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule("gen_ai.operation.name").source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
+                    .rule(OPERATION_NAME_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)
@@ -117,5 +150,13 @@ public final class GenAIMappingRules {
 
     public static List<OpenTelemetryMappingRule> getRules() {
         return RULES;
+    }
+
+    /**
+     * The span type a well-known {@code gen_ai.operation.name} value implies, or empty for a custom one. Matched
+     * ignoring case, like {@code opik.span_type}.
+     */
+    public static Optional<SpanType> spanTypeOf(@NonNull String operationName) {
+        return Optional.ofNullable(SPAN_TYPE_BY_OPERATION.get(operationName.strip().toLowerCase(Locale.ROOT)));
     }
 }

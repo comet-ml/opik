@@ -1,6 +1,7 @@
 from typing import Optional, Dict, Any, List
 import pydantic
 import hashlib
+import json
 
 from ... import json_helpers
 from .. import constants, helpers, streaming_upload
@@ -104,14 +105,19 @@ class DatasetItem(pydantic.BaseModel):
         try:
             encoded = json_helpers.dumps(content, default=None, sort_keys=True)
         except TypeError:
-            # Only where the line above already raised, never instead of it: every digest
-            # that can be produced without the encoder keeps its exact bytes, because a
-            # digest that moves silently stops matching what is stored and breaks dedup.
-            # The values reaching this branch are the flexible ones the upload accepts --
-            # otherwise they were rejected here before the upload ever saw them.
-            encoded = json_helpers.dumps(
-                content, default=streaming_upload.encode_flexible, sort_keys=True
-            )
+            try:
+                # Preserve the existing digest for flexible values, including keys
+                # the active encoder already supports.
+                encoded = json_helpers.dumps(
+                    content, default=streaming_upload.encode_flexible, sort_keys=True
+                )
+            except TypeError:
+                # Sort the JSON object keys as stored by the backend. The standard
+                # encoder cannot sort mixed Python key types before converting them.
+                uploaded_content = json.loads(streaming_upload.dumps(content))
+                encoded = json_helpers.dumps(
+                    uploaded_content, default=None, sort_keys=True
+                )
         hash_object = hashlib.sha256(encoded)
 
         return hash_object.hexdigest()

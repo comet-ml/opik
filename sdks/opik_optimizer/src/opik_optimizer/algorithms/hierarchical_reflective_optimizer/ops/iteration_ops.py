@@ -177,9 +177,6 @@ def improve_over_failure_modes(
                         verbose=optimizer.verbose,
                     )
 
-        if optimizer._should_stop_optimization or context.should_stop:
-            break
-
         if (
             improved_score is not None
             and improved_chat_prompts is not None
@@ -200,6 +197,10 @@ def improve_over_failure_modes(
                 "Keeping previous best prompt, no improvement from '%s'",
                 root_cause.name,
             )
+
+        # Checked after the update so a candidate that ends the run is kept.
+        if optimizer._should_stop_optimization or context.should_stop:
+            break
 
     return best_prompts, best_score
 
@@ -262,7 +263,7 @@ def finalize_iteration(
             round_index,
         )
         context.should_stop = True
-        context.finish_reason = "no_improvement"
+        context.finish_reason = context.finish_reason or "no_improvement"
         optimizer._should_stop_optimization = True
 
     return iteration_improvement

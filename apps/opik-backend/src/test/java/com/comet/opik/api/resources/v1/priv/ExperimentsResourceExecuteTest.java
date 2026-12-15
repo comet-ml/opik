@@ -7,6 +7,7 @@ import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.Experiment;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.LlmProvider;
+import com.comet.opik.api.Project;
 import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
@@ -21,6 +22,7 @@ import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -203,6 +205,81 @@ class ExperimentsResourceExecuteTest {
         var experiments = experimentResourceClient.findExperiments(1, 10, datasetId, null, null, null, false, null,
                 null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
         assertThat(experiments.content()).isEmpty();
+    }
+
+    @Test
+    void executeRejectsAGeminiPromptWithAnUnsupportedCustomParameterWithoutCreatingExperiments() {
+        var workspace = newWorkspace();
+        createProviderApiKey(workspace, ProviderApiKey.builder()
+                .provider(LlmProvider.GEMINI)
+                .apiKey("gemini-key")
+                .build());
+        var dataset = createDatasetWithOneItem(workspace);
+
+        var request = ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .prompts(List.of(promptVariant(GeminiModelName.GEMINI_2_5_FLASH.toString()).toBuilder()
+                        .configs(Map.of("custom_parameters", JsonUtils.getJsonNodeFromString("""
+                                {"top_k": 40}""")))
+                        .build()))
+                .build();
+
+        try (var response = experimentResourceClient.callExecute(request, workspace.apiKey(), workspace.name())) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            assertThat(response.readEntity(ErrorMessage.class).getMessage()).startsWith(
+                    "Unsupported Gemini setting in custom_parameters, key 'top_k', supported '[temperature, ");
+        }
+
+        var experiments = experimentResourceClient.findExperiments(1, 10, dataset.id(), null, null, null, false,
+                null, null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
+        assertThat(experiments.content()).isEmpty();
+    }
+
+    @Test
+    void executeAcceptsAProjectNameOfMaxLength() {
+        var workspace = newWorkspace();
+        var upstreamPath = stubUpstream();
+        createProviderApiKey(workspace, customProviderApiKey(upstreamPath));
+        var dataset = createDatasetWithOneItem(workspace);
+        var projectName = RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH);
+
+        var response = experimentResourceClient.execute(ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .projectName(projectName)
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build(), workspace.apiKey(), workspace.name());
+
+        assertThat(response.experiments()).hasSize(1);
+        var experiments = experimentResourceClient.findExperiments(1, 10, dataset.id(), null, null, null, false,
+                null, null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK).content();
+        assertThat(experiments).extracting(Experiment::projectName).containsExactly(projectName);
+    }
+
+    @Test
+    void executeRejectsATooLongProjectName() {
+        var workspace = newWorkspace();
+        var dataset = createDatasetWithOneItem(workspace);
+        var request = ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .projectName(RandomStringUtils.secure().nextAlphanumeric(Project.NAME_MAX_LENGTH + 1))
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build();
+
+        try (var response = experimentResourceClient.callExecute(request, workspace.apiKey(), workspace.name())) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+            var expectedError = new ValidationErrors(List.of("projectName cannot exceed 150 characters"));
+            assertThat(response.readEntity(ValidationErrors.class)).isEqualTo(expectedError);
+        }
+
+        var experiments = experimentResourceClient.findExperiments(1, 10, dataset.id(), null, null, null, false,
+                null, null, null, workspace.apiKey(), workspace.name(), HttpStatus.SC_OK);
+        assertThat(experiments.content()).isEmpty();
+    }
+
+    private record ValidationErrors(List<String> errors) {
     }
 
     private record Workspace(String apiKey, String name) {

@@ -180,4 +180,4 @@ Explicitly flag the gaps: any flow **implemented but not covered by a test**, an
 
 ## Definition of done
 
-Implementation merged-quality, MCP verification passed (Phase 5 checklist) or its absence reported, tests added and passing **and registered in CI** (Python: `lib-<name>-tests.yml` + runner wiring), docs page authored and routed, and the **Phase 8 report delivered**. Then run `make claude` if you added/edited files under `.agents/`.
+Implementation merged-quality, MCP verification passed (Phase 5 checklist) or its absence reported, tests added and passing **and registered in CI** (Python: `lib-<name>-tests.yml` + runner wiring), docs page authored and routed, and the **Phase 8 report delivered**.

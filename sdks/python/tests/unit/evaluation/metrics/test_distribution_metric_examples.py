@@ -1,14 +1,15 @@
-"""Run the worked examples in the distribution metric docstrings.
+"""Run the worked examples in metric docstrings.
 
-#8383: three of these examples printed numbers the metrics never return, and
-they could not fail -- the statement that prints the number carries
-``# doctest: +SKIP``, and pytest is not configured with ``--doctest-modules``.
+The examples cannot fail on their own: the statement that prints the number
+carries ``# doctest: +SKIP``, and pytest is not configured with
+``--doctest-modules``.
 
-Two tests, because the number can be wrong in two directions.  The first
-executes the example exactly as written, so the inputs, the constructor options
-and the printed value all have to agree with each other.  The second recomputes
-the same three calls from the definition, so a change that moves the
-implementation and the docstring together still fails.
+The first test executes each example exactly as written, so the inputs, the
+constructor options and the printed value all have to agree with each other.
+For the distribution metrics a second test recomputes the same calls from the
+definition, so a change that moves the implementation and the docstring
+together still fails.  The last test checks that every ``rouge_type`` the
+ROUGE docstring lists is accepted.
 """
 
 import doctest
@@ -20,7 +21,16 @@ from typing import Callable, Dict, List, Type
 
 import pytest
 
-from opik.evaluation.metrics import JSDistance, JSDivergence, KLDivergence
+from opik.evaluation.metrics import (
+    GLEU,
+    ROUGE,
+    AggregatedMetric,
+    ChrF,
+    ConversationDegenerationMetric,
+    JSDistance,
+    JSDivergence,
+    KLDivergence,
+)
 
 SKIP_DIRECTIVE = re.compile(r"[ \t]*#[ \t]*doctest:[ \t]*\+SKIP")
 
@@ -49,9 +59,19 @@ def _example_block(metric_class: Type[object]) -> str:
 
 
 @pytest.mark.parametrize(
-    "metric_class", [JSDivergence, JSDistance, KLDivergence], ids=lambda c: c.__name__
+    "metric_class",
+    [
+        JSDivergence,
+        JSDistance,
+        KLDivergence,
+        GLEU,
+        ChrF,
+        ConversationDegenerationMetric,
+        AggregatedMetric,
+    ],
+    ids=lambda c: c.__name__,
 )
-def test_distribution_metric_docstring_example__run_as_written__matches_printed_value(
+def test_metric_docstring_example__run_as_written__matches_printed_value(
     metric_class: Type[object],
 ) -> None:
     source = _example_block(metric_class) + "\n"
@@ -163,3 +183,11 @@ def test_distribution_metric_score__documented_case__matches_the_definition(
     ), (
         f"{metric_class.__name__} returned {result.value} for {output!r} vs {reference!r}"
     )
+
+
+def test_rouge_docstring__every_documented_rouge_type__is_accepted() -> None:
+    documented = re.findall(r'-\s+"(rouge\w+)"', ROUGE.__doc__ or "")
+    assert len(documented) == 4, documented
+
+    for rouge_type in documented:
+        ROUGE(rouge_type=rouge_type, track=False)

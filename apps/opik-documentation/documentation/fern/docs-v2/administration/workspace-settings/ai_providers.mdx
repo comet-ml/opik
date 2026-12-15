@@ -332,34 +332,34 @@ Use this option to add any other OpenAI API-compliant provider such as vLLM, etc
 5. **Custom Headers** (optional): Add any additional HTTP headers required by your custom endpoint as key-value pairs.
 
 <Tip>
-  If you're running Opik locally, you would need to use `http://host.docker.internal:<PORT>/v1` for Mac and Windows or `http://172.17.0.1:<PORT>/v1` for Linux, and not `http://localhost`.
+  If you're running Opik locally, you would need to use `http://host.docker.internal:<PORT>/v1` for Mac and Windows or `http://172.17.0.1:<PORT>/v1` for Linux, and not `http://localhost`. These are private addresses, so also start Opik with `LLM_PROVIDER_DESTINATION_GUARD=relaxed ./opik.sh` (see below).
 </Tip>
 
 <Tip>
-  **Self-hosted deployments:** The Docker Compose and Helm deployments allow provider URLs on private networks (`LLM_PROVIDER_DESTINATION_GUARD=relaxed`), so local servers such as Ollama or vLLM work out of the box. Other launch paths default to `strict`, which allows only public `http`/`https` provider URLs; set the variable to `relaxed` if your provider runs on a private network, or to `strict` on Compose/Helm to harden them. Note that `relaxed` disables the SSRF protection on provider URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the provider URL must be publicly reachable.
+  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `http`/`https` provider URLs. Set `LLM_PROVIDER_DESTINATION_GUARD=relaxed` if your provider runs on a private network, for example a local Ollama or vLLM server. Note that `relaxed` disables the SSRF protection on provider URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the provider URL must be publicly reachable.
 </Tip>
 
 | Launch path | Default | How to change it |
 |---|---|---|
-| Docker Compose (`./opik.sh` or `docker compose`) | `relaxed` | Export it before starting, e.g. `LLM_PROVIDER_DESTINATION_GUARD=strict ./opik.sh` |
-| Helm chart | `relaxed` | Set `component.backend.env.LLM_PROVIDER_DESTINATION_GUARD` in your values file (example below) |
+| Docker Compose (`./opik.sh` or `docker compose`) | `strict` | Export it before starting, e.g. `LLM_PROVIDER_DESTINATION_GUARD=relaxed ./opik.sh` |
+| Helm chart | `strict` | Set `component.backend.env.LLM_PROVIDER_DESTINATION_GUARD` in your values file (example below) |
 | Backend started any other way | `strict` | Set the `LLM_PROVIDER_DESTINATION_GUARD` environment variable on the backend |
 
 ```yaml
-# Helm values: harden a deployment whose providers are all public
+# Helm values: allow a provider on a private network, e.g. an internal vLLM server
 component:
   backend:
     env:
-      LLM_PROVIDER_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_DESTINATION_GUARD: "relaxed"
 ```
 
-Accepted values are `strict` and `relaxed` (case-insensitive). When the variable is unset, the default for your launch path applies. Any other value, including an empty one, stops the backend at startup with a configuration error, so a typo never silently turns the check off. Docker Compose is the one exception for an empty value: it treats it as unset and uses its `relaxed` default.
+Accepted values are `strict` and `relaxed` (case-insensitive). When the variable is unset, the default for your launch path applies. Any other value, including an empty one, stops the backend at startup with a configuration error, so a typo never silently turns the check off. Docker Compose is the one exception for an empty value: it treats it as unset and uses its `strict` default.
 
 The check applies to every LLM provider call except Vertex AI, including the built-in providers' default endpoints and the free model. Vertex AI calls go to Google's endpoint for the configured location through the Google client library, which this check doesn't cover. With `strict`, a provider host that your DNS resolves to a private address, for example through a private endpoint or an egress proxy, is refused; use `relaxed` for such networks.
 
 `LLM_PROVIDER_DESTINATION_SCHEME` sets which schemes `strict` mode accepts: `plaintext_or_tls` (the default on every launch path) allows `http` and `https`, as self-hosted model servers commonly run without TLS, and `https_only` allows `https` only. Values are case-insensitive, and any other value stops the backend at startup. `relaxed` mode doesn't check the scheme.
 
-Video URLs without a file extension get a `HEAD` request to detect their type. `LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD` applies the same destination check to that request (default `relaxed` on Docker Compose and Helm, `strict` on every other launch path); a refused URL is still sent to the model, just without the detected type. Set it to `relaxed` to detect the type of videos served from private networks.
+Video URLs without a file extension get a `HEAD` request to detect their type. `LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD` applies the same destination check to that request (default `strict` on every launch path); a refused URL is still sent to the model, just without the detected type. Set it to `relaxed` to detect the type of videos served from private networks.
 
 Gemini and Vertex AI receive media as inline data, so Opik downloads the image, audio, video and PDF URLs in a message itself; only `gs://` and `data:` URLs are passed through as they are. The same variable applies the destination check to each download. A media URL with another scheme, or one that is refused, redirects, or exceeds `LLM_PROVIDER_MEDIA_DOWNLOAD_TIMEOUT` (default `30s`, at most `2m`), fails the request with a `400`, as do downloads that together exceed `LLM_PROVIDER_MEDIA_DOWNLOAD_MAX_SIZE` (default `20MB`, at most `100MB`, the limit for all media in one request). With `relaxed`, these downloads can reach any address the backend can, including your internal network, so use it only when everyone who can send messages or log traces is trusted with that access.
 
@@ -487,7 +487,7 @@ Opik refreshes a token when 25% of its lifetime remains.
 A provider uses either a static API key or a fetched token, never both. Saving a fetched-token configuration clears any stored static key, and switching back to a static key clears the stored token configuration. Changing the **Token URL** requires re-entering the credentials, since stored secrets are only ever sent to the endpoint they were saved for.
 
 <Tip>
-  **Self-hosted deployments:** The Docker Compose and Helm deployments allow token URLs on private networks (`LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed`), so internal auth services work out of the box. Other launch paths default to `strict`, which allows only public `https` token URLs; set the variable to `relaxed` if you need a private token URL, or to `strict` on Compose/Helm to harden them. Note that `relaxed` disables the SSRF protection on token URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the token URL must be publicly reachable.
+  **Self-hosted deployments:** Every launch path defaults to `strict`, which allows only public `https` token URLs. Set `LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD=relaxed` if you need a private or plain-`http` token URL (in the Helm chart under `component.backend.env`, or exported before `./opik.sh` for Docker Compose). Note that `relaxed` disables the SSRF protection on token URLs, so it is only appropriate where provider configuration is restricted to trusted administrators. On Opik Cloud, the token URL must be publicly reachable.
 </Tip>
 
 The same token configuration can also be managed through the [REST API](/reference/rest-api/llm-provider-key/store-llm-provider-api-key) in the `auth_config` field.

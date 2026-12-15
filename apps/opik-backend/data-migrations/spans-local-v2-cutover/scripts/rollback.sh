@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # '${NAME}' is a literal SQL-template placeholder this script substitutes, not a shell expansion
 #
 # Driver for rolling the spans cutover back (runbook: ../README.md).
 #
@@ -408,8 +409,7 @@ SCOPE_MODE=""          # skip | unbounded | scoped. Set by derive_delete_scope, 
 SCOPE_PARTITIONS=()    # the partition values, ascending, when SCOPE_MODE is `scoped`.
 SCOPE_WINDOW_END=""    # the instant the derivation bounded its bridge read at; rendered into the replay's own match.
 SCOPE_REASON=""        # one line for the operator saying which mode was chosen and why.
-SCOPE_TARGET=""        # the table the replay mutates, kept so verify_delete_scope re-derives against the same one.
-SCOPE_ANCHOR=""        # the event_time floor, kept for the same reason.
+SCOPE_ANCHOR=""        # the event_time floor, kept so verify_delete_scope reports against the same window.
 
 # One `-- >>> BEGIN <name>` .. `-- >>> END <name>` block (exact-line markers) out of a text held in a variable. The
 # same marker grammar extract() parses out of a file; this reads a string because the callers below splice a block
@@ -457,7 +457,7 @@ run_scope_derivation() {
 derive_delete_scope() {
     local target="$1" anchor="$2" row found partition_key expected scope_row bridged underivable partitions p
     SCOPE_MODE="" SCOPE_PARTITIONS=() SCOPE_WINDOW_END="" SCOPE_REASON=""
-    SCOPE_TARGET="$target" SCOPE_ANCHOR="$anchor"
+    SCOPE_ANCHOR="$anchor"
 
     [[ -f "$SCOPE_SQL" ]] || { echo "ERROR: cannot find $SCOPE_SQL" >&2; exit 2; }
 
@@ -1038,6 +1038,7 @@ run_reverse_replay() {
     # said so). Comments are masked first because expand_scope passes the file's header through untouched, so the text
     # is never whitespace-empty. Returning here rather than sending it keeps the driver from issuing a query that
     # clickhouse-client would accept, time and report as a statement that ran.
+    # shellcheck disable=SC2001  # strips -- comments per line of multi-line SQL; ${var//} cannot anchor to each line
     if [[ -z "$(sed 's/--.*$//' <<<"$sql" | tr -d '[:space:]')" ]]; then
         verify_delete_scope
         return 0
@@ -1283,7 +1284,7 @@ if [[ "$SENTINEL_REPAIR_ONLY" == "1" ]]; then
     fi
 
     if ! sentinel_after="$(sentinel_counts)"; then sentinel_after=""; fi
-    read -r after_end_time after_ttft after_negative after_stale <<< "$sentinel_after"
+    read -r after_end_time after_ttft _ after_stale <<< "$sentinel_after"
     if ! [[ "$after_end_time" =~ ^[0-9]+$ && "$after_ttft" =~ ^[0-9]+$ && "$after_stale" =~ ^[0-9]+$ ]]; then
         echo "WARNING: sentinel postcondition COULD NOT BE EVALUATED — the counts came back unreadable. The mutation" >&2
         echo "         reported success, but treat the repair as unverified: re-run this mode to re-read the counts." >&2
@@ -1413,11 +1414,15 @@ if [[ "$STAGE" == "B" || "$STAGE" == "C" ]]; then
                           dateDiff('week', toMonday(min(created_at)), toMonday(toDateTime64('$CUTOVER_START', 6))) - 1,
                           dateDiff('week', toMonday(min(created_at)), toMonday(max(created_at)))
                       ) FROM spans" 2>/dev/null || true)"
+    # The offset counts from this Monday. Pinning it with --anchor keeps the printed offset naming the same week even if
+    # the oldest row of `spans` changes before the verify runs.
+    anchor_monday="$(ch "SELECT toString(toMonday(min(created_at))) FROM spans" 2>/dev/null || true)"
+    [[ "$anchor_monday" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && anchor_arg="--anchor $anchor_monday " || anchor_arg=""
     echo "Verify with the POST-ROLLBACK table pair — the verify.sh defaults no longer apply (spans_local_v2 is gone), and"
     echo "the cutover window's week legitimately mismatches by the post-cutover writes this rollback discarded, so stop"
     echo "before it. That week is fixed by cutover_start, so the bound does not drift if you verify later:"
     if [[ "$bound_week" =~ ^-?[0-9]+$ ]] && (( bound_week >= 0 )); then
-        echo "  ./verify.sh --database $DATABASE ${CH_HOST:+--host $CH_HOST} ${CH_PORT:+--port $CH_PORT} --old-table spans --new-table spans_post_rollback_backup --to-week $bound_week"
+        echo "  ./verify.sh --database $DATABASE ${CH_HOST:+--host $CH_HOST} ${CH_PORT:+--port $CH_PORT} --old-table spans --new-table spans_post_rollback_backup ${anchor_arg}--to-week $bound_week"
     elif [[ "$bound_week" =~ ^-?[0-9]+$ ]]; then
         echo "  (none: every row in 'spans' predates no earlier week than the cutover window's own, so there is nothing"
         echo "   to compare below it. Skip the bounded compare.)"

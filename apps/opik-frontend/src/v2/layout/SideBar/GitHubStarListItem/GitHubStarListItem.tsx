@@ -22,12 +22,12 @@ const GitHubStarListItem: React.FC<GitHubStarListItemProps> = ({
   }, [data?.stargazers_count]);
 
   const itemElement = (
-    <li className="mb-2 pl-0.5">
+    <li className="mb-2">
       <Button
         variant="outline"
         size="sm"
         className={cn(
-          expanded ? "h-6 gap-1 pl-1.5 pr-1" : "size-6 p-0 max-w-full",
+          expanded ? "h-6 gap-1 pl-[5px] pr-1" : "size-6 p-0 max-w-full",
           "dark:bg-primary-foreground",
         )}
         asChild

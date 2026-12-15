@@ -201,10 +201,17 @@ export const shiftCheckboxClickHandler = <TData,>(
   }
 };
 
-export const generateSelectColumDef = <TData,>(meta?: {
-  verticalAlignment?: CELL_VERTICAL_ALIGNMENT;
-  cellClassName?: string | ((context: CellContext<TData, unknown>) => string);
-}) => {
+// Full-page tables (PageBodyStickyTableWrapper) pad their first cell to the
+// 24px page gutter instead of 12px, so the checkbox needs a wider column there.
+export const PAGE_BODY_SELECT_COLUMN_SIZE = 52;
+
+export const generateSelectColumDef = <TData,>(
+  meta?: {
+    verticalAlignment?: CELL_VERTICAL_ALIGNMENT;
+    cellClassName?: string | ((context: CellContext<TData, unknown>) => string);
+  },
+  size = 40,
+) => {
   let previousSelectedRowID = "";
 
   return {
@@ -259,7 +266,7 @@ export const generateSelectColumDef = <TData,>(meta?: {
       );
     },
     meta,
-    size: 50,
+    size,
     enableResizing: false,
     enableSorting: false,
     enableHiding: false,
@@ -394,19 +401,22 @@ export const generateDataRowCellDef = <
           metadata={context.column.columnDef.meta}
           tableMetadata={context.table.options.meta}
           className="gap-2"
-          stopClickPropagation
         >
           <Checkbox
             variant="muted"
-            style={{
-              marginLeft: `${context.row.depth * 28}px`,
-            }}
             checked={context.row.getIsSelected()}
             disabled={!context.row.getCanSelect()}
             onCheckedChange={(value) => context.row.toggleSelected(!!value)}
             onClick={(event) => checkboxClickHandler(event, context)}
             aria-label="Select row"
           />
+          {context.row.depth > 0 && (
+            // Takes the expand chevron's space so names align with their group label
+            <ChevronRight
+              aria-hidden
+              className="invisible ml-1.5 size-4 shrink-0"
+            />
+          )}
           <div className="min-w-1 max-w-full">
             {flexRender(
               columDataFields.cell as never,
@@ -445,10 +455,7 @@ export const generateGroupedRowCellDef = <TData, TValue>(
           className="items-center p-0 pr-2"
           stopClickPropagation
         >
-          <div
-            className="flex max-w-full items-center overflow-hidden"
-            style={{ paddingLeft: `${context.row.depth * 20}px` }}
-          >
+          <div className="flex max-w-full items-center overflow-hidden">
             <Checkbox
               variant="muted"
               checked={

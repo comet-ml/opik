@@ -9,6 +9,7 @@ import CustomProviderDetails from "@/v2/pages-shared/llm/ManageAIProviderDialog/
 import OllamaProviderDetails from "@/v2/pages-shared/llm/ManageAIProviderDialog/OllamaProviderDetails";
 import VertexAIProviderDetails from "@/v2/pages-shared/llm/ManageAIProviderDialog/VertexAIProviderDetails";
 import BedrockProviderDetails from "@/v2/pages-shared/llm/ManageAIProviderDialog/BedrockProviderDetails";
+import OpenRouterProviderLabel from "@/v2/pages-shared/llm/OpenRouterProviderLabel";
 import { AIProviderFormType } from "@/v2/pages-shared/llm/ManageAIProviderDialog/schema";
 import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
 import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
@@ -38,7 +39,14 @@ const ProviderConfigurationStep: React.FC<ProviderConfigurationStepProps> = ({
       <div className="flex items-center gap-3 rounded-lg border border-border p-3">
         {Icon && <Icon className="size-8 text-foreground" />}
         <div>
-          <p className="comet-body-s text-foreground">{providerLabel}</p>
+          <p className="comet-body-s text-foreground">
+            {selectedProviderType === PROVIDER_TYPE.OPEN_ROUTER &&
+            !customProviderName ? (
+              <OpenRouterProviderLabel />
+            ) : (
+              providerLabel
+            )}
+          </p>
         </div>
       </div>
 
