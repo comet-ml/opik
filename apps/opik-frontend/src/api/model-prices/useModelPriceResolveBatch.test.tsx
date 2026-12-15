@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ModelPriceResolveRequest } from "@/lib/model-prices";
 import useModelPriceResolveBatch, {
   RESOLVE_BATCH_SIZE,
 } from "./useModelPriceResolveBatch";
@@ -20,7 +21,7 @@ const requests = (count: number) =>
     usage: { prompt_tokens: index },
   }));
 
-const renderRequests = (asked: ReturnType<typeof requests>, enabled = true) =>
+const renderRequests = (asked: ModelPriceResolveRequest[], enabled = true) =>
   renderHook(() => useModelPriceResolveBatch(asked, { enabled }), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider
