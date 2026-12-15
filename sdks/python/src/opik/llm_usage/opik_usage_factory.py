@@ -24,9 +24,21 @@ _PROVIDER_TO_OPIK_USAGE_BUILDERS: Dict[
     LLMProvider.OLLAMA: [opik_usage.OpikUsage.from_ollama_dict],
 }
 
+
+def _has_ollama_usage_keys(usage: Any) -> bool:
+    return (
+        isinstance(usage, dict)
+        and "prompt_eval_count" in usage
+        and "eval_count" in usage
+    )
+
+
 # Ollama's counters are optional and generically named (a lone `eval_count`
-# parses), so a payload of unknown origin is never assumed to be Ollama's.
-_PROVIDERS_NOT_DETECTABLE_BY_USAGE_SHAPE = {LLMProvider.OLLAMA}
+# parses), so a payload of unknown origin is taken as Ollama's only when it has
+# both counter keys, as Ollama's own usage dump does (`None` when not reported).
+_USAGE_SHAPE_CHECKS: Dict[Union[str, LLMProvider], Callable[[Any], bool]] = {
+    LLMProvider.OLLAMA: _has_ollama_usage_keys,
+}
 
 
 def build_opik_usage(
@@ -62,7 +74,8 @@ def build_opik_usage_from_unknown_provider(
     alongside the usage.
     """
     for provider, build_functions in _PROVIDER_TO_OPIK_USAGE_BUILDERS.items():
-        if provider in _PROVIDERS_NOT_DETECTABLE_BY_USAGE_SHAPE:
+        shape_check = _USAGE_SHAPE_CHECKS.get(provider)
+        if shape_check is not None and not shape_check(usage):
             continue
         for build_function in build_functions:
             try:

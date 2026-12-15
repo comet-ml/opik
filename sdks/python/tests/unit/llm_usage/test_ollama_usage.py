@@ -72,3 +72,25 @@ def test_build_opik_usage_from_unknown_provider__not_ollama_shaped__kept_as_unkn
     assert opik_usage is not None
     assert isinstance(opik_usage.provider_usage, UnknownUsage)
     assert opik_usage.completion_tokens == expected_completion_tokens
+
+
+@pytest.mark.parametrize(
+    "usage,expected_prompt_tokens,expected_total_tokens",
+    [
+        pytest.param({"prompt_eval_count": 29, "eval_count": 8}, 29, 37, id="both"),
+        pytest.param(
+            {"prompt_eval_count": None, "eval_count": 8}, None, None, id="prompt_cached"
+        ),
+    ],
+)
+def test_build_opik_usage_from_unknown_provider__ollama_usage_dump__counters_mapped(
+    usage, expected_prompt_tokens, expected_total_tokens
+):
+    # The shape OllamaUsage.model_dump() gives, e.g. when a custom provider name
+    # is set on the span.
+    opik_usage = build_opik_usage_from_unknown_provider(usage)
+    assert opik_usage is not None
+    assert isinstance(opik_usage.provider_usage, OllamaUsage)
+    assert opik_usage.prompt_tokens == expected_prompt_tokens
+    assert opik_usage.completion_tokens == 8
+    assert opik_usage.total_tokens == expected_total_tokens

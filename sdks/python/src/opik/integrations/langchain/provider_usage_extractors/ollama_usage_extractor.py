@@ -48,8 +48,9 @@ def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsa
                 token_usage.map_to_ollama_usage()
             )
 
-        # OllamaLLM returns no message to carry `usage_metadata`, so its usage is
-        # read from Ollama's own counters in the generation info instead.
+        # Read Ollama's own counters from the generation info when there is no
+        # `usage_metadata`: OllamaLLM returns no message to carry it, and
+        # ChatOllama sets none when either counter is missing (a cached prompt).
         generation_info = _try_get_generation_info(run_dict)
         if generation_info is not None and (
             generation_info.get("prompt_eval_count") is not None

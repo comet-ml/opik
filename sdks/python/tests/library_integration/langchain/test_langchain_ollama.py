@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 
 import pytest
 from langchain_core.language_models import fake_chat_models
@@ -31,11 +31,20 @@ def _messages() -> Iterator[AIMessage]:
         )
 
 
+@pytest.mark.parametrize(
+    "provider_override,expected_provider",
+    [
+        pytest.param(None, "ollama", id="detected"),
+        # A custom provider name sends the usage through the unknown-provider
+        # parsing, which must still map Ollama's counters.
+        pytest.param("my-gateway", "my-gateway", id="custom_provider"),
+    ],
+)
 def test_langchain__chat_ollama_is_used__model_provider_and_usage_are_logged(
-    fake_backend,
+    fake_backend, provider_override, expected_provider
 ):
     llm = _FakeChatOllama(messages=_messages())
-    callback = OpikTracer()
+    callback = OpikTracer(provider=provider_override)
 
     llm.invoke("Say hi in 3 words.", config={"callbacks": [callback]})
     callback.flush()
@@ -64,7 +73,7 @@ def test_langchain__chat_ollama_is_used__model_provider_and_usage_are_logged(
                 last_updated_at=ANY_BUT_NONE,
                 source="sdk",
                 model=MODEL,
-                provider="ollama",
+                provider=expected_provider,
                 usage={
                     "prompt_tokens": 30,
                     "completion_tokens": 4,
@@ -100,10 +109,20 @@ def _ollama_llm_run(generation_info: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def test_try_extract_provider_usage_data__ollama_llm_counters__usage_is_extracted():
-    run_dict = _ollama_llm_run(
-        {"model": MODEL, "done": True, "prompt_eval_count": 29, "eval_count": 8}
-    )
+@pytest.mark.parametrize(
+    "counters,expected_prompt_tokens,expected_total_tokens",
+    [
+        pytest.param({"prompt_eval_count": 29, "eval_count": 8}, 29, 37, id="both"),
+        # Ollama leaves prompt_eval_count out when the whole prompt was cached.
+        pytest.param({"eval_count": 8}, None, None, id="prompt_cached"),
+    ],
+)
+def test_try_extract_provider_usage_data__ollama_llm_counters__usage_is_extracted(
+    counters: Dict[str, Any],
+    expected_prompt_tokens: Optional[int],
+    expected_total_tokens: Optional[int],
+):
+    run_dict = _ollama_llm_run({"model": MODEL, "done": True, **counters})
 
     info = usage_extractor.try_extract_provider_usage_data(run_dict)
 
@@ -111,9 +130,29 @@ def test_try_extract_provider_usage_data__ollama_llm_counters__usage_is_extracte
     assert info.provider == "ollama"
     assert info.model == MODEL
     assert info.usage is not None
+    assert info.usage.prompt_tokens == expected_prompt_tokens
+    assert info.usage.completion_tokens == 8
+    assert info.usage.total_tokens == expected_total_tokens
+
+
+@pytest.mark.parametrize("class_name", ["ChatOllama", "OllamaLLM"])
+def test_try_extract_provider_usage_data__no_langsmith_metadata__detected_by_class_name(
+    class_name: str,
+):
+    run_dict = _ollama_llm_run(
+        {"model": "llama3.2:3b", "prompt_eval_count": 29, "eval_count": 8}
+    )
+    run_dict["serialized"]["id"][-1] = class_name
+    del run_dict["extra"]["metadata"]
+
+    info = usage_extractor.try_extract_provider_usage_data(run_dict)
+
+    assert info is not None
+    assert info.provider == "ollama"
+    assert info.model == "llama3.2:3b"
+    assert info.usage is not None
     assert info.usage.prompt_tokens == 29
     assert info.usage.completion_tokens == 8
-    assert info.usage.total_tokens == 37
 
 
 @pytest.mark.parametrize(
