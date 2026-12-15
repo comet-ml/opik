@@ -723,9 +723,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("$10 / 1K requests")).toBeTruthy();
     expect(screen.queryByText("$20 / 1K requests")).toBeNull();
-    expect(
-      screen.getByText("These spans ran at these prices", { exact: false }),
-    ).toBeTruthy();
+    expect(screen.getByText("These spans ran at these prices.")).toBeTruthy();
   });
 
   it("explains a group with today's prices when the billed span prices fail to load", () => {
