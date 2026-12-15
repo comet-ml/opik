@@ -61,6 +61,7 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
+import jakarta.ws.rs.core.HttpHeaders;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
@@ -244,7 +245,7 @@ class EvaluationStartersResourceTest {
     // The default stub only matches /v1/private/*; a build reports under /v1/internal/*.
     private void mockReportPath(String apiKey, String workspaceName, String workspaceId) {
         wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
-                .withHeader(jakarta.ws.rs.core.HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
                 .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
                 .withRequestBody(matchingJsonPath("$.path", matching("/v1/internal/evaluation-starters(/.*)?")))
                 .willReturn(okJson(AuthTestUtils.newWorkspaceAuthResponse(USER, workspaceId, workspaceName, null))));
@@ -886,9 +887,9 @@ class EvaluationStartersResourceTest {
             return Stream.of(
                     Arguments.of("a dataset starter with assertions on a case", EvaluationStarter.CORRECT_ANSWER,
                             caseAssertions,
-                            "Starter 'correct_answer' creates a dataset, which keeps no assertions on a case"),
+                            "The starter creates a dataset, which keeps no assertions on a case, starter 'correct_answer'"),
                     Arguments.of("a test suite starter with a metric check", EvaluationStarter.GROUNDED, metricCheck,
-                            "Starter 'grounded' creates a test suite, which takes assertion checks only"),
+                            "The starter creates a test suite, which takes assertion checks only, starter 'grounded'"),
                     Arguments.of("an assertion check without text", EvaluationStarter.GROUNDED,
                             assertionWithoutText, "An assertion check needs 'text'"),
                     Arguments.of("a metric check without a name", EvaluationStarter.CORRECT_ANSWER,
@@ -898,9 +899,9 @@ class EvaluationStartersResourceTest {
                     Arguments.of("flow code with a case without input", EvaluationStarter.GROUNDED,
                             codeWithoutInput, "Each case of flow 'code' needs 'input'"),
                     Arguments.of("flow starter without a build", EvaluationStarter.GROUNDED, starterWithoutBuild,
-                            "Flow 'starter' needs 'build_id'"),
+                            "This flow needs 'build_id', flow 'starter'"),
                     Arguments.of("flow goal with a case without a trace", EvaluationStarter.GROUNDED,
-                            goalWithoutTrace, "Each case of flow 'goal' needs 'trace_id'"));
+                            goalWithoutTrace, "Each case of this flow needs 'trace_id', flow 'goal'"));
         }
 
         @Test
@@ -1007,7 +1008,7 @@ class EvaluationStartersResourceTest {
             var repeated = proposal.toBuilder().name(randomText()).build();
             try (var actualResponse = startersClient.callCreateFromProposal(repeated, API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
-                        "Build '%s' is not a ready build of starter 'remembers' in this project"
+                        "The build is not a ready build of this starter in this project, build '%s', starter 'remembers'"
                                 .formatted(readyBuild.id()));
             }
             assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(actualBuild.datasetId());
@@ -1106,7 +1107,7 @@ class EvaluationStartersResourceTest {
 
             try (var actualResponse = startersClient.callCreateFromProposal(proposal, API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
-                        "'1' of the proposed traces are not in this project");
+                        "Some proposed traces are not in this project, missing '1'");
             }
 
             assertThat(datasetsOf(project.id())).isEmpty();
@@ -1140,7 +1141,7 @@ class EvaluationStartersResourceTest {
 
             try (var actualResponse = startersClient.callCreateFromProposal(proposal, API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
-                        "Build '%s' is not a ready build of starter '%s' in this project"
+                        "The build is not a ready build of this starter in this project, build '%s', starter '%s'"
                                 .formatted(build.id(), proposedStarter.getId()));
             }
             assertThat(datasetsOf(project.id())).isEmpty();
@@ -1236,7 +1237,7 @@ class EvaluationStartersResourceTest {
                     readyReport(List.of(traceCase(ID_GENERATOR.generateId())), List.of()), API_KEY,
                     TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
-                        "Build '%s' already has a result".formatted(actualBuild.id()));
+                        "The build already has a result, build '%s'".formatted(actualBuild.id()));
             }
         }
 
@@ -1335,7 +1336,7 @@ class EvaluationStartersResourceTest {
                     EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.FAILED).build(),
                     API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
-                        "Build '%s' already has a result".formatted(build.id()));
+                        "The build already has a result, build '%s'".formatted(build.id()));
             }
             assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(actualBuild);
         }
@@ -1376,6 +1377,39 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void reportBuildWithMoreCasesThanABuildMayProposeReturnsBadRequest() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            var cases = IntStream.rangeClosed(0, MAX_CASES)
+                    .mapToObj(index -> traceCase(ID_GENERATOR.generateId()))
+                    .toList();
+
+            try (var actualResponse = startersClient.callReportBuild(build.id(),
+                    readyReport(cases, List.of(assertion())), API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "A ready build has more cases than a build may propose, limit '%d'".formatted(MAX_CASES));
+            }
+            assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(build);
+        }
+
+        @Test
+        void reportBuildWithATraceRepeatedReturnsBadRequest() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            var traceId = ID_GENERATOR.generateId();
+
+            try (var actualResponse = startersClient.callReportBuild(build.id(),
+                    readyReport(List.of(traceCase(traceId), traceCase(traceId)), List.of(assertion())), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "A trace can be a case only once, repeated '1'");
+            }
+            assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(build);
+        }
+
+        @Test
         void reportBuildIsNotServedOnThePrivatePath() {
             var project = createProject();
             var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
@@ -1400,7 +1434,7 @@ class EvaluationStartersResourceTest {
 
             try (var actualResponse = startersClient.callReportBuild(build.id(), report, API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
-                        "This build was started for starter 'correct_answer', not 'grounded'");
+                        "The report names another starter than its build, build starter 'correct_answer', reported starter 'grounded'");
             }
             assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(build);
         }
@@ -1458,10 +1492,10 @@ class EvaluationStartersResourceTest {
                             readyReport(List.of(traceCase(ID_GENERATOR.generateId()).toBuilder()
                                     .assertions(List.of(randomText()))
                                     .build()), List.of()),
-                            "Starter 'find_and_fix' creates a dataset, which keeps no assertions on a case"),
+                            "The starter creates a dataset, which keeps no assertions on a case, starter 'find_and_fix'"),
                     Arguments.of("ready for a test suite starter with a metric check", EvaluationStarter.REMEMBERS,
                             readyReport(traceCases, List.of(metric())),
-                            "Starter 'remembers' creates a test suite, which takes assertion checks only"));
+                            "The starter creates a test suite, which takes assertion checks only, starter 'remembers'"));
         }
 
         @Test

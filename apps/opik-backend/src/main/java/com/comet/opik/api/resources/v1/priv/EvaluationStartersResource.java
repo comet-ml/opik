@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -115,12 +116,13 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "409", description = "A dataset with this name already exists", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
+    @RateLimited
     public Response createFromProposal(
             @HeaderParam(IDEMPOTENCY_KEY) @Size(max = 64) String clientId,
             @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterProposal.class))) @NotNull @Valid EvaluationStarterProposal proposal) {
         requireEnabled();
         String workspaceId = requestContext.get().getWorkspaceId();
-        log.info("Creating from evaluation starter '{}', flow '{}', project '{}', workspace '{}'",
+        log.info("Creating from an evaluation starter, starter '{}', flow '{}', project '{}', workspace '{}'",
                 proposal.starterId().getId(), proposal.flow().getValue(), proposal.projectId(), workspaceId);
 
         var created = service.findCreated(clientId, proposal);
@@ -152,6 +154,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RateLimited
     public Response startBuild(
             @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterBuildRequest.class))) @NotNull @Valid EvaluationStarterBuildRequest request) {
         requireEnabled();

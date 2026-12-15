@@ -150,7 +150,7 @@ public class EvaluationStarterService {
             handle.attach(EvaluationStarterDismissalDAO.class).create(workspaceId, projectId, ctx.getUserName());
             return null;
         });
-        log.info("Dismissed evaluation starters for project '{}', workspace '{}'", projectId, workspaceId);
+        log.info("Dismissed evaluation starters, project '{}', workspace '{}'", projectId, workspaceId);
         analyticsService.trackEvent(DISMISSED_EVENT, Map.of("project_id", projectId.toString()));
     }
 
@@ -161,7 +161,7 @@ public class EvaluationStarterService {
             handle.attach(EvaluationStarterDismissalDAO.class).delete(workspaceId, projectId);
             return null;
         });
-        log.info("Offering evaluation starters again for project '{}', workspace '{}'", projectId, workspaceId);
+        log.info("Offering evaluation starters again, project '{}', workspace '{}'", projectId, workspaceId);
     }
 
     public EvaluationStarterBuild startBuild(@NonNull EvaluationStarterBuildRequest request) {
@@ -188,7 +188,8 @@ public class EvaluationStarterService {
                     StringUtils.trimToNull(request.goal()), null, null, ctx.getUserName());
             return null;
         });
-        log.info("Starting evaluation starter build '{}', flow '{}', starter '{}', project '{}', workspace '{}'",
+        log.info(
+                "Starting an evaluation starter build, build '{}', flow '{}', starter '{}', project '{}', workspace '{}'",
                 id, flow.getValue(), starterId, request.projectId(), workspaceId);
 
         // Outside the transaction: the call can take seconds and must not hold a connection.
@@ -221,8 +222,9 @@ public class EvaluationStarterService {
         String workspaceId = requestContext.get().getWorkspaceId();
         EvaluationStarterBuild build = findBuild(workspaceId, id);
         if (build.starterId() != null && report.starterId() != null && build.starterId() != report.starterId()) {
-            throw new BadRequestException("This build was started for starter '%s', not '%s'"
-                    .formatted(build.starterId().getId(), report.starterId().getId()));
+            throw new BadRequestException(
+                    "The report names another starter than its build, build starter '%s', reported starter '%s'"
+                            .formatted(build.starterId().getId(), report.starterId().getId()));
         }
         EvaluationStarter starter = build.starterId() != null ? build.starterId() : report.starterId();
         String proposal = null;
@@ -235,6 +237,11 @@ public class EvaluationStarterService {
                         || report.cases().stream().anyMatch(starterCase -> starterCase.traceId() == null)) {
                     throw new BadRequestException("A ready build needs cases, each with a 'trace_id'");
                 }
+                if (report.cases().size() > config.maxCases()) {
+                    throw new BadRequestException("A ready build has more cases than a build may propose, limit '%d'"
+                            .formatted(config.maxCases()));
+                }
+                requireEachTraceOnce(report.cases());
                 List<EvaluationStarterCheck> checks = ListUtils.emptyIfNull(report.checks());
                 validateChecks(starter, checks, report.cases());
                 proposal = JsonUtils.writeValueAsString(Map.of("cases", report.cases(), "checks", checks));
@@ -253,10 +260,11 @@ public class EvaluationStarterService {
                 .report(workspaceId, id, report.status().getValue(), starterId, reportedProposal,
                         report.failureReason()));
         if (updated == 0) {
-            throw new ClientErrorException("Build '%s' already has a result".formatted(id),
+            throw new ClientErrorException("The build already has a result, build '%s'".formatted(id),
                     Response.Status.CONFLICT);
         }
-        log.info("Evaluation starter build '{}' reported '{}', workspace '{}'", id, report.status().getValue(),
+        log.info("Evaluation starter build reported, build '{}', status '{}', workspace '{}'", id,
+                report.status().getValue(),
                 workspaceId);
         return findBuild(workspaceId, id);
     }
@@ -320,7 +328,7 @@ public class EvaluationStarterService {
                 .flatMap(traces -> traces.size() == traceIds.size()
                         ? Mono.just(traces)
                         : Mono.error(new BadRequestException(
-                                "'%d' of the proposed traces are not in this project"
+                                "Some proposed traces are not in this project, missing '%d'"
                                         .formatted(traceIds.size() - traces.size()))));
     }
 
@@ -355,7 +363,7 @@ public class EvaluationStarterService {
     }
 
     public void discard(@NonNull UUID datasetId) {
-        log.warn("Discarding dataset '{}' of a failed evaluation starter create", datasetId);
+        log.warn("Discarding the dataset of a failed evaluation starter create, dataset '{}'", datasetId);
         datasetService.delete(datasetId);
     }
 
@@ -399,7 +407,7 @@ public class EvaluationStarterService {
                         EvaluationStarterBuildStatus.ACCEPTED.getValue(), null, accepted, dataset.id(),
                         ctx.getUserName());
             } else if (dao.accept(workspaceId, id, dataset.id(), accepted) == 0) {
-                throw new ClientErrorException("Build '%s' is not ready to accept".formatted(id),
+                throw new ClientErrorException("The build is not ready to accept, build '%s'".formatted(id),
                         Response.Status.CONFLICT);
             }
             if (StringUtils.isNotBlank(clientId)) {
@@ -408,7 +416,8 @@ public class EvaluationStarterService {
             return dao.findById(workspaceId, id).orElseThrow();
         });
 
-        log.info("Created from evaluation starter build '{}', starter '{}', flow '{}', dataset '{}', workspace '{}'",
+        log.info(
+                "Created from an evaluation starter, build '{}', starter '{}', flow '{}', dataset '{}', workspace '{}'",
                 id, proposal.starterId().getId(), proposal.flow().getValue(), dataset.id(), workspaceId);
         analyticsService.trackEvent(CREATED_EVENT, Map.of(
                 "build_id", id.toString(),
@@ -469,20 +478,31 @@ public class EvaluationStarterService {
             return;
         }
         if (proposal.buildId() == null) {
-            throw new BadRequestException("Flow '%s' needs 'build_id'".formatted(proposal.flow().getValue()));
+            throw new BadRequestException(
+                    "This flow needs 'build_id', flow '%s'".formatted(proposal.flow().getValue()));
         }
         if (proposal.cases().stream().anyMatch(starterCase -> starterCase.traceId() == null)) {
             throw new BadRequestException(
-                    "Each case of flow '%s' needs 'trace_id'".formatted(proposal.flow().getValue()));
+                    "Each case of this flow needs 'trace_id', flow '%s'".formatted(proposal.flow().getValue()));
         }
+        requireEachTraceOnce(proposal.cases());
         EvaluationStarterBuild build = findBuild(requestContext.get().getWorkspaceId(), proposal.buildId());
         if (build.status() != EvaluationStarterBuildStatus.READY
                 || !build.projectId().equals(proposal.projectId())
                 || build.starterId() != proposal.starterId()) {
             throw new ClientErrorException(
-                    "Build '%s' is not a ready build of starter '%s' in this project"
+                    "The build is not a ready build of this starter in this project, build '%s', starter '%s'"
                             .formatted(proposal.buildId(), proposal.starterId().getId()),
                     Response.Status.CONFLICT);
+        }
+    }
+
+    // Two cases of one trace would become one item and lose the second case's assertions.
+    private static void requireEachTraceOnce(List<EvaluationStarterCase> cases) {
+        long traces = cases.stream().map(EvaluationStarterCase::traceId).distinct().count();
+        if (traces < cases.size()) {
+            throw new BadRequestException("A trace can be a case only once, repeated '%d'"
+                    .formatted(cases.size() - traces));
         }
     }
 
@@ -492,7 +512,8 @@ public class EvaluationStarterService {
         if (!testSuite
                 && cases.stream().anyMatch(starterCase -> CollectionUtils.isNotEmpty(starterCase.assertions()))) {
             throw new BadRequestException(
-                    "Starter '%s' creates a dataset, which keeps no assertions on a case".formatted(starter.getId()));
+                    "The starter creates a dataset, which keeps no assertions on a case, starter '%s'"
+                            .formatted(starter.getId()));
         }
         for (EvaluationStarterCheck check : checks) {
             switch (check.kind()) {
@@ -507,7 +528,7 @@ public class EvaluationStarterService {
                     }
                     if (testSuite) {
                         throw new BadRequestException(
-                                "Starter '%s' creates a test suite, which takes assertion checks only"
+                                "The starter creates a test suite, which takes assertion checks only, starter '%s'"
                                         .formatted(starter.getId()));
                     }
                 }

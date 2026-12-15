@@ -55,7 +55,7 @@ class EvaluationStarterBuildTrigger {
                 return Optional.of(OUT_OF_CREDITS);
             }
             if (response.getStatus() >= 300) {
-                log.warn("Evaluation starter build '{}' trigger returned '{}'", request.buildId(),
+                log.warn("Evaluation starter build trigger was refused, build '{}', status '{}'", request.buildId(),
                         response.getStatus());
                 return Optional.of(DID_NOT_START);
             }
@@ -63,13 +63,13 @@ class EvaluationStarterBuildTrigger {
         } catch (ProcessingException exception) {
             if (ExceptionUtils.indexOfType(exception, ConnectException.class) >= 0
                     || ExceptionUtils.indexOfType(exception, UnknownHostException.class) >= 0) {
-                log.warn("Evaluation starter build '{}' trigger did not reach the Platform", request.buildId(),
+                log.warn("Evaluation starter build trigger did not reach the Platform, build '{}'", request.buildId(),
                         exception);
                 return Optional.of(DID_NOT_START);
             }
             // The Platform may have started the build before the call broke. The build stays in progress, so its
             // report still lands; without one it times out.
-            log.warn("Evaluation starter build '{}' trigger got no answer from the Platform", request.buildId(),
+            log.warn("Evaluation starter build trigger got no answer from the Platform, build '{}'", request.buildId(),
                     exception);
             return Optional.empty();
         }

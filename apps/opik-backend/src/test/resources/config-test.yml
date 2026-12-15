@@ -1701,7 +1701,8 @@ evaluationStarters:
   # Description: Starters suggested first; the rest are offered on request
   maxSuggested: 3
   # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
-  # Description: Platform endpoint that starts a starter build on the Ollie pod
+  # Description: Platform endpoint that starts a starter build on the Ollie pod. Tests have no Platform, so
+  #   this points nowhere; a test that starts a build sets it to its own stub.
   triggerUrl: http://localhost:0/opik/ollie/generate-evaluation-starter
   # Default: 15m
   # Description: How long a build may stay in progress before it reads as failed
