@@ -17,6 +17,8 @@ import {
 
 export type FieldEdit = Pick<ModelPriceFieldDef, "label" | "unit" | "rate_per">;
 
+const titleOf = (isNew: boolean) => (isNew ? "New field" : "Edit field");
+
 const AMOUNTS = [
   { value: "1", label: "1" },
   { value: "1000", label: "1K" },
@@ -66,7 +68,7 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   return (
     <>
       <div className="flex flex-col">
-        <span className="comet-body-s-accented">Edit field</span>
+        <span className="comet-body-s-accented">{titleOf(isNew)}</span>
         <span className="comet-body-xs text-muted-slate [overflow-wrap:anywhere]">
           {field.field_key}
         </span>
@@ -171,7 +173,7 @@ const FieldEditPopover: React.FC<FieldEditPopoverProps> = ({
       <PopoverAnchor asChild>{children}</PopoverAnchor>
       <PopoverContent
         align="start"
-        aria-label="Edit field"
+        aria-label={titleOf(form.isNew)}
         className="flex w-72 flex-col gap-3 p-3"
         onClick={(event) => event.stopPropagation()}
         onInteractOutside={() => {

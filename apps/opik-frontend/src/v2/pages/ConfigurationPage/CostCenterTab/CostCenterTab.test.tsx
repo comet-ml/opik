@@ -5073,6 +5073,10 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         editFieldOf("Web searches");
+        expect(screen.getByRole("dialog", { name: "Edit field" })).toBe(
+          popover(),
+        );
+        expect(popover()).toHaveTextContent(/^Edit fieldweb_search_requests/);
         expect(popover()).toHaveTextContent("Changes it for all 2 models");
         expect(popover()).toHaveTextContent("Priced per1K requests");
         expect(within(popover()).queryAllByRole("combobox")).toHaveLength(0);
@@ -5132,7 +5136,7 @@ describe("CostCenterTab", () => {
 
         await waitFor(() =>
           expect(
-            screen.queryByRole("dialog", { name: "Edit field" }),
+            screen.queryByRole("dialog", { name: "New field" }),
           ).toBeNull(),
         );
         expect(rateLine("Tool calls")).toHaveTextContent("/1K units");
@@ -5145,7 +5149,7 @@ describe("CostCenterTab", () => {
 
         await waitFor(() =>
           expect(
-            screen.queryByRole("dialog", { name: "Edit field" }),
+            screen.queryByRole("dialog", { name: "New field" }),
           ).toBeNull(),
         );
         expect(rateLine("Tool calls")).toHaveTextContent("/1K units");
@@ -5159,15 +5163,16 @@ describe("CostCenterTab", () => {
         const name = addPrice("tool_calls");
         fireEvent.blur(name);
         expect(
-          screen.getByRole("dialog", { name: "Edit field" }),
+          screen.getByRole("dialog", { name: "New field" }),
         ).toBeInTheDocument();
         expect(screen.getByLabelText("Name")).toHaveValue("Tool calls");
+        expect(popover()).toHaveTextContent(/^New fieldtool_calls/);
         fireEvent.click(
           within(popover()).getByRole("button", { name: "Cancel" }),
         );
         fireEvent.blur(name);
 
-        expect(screen.queryByRole("dialog", { name: "Edit field" })).toBeNull();
+        expect(screen.queryByRole("dialog", { name: "New field" })).toBeNull();
       });
 
       it("opens the editor from the unit next to a rate, fixed for a saved field", () => {
