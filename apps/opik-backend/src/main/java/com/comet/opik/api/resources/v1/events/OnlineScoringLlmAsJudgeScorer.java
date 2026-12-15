@@ -532,9 +532,9 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     }
 
     /**
-     * Scores with a decisions model: the rendered prompt is the state and each score is a yes/no question,
+     * Scores with a decisions model: the rendered prompt is the state and each score is a yes/no or choice question,
      * all answered by one call (see {@link DecisionScoringService}). Skipped with a user-facing warning when no
-     * Boolean score is left or the trace doesn't fit the model's context.
+     * answerable score is left or the trace doesn't fit the model's context.
      */
     private Mono<List<FeedbackScoreBatchItem>> evaluateWithDecisionModel(TraceToScoreLlmAsJudge message,
             List<Span> spans, Map<String, String> mdc, EvaluationRecorder recorder) {
@@ -554,8 +554,10 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                         .map(name -> message.scoreNameMapping().getOrDefault(name, name))
                         .toList();
                 if (!unsupported.isEmpty()) {
-                    userFacingLogger.warn("Skipped non-Boolean scores, decisions models only answer yes/no questions,"
-                            + " traceId '{}', scores '{}'", trace.id(), unsupported);
+                    userFacingLogger.warn(
+                            "Skipped scores a decisions model can't answer, it takes Boolean and categorical scores only,"
+                                    + " traceId '{}', scores '{}'",
+                            trace.id(), unsupported);
                 }
                 if (request.questions().isEmpty()) {
                     return null;

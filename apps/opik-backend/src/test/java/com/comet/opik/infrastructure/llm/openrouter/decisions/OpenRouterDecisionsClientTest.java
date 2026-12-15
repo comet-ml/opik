@@ -120,6 +120,38 @@ class OpenRouterDecisionsClientTest {
         assertThat(response.usage().cost()).isEqualByComparingTo("0.00001428");
     }
 
+    @Test
+    void sendsChoiceQuestionWithCriteriaAndParsesThePick() {
+        // Shape from OpenRouter's Decisions API reference, not a captured body.
+        wireMock.server().stubFor(post(urlEqualTo(PATH))
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"model":"typesafe/jev-1.13-20260917","answers":{"q0":{"type":"choice",
+                                "choice":"billing","probabilities":{"billing":0.9821,"other":0.0179},
+                                "confidence":0.9821}}}
+                                """)));
+        var criteria = new LinkedHashMap<String, String>();
+        criteria.put("billing", "Invoices, charges, refunds");
+        criteria.put("other", "other");
+        var request = DecisionsRequest.builder()
+                .model("~typesafe/jev-latest")
+                .state("I was charged twice")
+                .questions(Map.of("q0", DecisionsQuestion.choice("What is the topic?", criteria)))
+                .build();
+
+        var response = decisionsClient.decide(request, apiConfig(Map.of())).block();
+
+        wireMock.server().verify(postRequestedFor(urlEqualTo(PATH))
+                .withRequestBody(equalToJson("""
+                        {"model":"~typesafe/jev-latest","state":"I was charged twice",
+                         "questions":{"q0":{"type":"choice","instructions":"What is the topic?",
+                           "criteria":{"billing":"Invoices, charges, refunds","other":"other"}}}}
+                        """)));
+        assertThat(response.answers().get("q0").choice()).isEqualTo("billing");
+        assertThat(response.answers().get("q0").probabilities())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("billing", 0.9821, "other", 0.0179));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {400, 401, 402})
     void clientErrorCarriesStatusAndUpstreamMessageWithoutRetry(int status) {

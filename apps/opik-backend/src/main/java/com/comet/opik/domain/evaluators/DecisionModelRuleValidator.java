@@ -1,6 +1,7 @@
 package com.comet.opik.domain.evaluators;
 
 import com.comet.opik.api.PromptType;
+import com.comet.opik.api.ScoreDestination;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluator;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorSpanLlmAsJudge;
@@ -25,22 +26,28 @@ import jakarta.ws.rs.BadRequestException;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * Rejects LLM-as-a-Judge rules that a decisions model can't run (see {@link DecisionModels} for which rules use one).
- * Such a model answers yes/no questions about a text in one call, so a rule on it needs Boolean scores, a single
- * text-only user message, no {@code {{trace}}} / {@code {{span}}} variables (those drive the agentic path), and no
+ * Such a model answers yes/no and multiple-choice questions about a text in one call, so a rule on it needs Boolean or
+ * categorical scores (categorical ones with 2 to {@value #MAX_CATEGORIES} distinct categories), a single text-only user
+ * message, no {@code {{trace}}} / {@code {{span}}} variables (those drive the agentic path), and no
  * spend budget (the budget guard only meters chat calls). Thread rules aren't supported, and a rule can't ask for the
  * Decisions API on a model that has none, and an enabled rule can't use a model the workspace's OpenRouter region
- * doesn't serve. Other rules pass through untouched.
+ * doesn't serve. Other rules only need to leave categorical scores out, since only decisions models answer them.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class DecisionModelRuleValidator {
+
+    static final int MAX_CATEGORIES = 50;
 
     private final @NonNull LlmProviderApiKeyService llmProviderApiKeyService;
 
@@ -62,7 +69,7 @@ public class DecisionModelRuleValidator {
                     .scope(Scope.SPAN)
                     .build(), evaluator.isEnabled(), workspaceId);
             case AutomationRuleEvaluatorTraceThreadLlmAsJudge threadLlmAsJudge ->
-                validateThread(threadLlmAsJudge.getCode().model());
+                validateThread(threadLlmAsJudge.getCode().model(), threadLlmAsJudge.getCode().schema());
             default -> {
                 // Python metric rules have no model.
             }
@@ -87,19 +94,30 @@ public class DecisionModelRuleValidator {
                     .scope(Scope.SPAN)
                     .build(), evaluatorUpdate.isEnabled(), workspaceId);
             case AutomationRuleEvaluatorUpdateTraceThreadLlmAsJudge threadLlmAsJudge ->
-                validateThread(threadLlmAsJudge.getCode().model());
+                validateThread(threadLlmAsJudge.getCode().model(), threadLlmAsJudge.getCode().schema());
             default -> {
                 // Python metric rules have no model.
             }
         }
     }
 
-    private void validateThread(LlmAsJudgeModelParameters model) {
+    private void validateThread(LlmAsJudgeModelParameters model, List<LlmAsJudgeOutputSchema> schema) {
         validateApi(model);
         if (DecisionModels.isDecisionsRule(model)) {
             throw new BadRequestException(
                     "Thread rules don't support decisions models, model '%s'".formatted(model.name()));
         }
+        validateNoCategoricalScore(schema);
+    }
+
+    private static void validateNoCategoricalScore(List<LlmAsJudgeOutputSchema> schema) {
+        schema.stream()
+                .filter(score -> score.type() == LlmAsJudgeOutputSchemaType.CATEGORICAL)
+                .findFirst()
+                .ifPresent(score -> {
+                    throw new BadRequestException(
+                            "Categorical scores need a decisions model, score '%s'".formatted(score.name()));
+                });
     }
 
     private void validateApi(LlmAsJudgeModelParameters model) {
@@ -132,20 +150,14 @@ public class DecisionModelRuleValidator {
     private void validate(RuleCode code) {
         validateApi(code.model());
         if (!DecisionModels.isDecisionsRule(code.model())) {
+            validateNoCategoricalScore(code.schema());
             return;
         }
         if (code.schema().isEmpty()) {
             throw new BadRequestException(
                     "Rules on decisions models need at least one score, model '%s'".formatted(code.model().name()));
         }
-        code.schema().stream()
-                .filter(score -> score.type() != LlmAsJudgeOutputSchemaType.BOOLEAN)
-                .findFirst()
-                .ifPresent(score -> {
-                    throw new BadRequestException(
-                            "Decisions models only support Boolean scores, score '%s', type '%s'"
-                                    .formatted(score.name(), score.type()));
-                });
+        code.schema().forEach(DecisionModelRuleValidator::validateScore);
         if (code.maxCostUsd() != null) {
             throw new BadRequestException(
                     "Decisions models don't support a spend budget, model '%s'".formatted(code.model().name()));
@@ -169,6 +181,39 @@ public class DecisionModelRuleValidator {
             throw new BadRequestException(
                     "Decisions models don't support the '{{%s}}' variable, model '%s'"
                             .formatted(code.scope().variableName, code.model().name()));
+        }
+    }
+
+    private static void validateScore(LlmAsJudgeOutputSchema score) {
+        switch (score.type()) {
+            case BOOLEAN -> {
+            }
+            case CATEGORICAL -> validateCategories(score);
+            case INTEGER, DOUBLE -> throw new BadRequestException(
+                    "Decisions models only support Boolean and categorical scores, score '%s', type '%s'"
+                            .formatted(score.name(), score.type()));
+        }
+    }
+
+    private static void validateCategories(LlmAsJudgeOutputSchema score) {
+        var names = Objects.requireNonNullElse(score.categories(), List.<LlmAsJudgeOutputSchema.Category>of())
+                .stream()
+                .map(LlmAsJudgeOutputSchema.Category::name)
+                .toList();
+        if (names.size() < 2 || names.size() > MAX_CATEGORIES) {
+            throw new BadRequestException("Categorical scores need 2 to %d categories, score '%s', categories '%d'"
+                    .formatted(MAX_CATEGORIES, score.name(), names.size()));
+        }
+        if (names.stream().anyMatch(StringUtils::isBlank)) {
+            throw new BadRequestException("Category names must not be blank, score '%s'".formatted(score.name()));
+        }
+        if (Set.copyOf(names).size() != names.size()) {
+            throw new BadRequestException("Category names must be unique, score '%s'".formatted(score.name()));
+        }
+        // The stored category name routes a score, and this one routes it to test-suite assertion results.
+        if (names.stream()
+                .anyMatch(name -> ScoreDestination.fromCategoryName(name) != ScoreDestination.FEEDBACK_SCORES)) {
+            throw new BadRequestException("Category name is reserved, score '%s'".formatted(score.name()));
         }
     }
 

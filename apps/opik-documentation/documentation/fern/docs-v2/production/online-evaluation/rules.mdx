@@ -140,7 +140,7 @@ Field variables are not available on thread scope, where the prompt uses only `{
 
 ## Decision models
 
-A decision model answers yes or no questions about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks. Decision model evaluators run on one of these models:
+A decision model answers yes or no questions, or picks one category from a list, about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks and for classification, such as tagging each conversation with its topic. Decision model evaluators run on one of these models:
 
 - [Jev](/integrations/typesafe), TypeSafe AI's classifier, through OpenRouter: `~typesafe/jev-latest` or a pinned version such as `typesafe/jev-1.13`.
 - GPT 6 Luna, through OpenAI's Decisions API.
@@ -153,10 +153,16 @@ To create one, click **Evaluator** > **Decision model**, then pick a template or
 
 The form has two parts:
 
-- **Questions**, in the left column. Each question is one Boolean score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Phrase each question so that "yes" is the outcome you score as true.
+- **Questions**, in the left column. Each question is one score. The main question is named after the evaluator when you create it. Use **Add question** for more, each with its own score name. Under each question, choose how it is answered:
+  - **Yes / No**: a Boolean score. Phrase the question so that "yes" is the outcome you score as true.
+  - **Categories**: the model picks one of 2 to 50 categories. Give each category a name, and optionally a description of what it means.
 - **Text to judge**, in the right column, with the model picker in its header. It appears once you pick a template or open the **Questions** tab. Put only the data here, using `{{` to insert fields, for example `{{input}}` and `{{output}}`. Instructions like "You are an impartial judge" only add noise.
 
-Opik stores `1` when the probability is `0.5` or higher and `0` below it. The reason shows the probability, for example `Probability: 0.93`. All questions are answered in a single call, so extra questions barely change latency or cost.
+For a Yes / No question, Opik stores `1` when the probability is `0.5` or higher and `0` below it. The reason shows the probability, for example `Probability: 0.93`.
+
+For a Categories question, Opik stores the picked category as the score's category name, and its position in the list, starting at `0`, as the score's value. The reason shows the probability of each category, for example `Probabilities: billing=0.91, technical=0.06, other=0.03`.
+
+All questions are answered in a single call, so extra questions barely change latency or cost.
 
 Jev needs the OpenRouter provider, and GPT 6 Luna needs the OpenAI provider. If the provider of the selected model is not connected, click **Connect OpenRouter** or **Connect OpenAI** next to the model picker. You can also add it under **Configuration** > **AI Providers**.
 

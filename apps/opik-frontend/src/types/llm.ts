@@ -12,12 +12,20 @@ export enum LLM_SCHEMA_TYPE {
   INTEGER = "INTEGER",
   DOUBLE = "DOUBLE",
   BOOLEAN = "BOOLEAN",
+  // Decision models only.
+  CATEGORICAL = "CATEGORICAL",
+}
+
+export interface LLMJudgeSchemaCategory {
+  name: string;
+  description?: string;
 }
 
 export interface LLMJudgeSchema {
   name: string;
   type: LLM_SCHEMA_TYPE;
   description: string;
+  categories?: LLMJudgeSchemaCategory[];
   unsaved?: boolean;
 }
 

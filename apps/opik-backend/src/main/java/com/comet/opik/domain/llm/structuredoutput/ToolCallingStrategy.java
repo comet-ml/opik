@@ -13,6 +13,7 @@ import dev.langchain4j.model.chat.request.json.JsonSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
 
 import java.util.List;
@@ -55,6 +56,10 @@ public class ToolCallingStrategy implements StructuredOutputStrategy {
                                             case DOUBLE -> JsonNumberSchema.builder()
                                                     .description(SCORE_FIELD_DESCRIPTION + scoreDefinition.name())
                                                     .build();
+                                            // Rule validation keeps categorical scores off chat judges.
+                                            case CATEGORICAL -> throw new BadRequestException(
+                                                    "Categorical scores need a decisions model, score '%s'"
+                                                            .formatted(scoreDefinition.name()));
                                         },
                                         REASON_FIELD_NAME, JsonStringSchema.builder()
                                                 .description(REASON_FIELD_DESCRIPTION + scoreDefinition.name())

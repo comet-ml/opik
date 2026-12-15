@@ -3,7 +3,6 @@ package com.comet.opik.api.resources.v1.events;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
-import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.resources.v1.events.OnlineScoringEngine.ParsedFeedbackScores;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
 import com.comet.opik.domain.llm.LlmProviderFactory;
@@ -35,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -46,11 +46,14 @@ import java.util.stream.IntStream;
  * provider makes the call.
  *
  * <p>The rule maps onto a Decisions request as follows: the rendered prompt is the {@code state} the model
- * reads, and every score is one yes/no ({@code noul}) question with the score description as its instructions.
+ * reads, and every score is one question with the score description as its instructions: a yes/no ({@code noul})
+ * question for a Boolean score, a {@code choice} question over the score's categories for a categorical one.
  * Questions are keyed by position ({@code q0}, {@code q1}, ...) rather than by score name: names are free text and
  * the API's key rules aren't documented, so a name it rejected would fail every evaluation of the rule with a 400.
- * All scores go in a single call. Each answer is the probability of yes; it
- * becomes {@code 1} at {@link #TRUE_THRESHOLD} or above and {@code 0} below, with the probability in the reason.
+ * All scores go in a single call. A yes/no answer is the probability of yes; it becomes {@code 1} at
+ * {@link #TRUE_THRESHOLD} or above and {@code 0} below, with the probability in the reason. A choice answer is the
+ * picked category: the score is the category's position, its category name the category's name, and the reason
+ * holds every category's probability.
  */
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
@@ -59,6 +62,7 @@ public class DecisionScoringService {
     static final double TRUE_THRESHOLD = 0.5;
 
     private static final String REASON_TEMPLATE = "Probability: %s";
+    private static final String CATEGORICAL_REASON_TEMPLATE = "Probabilities: %s";
     private static final String QUESTION_KEY_PREFIX = "q";
     private static final Pattern CONTROL_CHARS = Pattern.compile("\\p{Cntrl}");
     private static final int MAX_SUMMARY_CHARS = 1_000;
@@ -81,8 +85,11 @@ public class DecisionScoringService {
         var questions = new LinkedHashMap<String, DecisionsQuestion>();
         for (int i = 0; i < scores.size(); i++) {
             var score = scores.get(i);
-            questions.put(questionKey(i),
-                    DecisionsQuestion.noul(StringUtils.defaultIfBlank(score.description(), score.name())));
+            var instructions = StringUtils.defaultIfBlank(score.description(), score.name());
+            questions.put(questionKey(i), switch (score.type()) {
+                case CATEGORICAL -> DecisionsQuestion.choice(instructions, criteria(score));
+                default -> DecisionsQuestion.noul(instructions);
+            });
         }
         return DecisionsRequest.builder()
                 .model(model)
@@ -98,7 +105,11 @@ public class DecisionScoringService {
     public static int estimateTokens(@NonNull DecisionsRequest request, int charsPerToken) {
         Preconditions.checkArgument(charsPerToken >= 1, "charsPerToken must be >= 1, got '%s'", charsPerToken);
         long chars = request.state().length() + request.questions().entrySet().stream()
-                .mapToLong(entry -> entry.getKey().length() + entry.getValue().instructions().length())
+                .mapToLong(entry -> entry.getKey().length() + entry.getValue().instructions().length()
+                        + Objects.requireNonNullElse(entry.getValue().criteria(), Map.<String, String>of())
+                                .entrySet().stream()
+                                .mapToLong(option -> option.getKey().length() + option.getValue().length())
+                                .sum())
                 .sum();
         return (int) Math.min(Integer.MAX_VALUE, chars / charsPerToken);
     }
@@ -143,13 +154,13 @@ public class DecisionScoringService {
     }
 
     /**
-     * Names of the scores a decisions model can't answer: yes/no questions only fit Boolean scores. Rule
-     * validation rejects these, but test-suite assertions build their rule from the evaluator config and
-     * never pass through it.
+     * Names of the scores a decisions model can't answer: only Boolean scores and categorical scores with at least
+     * two distinct categories fit its questions. Rule validation rejects these, but test-suite assertions build
+     * their rule from the evaluator config and never pass through it.
      */
     public static List<String> unsupportedScoreNames(@NonNull List<LlmAsJudgeOutputSchema> schema) {
         return schema.stream()
-                .filter(score -> score.type() != LlmAsJudgeOutputSchemaType.BOOLEAN)
+                .filter(score -> !isAnswerable(score))
                 .map(LlmAsJudgeOutputSchema::name)
                 .toList();
     }
@@ -163,14 +174,16 @@ public class DecisionScoringService {
         var answers = Objects.requireNonNullElse(response.answers(), Map.<String, DecisionsResponse.Answer>of());
         var scores = answerableScores(schema);
         var summary = IntStream.range(0, scores.size())
-                .mapToObj(i -> "%s=%s".formatted(scores.get(i).name(), probabilityOf(answers.get(questionKey(i)))))
+                .mapToObj(i -> "%s=%s".formatted(scores.get(i).name(), summaryOf(scores.get(i),
+                        answers.get(questionKey(i)))))
                 .collect(Collectors.joining(", "));
         return StringUtils.abbreviate(CONTROL_CHARS.matcher(summary).replaceAll("?"), MAX_SUMMARY_CHARS);
     }
 
     /**
-     * Maps the answers to one score per {@link #answerableScores answerable score}. An answer that is missing,
-     * null or outside {@code [0, 1]} is reported as unreadable instead of stored.
+     * Maps the answers to one score per {@link #answerableScores answerable score}. An answer that is missing, a
+     * probability that is null or outside {@code [0, 1]}, or a choice that isn't one of the score's categories is
+     * reported as unreadable instead of stored.
      */
     public static ParsedFeedbackScores toFeedbackScores(@NonNull DecisionsResponse response,
             @NonNull List<LlmAsJudgeOutputSchema> schema) {
@@ -180,18 +193,16 @@ public class DecisionScoringService {
         var unreadable = new ArrayList<String>();
         for (int i = 0; i < answerable.size(); i++) {
             var score = answerable.get(i);
-            var probability = probabilityOf(answers.get(questionKey(i)));
-            if (probability == null || probability.isNaN() || probability < 0 || probability > 1) {
+            var answer = answers.get(questionKey(i));
+            var item = switch (score.type()) {
+                case CATEGORICAL -> toCategoricalScore(score, answer);
+                default -> toBooleanScore(score, answer);
+            };
+            if (item == null) {
                 unreadable.add(score.name());
-                continue;
+            } else {
+                scores.add(item);
             }
-            scores.add(FeedbackScoreBatchItem.builder()
-                    .name(score.name())
-                    .value(probability >= TRUE_THRESHOLD ? BigDecimal.ONE : BigDecimal.ZERO)
-                    .reason(REASON_TEMPLATE.formatted(
-                            BigDecimal.valueOf(probability).stripTrailingZeros().toPlainString()))
-                    .source(ScoreSource.ONLINE_SCORING)
-                    .build());
         }
         return ParsedFeedbackScores.builder()
                 .scores(scores)
@@ -199,16 +210,88 @@ public class DecisionScoringService {
                 .build();
     }
 
+    private static FeedbackScoreBatchItem toBooleanScore(LlmAsJudgeOutputSchema score,
+            DecisionsResponse.Answer answer) {
+        var probability = probabilityOf(answer);
+        if (probability == null || probability.isNaN() || probability < 0 || probability > 1) {
+            return null;
+        }
+        return FeedbackScoreBatchItem.builder()
+                .name(score.name())
+                .value(probability >= TRUE_THRESHOLD ? BigDecimal.ONE : BigDecimal.ZERO)
+                .reason(REASON_TEMPLATE.formatted(format(probability)))
+                .source(ScoreSource.ONLINE_SCORING)
+                .build();
+    }
+
+    private static FeedbackScoreBatchItem toCategoricalScore(LlmAsJudgeOutputSchema score,
+            DecisionsResponse.Answer answer) {
+        var names = categoryNames(score);
+        int position = answer == null || answer.choice() == null ? -1 : names.indexOf(answer.choice());
+        if (position < 0) {
+            return null;
+        }
+        var probabilities = Objects.requireNonNullElse(answer.probabilities(), Map.<String, Double>of());
+        var reason = names.stream()
+                .filter(name -> probabilities.get(name) != null)
+                .map(name -> "%s=%s".formatted(name, format(probabilities.get(name))))
+                .collect(Collectors.joining(", "));
+        return FeedbackScoreBatchItem.builder()
+                .name(score.name())
+                .value(BigDecimal.valueOf(position))
+                .categoryName(answer.choice())
+                .reason(reason.isEmpty() ? null : CATEGORICAL_REASON_TEMPLATE.formatted(reason))
+                .source(ScoreSource.ONLINE_SCORING)
+                .build();
+    }
+
     /**
-     * The Boolean scores, first entry per name: the request map can only carry one question per name, so a
-     * repeated name would otherwise be stored once per entry. Same first-wins rule as the chat judge's parser.
+     * The scores the model can answer, first entry per name: the request map can only carry one question per name,
+     * so a repeated name would otherwise be stored once per entry. Same first-wins rule as the chat judge's parser.
      */
     private static List<LlmAsJudgeOutputSchema> answerableScores(List<LlmAsJudgeOutputSchema> schema) {
         var seenNames = new HashSet<String>();
         return schema.stream()
-                .filter(score -> score.type() == LlmAsJudgeOutputSchemaType.BOOLEAN)
+                .filter(DecisionScoringService::isAnswerable)
                 .filter(score -> seenNames.add(score.name()))
                 .toList();
+    }
+
+    private static boolean isAnswerable(LlmAsJudgeOutputSchema score) {
+        return switch (score.type()) {
+            case BOOLEAN -> true;
+            case CATEGORICAL -> {
+                var names = categoryNames(score);
+                yield names.size() >= 2 && names.stream().noneMatch(StringUtils::isBlank)
+                        && Set.copyOf(names).size() == names.size();
+            }
+            case INTEGER, DOUBLE -> false;
+        };
+    }
+
+    private static List<String> categoryNames(LlmAsJudgeOutputSchema score) {
+        return Objects.requireNonNullElse(score.categories(), List.<LlmAsJudgeOutputSchema.Category>of()).stream()
+                .map(LlmAsJudgeOutputSchema.Category::name)
+                .toList();
+    }
+
+    /** Each category and what it means; a category without a description is described by its name. */
+    private static SequencedMap<String, String> criteria(LlmAsJudgeOutputSchema score) {
+        var criteria = new LinkedHashMap<String, String>();
+        score.categories().forEach(category -> criteria.put(category.name(),
+                StringUtils.defaultIfBlank(category.description(), category.name())));
+        return criteria;
+    }
+
+    private static Object summaryOf(LlmAsJudgeOutputSchema score, DecisionsResponse.Answer answer) {
+        return switch (score.type()) {
+            case CATEGORICAL -> answer == null ? null : answer.choice();
+            default -> probabilityOf(answer);
+        };
+    }
+
+    private static String format(double probability) {
+        return BigDecimal.valueOf(probability).stripTrailingZeros().toPlainString();
     }
 
     /** Key of the question asked for the {@code index}-th {@link #answerableScores answerable score}. */

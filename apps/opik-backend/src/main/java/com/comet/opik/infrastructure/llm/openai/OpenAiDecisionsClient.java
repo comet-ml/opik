@@ -4,10 +4,13 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsClient;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
 import com.openai.errors.OpenAIServiceException;
 import com.openai.models.decisions.Decision;
+import com.openai.models.decisions.DecisionChoiceOption;
+import com.openai.models.decisions.DecisionChoiceValue;
 import com.openai.models.decisions.DecisionCreateParams;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.ServerErrorException;
@@ -26,8 +29,10 @@ import java.util.LinkedHashMap;
  * base URL over the same guarded transport and with the same SDK retries.
  *
  * <p>It takes and returns the types of the OpenRouter Decisions client, so the scoring service treats both alike:
- * each question is asked as a {@code predicate} named by its key, and each {@code predicate} answer comes back with
- * its probability of yes in {@code noul}. A refusal has no probability and is left out, so its score is unreadable.
+ * each yes/no question is asked as a {@code predicate} named by its key, and its answer comes back with the
+ * probability of yes in {@code noul}; each {@code choice} question is asked with its criteria as the choices, and its
+ * answer comes back with the picked choice and each choice's probability. A refusal has no answer and is left out, so
+ * its score is unreadable.
  *
  * <p>Errors carry the upstream status, as with the OpenRouter client: 4xx as {@link ClientErrorException} and 5xx as
  * {@link ServerErrorException}, so the online-scoring consumer drops permanent failures and redelivers transient ones.
@@ -62,11 +67,21 @@ public class OpenAiDecisionsClient implements DecisionsClient {
         var params = DecisionCreateParams.builder()
                 .model(request.model())
                 .input(request.state());
-        request.questions().forEach((name, question) -> params.addQuestion(
-                DecisionCreateParams.Question.Predicate.builder()
+        request.questions().forEach((name, question) -> {
+            if (DecisionsQuestion.CHOICE_TYPE.equals(question.type())) {
+                var choice = DecisionCreateParams.Question.Choice.builder()
+                        .name(name)
+                        .instructions(question.instructions());
+                question.criteria().forEach((value, description) -> choice.addChoice(
+                        DecisionChoiceOption.builder().value(value).description(description).build()));
+                params.addQuestion(choice.build());
+            } else {
+                params.addQuestion(DecisionCreateParams.Question.Predicate.builder()
                         .name(name)
                         .instructions(question.instructions())
-                        .build()));
+                        .build());
+            }
+        });
         return params.build();
     }
 
@@ -78,6 +93,16 @@ public class OpenAiDecisionsClient implements DecisionsClient {
                 predicate.name().ifPresent(name -> answers.put(name, DecisionsResponse.Answer.builder()
                         .type(PREDICATE_TYPE)
                         .noul(predicate.probability())
+                        .build()));
+            } else if (answer.isChoice()) {
+                var choice = answer.asChoice();
+                var probabilities = new LinkedHashMap<String, Double>();
+                choice.probabilities().forEach(option -> probabilities.put(valueOf(option.value()),
+                        option.probability()));
+                choice.name().ifPresent(name -> answers.put(name, DecisionsResponse.Answer.builder()
+                        .type(DecisionsQuestion.CHOICE_TYPE)
+                        .choice(valueOf(choice.choice()))
+                        .probabilities(probabilities)
                         .build()));
             }
         }
@@ -91,6 +116,11 @@ public class OpenAiDecisionsClient implements DecisionsClient {
                         .cachedInputTokens(Math.toIntExact(usage.inputTokensDetails().cachedTokens()))
                         .build())
                 .build();
+    }
+
+    /** Choices are sent as strings, so a Boolean value comes back only from an unexpected answer. */
+    private static String valueOf(DecisionChoiceValue value) {
+        return value.string().orElseGet(() -> String.valueOf(value.asBool()));
     }
 
     private WebApplicationException toWebApplicationException(OpenAIServiceException exception) {
