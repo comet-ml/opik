@@ -6,7 +6,6 @@ import com.google.common.collect.Sets;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
@@ -98,7 +97,7 @@ public class ClickHouseContainerUtils {
         // provision_agent_insights_readonly_user.sh). Loaded at server startup.
         String path = "/etc/clickhouse-server/users.d/users.xml";
         return ForkDatabases.ENABLED
-                ? container.withCopyToContainer(Transferable.of(ForkDatabases.readOnlyUsersConfig()), path)
+                ? container.withCopyFileToContainer(MountableFile.forHostPath(ForkDatabases.readOnlyUsersFile()), path)
                 : container.withCopyFileToContainer(MountableFile.forClasspathResource("users.xml"), path);
     }
 

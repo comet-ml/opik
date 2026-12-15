@@ -776,7 +776,8 @@
     <profiles>
         <profile>
             <!-- With -Dopik.test.databasePerFork=true the tests run in 2 JVMs that share one MySQL and one ClickHouse
-                 server, each JVM with its own database (see ForkDatabases). It needs Testcontainers reuse. -->
+                 server, each JVM with its own database (see ForkDatabases). It needs Testcontainers reuse, and the
+                 shared containers stay up after the run, as other reused containers do. -->
             <id>database-per-fork</id>
             <activation>
                 <property>

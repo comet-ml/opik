@@ -88,32 +88,33 @@ class ClickHouseSchemaSnapshotTest {
                     not a statement""",
             // Loads, then the changelog fails on it
             """
-                    CREATE DATABASE opik
+                    CREATE DATABASE %1$s
                     -- next statement
-                    CREATE TABLE opik.replayed (id UInt8)
-                    ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}') ORDER BY id
+                    CREATE TABLE %1$s.replayed (id UInt8)
+                    ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/%1$s/replayed', '{replica}') ORDER BY id
                     -- next statement
                     CREATE TABLE default.left_by_the_snapshot (id UInt8) ENGINE = MergeTree ORDER BY id"""})
     void badSnapshotIsDeletedAndTheServerEmptiedBeforeTheReplay(String badSnapshot, @TempDir Path directory)
             throws Exception {
-        execute(emptied, "DROP DATABASE IF EXISTS opik SYNC",
+        execute(emptied, "DROP DATABASE IF EXISTS %s SYNC".formatted(DATABASE_NAME),
                 "DROP TABLE IF EXISTS default.DATABASECHANGELOGLOCK SYNC");
-        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), badSnapshot);
+        // The database of this test JVM, which differs between JVMs
+        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), badSnapshot.formatted(DATABASE_NAME));
 
         // A short changelog stands in for the real one, whose replay the test above covers. The table is replicated
         // as the real ones are: the replay only works if emptying the server also removed its replica from ZooKeeper
         ClickHouseSchemaSnapshot.migrate(emptied, snapshot, () -> execute(emptied,
-                "CREATE DATABASE opik",
+                "CREATE DATABASE %s".formatted(DATABASE_NAME),
                 """
-                        CREATE TABLE opik.replayed (id UInt8)
-                        ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}')
+                        CREATE TABLE %1$s.replayed (id UInt8)
+                        ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/%1$s/replayed', '{replica}')
                         ORDER BY id
-                        """,
+                        """.formatted(DATABASE_NAME),
                 "CREATE TABLE default.DATABASECHANGELOGLOCK (ID Int64, LOCKED UInt8) ENGINE = MergeTree ORDER BY ID"));
 
         assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN %s ORDER BY ALL"
                 .formatted(DATABASES)))
-                .containsExactly("default\tDATABASECHANGELOGLOCK", "opik\treplayed");
+                .containsExactly("default\tDATABASECHANGELOGLOCK", DATABASE_NAME + "\treplayed");
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
     }
 

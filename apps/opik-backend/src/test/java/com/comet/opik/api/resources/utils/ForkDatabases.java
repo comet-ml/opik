@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.utils;
 
+import com.google.common.hash.Hashing;
 import com.google.common.io.Resources;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
@@ -12,7 +13,9 @@ import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
@@ -71,10 +74,28 @@ public class ForkDatabases {
 
     /**
      * {@code users.xml} with the grants and the row policies of its read-only accounts repeated for the database of
-     * each fork: the file names the database, and accounts defined in it are read-only to SQL. It is the same text in
-     * every test JVM, so they all find the same server for reuse.
+     * each fork: the file names the database, and accounts defined in it are read-only to SQL. A file, not content, so
+     * that the schema snapshot key covers it. The same path and text in every test JVM, so they all find the same
+     * server for reuse.
      */
-    public static String readOnlyUsersConfig() {
+    public static Path readOnlyUsersFile() {
+        String config = readOnlyUsersConfig();
+        Path file = LOCK_DIRECTORY.resolve("opik-test-users-%s.xml".formatted(
+                Hashing.sha256().hashString(config, StandardCharsets.UTF_8).toString().substring(0, 16)));
+        try {
+            if (!Files.exists(file)) {
+                // Another JVM may write it at the same time: each writes its own file, then moves it in place
+                Path written = Files.writeString(Files.createTempFile(LOCK_DIRECTORY, "opik-test-users", ".xml"),
+                        config);
+                Files.move(written, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            }
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+        return file;
+    }
+
+    static String readOnlyUsersConfig() {
         String config;
         try {
             config = Resources.toString(Resources.getResource("users.xml"), StandardCharsets.UTF_8);

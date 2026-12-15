@@ -96,8 +96,8 @@ public class ClickHouseSchemaSnapshot {
 
     /**
      * What shapes the schema the changelog builds on this server: the changelog and every migration file, the Liquibase
-     * parameters and versions, the server image, its environment and the files copied into it with
-     * {@code withCopyFileToContainer} (the server config). No test server is shaped in another way.
+     * parameters and versions, the server image, its environment and the files copied into it (the server config). No
+     * test server is shaped in another way.
      */
     public static String key(ClickHouseContainer container) {
         Hasher hasher = Hashing.sha256().newHasher();
@@ -220,16 +220,15 @@ public class ClickHouseSchemaSnapshot {
 
     /**
      * Gives {@code target} the tables, views and rows of {@code source}, which the changelog built on the same server.
-     * A no-op when {@code target} already has as many tables. The Liquibase ledger stays one for the server.
+     * A no-op when {@code target} already holds the same tables and columns, as on a server reused from an earlier run.
+     * The Liquibase ledger stays one for the server.
      * <p>
      * Every statement is the one ClickHouse holds for the source table with the database name replaced, so the
      * replicated tables of the copy get their own ZooKeeper paths. A database name that is also a word of a column
      * default or a comment would be replaced there too, so the copy is compared with its source at the end.
      */
     static void copyDatabase(ClickHouseContainer container, String source, String target) {
-        String countTables = "SELECT count() FROM system.tables WHERE database = '%s' AND NOT startsWith(name, '.inner')";
-        String sourceTables = run(container, countTables.formatted(source)).strip();
-        if (sourceTables.equals(run(container, countTables.formatted(target)).strip())) {
+        if (differences(container, source, target).isEmpty()) {
             return;
         }
         run(container, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(target));
@@ -261,7 +260,8 @@ public class ClickHouseSchemaSnapshot {
             throw new IllegalStateException("The copy '%s' of the ClickHouse database '%s' differs from it: %s"
                     .formatted(target, source, differences));
         }
-        log.info("Copied the ClickHouse database '{}' to '{}', tables '{}'", source, target, sourceTables);
+        log.info("Copied the ClickHouse database '{}' to '{}', tables '{}'", source, target,
+                tables.size() + late.size() - 1);
     }
 
     /** Tables and columns that {@code source} and {@code target} do not hold in the same way. */

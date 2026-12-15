@@ -23,7 +23,12 @@ public class MySQLContainerUtils {
      * session {@code time_zone} to UTC.
      */
     public static MySQLContainer newMySQLContainer(boolean reusable) {
-        return new ForkAwareMySQLContainer(DockerImageName.parse("mysql:8.4.2"))
+        var container = new ForkAwareMySQLContainer(DockerImageName.parse("mysql:8.4.2"));
+        if (reusable && ForkDatabases.ENABLED) {
+            // The connection pools of the apps of every test JVM, on one server: its default is 151
+            container.withCommand("--max-connections=500");
+        }
+        return container
                 .withUrlParam("createDatabaseIfNotExist", "true")
                 .withUrlParam("rewriteBatchedStatements", "true")
                 .withUrlParam("connectionTimeZone", "UTC")
@@ -94,10 +99,17 @@ public class MySQLContainerUtils {
         @Override
         public String getJdbcUrl() {
             String url = super.getJdbcUrl();
-            return forkDatabaseCreated
-                    ? url.replaceFirst("/%s\\?".formatted(DATABASE_NAME),
-                            "/%s?".formatted(ForkDatabases.databaseName()))
-                    : url;
+            if (!forkDatabaseCreated) {
+                return url;
+            }
+            String forkUrl = url.replaceFirst("/%s\\?".formatted(DATABASE_NAME),
+                    "/%s?".formatted(ForkDatabases.databaseName()));
+            // The URL is built by Testcontainers: if its form changes, the JVMs must not quietly share one database
+            if (forkUrl.equals(url)) {
+                throw new IllegalStateException("No database '%s' to replace in the MySQL URL '%s'"
+                        .formatted(DATABASE_NAME, url));
+            }
+            return forkUrl;
         }
 
         @Override

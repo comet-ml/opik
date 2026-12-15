@@ -66,7 +66,7 @@ public class MigrationUtils {
      * and a changeset moves the ledger tables themselves.
      */
     private static void migrateSharedClickHouse(ClickHouseContainer container) {
-        if (!MIGRATED_SHARED_SERVERS.add(container.getContainerId())) {
+        if (MIGRATED_SHARED_SERVERS.contains(container.getContainerId())) {
             return;
         }
         ForkDatabases.locked(() -> {
@@ -76,6 +76,8 @@ public class MigrationUtils {
             ClickHouseSchemaSnapshot.copyDatabase(container, ForkDatabases.BASE_NAME,
                     ClickHouseContainerUtils.DATABASE_NAME);
         });
+        // Only once it worked: a failure here then shows again in the next class, not as missing tables
+        MIGRATED_SHARED_SERVERS.add(container.getContainerId());
     }
 
     /**
