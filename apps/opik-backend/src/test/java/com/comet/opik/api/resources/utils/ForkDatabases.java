@@ -69,7 +69,7 @@ public class ForkDatabases {
     }
 
     /** True for a reusable server when each fork has its own database: the other test JVMs use it too. */
-    static boolean isShared(GenericContainer<?> container) {
+    static boolean isSharedByForks(GenericContainer<?> container) {
         return ENABLED && container.isShouldBeReused();
     }
 

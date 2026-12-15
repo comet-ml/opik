@@ -35,7 +35,7 @@ public class ClickHouseContainerUtils {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             CONTAINERS.forEach(container -> {
                 // A server the test JVMs share outlives this one
-                if (container.isRunning() && !ForkDatabases.isShared(container)) {
+                if (container.isRunning() && !ForkDatabases.isSharedByForks(container)) {
                     container.stop();
                 }
             });
@@ -168,7 +168,7 @@ public class ClickHouseContainerUtils {
      * database name only.
      */
     static String changelogDatabaseName(ClickHouseContainer container) {
-        return ForkDatabases.isShared(container) ? ForkDatabases.BASE_NAME : DATABASE_NAME;
+        return ForkDatabases.isSharedByForks(container) ? ForkDatabases.BASE_NAME : DATABASE_NAME;
     }
 
     /** Finds or starts a shared server under the lock of the test JVMs, and never stops it. */
@@ -180,7 +180,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (ForkDatabases.isShared(this)) {
+            if (ForkDatabases.isSharedByForks(this)) {
                 ForkDatabases.locked(super::doStart);
             } else {
                 super.doStart();
@@ -189,7 +189,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isShared(this)) {
+            if (!ForkDatabases.isSharedByForks(this)) {
                 super.stop();
             }
         }
@@ -203,7 +203,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (ForkDatabases.isShared(this)) {
+            if (ForkDatabases.isSharedByForks(this)) {
                 ForkDatabases.locked(super::doStart);
             } else {
                 super.doStart();
@@ -212,7 +212,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isShared(this)) {
+            if (!ForkDatabases.isSharedByForks(this)) {
                 super.stop();
             }
         }

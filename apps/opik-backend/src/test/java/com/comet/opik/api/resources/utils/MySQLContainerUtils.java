@@ -60,7 +60,7 @@ public class MySQLContainerUtils {
 
         @Override
         protected void doStart() {
-            if (!ForkDatabases.isShared(this)) {
+            if (!ForkDatabases.isSharedByForks(this)) {
                 super.doStart();
                 return;
             }
@@ -108,7 +108,7 @@ public class MySQLContainerUtils {
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isShared(this)) {
+            if (!ForkDatabases.isSharedByForks(this)) {
                 super.stop();
             }
         }
