@@ -4922,9 +4922,7 @@ describe("CostCenterTab", () => {
           screen.getByRole("button", { name: "Priced per: 1K requests" }),
         );
 
-        expect(popover()).toHaveTextContent(
-          "1K requestsCan't change once a model prices it.",
-        );
+        expect(popover()).toHaveTextContent("Priced per1K requests");
         expect(screen.queryByLabelText("Unit")).toBeNull();
       });
 

@@ -1,9 +1,11 @@
 import React, { useState } from "react";
+import { Lock } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Label } from "@/ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 import SelectBox from "@/shared/SelectBox/SelectBox";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import {
   MAX_LABEL_LENGTH,
   ModelPriceFieldDef,
@@ -46,6 +48,12 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
 
   return (
     <>
+      <div className="flex flex-col">
+        <span className="comet-body-s-accented">Edit field</span>
+        <span className="comet-body-xs text-muted-slate [overflow-wrap:anywhere]">
+          {field.field_key}
+        </span>
+      </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="field-edit-name">Name</Label>
         <Input
@@ -55,9 +63,14 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
           maxLength={MAX_LABEL_LENGTH}
           onChange={(event) => setLabel(event.target.value)}
         />
+        <p className="comet-body-xs text-muted-slate">
+          {usedBy > 1
+            ? `Changes it for all ${usedBy} models`
+            : "Only this model reuses this field"}
+        </p>
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="comet-body-s-accented">Priced per</span>
+        <Label>Priced per</Label>
         {isNew ? (
           <div className="grid grid-cols-2 gap-2">
             <Label htmlFor="field-edit-amount" className="sr-only">
@@ -85,22 +98,17 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
             />
           </div>
         ) : (
-          <>
-            <span className="comet-body-s">
-              {describeRatePer(field.rate_per, field.unit)}
-            </span>
-            <span className="comet-body-xs text-muted-slate">
-              Can&apos;t change once a model prices it.
-            </span>
-          </>
+          <TooltipWrapper content="Can't change once a model prices it">
+            <div className="comet-body-s flex h-8 items-center gap-2 rounded-md bg-muted px-3 text-muted-slate">
+              <Lock className="size-3.5 shrink-0" />
+              <span className="truncate">
+                {describeRatePer(field.rate_per, field.unit)}
+              </span>
+            </div>
+          </TooltipWrapper>
         )}
       </div>
-      <p className="comet-body-xs text-muted-slate">
-        {usedBy > 1
-          ? `Changes it for all ${usedBy} models`
-          : "Only this model reuses this field"}
-      </p>
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 pt-1">
         <Button variant="outline" size="sm" onClick={onCancel}>
           Cancel
         </Button>
