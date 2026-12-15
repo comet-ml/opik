@@ -26,19 +26,18 @@ const LEGEND: { type: CatalogType; label?: string; meaning: string }[] = [
 ];
 
 const PriceFromLegend: React.FC = () => (
-  <div className="flex flex-col gap-2 py-1">
+  // One column as wide as the widest tag, so every tag is that width and no wider.
+  <div className="grid grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-2 py-1">
     {LEGEND.map(({ type, label, meaning }) => (
-      <div key={type} className="flex items-center gap-3">
-        <span className="flex w-28 shrink-0">
-          <PriceFromTag
-            type={type}
-            label={label ?? catalogTypeLabel(type)}
-            size="sm"
-            className="w-full"
-          />
-        </span>
+      <React.Fragment key={type}>
+        <PriceFromTag
+          type={type}
+          label={label ?? catalogTypeLabel(type)}
+          size="sm"
+          className="w-full"
+        />
         <span className="comet-body-xs">{meaning}</span>
-      </div>
+      </React.Fragment>
     ))}
   </div>
 );
