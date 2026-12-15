@@ -29,10 +29,7 @@ env:
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
-  # Pull requests replay recorded LLM answers; only the tests that need the
-  # real provider call it, and skip without a key. Pushes to main and manual
-  # runs call the real providers for every test, to catch a provider change.
-  # See "LLM calls" in sdks/typescript/design/TESTING.md.
+  # PRs replay recorded LLM answers; main and manual runs call the providers.
   OPIK_TEST_LLM_MODE: ${{ github.event_name == 'pull_request' && 'replay' || 'live' }}
   OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
@@ -96,9 +93,8 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS }}
 
     steps:
-      # The tests read a missing key as "skip", so a live run without one would
-      # pass with no live coverage of that provider at all. A pull request
-      # replays, and only its live tests skip: a warning is enough.
+      # A missing key makes its live tests skip, so a live run without one
+      # would pass with no live coverage of that provider at all.
       - name: Verify the LLM keys reached this job
         env:
           EVENT_NAME: ${{ github.event_name }}
