@@ -381,7 +381,7 @@ class RawInsightsViewsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[PinnedInsightsViews]:
         """
-        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+        Find the requested insights views of a project and the project's default insights views. Not read-only: the first call for a project creates its default insights views, once per project, also for a user who may only view dashboards. A default that was deleted is not created again
 
         Parameters
         ----------
@@ -922,7 +922,7 @@ class AsyncRawInsightsViewsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[PinnedInsightsViews]:
         """
-        Find the requested insights views of a project and the project's default insights views. The first call for a project creates its default insights views
+        Find the requested insights views of a project and the project's default insights views. Not read-only: the first call for a project creates its default insights views, once per project, also for a user who may only view dashboards. A default that was deleted is not created again
 
         Parameters
         ----------
