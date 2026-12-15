@@ -7,7 +7,7 @@
 - Before changing files in one of these areas, read its guide too: `apps/opik-backend/AGENTS.md` (Java backend;
   reactive threading: blocking or I/O calls in a `Mono`/`Flux` go through `Offload`), `apps/opik-frontend/AGENTS.md`, `apps/opik-documentation/AGENTS.md`, `sdks/python/AGENTS.md`,
   `sdks/typescript/AGENTS.md`, `sdks/opik_optimizer/AGENTS.md`, `sdks/genui/AGENTS.md`, `.github/AGENTS.md`
-  (workflows and actions; a job that uses secrets runs the secret scan before uploading artifacts), and `tests_end_to_end/e2e/AGENTIC.md` (E2E tests).
+  (workflows and actions; a job that uses secrets runs the secret scan before uploading artifacts).
 
 ## Project Structure & Module Organization
 
@@ -19,7 +19,8 @@ This repository is a multi-module Opik codebase. Main areas:
 - `sdks/python`, `sdks/typescript`, `sdks/opik_optimizer`: SDK packages and examples.
 - `sdks/genui`: the generative UI engine: the iframe host and HTML contract for generated views, the tokens and the authoring guidance.
 - `deployment`, `scripts`, `extensions`: infra, tooling, and integration extension points.
-- `tests_end_to_end`, `tests_load`: cross-stack and performance test suites.
+- `tests_end_to_end/installer_utils`: stack health checks used by CI. The Playwright end-to-end suite is maintained outside this repository.
+- `tests_load`: performance test suite.
 
 ## Build, Test, and Development Commands
 
@@ -40,7 +41,6 @@ This repository is a multi-module Opik codebase. Main areas:
 - `make precommit` — run pre-commit hooks on changed files (vs origin/main) from the root `.pre-commit-config.yaml` across all modules (do not duplicate per-module command lines in multiple places).
 - `cd sdks/typescript && npm run lint && npm run test && npm run build` — TS SDK checks.
 - `cd sdks/genui && npm ci && npm run ci` — engine checks, as CI runs them: lint, typecheck, build, smoke, Python tests (`npm run lint:fix` applies oxlint fixes and oxfmt); `npm run build && npm run check` for the browser checks.
-- `cd tests_end_to_end/e2e && npx playwright test` — cross-stack Playwright E2E suite.
 
 ## Coding Style & Naming Conventions
 
@@ -52,7 +52,7 @@ Module-specific coding rules live in the module `AGENTS.md` files and skill docs
 
 ## Testing Guidelines
 
-- Frameworks: Vitest (frontend + TS SDK), Playwright (frontend E2E), Maven/JUnit (backend), pytest (Python SDK).
+- Frameworks: Vitest (frontend + TS SDK), Maven/JUnit (backend), pytest (Python SDK).
 - Naming conventions:
   - Java: `*Test.java` in `apps/opik-backend/src/test/java`.
   - Python: `test_*.py` grouped under `tests/unit`, `tests/integration`, `tests/e2e`.
@@ -60,9 +60,7 @@ Module-specific coding rules live in the module `AGENTS.md` files and skill docs
 - Cover changed behavior with unit tests first; add integration/E2E when cross-layer behavior changes.
   - Backend exception: test black box first, at the entry points (see `.agents/skills/opik-backend/testing.md`).
 - For SDK integration tests requiring external services, document any required keys in the PR.
-- For end-to-end execution across backend/frontend, use:
-  - `./opik.sh` or `scripts/dev-runner.sh` to start local services
-  - `tests_end_to_end/e2e/README.md` for suite-specific command and setup
+- For end-to-end execution across backend/frontend, use `./opik.sh` or `scripts/dev-runner.sh` to start local services.
 
 ## Agent Contribution Workflow
 

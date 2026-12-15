@@ -14,6 +14,8 @@ import java.util.List;
  */
 final class AnthropicUsageFormat implements UsageFormat {
 
+    static final String ITERATIONS = "iterations";
+
     private static final List<InputVariant> INPUT_VARIANTS = List.of(
             new InputVariant("otel_genai",
                     keys -> keys.hasAny("input_tokens", "prompt_tokens")
@@ -24,7 +26,7 @@ final class AnthropicUsageFormat implements UsageFormat {
                     keys -> keys.has("input_tokens") && keys.has("input_tokens_details.cached_tokens"),
                     AnthropicUsageFormat::fromOpenAiResponses),
             new InputVariant("anthropic_native",
-                    keys -> keys.has("input_tokens") || keys.hasListItems("iterations"),
+                    keys -> keys.has("input_tokens") || keys.hasListItems(ITERATIONS),
                     AnthropicUsageFormat::fromNative),
             // Also the short cache names of Pydantic AI (cache_write_tokens) and Claude Code (cache_creation_tokens).
             new InputVariant("litellm",
@@ -70,13 +72,13 @@ final class AnthropicUsageFormat implements UsageFormat {
 
     private static NativeUsage fromNative(VariantInput input) {
         var keys = input.keys();
-        if (keys.hasListItems("iterations")) {
+        if (keys.hasListItems(ITERATIONS)) {
             // Compaction: the top-level counts cover only the message iterations, while every iteration is billed.
             return builder(input)
-                    .inputTokens(keys.sumOverListItems("iterations", "input_tokens"))
-                    .cacheReadInputTokens(keys.sumOverListItems("iterations", "cache_read_input_tokens"))
-                    .cacheCreation5mInputTokens(keys.sumOverListItems("iterations", "cache_creation_input_tokens"))
-                    .outputTokens(keys.sumOverListItems("iterations", "output_tokens"))
+                    .inputTokens(keys.sumOverListItems(ITERATIONS, "input_tokens"))
+                    .cacheReadInputTokens(keys.sumOverListItems(ITERATIONS, "cache_read_input_tokens"))
+                    .cacheCreation5mInputTokens(keys.sumOverListItems(ITERATIONS, "cache_creation_input_tokens"))
+                    .outputTokens(keys.sumOverListItems(ITERATIONS, "output_tokens"))
                     .build();
         }
         // Bedrock Converse names the writes cacheWriteInputTokens.
