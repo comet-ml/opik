@@ -1207,7 +1207,7 @@ describe("CostCenterTab", () => {
 
       expect(screen.queryByText(/Add a token price to save it/)).toBeNull();
       expect(
-        screen.getByText(/saved custom rates stay as they are/),
+        screen.getByText(/Saving keeps this model's custom rates/),
       ).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 

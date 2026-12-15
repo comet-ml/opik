@@ -1136,7 +1136,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             <Info />
             <AlertDescription size="sm">
               {hasTokenPrice
-                ? "Custom rates are off for your organization. This model's saved custom rates stay as they are."
+                ? "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."
                 : "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."}
             </AlertDescription>
           </Alert>
