@@ -19,6 +19,18 @@ from ..types import (
 T = TypeVar("T", bound="BaseMessage")
 
 
+def _as_str(value: Any) -> Any:
+    if value is None or isinstance(value, str):
+        return value
+    return str(value)
+
+
+def _as_str_tags(tags: Any) -> Any:
+    if not isinstance(tags, (list, tuple)):
+        return tags
+    return [_as_str(tag) for tag in tags if tag is not None]
+
+
 def from_db_message_dict(message_class: Type[T], data: Dict[str, Any]) -> T:
     """Deserialize a message from a dict.
 
@@ -102,6 +114,9 @@ class CreateTraceMessage(BaseMessage):
     message_type = "CreateTraceMessage"
 
     def __post_init__(self) -> None:
+        self.name = _as_str(self.name)
+        self.thread_id = _as_str(self.thread_id)
+        self.tags = _as_str_tags(self.tags)
         if self.input is not None:
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
@@ -179,6 +194,8 @@ class CreateSpanMessage(BaseMessage):
     message_type = "CreateSpanMessage"
 
     def __post_init__(self) -> None:
+        self.name = _as_str(self.name)
+        self.tags = _as_str_tags(self.tags)
         if self.input is not None:
             self.input = arguments_utils.recursive_shallow_copy(self.input)
         if self.output is not None:
