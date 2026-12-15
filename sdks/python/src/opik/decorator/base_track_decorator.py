@@ -258,6 +258,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -297,6 +298,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -336,6 +338,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -391,6 +394,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return await func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -657,6 +661,20 @@ def _apply_entrypoint(
     from ..runner.activate import activate_runner
 
     activate_runner()
+
+
+def _remove_tracking_kwargs(func: Callable, kwargs: Dict[str, Any]) -> None:
+    # With tracing disabled nothing reads these keyword arguments, so they are
+    # dropped without parsing; opik_args stays when the tracked function declares it.
+    arguments_helpers.extract_distributed_trace_headers(kwargs)
+    if "opik_args" not in kwargs:
+        return
+    try:
+        declares_opik_args = "opik_args" in inspect.signature(func).parameters
+    except (ValueError, TypeError):
+        declares_opik_args = False
+    if not declares_opik_args:
+        kwargs.pop("opik_args", None)
 
 
 def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
