@@ -154,7 +154,9 @@ const isLineBreak = (input: string, i: number) =>
   input[i] === "\n" || (input[i] === "\r" && input[i + 1] !== "\n");
 
 // RFC 4180: a quoted field may hold commas, line breaks and "" for a quote.
-const readCsv = (text: string): { records: CsvRecord[]; isClosed: boolean } => {
+export const readCsv = (
+  text: string,
+): { records: CsvRecord[]; isClosed: boolean } => {
   const input = text.replace(/^\uFEFF/, "");
   const records: CsvRecord[] = [];
   let values: string[] = [];
