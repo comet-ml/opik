@@ -71,7 +71,7 @@ export const CostNote: React.FC<CostNoteProps> = ({
 }) => (
   <p
     className={cn(
-      "comet-body-xs rounded-md px-2 py-1.5",
+      "comet-body-xs rounded-md px-2 py-1 text-[11px]",
       variant === "warning"
         ? "bg-warning-box-bg text-warning-box-text"
         : "bg-muted text-muted-slate",
