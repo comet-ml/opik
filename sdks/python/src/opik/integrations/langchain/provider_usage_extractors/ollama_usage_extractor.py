@@ -1,15 +1,13 @@
 import logging
 from typing import Any, Dict, List, Optional
 
+import opik
 from opik import _logging as opik_logging
-from opik import llm_usage
+from opik import llm_usage, logging_messages
 from . import provider_usage_extractor_protocol
 from .langchain_run_helpers import helpers
 
 LOGGER = logging.getLogger(__name__)
-
-# Matches the provider name that the native ``track_ollama`` integration logs.
-_OLLAMA_PROVIDER = "ollama"
 
 _OLLAMA_CLASS_NAMES = {"ChatOllama", "OllamaLLM"}
 
@@ -17,12 +15,12 @@ _OLLAMA_CLASS_NAMES = {"ChatOllama", "OllamaLLM"}
 class OllamaUsageExtractor(
     provider_usage_extractor_protocol.ProviderUsageExtractorProtocol
 ):
-    PROVIDER = _OLLAMA_PROVIDER
+    PROVIDER = opik.LLMProvider.OLLAMA
 
     def is_provider_run(self, run_dict: Dict[str, Any]) -> bool:
         try:
             ls_metadata = helpers.try_get_ls_metadata(run_dict)
-            if ls_metadata is not None and ls_metadata.provider == _OLLAMA_PROVIDER:
+            if ls_metadata is not None and ls_metadata.provider == self.PROVIDER.value:
                 return True
 
             class_id: List[str] = (run_dict.get("serialized") or {}).get("id") or []
@@ -37,59 +35,55 @@ class OllamaUsageExtractor(
 
     def get_llm_usage_info(self, run_dict: Dict[str, Any]) -> llm_usage.LLMUsageInfo:
         return llm_usage.LLMUsageInfo(
-            provider=_OLLAMA_PROVIDER,
+            provider=self.PROVIDER,
             model=_try_get_model_name(run_dict),
             usage=_try_get_token_usage(run_dict),
         )
 
 
 def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsage]:
-    # OllamaLLM returns no message to carry `usage_metadata`, so its usage is read
-    # from Ollama's own counters in the generation info instead.
     try:
         if (token_usage := helpers.try_get_token_usage(run_dict)) is not None:
-            return llm_usage.OpikUsage.from_unknown_usage_dict(
-                token_usage.map_to_openai_completions_usage()
+            return llm_usage.OpikUsage.from_ollama_dict(
+                token_usage.map_to_ollama_usage()
             )
 
-        if (usage := _try_get_ollama_counters(run_dict)) is not None:
-            return llm_usage.OpikUsage.from_unknown_usage_dict(usage)
+        # OllamaLLM returns no message to carry `usage_metadata`, so its usage is
+        # read from Ollama's own counters in the generation info instead.
+        generation_info = _try_get_generation_info(run_dict)
+        if generation_info is not None and (
+            generation_info.get("prompt_eval_count") is not None
+            or generation_info.get("eval_count") is not None
+        ):
+            return llm_usage.OpikUsage.from_ollama_dict(
+                {
+                    "prompt_eval_count": generation_info.get("prompt_eval_count"),
+                    "eval_count": generation_info.get("eval_count"),
+                }
+            )
 
         opik_logging.log_once_at_level(
             logging.WARNING,
-            "Failed to extract token usage from presumably Ollama LLM langchain run.",
+            logging_messages.FAILED_TO_EXTRACT_TOKEN_USAGE_FROM_PRESUMABLY_LANGCHAIN_OLLAMA_LLM_RUN,
             LOGGER,
         )
 
     except Exception:
         LOGGER.warning(
-            "Failed to extract token usage from presumably Ollama LLM langchain run.",
+            logging_messages.FAILED_TO_EXTRACT_TOKEN_USAGE_FROM_PRESUMABLY_LANGCHAIN_OLLAMA_LLM_RUN,
             exc_info=True,
         )
 
     return None
 
 
-def _try_get_ollama_counters(run_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _try_get_generation_info(run_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     try:
         generation_info = run_dict["outputs"]["generations"][-1][-1]["generation_info"]
     except (IndexError, KeyError, TypeError):
         return None
 
-    if not isinstance(generation_info, dict):
-        return None
-
-    prompt_tokens = generation_info.get("prompt_eval_count")
-    completion_tokens = generation_info.get("eval_count")
-    if prompt_tokens is None and completion_tokens is None:
-        return None
-
-    return {
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-        "prompt_eval_count": prompt_tokens,
-        "eval_count": completion_tokens,
-    }
+    return generation_info if isinstance(generation_info, dict) else None
 
 
 def _try_get_model_name(run_dict: Dict[str, Any]) -> Optional[str]:
@@ -97,10 +91,7 @@ def _try_get_model_name(run_dict: Dict[str, Any]) -> Optional[str]:
     if ls_metadata is not None and ls_metadata.model:
         return ls_metadata.model
 
-    try:
-        generation_info = run_dict["outputs"]["generations"][-1][-1]["generation_info"]
-        model = generation_info.get("model")
-    except (IndexError, KeyError, TypeError, AttributeError):
-        return None
+    generation_info = _try_get_generation_info(run_dict)
+    model = generation_info.get("model") if generation_info is not None else None
 
     return model if isinstance(model, str) else None

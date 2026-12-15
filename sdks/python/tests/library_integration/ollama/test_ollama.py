@@ -12,6 +12,7 @@ from opik.integrations.ollama import (
     track_ollama,
 )
 
+from ... import llm_constants
 from ...testlib import (
     ANY_BUT_NONE,
     ANY_DICT,
@@ -20,7 +21,7 @@ from ...testlib import (
     assert_equal,
 )
 
-MODEL = "llama3.2"
+MODEL = llm_constants.OLLAMA_LLAMA
 
 
 def _response(content="Blue, due to Rayleigh scattering.", done=True, **overrides):

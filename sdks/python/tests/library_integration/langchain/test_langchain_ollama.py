@@ -6,9 +6,10 @@ from langchain_core.messages import AIMessage
 
 from opik.integrations.langchain import OpikTracer
 from opik.integrations.langchain.provider_usage_extractors import usage_extractor
+from ... import llm_constants
 from ...testlib import ANY_BUT_NONE, SpanModel, TraceModel, assert_equal
 
-MODEL = "llama3.2:3b"
+MODEL = llm_constants.OLLAMA_LLAMA
 
 
 class _FakeChatOllama(fake_chat_models.GenericFakeChatModel):
@@ -68,9 +69,8 @@ def test_langchain__chat_ollama_is_used__model_provider_and_usage_are_logged(
                     "prompt_tokens": 30,
                     "completion_tokens": 4,
                     "total_tokens": 34,
-                    "original_usage.prompt_tokens": 30,
-                    "original_usage.completion_tokens": 4,
-                    "original_usage.total_tokens": 34,
+                    "original_usage.prompt_eval_count": 30,
+                    "original_usage.eval_count": 4,
                 },
                 spans=[],
             )

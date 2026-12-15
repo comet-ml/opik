@@ -21,6 +21,7 @@ _PROVIDER_TO_OPIK_USAGE_BUILDERS: Dict[
     LLMProvider.ANTHROPIC: [opik_usage.OpikUsage.from_anthropic_dict],
     LLMProvider.BEDROCK: [opik_usage.OpikUsage.from_bedrock_dict],
     LLMProvider.MISTRALAI: [opik_usage.OpikUsage.from_mistral_dict],
+    LLMProvider.OLLAMA: [opik_usage.OpikUsage.from_ollama_dict],
 }
 
 
