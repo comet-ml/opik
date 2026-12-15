@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
-import useTopicsSeen from "@/hooks/useTopicsSeen";
 import { Navigate, useParams } from "@tanstack/react-router";
+import useTopicsSeen from "@/hooks/useTopicsSeen";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { ProjectTopics } from "@/types/topics";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import PageBodyScrollContainer from "@/v2/layout/PageBodyScrollContainer/PageBodyScrollContainer";
@@ -80,18 +80,19 @@ const TopicsPage: React.FC = () => {
     isPending || isWide === undefined,
   );
 
-  // Once per project and state: refetches change the data, not the state.
+  // When the project, the state or the first build's step changes, not on each refetch.
   const reportedRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (isOff || page.state === TOPICS_PAGE_STATE.loading) return;
-    const key = `${projectId}:${page.state}`;
+    const pageData = "data" in page ? page.data : undefined;
+    const firstBuild = getFirstBuild(pageData);
+    const key = `${projectId}:${page.state}:${firstBuild}`;
     if (reportedRef.current === key) return;
     reportedRef.current = key;
-    const pageData = "data" in page ? page.data : undefined;
     trackEvent(OpikEvent.TOPICS_PAGE_VIEWED, {
       project_id: projectId,
       state: page.state,
-      first_run: pageData && getFirstBuild(pageData),
+      first_build: firstBuild ?? undefined,
       is_first_map_view: page.state === TOPICS_PAGE_STATE.ready && !seen,
       topics_count: pageData?.topics.filter((topic) => topic.count > 0).length,
       new_topics_count: pageData?.topics.filter(

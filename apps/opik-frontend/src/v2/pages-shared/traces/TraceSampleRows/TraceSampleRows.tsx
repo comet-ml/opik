@@ -59,7 +59,8 @@ const TraceSampleRows: React.FC<TraceSampleRowsProps> = ({
             isActive={activeRowId === trace.id}
             variant={variant}
             onClick={(row) => {
-              onRowOpen?.(row);
+              // A click on the open row closes it.
+              if (activeRowId !== row.id) onRowOpen?.(row);
               handleRowClick(row);
             }}
           />

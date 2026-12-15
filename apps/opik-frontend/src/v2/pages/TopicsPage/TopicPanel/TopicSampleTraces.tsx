@@ -14,6 +14,7 @@ const SAMPLE_SIZE = 3;
 
 type TopicSampleTracesProps = {
   topic: TopicStats;
+  isDefault?: boolean;
   projectId: string;
   // The window's first UTC day.
   windowFrom: string;
@@ -21,6 +22,7 @@ type TopicSampleTracesProps = {
 
 const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
   topic,
+  isDefault = false,
   projectId,
   windowFrom,
 }) => {
@@ -60,6 +62,7 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
               project_id: projectId,
               topic_id: topic.id,
               is_new: topic.is_new,
+              is_default_topic: isDefault,
             })
           }
         />
@@ -72,6 +75,7 @@ const TopicSampleTraces: React.FC<TopicSampleTracesProps> = ({
             project_id: projectId,
             topic_id: topic.id,
             is_new: topic.is_new,
+            is_default_topic: isDefault,
             source: "topic",
           })
         }

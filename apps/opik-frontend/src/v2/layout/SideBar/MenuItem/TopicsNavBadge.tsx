@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useActiveProjectId } from "@/store/AppStore";
 import useProjectTopics from "@/api/topics/useProjectTopics";
@@ -25,15 +26,20 @@ const TopicsNavBadge: React.FC<TopicsNavBadgeProps> = ({ collapsed }) => {
     { enabled: !seen, refetchOnWindowFocus: true },
   );
 
+  const isOnTopics = useRouterState({
+    select: (state) => state.location.pathname.endsWith("/topics"),
+  });
+
   const shown = !seen && hasTopicsMap(data);
   useEffect(() => {
-    if (!shown || reportedProjects.has(projectId)) return;
+    // On the page itself the badge invites no one: a map that gets ready there clears it at once.
+    if (!shown || isOnTopics || reportedProjects.has(projectId)) return;
     reportedProjects.add(projectId);
     trackEvent(OpikEvent.TOPICS_NAV_BADGE_SHOWN, {
       project_id: projectId,
       collapsed,
     });
-  }, [shown, projectId, collapsed]);
+  }, [shown, isOnTopics, projectId, collapsed]);
 
   if (!shown) return null;
 

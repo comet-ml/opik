@@ -75,9 +75,11 @@ const TopicsReady: React.FC<TopicsReadyProps> = ({
     setSort(value);
   };
 
-  // Only a click or the sheet's arrows: the wide layout also selects the first topic by itself.
+  // Only a click or the sheet's arrows: the wide layout also selects the first topic by itself. Not a click on the
+  // topic already open.
   const handleTopicOpen =
     (source: "map" | "sheet_nav") => (topicId: string) => {
+      if (topicId === topicParam) return;
       const index = mapTopics.findIndex((topic) => topic.id === topicId);
       trackEvent(OpikEvent.TOPICS_TOPIC_OPENED, {
         project_id: projectId,
@@ -96,6 +98,7 @@ const TopicsReady: React.FC<TopicsReadyProps> = ({
       topic={topic}
       trend={trends[topic.id]}
       position={mapTopics.indexOf(topic) + 1}
+      isDefault={topic.id !== topicParam}
       sort={sort}
       projectId={projectId}
       windowFrom={data.window_from}

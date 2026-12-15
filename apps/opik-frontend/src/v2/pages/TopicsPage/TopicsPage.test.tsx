@@ -141,8 +141,16 @@ vi.mock("@/v2/pages/TopicsPage/TopicsMap/TopicsMap", () => ({
 }));
 
 vi.mock("@/v2/pages/TopicsPage/TopicPanel/TopicPanel", () => ({
-  default: ({ topic, inDrawer }: { topic: TopicStats; inDrawer: boolean }) => (
-    <div data-testid="panel" data-in-drawer={inDrawer}>
+  default: ({
+    topic,
+    inDrawer,
+    isDefault,
+  }: {
+    topic: TopicStats;
+    inDrawer: boolean;
+    isDefault: boolean;
+  }) => (
+    <div data-testid="panel" data-in-drawer={inDrawer} data-default={isDefault}>
       {topic.id}
     </div>
   ),
@@ -238,6 +246,40 @@ describe("TopicsPage", () => {
         source: "map",
       }),
     );
+  });
+
+  it("reports no open for a click on the topic already open", () => {
+    query.current = loaded(twoTopics());
+    renderPage("?topic=newest");
+    fireEvent.click(screen.getByText("select newest"));
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      "topic_opened",
+      expect.anything(),
+    );
+  });
+
+  it("reports each step of the first build the user sees", () => {
+    query.current = loaded(makeFirstBuildTopics(TOPICS_ATTEMPT_STATUS.running));
+    const { rerender } = renderPage();
+    query.current = loaded(makeFirstBuildTopics(TOPICS_ATTEMPT_STATUS.failed));
+    rerender(
+      <QueryParamProvider adapter={WindowHistoryAdapter}>
+        <TopicsPage />
+      </QueryParamProvider>,
+    );
+    const steps = trackEvent.mock.calls
+      .filter(([e]) => e === "page_viewed")
+      .map(([, properties]) => properties.first_build);
+    expect(steps).toEqual(["building", "failed"]);
+  });
+
+  it.each([
+    ["", "true"],
+    ["?topic=old", "false"],
+  ])("tells the panel whether its topic is the default one: %s", (url, is) => {
+    query.current = loaded(twoTopics());
+    renderPage(url);
+    expect(screen.getByTestId("panel").dataset.default).toBe(is);
   });
 
   it("keeps the Ready badge while the project collects traces", () => {
