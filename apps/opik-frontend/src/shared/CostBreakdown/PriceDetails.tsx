@@ -115,9 +115,9 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
         <CostSection>
           <div className="flex items-center justify-between gap-3">
             {title}
-            <PriceTypeBadge tag={tag} size="md" />
+            <PriceTypeBadge tag={tag} />
           </div>
-          <span className="comet-body-s text-muted-slate">{status}</span>
+          <span className="comet-body-xs text-muted-slate">{status}</span>
           {notes}
         </CostSection>
         <CostSection>{lineItems}</CostSection>
