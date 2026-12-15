@@ -4693,7 +4693,7 @@ describe("CostCenterTab", () => {
           name: /Add “platform_fee” as a new field/,
         }),
       ).toHaveTextContent(
-        "Your organization has 50 fields of its own, the most allowed. Pick one of them.",
+        "Your organization has 50 custom fields, the most allowed. Pick one of them, or free one up by removing its rates from every model.",
       );
     });
 

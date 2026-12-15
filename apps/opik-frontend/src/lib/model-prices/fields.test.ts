@@ -501,7 +501,7 @@ describe("a field typed into a model's prices", () => {
     expect(validateNewFieldKey("prompt_tokens", 0)?.code).toBe("reserved_key");
     expect(validateNewFieldKey("platform_fee", 49)).toBeUndefined();
     expect(validateNewFieldKey("platform_fee", 50)?.message).toBe(
-      "Your organization has 50 fields of its own, the most allowed. Pick one of them.",
+      "Your organization has 50 custom fields, the most allowed. Pick one of them, or free one up by removing its rates from every model.",
     );
   });
 

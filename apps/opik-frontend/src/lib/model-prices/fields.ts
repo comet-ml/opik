@@ -267,7 +267,7 @@ export const findField = (
 };
 
 export const describeFieldLimit = () =>
-  `Your organization has ${MAX_FIELDS} fields of its own, the most allowed. Pick one of them.`;
+  `Your organization has ${MAX_FIELDS} custom fields, the most allowed. Pick one of them, or free one up by removing its rates from every model.`;
 
 export const validateNewFieldKey = (
   key: string,
