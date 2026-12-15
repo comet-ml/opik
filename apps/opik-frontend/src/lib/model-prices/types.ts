@@ -246,10 +246,6 @@ export interface ModelPriceUnitLine {
   cost: string;
 }
 
-export interface ModelPriceResolveBatch {
-  items: ModelPriceResolveRequest[];
-}
-
 export interface ModelPriceResolutions {
   items: ModelPriceResolution[];
 }
