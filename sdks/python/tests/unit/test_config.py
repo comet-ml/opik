@@ -264,3 +264,51 @@ def test_read_config_file_value_with_percent_sign(tmp_path, monkeypatch):
 
     with patch("builtins.open", wraps=io.open):
         assert OpikConfig().project_name == "100% coverage"
+
+
+def test_read_config_file__utf8_bom__values_are_read(tmp_path, monkeypatch):
+    # opik.ps1 creates the file with `Out-File -Encoding UTF8`, which adds a BOM in
+    # Windows PowerShell 5.1. The BOM made every OpikConfig() raise
+    # MissingSectionHeaderError.
+    config_path = tmp_path / "opik.config"
+    config_path.write_bytes(
+        b"\xef\xbb\xbf[opik]\r\n"
+        b"url_override = http://localhost:5173/api/\r\n"
+        b"workspace = my-workspace\r\n"
+    )
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+
+    with patch("builtins.open", wraps=io.open):
+        config = OpikConfig()
+
+    assert config.url_override == "http://localhost:5173/api/"
+    assert config.workspace == "my-workspace"
+
+
+def test_save_to_file__non_ascii_value__read_back_unchanged(tmp_path, monkeypatch):
+    # save_to_file() writes UTF-8, but the file was read with the locale encoding,
+    # so "café" came back as "cafÃ©" where that encoding isn't UTF-8 (Windows).
+    config_path = tmp_path / "opik.config"
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.delenv("OPIK_PROJECT_NAME", raising=False)
+
+    with patch("builtins.open", wraps=io.open):
+        OpikConfig(project_name="café").save_to_file()
+        assert OpikConfig().project_name == "café"
+
+
+def test_read_config_file__legacy_ansi_encoding__values_are_read(tmp_path, monkeypatch):
+    # A file hand-edited in an ANSI editor is not valid UTF-8. It loaded before the
+    # switch to "utf-8-sig", so it must not start crashing OpikConfig().
+    config_path = tmp_path / "opik.config"
+    config_path.write_bytes(b"[opik]\r\nproject_name = caf\xe9\r\n")
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(config_path))
+    monkeypatch.delenv("OPIK_PROJECT_NAME", raising=False)
+
+    with (
+        patch("builtins.open", wraps=io.open),
+        patch("locale.getpreferredencoding", return_value="cp1252"),
+    ):
+        config = OpikConfig()
+
+    assert config.project_name == "café"
