@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class EvaluationStartersResourceClient {
 
     private static final String RESOURCE_PATH = "%s/v1/private/evaluation-starters";
+    private static final String INTERNAL_REPORT_PATH = "%s/v1/internal/evaluation-starters/builds/%s/report";
 
     private final ClientSupport client;
     private final String baseURI;
@@ -109,6 +110,12 @@ public class EvaluationStartersResourceClient {
     }
 
     public Response callReportBuild(UUID id, EvaluationStarterBuildReport report, String apiKey,
+            String workspaceName) {
+        return request(client.target(INTERNAL_REPORT_PATH.formatted(baseURI, id)), apiKey, workspaceName)
+                .post(Entity.json(report));
+    }
+
+    public Response callReportBuildOnPrivatePath(UUID id, EvaluationStarterBuildReport report, String apiKey,
             String workspaceName) {
         return request(target().path("builds").path(id.toString()).path("report"), apiKey, workspaceName)
                 .post(Entity.json(report));

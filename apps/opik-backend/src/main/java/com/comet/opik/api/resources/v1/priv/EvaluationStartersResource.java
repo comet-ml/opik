@@ -3,7 +3,6 @@ package com.comet.opik.api.resources.v1.priv;
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.Dataset;
 import com.comet.opik.api.EvaluationStarterBuild;
-import com.comet.opik.api.EvaluationStarterBuildReport;
 import com.comet.opik.api.EvaluationStarterBuildRequest;
 import com.comet.opik.api.EvaluationStarterOffer;
 import com.comet.opik.api.EvaluationStarterProposal;
@@ -171,21 +170,6 @@ public class EvaluationStartersResource {
     public Response getBuild(@PathParam("id") @NotNull UUID id) {
         requireEnabled();
         return Response.ok(service.getBuild(id)).build();
-    }
-
-    @POST
-    @Path("/builds/{id}/report")
-    @Operation(operationId = "reportEvaluationStarterBuild", summary = "Report the result of an evaluation starter build", description = "Called by the build when it finishes: its outcome and, when ready, the proposed cases and checks. Accepted once.", responses = {
-            @ApiResponse(responseCode = "200", description = "Build", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
-            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "404", description = "Build not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "409", description = "The build already has a result", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
-    })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
-    public Response reportBuild(@PathParam("id") @NotNull UUID id,
-            @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterBuildReport.class))) @NotNull @Valid EvaluationStarterBuildReport report) {
-        requireEnabled();
-        return Response.ok(service.reportBuild(id, report)).build();
     }
 
     // Off reads as a deployment without the feature, so clients need one case for both.

@@ -103,7 +103,9 @@ import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -216,6 +218,8 @@ class EvaluationStartersResourceTest {
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, TEST_WORKSPACE, WORKSPACE_ID, USER);
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), OTHER_API_KEY, OTHER_WORKSPACE, OTHER_WORKSPACE_ID,
                 USER);
+        mockReportPath(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
+        mockReportPath(OTHER_API_KEY, OTHER_WORKSPACE, OTHER_WORKSPACE_ID);
 
         wireMock.server().stubFor(post(urlPathEqualTo(TRIGGER_PATH)).willReturn(aResponse().withStatus(200)));
     }
@@ -234,6 +238,15 @@ class EvaluationStartersResourceTest {
     @AfterAll
     void tearDownAll() {
         wireMock.server().stop();
+    }
+
+    // The default stub only matches /v1/private/*; a build reports under /v1/internal/*.
+    private void mockReportPath(String apiKey, String workspaceName, String workspaceId) {
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
+                .withHeader(jakarta.ws.rs.core.HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .withRequestBody(matchingJsonPath("$.path", matching("/v1/internal/evaluation-starters(/.*)?")))
+                .willReturn(okJson(AuthTestUtils.newWorkspaceAuthResponse(USER, workspaceId, workspaceName, null))));
     }
 
     private record TestProject(UUID id, String name) {
@@ -1320,6 +1333,20 @@ class EvaluationStartersResourceTest {
                     .starterId(EvaluationStarter.GROUNDED)
                     .build());
             assertThat(actualBuild.datasetType()).isEqualTo(DatasetType.TEST_SUITE);
+        }
+
+        @Test
+        void reportBuildIsNotServedOnThePrivatePath() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
+
+            try (var actualResponse = startersClient.callReportBuildOnPrivatePath(build.id(), report, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+            assertThat(startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE)).isEqualTo(build);
         }
 
         @Test
