@@ -17,10 +17,13 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.UnknownHostException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,6 +38,10 @@ class EvaluationStarterBuildTrigger {
 
     static final String OUT_OF_CREDITS = "out_of_credits";
     static final String DID_NOT_START = "did_not_start";
+
+    // Failures to connect: the request never left, so the Platform cannot have started the build.
+    private static final List<Class<? extends Throwable>> NEVER_SENT = List.of(ConnectException.class,
+            ConnectTimeoutException.class, UnknownHostException.class, NoRouteToHostException.class);
 
     private final @NonNull Client httpClient;
     private final @NonNull @Config("evaluationStarters") EvaluationStartersConfig config;
@@ -61,8 +68,7 @@ class EvaluationStarterBuildTrigger {
             }
             return Optional.empty();
         } catch (ProcessingException exception) {
-            if (ExceptionUtils.indexOfType(exception, ConnectException.class) >= 0
-                    || ExceptionUtils.indexOfType(exception, UnknownHostException.class) >= 0) {
+            if (NEVER_SENT.stream().anyMatch(cause -> ExceptionUtils.indexOfType(exception, cause) >= 0)) {
                 log.warn("Evaluation starter build trigger did not reach the Platform, build '{}'", request.buildId(),
                         exception);
                 return Optional.of(DID_NOT_START);

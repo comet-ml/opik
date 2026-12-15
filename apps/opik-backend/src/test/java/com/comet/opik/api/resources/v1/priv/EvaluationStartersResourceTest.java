@@ -1397,6 +1397,20 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void startBuildWithAnUnknownStarterReturnsBadRequest() {
+            var project = createProject();
+            var unknownStarter = randomText();
+            var body = Map.of("project_id", project.id().toString(), "starter_id", unknownStarter, "harness",
+                    randomText());
+
+            try (var actualResponse = startersClient.callStartBuild(body, API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(actualResponse.readEntity(String.class))
+                        .contains("Unknown evaluation starter: '%s'".formatted(unknownStarter));
+            }
+        }
+
+        @Test
         void startBuildWhenTheTriggerCallBreaksLeavesTheBuildInProgressForItsReport() {
             var project = createProject();
             wireMock.server().stubFor(post(urlPathEqualTo(TRIGGER_PATH))

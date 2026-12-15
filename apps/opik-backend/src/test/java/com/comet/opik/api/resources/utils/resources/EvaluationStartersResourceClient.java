@@ -14,6 +14,7 @@ import jakarta.ws.rs.core.Response;
 import org.apache.hc.core5.http.HttpStatus;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 
+import java.util.Map;
 import java.util.UUID;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
@@ -84,6 +85,10 @@ public class EvaluationStartersResourceClient {
             assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
             return actualResponse.readEntity(EvaluationStarterBuild.class);
         }
+    }
+
+    public Response callStartBuild(Map<String, String> body, String apiKey, String workspaceName) {
+        return request(target().path("builds"), apiKey, workspaceName).post(Entity.json(body));
     }
 
     public Response callStartBuild(EvaluationStarterBuildRequest request, String apiKey, String workspaceName) {

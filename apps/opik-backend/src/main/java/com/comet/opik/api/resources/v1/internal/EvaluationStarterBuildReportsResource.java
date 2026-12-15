@@ -6,8 +6,10 @@ import com.comet.opik.api.EvaluationStarterBuildReport;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.EvaluationStarterService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -15,6 +17,7 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
+import jakarta.inject.Provider;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
@@ -32,6 +35,8 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.util.UUID;
 
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
+
 /**
  * Where an evaluation starter build reports its result. Internal, so it is reachable only from inside the
  * cluster: Ollie is its one caller. Unlike most {@code /v1/internal} resources it is authenticated by
@@ -48,6 +53,7 @@ import java.util.UUID;
 public class EvaluationStarterBuildReportsResource {
 
     private final @NonNull EvaluationStarterService service;
+    private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles;
 
     @POST
@@ -64,6 +70,10 @@ public class EvaluationStarterBuildReportsResource {
         if (!serviceToggles.isEvaluationStartersEnabled()) {
             throw new NotFoundException();
         }
-        return Response.ok(service.reportBuild(id, report)).build();
+        EvaluationStarterBuild build = service.reportBuild(id, report)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
+        return Response.ok(build).build();
     }
 }

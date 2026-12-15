@@ -37,12 +37,12 @@ public enum EvaluationStarter {
     private final String group;
     private final DatasetType type;
 
-    @JsonCreator
-    /** For stored rows: a starter removed since the row was written reads as none. */
+    // For stored rows: a starter removed since the row was written reads as none.
     public static Optional<EvaluationStarter> findById(String id) {
         return Arrays.stream(values()).filter(starter -> starter.id.equals(id)).findFirst();
     }
 
+    @JsonCreator
     public static EvaluationStarter fromId(String id) {
         return Arrays.stream(values())
                 .filter(starter -> starter.id.equals(id))
