@@ -192,9 +192,9 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
         # Mark subprocess as Optimization Studio execution (SDK display behavior).
         env_vars["OPIK_OPTIMIZATION_STUDIO"] = "true"
 
-        # Pass Opik API key if provided (for cloud deployment)
-        if context.opik_api_key:
-            env_vars["OPIK_API_KEY"] = context.opik_api_key
+        # Always set, empty without a key: the subprocess inherits the worker's environment, and only the
+        # job's own credential may reach it.
+        env_vars["OPIK_API_KEY"] = context.opik_api_key or ""
 
         # Pass workspace name for SDK initialization
         env_vars["OPIK_WORKSPACE"] = context.workspace_name

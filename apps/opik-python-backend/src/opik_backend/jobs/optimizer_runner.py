@@ -417,7 +417,7 @@ def main():
         # Parse job context and config
         # The parent worker passes the decrypted key through the environment, never in the job data.
         context = OptimizationJobContext.from_job_message(
-            job_message, opik_api_key=os.environ.get("OPIK_API_KEY")
+            job_message, opik_api_key=os.environ.get("OPIK_API_KEY") or None
         )
         config = OptimizationConfig.from_dict(job_message.get("config", {}))
 

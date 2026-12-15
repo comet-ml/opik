@@ -195,6 +195,14 @@ class TestProcessOptimizerJob:
         assert call["env_vars"]["OPIK_API_KEY"] == "legacy-key"
         assert LEGACY_FIELD not in call["data"]
 
+    def test_job_without_credential_never_inherits_worker_key(self, monkeypatch):
+        monkeypatch.setenv("OPIK_API_KEY", "worker-key")
+
+        call = self._run(_message())
+
+        env = IsolatedSubprocessExecutor(timeout_secs=1)._prepare_environment(call["env_vars"])
+        assert env["OPIK_API_KEY"] == ""
+
     def test_undecryptable_job_fails_without_running(self, monkeypatch, caplog):
         from opik_backend.jobs import optimizer
 
