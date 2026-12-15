@@ -270,6 +270,9 @@ class KLDivergence(_DistributionMetricBase):
         direction: Direction to compute (``"pq"``, ``"qp"``, or ``"avg"`` for
             symmetric).
         normalize: Whether to normalise token counts to probabilities first.
+            KL divergence is only defined between probability distributions, so
+            with ``normalize=False`` the counts are still normalised before the
+            divergence is computed and the score is the same.
         smoothing: Additive smoothing constant to avoid divide-by-zero. With
             ``smoothing=0.0`` a token missing from the direction's reference
             side makes the divergence infinite and the metric raises instead
@@ -339,8 +342,8 @@ class KLDivergence(_DistributionMetricBase):
         if not reference.strip():
             raise MetricComputationError("Reference is empty (KL divergence metric).")
 
-        p_dist = self._build_distribution(output)
-        q_dist = self._build_distribution(reference)
+        p_dist = self._to_probabilities(self._build_distribution(output))
+        q_dist = self._to_probabilities(self._build_distribution(reference))
 
         if self._direction == "pq":
             divergence = self._kl(p_dist, q_dist)
@@ -354,6 +357,12 @@ class KLDivergence(_DistributionMetricBase):
             name=self.name,
             reason=f"KL divergence ({self._direction}): {divergence:.4f}",
         )
+
+    def _to_probabilities(self, dist: Dict[str, float]) -> Dict[str, float]:
+        if self._normalize:
+            return dist
+        total = sum(dist.values())
+        return {token: value / total for token, value in dist.items()}
 
     def _kl(self, p_dist: Dict[str, float], q_dist: Dict[str, float]) -> float:
         divergence = 0.0

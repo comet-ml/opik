@@ -9,9 +9,7 @@ const DemoLoadingStep: React.FC = () => {
   const { goToStep, agentName } = useAgentOnboarding();
   return (
     <DemoLoadingContent
-      onRetry={() =>
-        goToStep(AGENT_ONBOARDING_STEPS.SELECT_INTENT, { agentName })
-      }
+      onRetry={() => goToStep(AGENT_ONBOARDING_STEPS.AGENT_NAME, { agentName })}
     />
   );
 };

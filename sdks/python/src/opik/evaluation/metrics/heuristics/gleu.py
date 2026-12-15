@@ -41,7 +41,7 @@ class GLEU(base_metric.BaseMetric):
         ...     reference="The cat is on the mat",
         ... )
         >>> round(result.value, 3)  # doctest: +SKIP
-        0.816
+        0.5
     """
 
     def __init__(

@@ -459,6 +459,53 @@ class ProjectMetricsResourceTest {
 
         @ParameterizedTest
         @MethodSource
+        void filterOnMetadataKeyStartingWithDigits(String key, Function<String, Object> metadataWithValue) {
+            mockTargetWorkspace();
+            TimeInterval interval = TimeInterval.HOURLY;
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+            var value = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matchingTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker))
+                    .projectName(projectName)
+                    .startTime(marker)
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
+                    .build();
+            var otherTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker.plusSeconds(1)))
+                    .projectName(projectName)
+                    .startTime(marker.plusSeconds(1))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(matchingTrace, otherTrace), API_KEY, WORKSPACE_NAME);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(MetricType.TRACE_COUNT)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .traceFilters(List.of(TraceFilter.builder()
+                            .field(TraceField.METADATA)
+                            .operator(EQUAL)
+                            .key(key)
+                            .value(value)
+                            .build()))
+                    .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class,
+                    null, null, Map.of(ProjectMetricsDAO.NAME_TRACES, 1));
+        }
+
+        Stream<Arguments> filterOnMetadataKeyStartingWithDigits() {
+            return Stream.of(
+                    Arguments.of("1e5", (Function<String, Object>) value -> Map.of("1e5", value)),
+                    Arguments.of("0EGy", (Function<String, Object>) value -> Map.of("0EGy", value)),
+                    Arguments.of("parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
         void invalidParameters(Entity request, String expectedErr) {
             // setup
             mockTargetWorkspace();
@@ -1433,8 +1480,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 1,
                     startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 5, null,
-                    endTime.plusMillis(RANDOM.nextInt(50)));
+                    endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             List<BigDecimal> durationsTraceForFilter = calculateQuantiles(traceForFilter);
             List<BigDecimal> durationsMinus3 = calculateQuantiles(tracesMinus3);
@@ -2105,7 +2153,11 @@ class ProjectMetricsResourceTest {
                 return traces;
             }).toList();
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesPerThread != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block();
 
@@ -2549,7 +2601,7 @@ class ProjectMetricsResourceTest {
                 String threadId = threadIds.get(i);
 
                 // Different thread duration patterns: increasing durations
-                int baseDurationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int baseDurationMs = randomThreadDurationMs(i, tracesCount != null && i == 0);
                 int numTraces = 2 + i; // Variable number of traces per thread
 
                 Instant threadStartTime = marker.plusMillis(i * 100L); // Space threads apart
@@ -2579,7 +2631,11 @@ class ProjectMetricsResourceTest {
                 threadDurations.add(threadStartTime.until(threadEndTime, ChronoUnit.MICROS) / 1000.0);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block(); // wait for threads to be indexed
 
@@ -2616,6 +2672,24 @@ class ProjectMetricsResourceTest {
                 WORKSPACE_NAME));
 
         return threadIds;
+    }
+
+    // Threads created by one batch can get the same created_at, so the thread a filter test looks for goes in alone,
+    // and its row is awaited before any other thread is created.
+    private void batchCreateTracesStartingWithThread(String projectName, List<Trace> traces, String threadId) {
+        Map<Boolean, List<Trace>> tracesByIsTarget = traces.stream()
+                .collect(Collectors.partitioningBy(trace -> trace.threadId().equals(threadId)));
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(true), API_KEY, WORKSPACE_NAME);
+
+        UUID projectId = projectResourceClient.getByName(projectName, API_KEY, WORKSPACE_NAME).id();
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> assertThat(traceResourceClient
+                        .getTraceThread(threadId, projectId, API_KEY, WORKSPACE_NAME).threadModelId()).isNotNull());
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(false), API_KEY, WORKSPACE_NAME);
     }
 
     private Instant getThreadRowMintedAt(String threadId, UUID projectId) {
@@ -3002,6 +3076,12 @@ class ProjectMetricsResourceTest {
                                 .value("")
                                 .build(),
                         Arrays.asList(1, 2, 3)));
+    }
+
+    // Thread i of a bucket lasts (i + 1) * 300 ms plus up to 199 ms, so the first threads of two buckets can tie.
+    // The thread a filter test looks for takes the gap above that band: a duration no other thread of the project has.
+    private static int randomThreadDurationMs(int threadIndex, boolean filterTarget) {
+        return (threadIndex + 1) * 300 + (filterTarget ? 200 + RANDOM.nextInt(100) : RANDOM.nextInt(200));
     }
 
     private static final BigDecimal SDK_THREAD_COST = BigDecimal.valueOf(1);
@@ -4163,8 +4243,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTracesWithDuration(projectName,
                     subtract(marker, TIME_BUCKET_3, interval), 1, startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTracesWithDuration(projectName,
-                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(50)));
+                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             BigDecimal avgFiltered = calcAvgDuration(traceForFilter);
             BigDecimal avgOthers = calcAvgDuration(tracesMinus3);
@@ -4982,7 +5063,7 @@ class ProjectMetricsResourceTest {
                 String threadId = RandomStringUtils.secure().nextAlphabetic(10);
                 threadIds.add(threadId);
                 int numTraces = firstThreadTraceCount != null && i == 0 ? firstThreadTraceCount : 2 + i;
-                int durationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int durationMs = randomThreadDurationMs(i, firstThreadTraceCount != null && i == 0);
                 Instant threadStartTime = marker.plusMillis(i * 100L);
                 Instant threadEndTime = threadStartTime.plusMillis(durationMs);
 
@@ -5197,7 +5278,11 @@ class ProjectMetricsResourceTest {
                 threadCosts.add(threadCost);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (firstThreadTraceCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
             spanResourceClient.batchCreateSpans(allSpans, API_KEY, WORKSPACE_NAME);
             Mono.delay(Duration.ofMillis(100)).block();
             traceResourceClient.closeTraceThreads(Set.copyOf(threadIds), null, projectName, API_KEY, WORKSPACE_NAME);

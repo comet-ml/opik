@@ -1,8 +1,9 @@
 package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.infrastructure.AuthenticationConfig;
+import com.comet.opik.infrastructure.FeatureFlags;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.RetriableHttpClient;
-import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.utils.AsyncUtils;
 import io.dropwizard.util.Duration;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -42,8 +43,8 @@ class AuthModuleOrganizationResolverTest {
     @MethodSource("authentication")
     void organizationResolverFollowsAuthentication(String name, AuthenticationConfig config,
             Class<? extends OrganizationResolver> expectedType, List<String> expectedOrganizationIds) {
-        var resolver = authModule.organizationResolver(config, toggles(true), RequestContext::new,
-                retriableHttpClient, redissonClient);
+        var resolver = authModule.organizationResolver(config, featureFlags(true), retriableHttpClient,
+                redissonClient);
 
         assertThat(resolver).isExactlyInstanceOf(expectedType);
         StepVerifier.create(resolver.organizationId())
@@ -61,7 +62,7 @@ class AuthModuleOrganizationResolverTest {
                 .cometCredentials(CometCredentials.apiKey(UUID.randomUUID().toString()))
                 .build();
 
-        var resolver = authModule.organizationResolver(enabledAuthentication(), toggles(false), () -> request,
+        var resolver = authModule.organizationResolver(enabledAuthentication(), featureFlags(false),
                 retriableHttpClient, redissonClient);
 
         StepVerifier.create(resolver.organizationId()
@@ -81,12 +82,13 @@ class AuthModuleOrganizationResolverTest {
                 .organizationCacheTTL(Duration.minutes(10))
                 .organizationCacheStaleTTL(Duration.minutes(60))
                 .organizationCacheRetryAfterFailure(Duration.seconds(30))
+                .organizationLookupPollInterval(Duration.milliseconds(50))
                 .build();
     }
 
-    private static ServiceTogglesConfig toggles(boolean modelPricesEnabled) {
-        var toggles = new ServiceTogglesConfig();
-        toggles.setModelPricesEnabled(modelPricesEnabled);
-        return toggles;
+    private static FeatureFlags featureFlags(boolean modelPricesEnabled) {
+        var configuration = new OpikConfiguration();
+        configuration.getServiceToggles().setModelPricesEnabled(modelPricesEnabled);
+        return new FeatureFlags(configuration);
     }
 }

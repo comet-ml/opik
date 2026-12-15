@@ -266,6 +266,35 @@ from .create_session_response import CreateSessionResponse
 from .credential import Credential
 from .credential_public import CredentialPublic
 from .credential_write import CredentialWrite
+from .custom_model_price_alias_of import CustomModelPriceAliasOf
+from .custom_model_price_catalog import CustomModelPriceCatalog
+from .custom_model_price_catalog_entry import CustomModelPriceCatalogEntry
+from .custom_model_price_catalog_entry_type import CustomModelPriceCatalogEntryType
+from .custom_model_price_change import CustomModelPriceChange
+from .custom_model_price_field import CustomModelPriceField
+from .custom_model_price_field_category import CustomModelPriceFieldCategory
+from .custom_model_price_field_change import CustomModelPriceFieldChange
+from .custom_model_price_field_unit import CustomModelPriceFieldUnit
+from .custom_model_price_history_entry import CustomModelPriceHistoryEntry
+from .custom_model_price_history_entry_action import CustomModelPriceHistoryEntryAction
+from .custom_model_price_history_entry_entity import CustomModelPriceHistoryEntryEntity
+from .custom_model_price_history_page import CustomModelPriceHistoryPage
+from .custom_model_price_line import CustomModelPriceLine
+from .custom_model_price_line_source import CustomModelPriceLineSource
+from .custom_model_price_list import CustomModelPriceList
+from .custom_model_price_match import CustomModelPriceMatch
+from .custom_model_price_problems import CustomModelPriceProblems
+from .custom_model_price_rate import CustomModelPriceRate
+from .custom_model_price_rates import CustomModelPriceRates
+from .custom_model_price_replace_result import CustomModelPriceReplaceResult
+from .custom_model_price_resolution import CustomModelPriceResolution
+from .custom_model_price_resolution_cost_source import CustomModelPriceResolutionCostSource
+from .custom_model_price_resolutions import CustomModelPriceResolutions
+from .custom_model_price_resolve_request import CustomModelPriceResolveRequest
+from .custom_model_price_row import CustomModelPriceRow
+from .custom_model_price_row_kind import CustomModelPriceRowKind
+from .custom_model_price_row_ref import CustomModelPriceRowRef
+from .custom_model_price_unit_line import CustomModelPriceUnitLine
 from .dashboard_page_public import DashboardPagePublic
 from .dashboard_public import DashboardPublic
 from .dashboard_public_scope import DashboardPublicScope
@@ -576,6 +605,10 @@ from .percentage_values import PercentageValues
 from .percentage_values_detailed import PercentageValuesDetailed
 from .percentage_values_public import PercentageValuesPublic
 from .permission import Permission
+from .pinned_insights_view import PinnedInsightsView
+from .pinned_insights_views import PinnedInsightsViews
+from .problem import Problem
+from .problem_code import ProblemCode
 from .project import Project
 from .project_detailed import ProjectDetailed
 from .project_detailed_visibility import ProjectDetailedVisibility
@@ -1040,6 +1073,35 @@ __all__ = [
     "Credential",
     "CredentialPublic",
     "CredentialWrite",
+    "CustomModelPriceAliasOf",
+    "CustomModelPriceCatalog",
+    "CustomModelPriceCatalogEntry",
+    "CustomModelPriceCatalogEntryType",
+    "CustomModelPriceChange",
+    "CustomModelPriceField",
+    "CustomModelPriceFieldCategory",
+    "CustomModelPriceFieldChange",
+    "CustomModelPriceFieldUnit",
+    "CustomModelPriceHistoryEntry",
+    "CustomModelPriceHistoryEntryAction",
+    "CustomModelPriceHistoryEntryEntity",
+    "CustomModelPriceHistoryPage",
+    "CustomModelPriceLine",
+    "CustomModelPriceLineSource",
+    "CustomModelPriceList",
+    "CustomModelPriceMatch",
+    "CustomModelPriceProblems",
+    "CustomModelPriceRate",
+    "CustomModelPriceRates",
+    "CustomModelPriceReplaceResult",
+    "CustomModelPriceResolution",
+    "CustomModelPriceResolutionCostSource",
+    "CustomModelPriceResolutions",
+    "CustomModelPriceResolveRequest",
+    "CustomModelPriceRow",
+    "CustomModelPriceRowKind",
+    "CustomModelPriceRowRef",
+    "CustomModelPriceUnitLine",
     "DashboardPagePublic",
     "DashboardPublic",
     "DashboardPublicScope",
@@ -1343,6 +1405,10 @@ __all__ = [
     "PercentageValuesDetailed",
     "PercentageValuesPublic",
     "Permission",
+    "PinnedInsightsView",
+    "PinnedInsightsViews",
+    "Problem",
+    "ProblemCode",
     "Project",
     "ProjectDetailed",
     "ProjectDetailedVisibility",

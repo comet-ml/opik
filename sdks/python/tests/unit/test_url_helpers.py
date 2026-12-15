@@ -1,3 +1,5 @@
+import urllib.parse
+
 import pytest
 from opik import url_helpers
 
@@ -161,3 +163,28 @@ def test_get_experiment_url_by_id__returns_direct_dataset_scoped_url(
         )
         == expected_experiment_url
     )
+
+
+@pytest.mark.parametrize(
+    ("project_name", "expected_query"),
+    [
+        ("my-project", "name=my-project"),
+        ("Q&A bot", "name=Q%26A%20bot"),
+        ("a=b?c#d", "name=a%3Db%3Fc%23d"),
+        ("a+b", "name=a%2Bb"),
+    ],
+)
+def test_get_project_url_by_workspace__project_name_with_special_characters__fully_encoded(
+    monkeypatch: pytest.MonkeyPatch, project_name: str, expected_query: str
+) -> None:
+    monkeypatch.setenv("OPIK_URL_OVERRIDE", "https://www.comet.com/opik/api/")
+
+    url = url_helpers.get_project_url_by_workspace(
+        workspace="my-workspace", project_name=project_name
+    )
+
+    assert url == (
+        "https://www.comet.com/opik/my-workspace/redirect/projects?" + expected_query
+    )
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert query == {"name": [project_name]}

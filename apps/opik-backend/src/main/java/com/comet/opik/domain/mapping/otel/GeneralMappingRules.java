@@ -18,6 +18,7 @@ public final class GeneralMappingRules {
     public static final String OPIK_SPAN_ID_ATTR = "opik.span_id";
     public static final String OPIK_PROJECT_NAME_ATTR = "opik.project_name";
     public static final String OPIK_ENVIRONMENT_ATTR = "opik.environment";
+    public static final String OPIK_SPAN_TYPE_ATTR = "opik.span_type";
     public static final String DEPLOYMENT_ENVIRONMENT_NAME_ATTR = "deployment.environment.name";
     public static final String DEPLOYMENT_ENVIRONMENT_ATTR = "deployment.environment";
     public static final String SERVER_ADDRESS_ATTR = "server.address";
@@ -59,6 +60,9 @@ public final class GeneralMappingRules {
                     .build(),
             OpenTelemetryMappingRule.builder()
                     .rule(OPIK_ENVIRONMENT_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.DROP)
+                    .build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(OPIK_SPAN_TYPE_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.DROP)
                     .build());
 
     public static List<OpenTelemetryMappingRule> getRules() {

@@ -19,6 +19,7 @@ import {
   chipOptions,
   chipOptionsValue,
 } from "@/shared/filter-chips/types";
+import { TOPIC_CHIP_ID } from "@/v2/pages-shared/traces/topicChipOptions";
 import {
   TAGS_OPERATORS,
   FEEDBACK_SCORE_OPERATORS,
@@ -200,6 +201,7 @@ export const TRACE_CHIP_ORDER: string[] = [
   "tags",
   "id",
   "thread_id",
+  TOPIC_CHIP_ID,
   "annotation_queue_ids",
   "comments",
   "feedback_scores",
@@ -358,12 +360,14 @@ export const buildTraceChipDefinitions = ({
   spanScoreOptions,
   isGuardrailsEnabled,
   logsSource,
+  topicChip,
 }: {
   projectId: string;
   traceScoreOptions: ChipOptionsResult;
   spanScoreOptions: ChipOptionsResult;
   isGuardrailsEnabled: boolean;
   logsSource: LOGS_SOURCE | undefined;
+  topicChip?: ChipDefinition;
 }): ChipDefinition[] => {
   const dynamicChips: Record<string, ChipDefinition> = {
     ...buildSharedDynamicChips({
@@ -394,6 +398,7 @@ export const buildTraceChipDefinitions = ({
 
   const byId: Record<string, ChipDefinition> = {
     ...keyBy(TRACE_CHIP_DEFINITIONS_STATIC, "id"),
+    ...(topicChip && { [TOPIC_CHIP_ID]: topicChip }),
     ...dynamicChips,
   };
 

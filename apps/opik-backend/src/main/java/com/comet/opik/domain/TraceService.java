@@ -94,6 +94,12 @@ public interface TraceService {
 
     Flux<Trace> getByIds(List<UUID> ids);
 
+    /**
+     * The given traces that the given project holds, in the request's workspace. Bounded to the weeks the ids fall
+     * in, so it stays cheap on the ingestion path.
+     */
+    Mono<Set<UUID>> findTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
+
     Mono<TraceDetails> getTraceDetailsById(UUID id);
 
     Mono<Void> delete(Set<UUID> ids, UUID projectId);
@@ -129,6 +135,11 @@ public interface TraceService {
     Mono<Void> deleteTraceThreads(DeleteTraceThreads traceThreads);
 
     Flux<Trace> search(int limit, TraceSearchCriteria searchCriteria);
+
+    /** As {@link #search}, emitting each trace as it is read: for callers that may cancel mid-read. */
+    Flux<Trace> searchUnbuffered(int limit, TraceSearchCriteria searchCriteria);
+
+    Mono<Set<UUID>> getTraceIdsByThreadId(UUID projectId, String threadId);
 
     Mono<Long> countTraces(Set<UUID> projectIds);
 
@@ -660,6 +671,14 @@ class TraceServiceImpl implements TraceService {
      * since OPIK-7456 both sides of the window are Date32 and the fast pass resolves it. The resolver-query javadocs
      * cover how each pass prunes.
      */
+    @Override
+    public Mono<Set<UUID>> findTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        if (traceIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        return dao.getTraceIdsInProject(traceIds, projectId);
+    }
+
     private Mono<Map<UUID, Set<UUID>>> resolveOwningProjects(Set<UUID> ids) {
         return dao.getAllProjectIdsByTraceIdsBounded(ids)
                 .flatMap(bounded -> {
@@ -765,11 +784,9 @@ class TraceServiceImpl implements TraceService {
                         template.nonTransaction(connection -> dao.find(size, page, resolvedCriteria, connection)))
                         .flatMap(tracePage -> {
                             // If stripAttachments=false, reinject attachments into all traces
-                            var reinjectAttachments = !resolvedCriteria.stripAttachments();
-                            if (reinjectAttachments) {
-                                return Flux.fromIterable(tracePage.content())
-                                        .concatMap(trace -> attachmentReinjectorService
-                                                .reinjectAttachments(trace, reinjectAttachments))
+                            if (!resolvedCriteria.stripAttachments()) {
+                                return attachmentReinjectorService
+                                        .reinjectTraces(Flux.fromIterable(tracePage.content()))
                                         .collectList()
                                         .map(reinjectedTraces -> tracePage.toBuilder()
                                                 .content(reinjectedTraces)
@@ -902,6 +919,12 @@ class TraceServiceImpl implements TraceService {
                 .flatMap(project -> deleteTraceThreadsByProjectId(project.id(), traceThreads.threadIds()));
     }
 
+    @Override
+    public Mono<Set<UUID>> getTraceIdsByThreadId(@NonNull UUID projectId, @NonNull String threadId) {
+        return template.nonTransaction(connection -> dao.getTraceIdsByThreadIds(projectId, List.of(threadId),
+                connection));
+    }
+
     private Mono<Void> deleteTraceThreadsByProjectId(@NonNull UUID projectId, @NonNull List<String> threadIds) {
         log.info("Deleting trace threads by project id '{}' and thread ids count '{}'", projectId, threadIds.size());
 
@@ -923,8 +946,17 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.search(limit, it));
+    }
+
+    @Override
+    public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.searchUnbuffered(limit, it));
+    }
+
+    private Flux<Trace> search(TraceSearchCriteria criteria, Function<TraceSearchCriteria, Flux<Trace>> read) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMapMany(it -> dao.search(limit, it)
+                .flatMapMany(it -> read.apply(it)
                         .concatMap(trace -> attachmentReinjectorService.reinjectAttachments(trace,
                                 !it.stripAttachments())));
     }

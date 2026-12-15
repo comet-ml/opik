@@ -23,6 +23,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.TemplateParseUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.eventbus.EventBus;
@@ -33,6 +34,7 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -69,12 +71,12 @@ import static java.util.stream.Collectors.toSet;
 
 @ImplementedBy(PromptServiceImpl.class)
 public interface PromptService {
-    Prompt create(Prompt promptRequest);
+    Mono<Prompt> create(Prompt promptRequest);
 
     PromptPage find(String name, UUID projectId, int page, int size, List<SortingField> sortingFields,
             List<? extends Filter> filters);
 
-    PromptVersion createPromptVersion(CreatePromptVersion promptVersion);
+    Mono<PromptVersion> createPromptVersion(CreatePromptVersion promptVersion);
 
     void update(@NonNull UUID id, Prompt prompt);
 
@@ -88,7 +90,7 @@ public interface PromptService {
 
     Prompt getById(UUID id, UUID maskId, String environment);
 
-    void setVersionEnvironment(UUID versionId, Set<String> environments);
+    Mono<Void> setVersionEnvironment(UUID versionId, Set<String> environments);
 
     List<Prompt> getByIds(Set<UUID> ids);
 
@@ -113,7 +115,7 @@ public interface PromptService {
     PromptVersion retrievePromptVersion(String name, String commit, String environment, String versionNumber,
             String projectName);
 
-    PromptVersion restorePromptVersion(UUID promptId, UUID versionId);
+    Mono<PromptVersion> restorePromptVersion(UUID promptId, UUID versionId);
 
     Mono<Map<UUID, PromptVersionInfo>> getVersionsInfoByVersionsIds(Set<UUID> versionsIds);
 
@@ -158,12 +160,28 @@ class PromptServiceImpl implements PromptService {
     private final @NonNull AnalyticsService analyticsService;
 
     @Override
-    public Prompt create(@NonNull Prompt promptRequest) {
+    public Mono<Prompt> create(@NonNull Prompt promptRequest) {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         String workspaceName = requestContext.get().getWorkspaceName();
         String userName = requestContext.get().getUserName();
 
+        return Offload.blocking(() -> resolveProjectAndBuildPrompt(promptRequest, workspaceId, userName))
+                .flatMap(newPrompt -> Offload.blocking(() -> saveNewPrompt(workspaceId, newPrompt))
+                        .flatMap(createdPrompt -> createPromptVersionFromPromptRequest(createdPrompt, workspaceId,
+                                promptRequest)
+                                .thenReturn(createdPrompt))
+                        .doOnNext(createdPrompt -> eventBus.post(AlertEvent.builder()
+                                .eventType(PROMPT_CREATED)
+                                .userName(userName)
+                                .workspaceId(workspaceId)
+                                .workspaceName(workspaceName)
+                                .projectId(newPrompt.projectId())
+                                .payload(newPrompt)
+                                .build())));
+    }
+
+    private Prompt resolveProjectAndBuildPrompt(Prompt promptRequest, String workspaceId, String userName) {
         var builder = promptRequest.toBuilder()
                 .id(promptRequest.id() == null ? idGenerator.generateId() : promptRequest.id())
                 .createdBy(userName)
@@ -178,6 +196,10 @@ class PromptServiceImpl implements PromptService {
 
         projectService.validateProjectIdExists(newPrompt.projectId(), workspaceId);
 
+        return newPrompt;
+    }
+
+    private Prompt saveNewPrompt(String workspaceId, Prompt newPrompt) {
         Prompt createdPrompt = EntityConstraintHandler
                 .handle(() -> savePrompt(workspaceId, newPrompt))
                 .withError(this::newPromptConflict);
@@ -186,42 +208,35 @@ class PromptServiceImpl implements PromptService {
                 createdPrompt.name(),
                 workspaceId);
 
-        if (!StringUtils.isEmpty(promptRequest.template())) {
-            EntityConstraintHandler
-                    .handle(() -> createPromptVersionFromPromptRequest(createdPrompt, workspaceId, promptRequest))
-                    .withRetry(3, this::newVersionConflict);
-        }
-
-        eventBus.post(AlertEvent.builder()
-                .eventType(PROMPT_CREATED)
-                .userName(userName)
-                .workspaceId(workspaceId)
-                .workspaceName(workspaceName)
-                .projectId(newPrompt.projectId())
-                .payload(newPrompt)
-                .build());
-
         return createdPrompt;
     }
 
-    private PromptVersion createPromptVersionFromPromptRequest(Prompt createdPrompt,
+    private Mono<PromptVersion> createPromptVersionFromPromptRequest(Prompt createdPrompt,
             String workspaceId,
             Prompt promptRequest) {
-        return withPromptVersionLock(workspaceId, createdPrompt.id(), () -> {
-            UUID versionId = idGenerator.generateId();
-            PromptVersion promptVersion = PromptVersion.builder()
-                    .id(versionId)
-                    .promptId(createdPrompt.id())
-                    .commit(CommitUtils.getCommit(versionId))
-                    .template(promptRequest.template())
-                    .metadata(promptRequest.metadata())
-                    .changeDescription(promptRequest.changeDescription())
-                    .type(promptRequest.type())
-                    .createdBy(createdPrompt.createdBy())
-                    .build();
+        if (StringUtils.isEmpty(promptRequest.template())) {
+            return Mono.empty();
+        }
 
-            return savePromptVersion(workspaceId, createdPrompt.projectId(), promptVersion, createdPrompt.name());
-        });
+        // Each attempt mints a new version id under the lock, so a constraint violation is retried with a new one
+        return promptVersionLock(workspaceId, createdPrompt.id(), () -> EntityConstraintHandler
+                .handle(() -> {
+                    UUID versionId = idGenerator.generateId();
+                    PromptVersion promptVersion = PromptVersion.builder()
+                            .id(versionId)
+                            .promptId(createdPrompt.id())
+                            .commit(CommitUtils.getCommit(versionId))
+                            .template(promptRequest.template())
+                            .metadata(promptRequest.metadata())
+                            .changeDescription(promptRequest.changeDescription())
+                            .type(promptRequest.type())
+                            .createdBy(createdPrompt.createdBy())
+                            .build();
+
+                    return savePromptVersion(workspaceId, createdPrompt.projectId(), promptVersion,
+                            createdPrompt.name());
+                })
+                .withRetry(3, this::newVersionConflict));
     }
 
     private Prompt savePrompt(String workspaceId, Prompt prompt) {
@@ -236,7 +251,7 @@ class PromptServiceImpl implements PromptService {
             return null;
         });
 
-        return getById(prompt.id());
+        return findById(workspaceId, prompt.id(), null, null);
     }
 
     @Override
@@ -366,7 +381,7 @@ class PromptServiceImpl implements PromptService {
     }
 
     @Override
-    public PromptVersion createPromptVersion(@NonNull CreatePromptVersion createPromptVersion) {
+    public Mono<PromptVersion> createPromptVersion(@NonNull CreatePromptVersion createPromptVersion) {
 
         String workspaceId = requestContext.get().getWorkspaceId();
         String workspaceName = requestContext.get().getWorkspaceName();
@@ -376,18 +391,6 @@ class PromptServiceImpl implements PromptService {
             IdGenerator.validateVersion(createPromptVersion.version().id(), "prompt version");
         }
 
-        TemplateStructure templateStructure = createPromptVersion.templateStructure();
-
-        UUID requestedProjectId = resolveProjectId(createPromptVersion.projectId(),
-                createPromptVersion.projectName(), workspaceId, userName);
-
-        Prompt prompt = requestedProjectId == null
-                ? getOrCreatePromptForUnspecifiedProject(workspaceId, createPromptVersion.name(), userName,
-                        templateStructure)
-                : getOrCreatePrompt(workspaceId, createPromptVersion.name(), userName, templateStructure,
-                        requestedProjectId);
-        UUID projectId = prompt.projectId();
-
         Set<String> environments = createPromptVersion.version().environments() == null
                 ? Set.of()
                 : createPromptVersion.version().environments().stream()
@@ -395,59 +398,80 @@ class PromptServiceImpl implements PromptService {
                         .map(String::strip)
                         .collect(toSet());
 
-        if (!CollectionUtils.isEmpty(environments)) {
-            environmentService.bulkCreate(environments, workspaceId, userName);
+        Mono<Void> registerEnvironments = environments.isEmpty()
+                ? Mono.empty()
+                : environmentService.bulkCreate(environments, workspaceId, userName);
+
+        return Offload.blocking(() -> resolvePrompt(createPromptVersion, workspaceId, userName))
+                .flatMap(prompt -> registerEnvironments
+                        .then(promptVersionLock(workspaceId, prompt.id(), () -> createVersion(createPromptVersion,
+                                prompt, environments, workspaceId, workspaceName, userName))));
+    }
+
+    private Prompt resolvePrompt(CreatePromptVersion createPromptVersion, String workspaceId, String userName) {
+        TemplateStructure templateStructure = createPromptVersion.templateStructure();
+
+        UUID requestedProjectId = resolveProjectId(createPromptVersion.projectId(),
+                createPromptVersion.projectName(), workspaceId, userName);
+
+        return requestedProjectId == null
+                ? getOrCreatePromptForUnspecifiedProject(workspaceId, createPromptVersion.name(), userName,
+                        templateStructure)
+                : getOrCreatePrompt(workspaceId, createPromptVersion.name(), userName, templateStructure,
+                        requestedProjectId);
+    }
+
+    private PromptVersion createVersion(CreatePromptVersion createPromptVersion, Prompt prompt,
+            Set<String> environments, String workspaceId, String workspaceName, String userName) {
+        UUID projectId = prompt.projectId();
+
+        PromptVersion unchanged = findUnchangedLatestVersion(workspaceId, prompt, createPromptVersion.version(),
+                environments);
+        if (unchanged != null) {
+            log.info("Prompt version unchanged for prompt id '{}', returning latest version id '{}'",
+                    prompt.id(), unchanged.id());
+            return unchanged;
         }
 
-        return withPromptVersionLock(workspaceId, prompt.id(), () -> {
-            PromptVersion unchanged = findUnchangedLatestVersion(workspaceId, prompt, createPromptVersion.version(),
-                    environments);
-            if (unchanged != null) {
-                log.info("Prompt version unchanged for prompt id '{}', returning latest version id '{}'",
-                        prompt.id(), unchanged.id());
-                return unchanged;
-            }
+        // Minted under the lock so id order follows version_number order: "latest" is read as max id
+        UUID id = createPromptVersion.version().id() == null
+                ? idGenerator.generateId()
+                : createPromptVersion.version().id();
+        String commit = createPromptVersion.version().commit() == null
+                ? CommitUtils.getCommit(id)
+                : createPromptVersion.version().commit();
 
-            // Minted under the lock so id order follows version_number order: "latest" is read as max id
-            UUID id = createPromptVersion.version().id() == null
-                    ? idGenerator.generateId()
-                    : createPromptVersion.version().id();
-            String commit = createPromptVersion.version().commit() == null
-                    ? CommitUtils.getCommit(id)
-                    : createPromptVersion.version().commit();
+        if (!environments.isEmpty()) {
+            return createVersionWithEnvironment(workspaceId, workspaceName, userName, projectId, prompt,
+                    createPromptVersion, id, commit, environments);
+        }
 
-            if (!environments.isEmpty()) {
-                return createVersionWithEnvironment(workspaceId, workspaceName, userName, projectId, prompt,
-                        createPromptVersion, id, commit, environments);
-            }
+        EntityConstraintHandler<PromptVersion> handler = EntityConstraintHandler.handle(() -> {
+            PromptVersion promptVersion = createPromptVersion.version().toBuilder()
+                    .promptId(prompt.id())
+                    .createdBy(userName)
+                    .id(id)
+                    .commit(commit)
+                    .build();
 
-            EntityConstraintHandler<PromptVersion> handler = EntityConstraintHandler.handle(() -> {
-                PromptVersion promptVersion = createPromptVersion.version().toBuilder()
-                        .promptId(prompt.id())
-                        .createdBy(userName)
-                        .id(id)
-                        .commit(commit)
-                        .build();
+            var savedPromptVersion = savePromptVersion(workspaceId, projectId, promptVersion, prompt.name());
+            postPromptCommittedEvent(savedPromptVersion, workspaceId, workspaceName, userName, projectId);
 
-                var savedPromptVersion = savePromptVersion(workspaceId, projectId, promptVersion, prompt.name());
+            return savedPromptVersion;
+        });
+
+        if (createPromptVersion.version().commit() != null) {
+            return handler.withError(this::newVersionConflict);
+        } else {
+            // only retry if commit is not provided
+            return handler.onErrorDo(() -> {
+                var savedPromptVersion = retryableCreateVersion(workspaceId, createPromptVersion, prompt,
+                        userName);
                 postPromptCommittedEvent(savedPromptVersion, workspaceId, workspaceName, userName, projectId);
 
                 return savedPromptVersion;
             });
-
-            if (createPromptVersion.version().commit() != null) {
-                return handler.withError(this::newVersionConflict);
-            } else {
-                // only retry if commit is not provided
-                return handler.onErrorDo(() -> {
-                    var savedPromptVersion = retryableCreateVersion(workspaceId, createPromptVersion, prompt,
-                            userName);
-                    postPromptCommittedEvent(savedPromptVersion, workspaceId, workspaceName, userName, projectId);
-
-                    return savedPromptVersion;
-                });
-            }
-        });
+        }
     }
 
     /**
@@ -553,11 +577,10 @@ class PromptServiceImpl implements PromptService {
         return saved;
     }
 
-    private <T> T withPromptVersionLock(String workspaceId, UUID promptId, Callable<T> action) {
+    private <T> Mono<T> promptVersionLock(String workspaceId, UUID promptId, Callable<T> action) {
         return lockService.executeWithLock(
                 new LockService.Lock(PROMPT_VERSION_LOCK.formatted(workspaceId, promptId)),
-                Mono.fromCallable(action).subscribeOn(Schedulers.boundedElastic()))
-                .block();
+                Offload.blocking(action));
     }
 
     @Override
@@ -748,8 +771,10 @@ class PromptServiceImpl implements PromptService {
             throw new BadRequestException(ENV_MASK_MUTUALLY_EXCLUSIVE);
         }
 
-        String workspaceId = requestContext.get().getWorkspaceId();
+        return findById(requestContext.get().getWorkspaceId(), id, maskId, env);
+    }
 
+    private Prompt findById(String workspaceId, UUID id, UUID maskId, String env) {
         return transactionTemplate.inTransaction(READ_ONLY, handle -> {
             PromptDAO promptDAO = handle.attach(PromptDAO.class);
 
@@ -941,7 +966,7 @@ class PromptServiceImpl implements PromptService {
     }
 
     @Override
-    public void setVersionEnvironment(@NonNull UUID versionId, Set<String> environments) {
+    public Mono<Void> setVersionEnvironment(@NonNull UUID versionId, Set<String> environments) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
@@ -952,7 +977,14 @@ class PromptServiceImpl implements PromptService {
                         .map(String::strip)
                         .collect(toSet());
 
-        PromptVersion version = getVersionById(versionId);
+        return Offload.blocking(() -> validateAndGetPromptId(workspaceId, versionId, envs))
+                .flatMap(promptId -> promptVersionLock(workspaceId, promptId,
+                        () -> replaceVersionEnvironments(workspaceId, userName, promptId, versionId, envs)))
+                .then();
+    }
+
+    private UUID validateAndGetPromptId(String workspaceId, UUID versionId, Set<String> envs) {
+        PromptVersion version = getVersionById(workspaceId, versionId);
 
         if (version.versionType() == PromptVersionType.MASK) {
             throw new BadRequestException(MASK_ENV_NOT_ALLOWED);
@@ -968,9 +1000,12 @@ class PromptServiceImpl implements PromptService {
             }
         }
 
-        UUID promptId = version.promptId();
+        return version.promptId();
+    }
 
-        withPromptVersionLock(workspaceId, promptId, () -> transactionTemplate.inTransaction(WRITE, handle -> {
+    private Void replaceVersionEnvironments(String workspaceId, String userName, UUID promptId, UUID versionId,
+            Set<String> envs) {
+        return transactionTemplate.inTransaction(WRITE, handle -> {
             PromptVersionDAO dao = handle.attach(PromptVersionDAO.class);
 
             Set<String> currentEnvs = dao.findVersionEnvironments(versionId, workspaceId);
@@ -990,9 +1025,7 @@ class PromptServiceImpl implements PromptService {
                 dao.saveEnvironments(envIds, workspaceId, promptId, versionId, toAdd, userName);
             }
             return null;
-        }));
-
-        log.info("Set environments '{}' on prompt version '{}'", envs, versionId);
+        });
     }
 
     @Override
@@ -1050,53 +1083,57 @@ class PromptServiceImpl implements PromptService {
     }
 
     @Override
-    public PromptVersion restorePromptVersion(@NonNull UUID promptId, @NonNull UUID versionId) {
+    public Mono<PromptVersion> restorePromptVersion(@NonNull UUID promptId, @NonNull UUID versionId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
-        log.info("Restoring prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
-                versionId, promptId, workspaceId);
+        return Offload.blocking(() -> getRestoreTarget(workspaceId, promptId, versionId))
+                .flatMap(target -> promptVersionLock(workspaceId, promptId,
+                        () -> restoreVersion(workspaceId, userName, target.prompt(), target.versionToRestore())));
+    }
 
-        // Get the version to restore
-        PromptVersion versionToRestore = getVersionById(versionId);
+    @Builder(toBuilder = true)
+    private record RestoreTarget(@NonNull Prompt prompt, @NonNull PromptVersion versionToRestore) {
+    }
+
+    private RestoreTarget getRestoreTarget(String workspaceId, UUID promptId, UUID versionId) {
+        PromptVersion versionToRestore = getVersionById(workspaceId, versionId);
 
         // Verify the version belongs to the specified prompt
         if (!versionToRestore.promptId().equals(promptId)) {
             throw new NotFoundException("Prompt version not found for the specified prompt");
         }
 
-        // Get the prompt to get its name
-        Prompt prompt = getById(promptId);
+        return RestoreTarget.builder()
+                .prompt(findById(workspaceId, promptId, null, null))
+                .versionToRestore(versionToRestore)
+                .build();
+    }
 
+    private PromptVersion restoreVersion(String workspaceId, String userName, Prompt prompt,
+            PromptVersion versionToRestore) {
         String versionRef = StringUtils.defaultIfBlank(versionToRestore.versionNumber(), versionToRestore.commit());
 
-        PromptVersion restoredVersion = withPromptVersionLock(workspaceId, promptId, () -> {
-            // Create a new version with the content from the old version
-            UUID newVersionId = idGenerator.generateId();
+        // Create a new version with the content from the old version
+        UUID newVersionId = idGenerator.generateId();
 
-            PromptVersion newVersion = versionToRestore.toBuilder()
-                    .id(newVersionId)
-                    .commit(CommitUtils.getCommit(newVersionId))
-                    .createdBy(userName)
-                    .changeDescription("Restored from version " + versionRef)
-                    .tags(null) // Don't propagate tags to restored version
-                    .environments(null) // Don't propagate environment ownership to restored version
-                    .build();
+        PromptVersion newVersion = versionToRestore.toBuilder()
+                .id(newVersionId)
+                .commit(CommitUtils.getCommit(newVersionId))
+                .createdBy(userName)
+                .changeDescription("Restored from version " + versionRef)
+                .tags(null) // Don't propagate tags to restored version
+                .environments(null) // Don't propagate environment ownership to restored version
+                .build();
 
-            return EntityConstraintHandler
-                    .handle(() -> savePromptVersion(workspaceId, prompt.projectId(), newVersion, prompt.name()))
-                    .onErrorDo(() -> retryableCreateVersion(workspaceId,
-                            CreatePromptVersion.builder()
-                                    .name(prompt.name())
-                                    .version(newVersion)
-                                    .build(),
-                            prompt, userName));
-        });
-
-        log.info("Successfully restored prompt version with id '{}' for prompt id '{}' on workspace_id '{}'",
-                versionId, promptId, workspaceId);
-
-        return restoredVersion;
+        return EntityConstraintHandler
+                .handle(() -> savePromptVersion(workspaceId, prompt.projectId(), newVersion, prompt.name()))
+                .onErrorDo(() -> retryableCreateVersion(workspaceId,
+                        CreatePromptVersion.builder()
+                                .name(prompt.name())
+                                .version(newVersion)
+                                .build(),
+                        prompt, userName));
     }
 
     @Override

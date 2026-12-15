@@ -1,14 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as utils from "@/lib/utils";
 import {
+  detectBase64MimeType,
   extractWrappedAttachmentPlaceholder,
   isBackendAttachmentPlaceholder,
   isImageBase64String,
   isImageContent,
   parseAudioValue,
   parseImageValue,
+  parsePdfValue,
   parseVideoValue,
   processInputData,
+  processInputDataInternal,
 } from "@/lib/images";
 import { ATTACHMENT_TYPE } from "@/types/attachments";
 
@@ -41,6 +44,111 @@ describe("processInputData", () => {
     const result = processInputData(input);
     expect(result.media).toEqual([]);
     expect(result.formattedData).toEqual(input);
+  });
+
+  it("extracts PDF URLs and replaces inline PDFs with numbered placeholders", () => {
+    const url = "https://example.com/report.png.PDF?version=2#page=1";
+    const inline = "data:application/pdf;base64,JVBERi0xLjc=";
+    const result = processInputData({ documents: [url, inline, inline] });
+
+    expect(result.media).toEqual([
+      {
+        url: inline,
+        name: "Base64 PDF: [pdf_0]",
+        type: ATTACHMENT_TYPE.PDF,
+        hasPlaceholder: true,
+      },
+      { url, name: "report.png.PDF", type: ATTACHMENT_TYPE.PDF },
+    ]);
+    expect(result.formattedData).toEqual({
+      documents: [url, "[pdf_0]", "[pdf_1]"],
+    });
+  });
+
+  it("keeps a PDF file in a message out of the audio and video lists", () => {
+    const url = "https://example.com/report.pdf";
+    const content = [{ type: "file", file: { file_id: url } }];
+    expect(processInputData({ messages: [{ content }] }).media).toEqual([
+      { url, name: "report.pdf", type: ATTACHMENT_TYPE.PDF },
+    ]);
+  });
+
+  it("turns a base64 PDF in a message file part into one PDF", () => {
+    const url = "data:application/pdf;base64,JVBERi0xLjcKJcfsj6IKMSAwIG9iago=";
+    const content = [
+      { type: "text", text: "Summarize this file" },
+      { type: "file", file: { filename: "report.pdf", file_data: url } },
+    ];
+    const expected = {
+      media: [
+        {
+          url,
+          name: "Base64 PDF: [pdf_0]",
+          type: ATTACHMENT_TYPE.PDF,
+          hasPlaceholder: true,
+        },
+      ],
+      formattedData: {
+        messages: [
+          {
+            content: [
+              content[0],
+              {
+                type: "file",
+                file: { filename: "report.pdf", file_data: "[pdf_0]" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const input = { messages: [{ content }] };
+    expect(processInputDataInternal(input)).toEqual(expected);
+    expect(processInputData(input)).toEqual(expected);
+  });
+
+  it("recognizes PDF data URIs with MIME parameters", () => {
+    const url = "data:application/pdf;name=x.pdf;charset=utf-8;base64,JVBERg==";
+    expect(parsePdfValue(url)).toEqual({ url, name: "Base64 PDF" });
+    const result = processInputDataInternal({ document: url });
+    expect(result.media).toEqual([
+      {
+        url,
+        name: "Base64 PDF: [pdf_0]",
+        type: ATTACHMENT_TYPE.PDF,
+        hasPlaceholder: true,
+      },
+    ]);
+    expect(result.formattedData).toEqual({ document: "[pdf_0]" });
+  });
+
+  it.each([".", ")", "!", ",", ";", ":"])(
+    "extracts a PDF URL before trailing %s in prose",
+    (punctuation) => {
+      const url = "https://example.com/report.pdf";
+      const input = { text: `Read ${url}${punctuation} Then continue.` };
+      expect(processInputData(input)).toEqual({
+        media: [{ url, name: "report.pdf", type: ATTACHMENT_TYPE.PDF }],
+        formattedData: input,
+      });
+    },
+  );
+
+  it.each(["video_url", "audio_url"])("keeps only the PDF from %s", (type) => {
+    const url = "https://example.com/report.pdf";
+    const input = { messages: [{ content: [{ type, [type]: { url } }] }] };
+    const expected = [{ url, name: "report.pdf", type: ATTACHMENT_TYPE.PDF }];
+    expect(processInputDataInternal(input).media).toEqual(expected);
+    expect(processInputData(input).media).toEqual(expected);
+  });
+
+  it("only recognizes a PDF extension in the URL path", () => {
+    const values = [
+      "https://example.com/a.pdf.txt",
+      "https://example.com/a.pdfx",
+      "https://example.com/?q=a.pdf",
+    ];
+    expect(processInputData({ values }).media).toEqual([]);
   });
 
   it("should extract OpenAI image URLs from messages", () => {
@@ -964,5 +1072,39 @@ describe("isBackendAttachmentPlaceholder", () => {
         "data:image/jpeg;base64,[input-attachment-1-2-sdk.jpg]",
       ),
     ).toBe(false);
+  });
+});
+
+describe("detectBase64MimeType", () => {
+  it.each([
+    ["png", "iVBORw0KGgoAAAAAAAAAAA==", "image/png"],
+    ["jpeg", "/9j/4AAAAAAAAAAA", "image/jpeg"],
+    ["gif", "R0lGODlhAAAAAAAA", "image/gif"],
+    ["webp (RIFF WEBP)", "UklGRiQAAABXRUJQVlA4IA==", "image/webp"],
+    ["wav (RIFF WAVE)", "UklGRiQAAABXQVZFZm10IA==", "audio/wav"],
+    ["mp3 with an ID3 tag", "SUQzBAAAAAAAAAAA", "audio/mpeg"],
+    ["mp3 frame", "//uQxAAAAAAAAAAA", "audio/mpeg"],
+    ["ogg", "T2dnUwACAAAAAAAA", "audio/ogg"],
+    ["flac", "ZkxhQwAAAAAAAAAA", "audio/flac"],
+    ["webm", "GkXfowAAAAAAAAAA", "audio/webm"],
+    ["MPEG-2 mp3 frame without an ID3 tag", "//NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["MPEG-2.5 mp3 frame", "/+NkxAAAAAAAAAAA", "audio/mpeg"],
+    ["AAC ADTS (MPEG-4)", "//FQgAIf/AAAAAAA", "audio/aac"],
+    ["AAC ADTS (MPEG-2)", "//lQgAIf/AAAAAAA", "audio/aac"],
+    ["m4a (ftyp M4A)", "AAAAIGZ0eXBNNEEgAAAAAA==", "audio/mp4"],
+    ["mp4 (ftyp isom)", "AAAAIGZ0eXBpc29tAAACAA==", "video/mp4"],
+  ])("detects %s", (_, base64, expected) => {
+    expect(detectBase64MimeType(base64)).toBe(expected);
+  });
+
+  it.each([
+    ["an unknown RIFF format (AVI)", "UklGRiQAAABBVkkgTElTVA=="],
+    ["an unknown signature", "aGVsbG8gd29ybGQh"],
+    ["an empty string", ""],
+    ["an undecodable RIFF payload", "UklGR!!!"],
+    ["an undecodable payload", "!!!!"],
+    ["a frame sync with the reserved layer bits", "/+FQgAIf/AAAAAAA"],
+  ])("returns undefined for %s", (_, base64) => {
+    expect(detectBase64MimeType(base64)).toBeUndefined();
   });
 });

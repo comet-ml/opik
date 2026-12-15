@@ -22,20 +22,9 @@ export interface DashboardRuntimeConfig {
   dateRange?: DateRangeSerializedValue;
   projectIds?: string[];
   experimentIds?: string[];
-  dashboardType?: DASHBOARD_TYPE;
   dashboardId?: string;
   dashboardScope?: DASHBOARD_SCOPE;
 }
-
-export enum DASHBOARD_TYPE {
-  MULTI_PROJECT = "multi_project",
-  EXPERIMENTS = "experiments",
-}
-
-export const DASHBOARD_TYPE_LABELS: Record<DASHBOARD_TYPE, string> = {
-  [DASHBOARD_TYPE.MULTI_PROJECT]: "Multi-project",
-  [DASHBOARD_TYPE.EXPERIMENTS]: "Experiments",
-};
 
 export enum DASHBOARD_SCOPE {
   WORKSPACE = "workspace",
@@ -56,16 +45,6 @@ export enum WIDGET_CATEGORY {
   OBSERVABILITY = "observability",
   EVALUATION = "evaluation",
   GENERAL = "general",
-}
-
-export enum TEMPLATE_TYPE {
-  PROJECT_OVERVIEW = "project-overview",
-  EXPERIMENT_COMPARISON = "experiment-comparison",
-}
-
-export enum TEMPLATE_SCOPE {
-  PROJECT = "project",
-  EXPERIMENTS = "experiments",
 }
 
 export interface BreakdownConfig {
@@ -250,7 +229,7 @@ export interface Dashboard {
   workspace_id: string;
   project_id?: string;
   config: DashboardState;
-  type: DASHBOARD_TYPE;
+  type?: string;
   scope: DASHBOARD_SCOPE;
   created_at: string;
   last_updated_at: string;
@@ -268,8 +247,12 @@ export interface WidgetEditorHandle {
   isValid: boolean;
 }
 
+export interface WidgetEditorProps {
+  isEditing?: boolean;
+}
+
 export type WidgetEditorComponent = React.ForwardRefExoticComponent<
-  React.RefAttributes<WidgetEditorHandle>
+  WidgetEditorProps & React.RefAttributes<WidgetEditorHandle>
 >;
 
 export interface WidgetMetadata {
@@ -297,7 +280,7 @@ export interface AddEditWidgetCallbackParams {
   widgetId?: string | null;
 }
 
-export interface WidgetConfigDialogProps {
+export interface AddWidgetPanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sectionId: string;
@@ -306,11 +289,7 @@ export interface WidgetConfigDialogProps {
 }
 
 export interface DashboardTemplate {
-  id: string;
-  type: TEMPLATE_TYPE;
-  scope: TEMPLATE_SCOPE;
   name: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
   iconColor: string;
   config: DashboardState;

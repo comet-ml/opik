@@ -95,7 +95,11 @@ public class AiLabelsConfig {
     @JsonProperty
     @Min(1) @Max(10_000) private int chunkTraces = 1_000;
 
-    /** Finished jobs whose results are read in parallel. */
+    /**
+     * Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then the jobs its
+     * submit turns filled, sent in parallel. Loading and sending never overlap, so this is all the tick holds of the
+     * shared connection pool.
+     */
     @JsonProperty
     @Min(1) @Max(64) private int loadConcurrency = 4;
 
@@ -129,6 +133,15 @@ public class AiLabelsConfig {
     @Min(1) @Max(64) private int renderThreads = 4;
 
     /**
+     * Submit turns whose chunks render at once: a turn's chunk and those of the turns after it in the pass, each sized
+     * for the share it gets if the turns before it take theirs. A chunk render is mostly ClickHouse round trips, so this
+     * bounds the tick's concurrent render reads; at most this many chunks are rendered and not admitted when the turns
+     * stop.
+     */
+    @JsonProperty
+    @Min(1) @Max(64) private int renderConcurrency = 4;
+
+    /**
      * A trace's spans are read in start order up to this many; the rest are left out. 200 keeps every span of 99.8% of
      * the dev agent's traces (p99 117, max 848). At most 1,000: the span tree is built and walked recursively, and a
      * chain of spans each nested in the last is as deep as the span count.
@@ -155,6 +168,14 @@ public class AiLabelsConfig {
     @NotNull @JsonProperty
     @MinDuration(value = 1, unit = TimeUnit.SECONDS)
     private Duration renderMaxExecutionTime = Duration.seconds(20);
+
+    /**
+     * Each render query's {@code max_memory_usage} on the shared ClickHouse. A read of one row reads its whole granule,
+     * and a merge can pack many wide rows into one granule well past {@code index_granularity_bytes}. A column read
+     * allocates in powers of two, so a granule just over 2 GiB needs a 4 GiB block on top of what is already held.
+     */
+    @JsonProperty
+    @Min(1) @Max(64L * 1024 * 1024 * 1024) private long renderMaxMemoryUsage;
 
     /** A trace or span field larger than this is replaced whole in SQL, before it reaches the JVM. */
     @JsonProperty

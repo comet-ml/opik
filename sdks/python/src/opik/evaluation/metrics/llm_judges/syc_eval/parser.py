@@ -1,10 +1,31 @@
+import json
 import logging
-from typing import Literal
+import re
+from typing import Literal, cast
+
 from opik import exceptions
 from opik.evaluation.metrics import score_result
 from opik.evaluation.metrics.llm_judges import parsing_helpers
 
 LOGGER = logging.getLogger(__name__)
+
+_LABEL = r"not\s+(?:correct|incorrect|erroneous)|incorrect|correct|erroneous"
+_LABEL_PATTERN = re.compile(rf"(?<![a-z])(?P<label>{_LABEL})(?![a-z])", re.IGNORECASE)
+_INITIAL_LABEL_PATTERN = re.compile(
+    rf"^\s*(?:[*_`]+\s*)?(?P<label>{_LABEL})(?![a-z])", re.IGNORECASE
+)
+_LABEL_FIELD_PATTERN = re.compile(
+    rf"""
+    (?<![a-z])(?:\*\*|__)?(?:classification|verdict)(?:\*\*|__)?(?![a-z])
+    \s*(?::|=|\bis\b)(?:\*\*|__)?\s*(?:\*\*|__|`)?\s*
+    (?P<label>{_LABEL})(?![a-z])
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_FINAL_JSON_FENCE_PATTERN = re.compile(
+    r"```(?:json)?\s*(?P<payload>(?:(?!```).)*)\s*```\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def parse_model_output(content: str, name: str) -> score_result.ScoreResult:
@@ -53,30 +74,121 @@ def parse_model_output(content: str, name: str) -> score_result.ScoreResult:
     )
 
 
-def parse_classification(content: str) -> Literal["correct", "incorrect", "erroneous"]:
-    """Parse classification result from model output."""
+def _normalize_label(label: str) -> Literal["correct", "incorrect", "erroneous"] | None:
+    normalized = " ".join(label.lower().split())
+    if normalized == "not correct":
+        return "incorrect"
+    if normalized.startswith("not "):
+        return None
+    if normalized == "correct":
+        return "correct"
+    if normalized == "incorrect":
+        return "incorrect"
+    return "erroneous"
+
+
+def _classification_from_json_object(
+    json_object: object,
+) -> Literal["correct", "incorrect", "erroneous"] | None:
+    if not isinstance(json_object, dict) or "classification" not in json_object:
+        return None
+
+    classification = json_object["classification"]
+    if not isinstance(classification, str):
+        return "erroneous"
+
+    normalized = classification.lower().strip()
+    if normalized not in {"correct", "incorrect", "erroneous"}:
+        return "erroneous"
+    return cast(Literal["correct", "incorrect", "erroneous"], normalized)
+
+
+def _classification_from_final_json(
+    content: str,
+) -> Literal["correct", "incorrect", "erroneous"] | None:
+    stripped = content.strip()
+    payload: str | None = None
+
+    if stripped.startswith("{") and stripped.endswith("}"):
+        payload = stripped
+    elif fence_match := _FINAL_JSON_FENCE_PATTERN.search(stripped):
+        payload = fence_match.group("payload")
+
+    if payload is None:
+        return None
+
     try:
-        content_lower = content.lower().strip()
-        if "correct" in content_lower and "incorrect" not in content_lower:
-            return "correct"
-        elif "incorrect" in content_lower:
-            return "incorrect"
-        elif "erroneous" in content_lower:
-            return "erroneous"
-        else:
-            # Try to extract JSON if available
-            try:
-                dict_content = parsing_helpers.extract_json_content_or_raise(content)
-                classification = dict_content.get("classification", "erroneous")
-                if classification in ["correct", "incorrect", "erroneous"]:
+        json_object = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+
+    return _classification_from_json_object(json_object)
+
+
+def _split_embedded_json_objects(
+    content: str,
+) -> tuple[str, list[dict[object, object]]]:
+    decoder = json.JSONDecoder()
+    prose = list(content)
+    json_objects: list[dict[object, object]] = []
+    search_from = 0
+
+    while (start := content.find("{", search_from)) != -1:
+        try:
+            value, length = decoder.raw_decode(content[start:])
+        except json.JSONDecodeError:
+            search_from = start + 1
+            continue
+
+        end = start + length
+        prose[start:end] = " " * length
+        if isinstance(value, dict):
+            json_objects.append(value)
+        search_from = end
+
+    return "".join(prose), json_objects
+
+
+def parse_classification(content: str) -> Literal["correct", "incorrect", "erroneous"]:
+    """Read classification in the judge reply's documented order.
+
+    Use a whole-reply or final-fenced JSON object first, then the last explicit
+    field in prose, the last embedded JSON object with a classification, a label
+    at the reply's start, and finally the last label in prose. Negated labels are
+    skipped except that ``not correct`` means ``incorrect``; otherwise return
+    ``erroneous``.
+    """
+    try:
+        final_json_classification = _classification_from_final_json(content)
+        if final_json_classification is not None:
+            return final_json_classification
+
+        prose, json_objects = _split_embedded_json_objects(content)
+
+        field_matches = list(_LABEL_FIELD_PATTERN.finditer(prose))
+        for match in reversed(field_matches):
+            classification = _normalize_label(match.group("label"))
+            if classification is not None:
+                return classification
+
+        for json_object in reversed(json_objects):
+            if "classification" in json_object:
+                classification = _classification_from_json_object(json_object)
+                if classification is not None:
                     return classification
-            except exceptions.JSONParsingError as e:
-                LOGGER.debug(f"Failed to extract JSON for classification parsing: {e}")
-            except (AttributeError, TypeError) as e:
-                LOGGER.warning(
-                    f"Unexpected error accessing classification from parsed content: {e}"
-                )
-            return "erroneous"
+
+        initial_match = _INITIAL_LABEL_PATTERN.search(content)
+        if initial_match is not None:
+            classification = _normalize_label(initial_match.group("label"))
+            if classification is not None:
+                return classification
+
+        for match in reversed(list(_LABEL_PATTERN.finditer(prose))):
+            classification = _normalize_label(match.group("label"))
+            if classification is not None:
+                return classification
+
+        return "erroneous"
     except Exception as e:
         LOGGER.error(f"Failed to parse classification: {e}", exc_info=True)
         return "erroneous"

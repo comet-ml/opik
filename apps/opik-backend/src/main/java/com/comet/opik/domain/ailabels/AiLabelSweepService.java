@@ -6,11 +6,13 @@ import com.comet.opik.domain.ailabels.AiLabelSweepDAO.WorkspaceHealth;
 import com.comet.opik.infrastructure.AiLabelsConfig;
 import com.comet.opik.infrastructure.db.ClickHouseErrorCodes;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.hash.Hashing;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
+import io.opentelemetry.api.metrics.Meter;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -21,12 +23,12 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
@@ -55,8 +57,10 @@ public class AiLabelSweepService {
     private final DoubleHistogram duration;
     private final LongCounter guardTrips;
     private final LongCounter errors;
-    // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured.
-    private final AtomicReference<HealthSnapshot> health = new AtomicReference<>();
+    private final LongCounter enabledWorkspaceReads;
+    // Null until a refresh completes: the gauges report nothing rather than a backlog of 0 that was never measured. Only
+    // exported while fresh, so a pod that lost the leader lock stops reporting the backlog it last measured.
+    private final FreshSnapshot<HealthSnapshot> health;
 
     record HealthSnapshot(List<WorkspaceHealth> workspaces, long neverEnded) {
         static final HealthSnapshot EMPTY = new HealthSnapshot(List.of(), 0);
@@ -65,11 +69,18 @@ public class AiLabelSweepService {
     @Inject
     public AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
             @NonNull @Config("aiLabels") AiLabelsConfig config) {
+        this(sweepDAO, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"), Clock.systemUTC());
+    }
+
+    // No Meter binding exists to override in tests.
+    @VisibleForTesting
+    AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
+            @NonNull AiLabelsConfig config, @NonNull Meter meter, @NonNull Clock clock) {
         this.sweepDAO = sweepDAO;
         this.template = template;
         this.config = config;
+        this.health = new FreshSnapshot<>(clock, () -> config.getHealthInterval().toJavaDuration());
 
-        var meter = GlobalOpenTelemetry.get().getMeter("opik.ai_labels");
         this.duration = meter.histogramBuilder("ai_labels.sweep.duration_seconds")
                 .setDescription("Duration of one bucket's sweep query")
                 .setUnit("s")
@@ -79,6 +90,12 @@ public class AiLabelSweepService {
                 .build();
         this.errors = meter.counterBuilder("ai_labels.sweep.errors")
                 .setDescription("Sweep queries that failed for a reason other than a guard")
+                .build();
+        this.enabledWorkspaceReads = meter.counterBuilder("ai_labels.enabled_workspace.reads")
+                .setDescription("+1 per enabled workspace each time the enabled list is read: every sweep and every"
+                        + " health refresh, so it keeps counting while a full budget skips the sweep. One pod reads"
+                        + " at a time and a series' first increment is invisible to increase(), so read it over a"
+                        + " window longer than 2 x healthInterval x replicas")
                 .build();
         meter.gaugeBuilder("ai_labels.unsettled_past_slo")
                 .ofLongs()
@@ -111,7 +128,10 @@ public class AiLabelSweepService {
         List<List<String>> buckets = IntStream.range(0, count)
                 .<List<String>>mapToObj(i -> new ArrayList<>())
                 .toList();
-        workspaceIds.forEach(workspaceId -> buckets.get(bucketOf(workspaceId, count)).add(workspaceId));
+        workspaceIds.forEach(workspaceId -> {
+            buckets.get(bucketOf(workspaceId, count)).add(workspaceId);
+            enabledWorkspaceReads.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
+        });
         return buckets.stream().map(List::copyOf).toList();
     }
 
@@ -140,8 +160,8 @@ public class AiLabelSweepService {
 
     /**
      * Runs the headline query and the never-ended count over every bucket and publishes them as gauges, then returns
-     * what the gauges show. If any bucket's query fails, the gauges keep the last complete snapshot, or report nothing
-     * before the first: a partial one would read as a smaller backlog during an outage.
+     * the last complete snapshot. If any bucket's query fails, the gauges keep the last complete snapshot until it is
+     * stale, or report nothing before the first: a partial one would read as a smaller backlog during an outage.
      */
     public Mono<HealthSnapshot> refreshHealth(@NonNull List<List<String>> buckets, @NonNull List<SweepTask> tasks) {
         return Mono.defer(() -> {
@@ -168,13 +188,13 @@ public class AiLabelSweepService {
                         if (complete.get()) {
                             health.set(snapshot);
                         }
-                        return Mono.justOrEmpty(health.get());
+                        return Mono.justOrEmpty(health.latest());
                     });
         });
     }
 
     private Optional<HealthSnapshot> measured() {
-        return Optional.ofNullable(health.get());
+        return health.fresh();
     }
 
     private <T> Flux<T> skipBucket(String query, int bucket, Throwable error) {

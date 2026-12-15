@@ -208,7 +208,7 @@ class RemoteAuthServiceTest {
         var apiKey = "apiKey-" + UUID.randomUUID();
         var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
         var mockCache = mock(CacheService.class);
-        when(mockCache.resolveApiKeyUserAndWorkspaceIdFromCache(apiKey, workspaceName, null))
+        when(mockCache.resolve(CredentialType.API_KEY, apiKey, workspaceName, null))
                 .thenReturn(Optional.empty());
         WIRE_MOCK.server().stubFor(post("/opik/auth")
                 .willReturn(okJson(OBJECT_MAPPER.writeValueAsString(authResponse))));
@@ -233,11 +233,12 @@ class RemoteAuthServiceTest {
         var contextAfterCacheMiss = requestContext.toBuilder().build();
 
         var credentialsCaptor = ArgumentCaptor.forClass(CacheService.AuthCredentials.class);
-        verify(mockCache).cache(eq(apiKey), eq(workspaceName), isNull(), credentialsCaptor.capture());
+        verify(mockCache).cache(eq(CredentialType.API_KEY), eq(apiKey), eq(workspaceName), isNull(),
+                credentialsCaptor.capture());
 
         // Second call: cache hit → from(AuthCredentials) → setCredentialIntoContext
         requestContext = new RequestContext();
-        when(mockCache.resolveApiKeyUserAndWorkspaceIdFromCache(apiKey, workspaceName, null))
+        when(mockCache.resolve(CredentialType.API_KEY, apiKey, workspaceName, null))
                 .thenReturn(Optional.of(credentialsCaptor.getValue()));
 
         cachingService.authenticate(getHeadersMock(workspaceName, apiKey), null, contextInfo);

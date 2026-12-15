@@ -1,5 +1,6 @@
 from __future__ import annotations
 import configparser
+import locale
 import logging
 import os
 import sys
@@ -68,7 +69,13 @@ class IniConfigSettingsSource(InitSettingsSource, ConfigFileSourceMixin):
 
     def _read_file(self, file_path: pathlib.Path) -> Dict[str, Any]:
         config = configparser.ConfigParser(interpolation=None)
-        config.read(file_path)
+        try:
+            # "utf-8-sig" also reads files that start with a BOM (Windows PowerShell 5.1 writes one)
+            config.read(file_path, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            # Files saved in the system's legacy encoding (e.g. cp1252) used to load, keep them working
+            config = configparser.ConfigParser(interpolation=None)
+            config.read(file_path, encoding=locale.getpreferredencoding(False))
         config_values = {
             section: dict(config.items(section)) for section in config.sections()
         }
@@ -121,7 +128,7 @@ class OpikConfig(pydantic_settings.BaseSettings):
     workspace: str = OPIK_WORKSPACE_DEFAULT_NAME
     """Opik workspace"""
 
-    default_llm: str = "openai/gpt-5-nano"
+    default_llm: str = "openai/gpt-6-luna"
     """Default LLM model name used by evaluation model factories when model is not provided."""
 
     api_key: Optional[str] = None
@@ -200,7 +207,7 @@ class OpikConfig(pydantic_settings.BaseSettings):
     If set to True, Opik will send the information about the errors to Sentry.
     """
 
-    sentry_dsn: str = "https://fbde8a9ef528f379de25bdfb19749ca5@o168229.ingest.us.sentry.io/4508620148441088"  # 16.04.2026
+    sentry_dsn: str = "https://343e36e96fb20701437b9188f96d6b0d@o168229.ingest.us.sentry.io/4508620148441088"  # 08.12.2026
     """
     Sentry project DSN which is used as a destination for sentry events.
     In case there is a need to update reporting rules and stop receiving events from existing users,

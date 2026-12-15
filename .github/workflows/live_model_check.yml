@@ -99,7 +99,7 @@ jobs:
       - name: Call new and changed models
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_MODEL_CHECKS }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_E2E_TESTS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |

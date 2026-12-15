@@ -6,6 +6,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .guardrail_training_run_status import GuardrailTrainingRunStatus
+from .json_node import JsonNode
 
 
 class GuardrailTrainingRun(UniversalBaseModel):
@@ -22,6 +23,7 @@ class GuardrailTrainingRun(UniversalBaseModel):
     Which attempt of one training the run is, 1 for the first
     """
 
+    metadata: typing.Optional[JsonNode] = None
     finished_at: typing.Optional[dt.datetime] = pydantic.Field(default=None)
     """
     When the run reached completed, failed or cancelled; null while it is in flight
