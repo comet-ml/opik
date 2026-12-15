@@ -6,6 +6,7 @@ import type * as serializers from "../index.js";
 import { CustomModelPriceLine } from "./CustomModelPriceLine.js";
 import { CustomModelPriceMatch } from "./CustomModelPriceMatch.js";
 import { CustomModelPriceResolutionCostSource } from "./CustomModelPriceResolutionCostSource.js";
+import { CustomModelPriceUnitLine } from "./CustomModelPriceUnitLine.js";
 
 export const CustomModelPriceResolution: core.serialization.ObjectSchema<
     serializers.CustomModelPriceResolution.Raw,
@@ -18,6 +19,7 @@ export const CustomModelPriceResolution: core.serialization.ObjectSchema<
     listVersion: core.serialization.property("list_version", core.serialization.number().optional()),
     match: CustomModelPriceMatch.optional(),
     lines: core.serialization.list(CustomModelPriceLine).optional(),
+    unitLines: core.serialization.property("unit_lines", core.serialization.list(CustomModelPriceUnitLine).optional()),
 });
 
 export declare namespace CustomModelPriceResolution {
@@ -29,5 +31,6 @@ export declare namespace CustomModelPriceResolution {
         list_version?: number | null;
         match?: CustomModelPriceMatch.Raw | null;
         lines?: CustomModelPriceLine.Raw[] | null;
+        unit_lines?: CustomModelPriceUnitLine.Raw[] | null;
     }
 }

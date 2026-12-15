@@ -94,6 +94,8 @@ export * as spans from "./spans/index.js";
 export * from "./spans/types/index.js";
 export * from "./systemAnalyticsQueries/client/requests/index.js";
 export * as systemAnalyticsQueries from "./systemAnalyticsQueries/index.js";
+export * from "./systemDashboardSavedQueries/client/requests/index.js";
+export * as systemDashboardSavedQueries from "./systemDashboardSavedQueries/index.js";
 export * from "./systemUsage/client/requests/index.js";
 export * as systemUsage from "./systemUsage/index.js";
 export * from "./topics/client/requests/index.js";

@@ -10,5 +10,9 @@ export interface CustomModelPriceReplaceResult {
     updated?: OpikApi.CustomModelPriceChange[];
     deleted?: OpikApi.CustomModelPriceRow[];
     unchanged?: number;
+    /** Fields this save adds; absent when it leaves the fields as they are */
+    fieldsCreated?: OpikApi.CustomModelPriceField[];
+    fieldsUpdated?: OpikApi.CustomModelPriceFieldChange[];
+    fieldsDeleted?: OpikApi.CustomModelPriceField[];
     warnings?: OpikApi.Problem[];
 }

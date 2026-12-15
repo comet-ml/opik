@@ -1,8 +1,8 @@
 """What the accelerated digest owes, which is not what the standard-library one owes.
 
-`json_helpers` encodes with orjson where a wheel exists and with the standard library
+`json_helpers` encodes with meteorjson where a wheel exists and with the standard library
 everywhere else, and the two do not produce identical bytes -- the standard library
-renders a float below 1e-4 as `9.79e-05` where orjson writes `0.0000979`, and neither is
+renders a float below 1e-4 as `9.79e-05` where meteorjson writes `0.0000979`, and neither is
 configurable. So a digest made by one encoder does not match one made by the other.
 
 That is not a contract this SDK breaks, because it never compares the two. `Dataset`
@@ -24,7 +24,7 @@ from opik.api_objects.dataset import dataset_item
 
 pytestmark = pytest.mark.skipif(
     not json_helpers.ACCELERATED,
-    reason="orjson ships no wheel for this platform, so the standard library is the "
+    reason="meteorjson ships no wheel for this platform, so the standard library is the "
     "only encoder here and test_content_hash_stability.py covers it",
 )
 
@@ -97,7 +97,7 @@ def test_content_hash__differs_from_the_standard_library(monkeypatch):
     content = {"score": 9.793360101850946e-05}
     accelerated = dataset_item.DatasetItem(**content).content_hash()
 
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     standard = dataset_item.DatasetItem(**content).content_hash()
 
     assert accelerated != standard, (
@@ -116,8 +116,8 @@ def test_content_hash__unserializable_value__still_raises():
         dataset_item.DatasetItem(input=NotSerializable()).content_hash()
 
 
-def test_content_hash__integer_beyond_orjson_range__still_hashes():
-    """orjson refuses these before consulting `default`, so the fallback has to catch it."""
+def test_content_hash__integer_beyond_meteorjson_range__still_hashes():
+    """meteorjson refuses these before consulting `default`, so the fallback has to catch it."""
     digest = dataset_item.DatasetItem(big=2**64).content_hash()
 
     assert len(digest) == 64

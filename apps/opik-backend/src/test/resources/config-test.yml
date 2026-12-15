@@ -722,6 +722,9 @@ onlineScoring:
   # Default: 4
   # Description: Characters-per-token ratio used to estimate trace size from serialized JSON length.
   agenticToolsCharsPerToken: 4
+  # Default: 100
+  # Description: Trace ids per search while streaming a thread's bodies under the threshold.
+  threadIdsFirstReadChunkSize: 100
   agenticToolsMaxInjectedBytes: 52428800
   # Default: 32
   # Description: Hard heap cap (in MB) on the trace-thread span preload used to size the
@@ -1087,6 +1090,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # For tests, use 5KB (same as local dev default)
   stripMinSize: 5000
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: 2
 
 workspaceFeatures:
   # Off in tests, like the auth cache: a test that needs it turns it on.
@@ -1094,6 +1102,7 @@ workspaceFeatures:
 
 inference:
   # Same values as config.yml's inference block; see it for what each key means.
+  tokenFileRefreshInterval: 1m
   connectTimeout: 5s
   readTimeout: 30s
   maxConcurrentDecides: 48
