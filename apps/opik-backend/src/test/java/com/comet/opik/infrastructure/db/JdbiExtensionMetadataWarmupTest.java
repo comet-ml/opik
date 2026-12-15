@@ -72,9 +72,11 @@ class JdbiExtensionMetadataWarmupTest {
         });
 
         new JdbiExtensionMetadataWarmup(jdbi).start();
+        int builtAtStartUp = builds.get();
         int result = queryOnANewHandle(jdbi);
 
-        assertThat(builds.get()).isEqualTo(1);
+        assertThat(builtAtStartUp).isEqualTo(1);
+        assertThat(builds.get()).isEqualTo(builtAtStartUp);
         assertThat(result).isEqualTo(1);
     }
 
