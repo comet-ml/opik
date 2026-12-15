@@ -4,7 +4,8 @@ describe("describeRatePer", () => {
   it("says what a rate is quoted per, the way a price list writes it", () => {
     expect(describeRatePer(1, "second")).toBe("second");
     expect(describeRatePer(1000, "request")).toBe("1K requests");
-    expect(describeRatePer(1_000_000, "token")).toBe("1M tokens");
+    expect(describeRatePer(1_000_000, "token")).toBe("1M tok");
+    expect(describeRatePer(1, "token")).toBe("tok");
     expect(describeRatePer(2_000_000_000, "character")).toBe("2B characters");
     expect(describeRatePer(60, "second")).toBe("60 seconds");
     expect(describeRatePer(1500, "character")).toBe("1,500 characters");
