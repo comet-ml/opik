@@ -13,8 +13,10 @@ import {
 import {
   ANTHROPIC_MODEL_CAPABILITIES,
   DEFAULT_ANTHROPIC_CONFIGS,
+  DEFAULT_GEMINI_CONFIGS,
   DEFAULT_OPEN_AI_CONFIGS,
   DEFAULT_OPEN_ROUTER_CONFIGS,
+  DEFAULT_VERTEX_AI_CONFIGS,
   OPENAI_MODEL_CAPABILITIES,
 } from "@/constants/llm";
 import {
@@ -233,6 +235,18 @@ export const supportsGeminiSamplingParams = (
   );
 };
 
+export const getGeminiDefaultTemperature = (
+  model?: PROVIDER_MODEL_TYPE | "",
+): number => {
+  const temperature = getGeminiOrVertexListedParams(model)?.temperature;
+  if (isAccepted(temperature) && temperature?.default !== undefined) {
+    return temperature.default;
+  }
+  return isVertexModel(model)
+    ? DEFAULT_VERTEX_AI_CONFIGS.TEMPERATURE
+    : DEFAULT_GEMINI_CONFIGS.TEMPERATURE;
+};
+
 /**
  * Checks if a Gemini model supports thinking level parameter
  *
@@ -263,7 +277,7 @@ export const getThinkingLevelOptions = (
   const params = getGeminiOrVertexListedParams(model);
   const levels = params
     ? getCatalogThinkingLevels(params)
-    : THINKING_LEVELS_BY_MODEL.get(model as PROVIDER_MODEL_TYPE) ?? [];
+    : (THINKING_LEVELS_BY_MODEL.get(model as PROVIDER_MODEL_TYPE) ?? []);
   return levels.map((value) => ({
     label: THINKING_LEVEL_LABELS[value],
     value,
@@ -750,8 +764,8 @@ export const getAnthropicThinkingEffortOptions = (
         return effort ? [effort] : [];
       })
     : supportsAnthropicThinkingEffort(model)
-      ? ANTHROPIC_MODEL_CAPABILITIES[model as PROVIDER_MODEL_TYPE]
-          ?.thinkingEffortOptions ?? []
+      ? (ANTHROPIC_MODEL_CAPABILITIES[model as PROVIDER_MODEL_TYPE]
+          ?.thinkingEffortOptions ?? [])
       : [];
   return [
     ...(levels.length > 0 && thinksOnlyWhenAsked(model)
@@ -843,7 +857,7 @@ export const getOpenAIReasoningEffortOptions = (
   const capabilities = OPENAI_MODEL_CAPABILITIES[model as PROVIDER_MODEL_TYPE];
   const responsesApiOnly =
     openAiPipelineMode === "responses_api"
-      ? capabilities?.responsesApiOnlyEffortOptions ?? []
+      ? (capabilities?.responsesApiOnlyEffortOptions ?? [])
       : [];
 
   return [
@@ -1008,6 +1022,18 @@ export const updateProviderConfig = <
   ) {
     const next: T = { ...currentConfig };
     let changed = false;
+
+    // A temperature still at the previous model's default was never picked, so it follows the next
+    // model's default.
+    const nextTemperature = getGeminiDefaultTemperature(params.model);
+    if (
+      params.previousModel !== undefined &&
+      next.temperature === getGeminiDefaultTemperature(params.previousModel) &&
+      next.temperature !== nextTemperature
+    ) {
+      next.temperature = nextTemperature;
+      changed = true;
+    }
 
     // thinkingLevel: drop it for models without a level option list, otherwise make sure it holds a
     // level this model actually offers — coercing a stale one (an "off" carried over from 2.5 Flash

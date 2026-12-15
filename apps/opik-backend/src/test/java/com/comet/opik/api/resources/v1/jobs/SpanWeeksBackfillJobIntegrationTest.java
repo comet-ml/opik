@@ -37,6 +37,7 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.DayOfWeek;
@@ -108,8 +109,10 @@ class SpanWeeksBackfillJobIntegrationTest {
     private SpanService spanService;
     private SpanWeeksBackfillJob job;
 
+    // @Jit: the job has no explicit binding (JobGuiceyInstaller binds only @Every/@On jobs). Without @Jit the parameter
+    // resolves only once Quartz's first tick has created the singleton, which under load can come after this method.
     @BeforeAll
-    void setUpAll(ClientSupport client, SpanService spanService, SpanWeeksBackfillJob job) {
+    void setUpAll(ClientSupport client, SpanService spanService, @Jit SpanWeeksBackfillJob job) {
         var baseUrl = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, WORKSPACE_NAME, WORKSPACE_ID, USER);

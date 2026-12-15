@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from typing import Callable, List, Optional, Sequence, Set
 
 from opik.evaluation.metrics.conversation import types as conversation_types
@@ -52,6 +53,12 @@ _REQUEST_KEYWORDS = {
     "request",
 }
 
+# A user turn often states facts and asks for something in the same message
+# ("I'm vegan. Can you plan my dinners?"), so the request rule below is applied
+# to each sentence rather than to the whole turn. A sentence ends at ".", "!"
+# or "?" before whitespace, or at a line break.
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
+
 
 class KnowledgeRetentionMetric(ConversationThreadMetric):
     """
@@ -80,7 +87,7 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         ...     {"role": "user", "content": "Please remind me about the Netgear router setup."},
         ...     {
         ...         "role": "assistant",
-        ...         "content": "Be sure to update the Netgear Nighthawk firmware first.",
+        ...         "content": "Be sure to update the Netgear Nighthawk router firmware first.",
         ...     },
         ... ]
         >>> metric = KnowledgeRetentionMetric(turns_to_consider=3)
@@ -117,9 +124,12 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
             if not content or not role:
                 continue
             if role == "user":
-                if self._is_user_request(content):
+                statements = self._drop_request_sentences(content)
+                # A turn with no fact words left ("Ok. Can you add bread?")
+                # must not take one of the ``turns_to_consider`` slots.
+                if not self._extract_terms([statements]):
                     continue
-                user_turns.append(content)
+                user_turns.append(statements)
             elif role == "assistant":
                 assistant_turns.append(content)
 
@@ -162,6 +172,17 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
                     continue
                 tokens.add(token)
         return tokens
+
+    def _drop_request_sentences(self, text: str) -> str:
+        """Return the turn without the sentences that ``_is_user_request`` flags,
+        so a question in one sentence no longer discards the facts stated in
+        another."""
+        statements = [
+            sentence
+            for sentence in _SENTENCE_BOUNDARY.split(text)
+            if sentence.strip() and not self._is_user_request(sentence)
+        ]
+        return " ".join(statements)
 
     def _is_user_request(self, text: str) -> bool:
         if "?" in text:

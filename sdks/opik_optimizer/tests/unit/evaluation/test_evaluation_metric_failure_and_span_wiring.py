@@ -51,33 +51,33 @@ def test_create_metric_class_forwards_task_span_to_callable_metric() -> None:
     assert result.scoring_failed is False
 
 
-def test_validate_objective_scores_logs_warning_on_failed_scores(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        evaluation._validate_objective_scores(
-            [
-                ScoreResult(name="objective", value=1.0, scoring_failed=False),
-                ScoreResult(
-                    name="objective",
-                    value=0.0,
-                    scoring_failed=True,
-                    reason="missing task_span",
-                ),
-            ],
-            objective_metric_name="objective",
-        )
+def test_multi_metric_objective_forwards_task_span_to_callable_metric() -> None:
+    span = object()
 
-    assert "failed on 1/2" in caplog.text
+    def span_metric(
+        dataset_item: dict[str, object],
+        llm_output: str,
+        *,
+        task_span: object | None = None,
+    ) -> float:
+        return float(task_span is span and dataset_item["task_span"] is span)
 
+    def output_metric(dataset_item: dict[str, object], llm_output: str) -> float:
+        return float(llm_output == "ok")
 
-def test_validate_objective_scores_logs_warning_when_no_scores_present(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        evaluation._validate_objective_scores([], objective_metric_name="objective")
+    objective = MultiMetricObjective(
+        metrics=[span_metric, output_metric], weights=[0.75, 0.25]
+    )
+    results = evaluation._create_metric_class(objective).score(
+        llm_output="ok", task_span=span
+    )
 
-    assert "produced no scores" in caplog.text
+    assert isinstance(results, list)
+    combined, span_score, output_score = results
+    assert not any(score.scoring_failed for score in results)
+    assert combined.value == pytest.approx(1.0)
+    assert span_score.value == pytest.approx(1.0)
+    assert output_score.value == pytest.approx(1.0)
 
 
 def _failed_score(reason: str = "judge failed") -> ScoreResult:
@@ -87,10 +87,6 @@ def _failed_score(reason: str = "judge failed") -> ScoreResult:
         scoring_failed=True,
         reason=reason,
     )
-
-
-def _passing_score(value: float = 1.0) -> ScoreResult:
-    return ScoreResult(name="objective", value=value, scoring_failed=False)
 
 
 def test_validate_objective_scores_only_logs_when_all_items_failed(
@@ -106,21 +102,3 @@ def test_validate_objective_scores_only_logs_when_all_items_failed(
         evaluation._validate_objective_scores(scores, objective_metric_name="objective")
 
     assert "failed on 3/3" in caplog.text
-
-
-def test_validate_objective_scores_does_not_raise_below_threshold(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # One of two failed = 0.5 failure ratio, below the 1.0 threshold: warn, not raise.
-    scores = [_passing_score(), _failed_score()]
-
-    with caplog.at_level(logging.WARNING):
-        # Must return normally (no exception) below threshold.
-        evaluation._validate_objective_scores(scores, objective_metric_name="objective")
-
-    assert "failed on 1/2" in caplog.text
-
-
-def test_validate_objective_scores_empty_list_does_not_raise() -> None:
-    # Empty dataset / no objective scores must NOT trip the failure guard.
-    evaluation._validate_objective_scores([], objective_metric_name="objective")

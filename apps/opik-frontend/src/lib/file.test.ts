@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { validateCsvFile } from "./file";
+import { formatFileSize, validateCsvFile } from "./file";
 import { csv2json } from "json-2-csv";
 
 vi.mock("json-2-csv", () => ({
@@ -67,14 +67,25 @@ describe("validateCsvFile", () => {
 
   it("should return an error if the number of rows exceeds the limit", async () => {
     const mockFile = new File(["content"], "test.csv", { type: "text/csv" });
-    const mockData = new Array(maxItems + 1).fill({
+    const mockData = Array.from({ length: maxItems + 1 }, () => ({
       input: "value",
       output: "value",
-    });
+    }));
     vi.mocked(csv2json).mockResolvedValue(mockData);
     const result = await validateCsvFile(mockFile, maxSize, maxItems);
     expect(result).toEqual({
       error: `File is too large (max. ${maxItems.toLocaleString()} rows)`,
     });
+  });
+});
+
+describe("formatFileSize", () => {
+  it("picks the unit the count reads best in, with at most one decimal", () => {
+    expect(formatFileSize(0)).toBe("0 B");
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(1536)).toBe("1.5 KB");
+    expect(formatFileSize(32 * 1024)).toBe("32 KB");
+    expect(formatFileSize(50 * 1024 * 1024)).toBe("50 MB");
+    expect(formatFileSize(3 * 1024 * 1024 * 1024)).toBe("3 GB");
   });
 });

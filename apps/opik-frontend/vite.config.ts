@@ -1,11 +1,50 @@
 /// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react-swc";
+import * as fs from "fs";
 import * as path from "path";
-import { defineConfig, loadEnv, UserConfig } from "vite";
-import tsconfigPaths from "vite-tsconfig-paths";
+import { defineConfig, loadEnv, Plugin, UserConfig } from "vite";
 import svgr from "vite-plugin-svgr";
 
 // https://vitejs.dev/config https://vitest.dev/config
+// dev-runner links the local engine build over node_modules/opik-genui. The
+// dev server neither watches through that link nor lets the browser revalidate
+// a dependency, so reload the page when the engine's watch build writes a new
+// dist and serve the linked files without the immutable cache header.
+const genuiReload = (): Plugin => ({
+  name: "opik-genui-reload",
+  apply: "serve",
+  configureServer(server) {
+    const dist = path.resolve(
+      import.meta.dirname,
+      "node_modules/opik-genui/dist",
+    );
+    if (!fs.existsSync(dist)) return;
+    const linked = fs.realpathSync(dist);
+    if (linked === dist) return;
+    server.middlewares.use((req, res, next) => {
+      if (req.url?.includes("/node_modules/opik-genui/")) {
+        const setHeader = res.setHeader.bind(res);
+        res.setHeader = (name, value) =>
+          setHeader(
+            name,
+            name.toLowerCase() === "cache-control" ? "no-cache" : value,
+          );
+      }
+      next();
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    server.watcher.add(linked);
+    server.watcher.on("all", (_event, file) => {
+      if (!file.startsWith(linked)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        server.moduleGraph.invalidateAll();
+        server.ws.send({ type: "full-reload" });
+      }, 300);
+    });
+  },
+});
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
 
@@ -37,13 +76,28 @@ export default defineConfig(({ mode }) => {
         },
       }),
       react(),
-      tsconfigPaths(),
+      genuiReload(),
     ],
     test: {
       globals: true,
       environment: "happy-dom",
       setupFiles: ".vitest/setup",
       include: ["**/*.test.{ts,tsx}"],
+      // Runs each test file in a fresh VM context inside a long-lived worker,
+      // instead of a new worker and happy-dom per file: ~3.5x faster.
+      pool: "vmThreads",
+      // A worker frees its VM contexts only when it is recycled at this limit.
+      // The default (1/maxWorkers of system memory) lets the workers fill a CI
+      // runner; 512MB keeps a 4-worker run near 2.5GB at the same speed.
+      vmMemoryLimit: "512MB",
+      server: {
+        deps: {
+          // khroma, a mermaid dependency, imports ".//index.js". The VM module
+          // loader keeps the empty path segment and then cannot resolve the
+          // module's own relative imports, so let Vite load both packages.
+          inline: ["mermaid", "khroma"],
+        },
+      },
     },
     resolve: {
       preserveSymlinks: true,
@@ -52,10 +106,12 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      sourcemap: true,
       // Lightning CSS (the Vite 8 default) rounds values to 5 digits, which moves
       // Tailwind Typography line-heights (1.3333333 -> 1.33333) off by a pixel.
       cssMinify: "esbuild",
+    },
+    optimizeDeps: {
+      exclude: ["opik-genui"],
     },
     server: {
       host: "0.0.0.0",

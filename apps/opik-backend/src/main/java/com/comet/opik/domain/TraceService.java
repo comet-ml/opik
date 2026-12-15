@@ -27,9 +27,12 @@ import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
 import com.comet.opik.domain.attachment.AttachmentUtils;
+import com.comet.opik.domain.topics.TopicReadService;
+import com.comet.opik.domain.topics.TopicsReadErrors;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils.WorkspaceProjectCount;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -53,6 +56,7 @@ import org.apache.http.HttpStatus;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.context.ContextView;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Instant;
@@ -90,6 +94,12 @@ public interface TraceService {
 
     Flux<Trace> getByIds(List<UUID> ids);
 
+    /**
+     * The given traces that the given project holds, in the request's workspace. Bounded to the weeks the ids fall
+     * in, so it stays cheap on the ingestion path.
+     */
+    Mono<Set<UUID>> findTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
+
     Mono<TraceDetails> getTraceDetailsById(UUID id);
 
     Mono<Void> delete(Set<UUID> ids, UUID projectId);
@@ -126,6 +136,11 @@ public interface TraceService {
 
     Flux<Trace> search(int limit, TraceSearchCriteria searchCriteria);
 
+    /** As {@link #search}, emitting each trace as it is read: for callers that may cancel mid-read. */
+    Flux<Trace> searchUnbuffered(int limit, TraceSearchCriteria searchCriteria);
+
+    Mono<Set<UUID>> getTraceIdsByThreadId(UUID projectId, String threadId);
+
     Mono<Long> countTraces(Set<UUID> projectIds);
 
     Mono<List<TraceThread>> getMinimalThreadInfoByIds(UUID projectId, Set<String> threadId);
@@ -156,6 +171,8 @@ class TraceServiceImpl implements TraceService {
     private final @NonNull AttachmentService attachmentService;
     private final @NonNull AttachmentReinjectorService attachmentReinjectorService;
     private final @NonNull @Config OpikConfiguration config;
+    private final @NonNull OrganizationResolver organizationResolver;
+    private final @NonNull TopicReadService topicReadService;
 
     @Override
     @WithSpan
@@ -183,8 +200,14 @@ class TraceServiceImpl implements TraceService {
                                     .doOnSuccess(__ -> {
                                         var savedTrace = processedTrace.toBuilder().projectId(project.id())
                                                 .projectName(projectName).build();
-                                        eventBus.post(new TracesCreated(List.of(savedTrace), workspaceId, userName,
-                                                workspaceName, cipxDeviceId));
+                                        eventBus.post(TracesCreated.builder()
+                                                .traces(List.of(savedTrace))
+                                                .workspaceId(workspaceId)
+                                                .userName(userName)
+                                                .workspaceName(workspaceName)
+                                                .cipxDeviceId(cipxDeviceId)
+                                                .organizationId(organizationIdLookup(ctx))
+                                                .build());
                                     }));
                 }));
     }
@@ -245,8 +268,14 @@ class TraceServiceImpl implements TraceService {
                             // own pool, and nonTransaction does not close what it hands out.
                             .flatMap(traces -> dao.batchInsert(traces)
                                     .doOnSuccess(__ -> {
-                                        eventBus.post(new TracesCreated(traces, workspaceId, userName,
-                                                workspaceName, cipxDeviceId));
+                                        eventBus.post(TracesCreated.builder()
+                                                .traces(traces)
+                                                .workspaceId(workspaceId)
+                                                .userName(userName)
+                                                .workspaceName(workspaceName)
+                                                .cipxDeviceId(cipxDeviceId)
+                                                .organizationId(organizationIdLookup(ctx))
+                                                .build());
                                     }));
                 }));
     }
@@ -367,14 +396,16 @@ class TraceServiceImpl implements TraceService {
                                         .switchIfEmpty(Mono.defer(() -> insertUpdate(project, traceUpdate, id))
                                                 .thenReturn(id))
                                         .onErrorResume(this::handleDBError)
-                                        .doOnSuccess(__ -> eventBus.post(new TracesUpdated(
-                                                Set.of(project.id()),
-                                                Set.of(id),
-                                                ctx.get(RequestContext.WORKSPACE_ID),
-                                                ctx.get(RequestContext.USER_NAME),
-                                                traceUpdate,
-                                                ctx.getOrDefault(RequestContext.WORKSPACE_NAME, ""),
-                                                Map.of(id, project.id()))))
+                                        .doOnSuccess(__ -> eventBus.post(TracesUpdated.builder()
+                                                .projectIds(Set.of(project.id()))
+                                                .traceIds(Set.of(id))
+                                                .workspaceId(ctx.get(RequestContext.WORKSPACE_ID))
+                                                .userName(ctx.get(RequestContext.USER_NAME))
+                                                .traceUpdate(traceUpdate)
+                                                .workspaceName(ctx.getOrDefault(RequestContext.WORKSPACE_NAME, ""))
+                                                .traceIdToProjectId(Map.of(id, project.id()))
+                                                .organizationId(organizationIdLookup(ctx))
+                                                .build()))
                                         .doOnSuccess(__ -> eventBus.post(new TraceCostIntelligenceChanged(
                                                 Map.of(id, project.id()), traceUpdate,
                                                 ctx.get(RequestContext.WORKSPACE_ID),
@@ -401,13 +432,30 @@ class TraceServiceImpl implements TraceService {
                                 .onErrorResume(TagOperations::mapTagLimitError)
                                 .doOnSuccess(__ -> {
                                     log.info("Completed batch update for '{}' traces", batchUpdate.ids().size());
-                                    eventBus.post(new TracesUpdated(projectIds, batchUpdate.ids(), workspaceId,
-                                            userName, batchUpdate.update(), workspaceName, traceToProjectMap));
+                                    eventBus.post(TracesUpdated.builder()
+                                            .projectIds(projectIds)
+                                            .traceIds(batchUpdate.ids())
+                                            .workspaceId(workspaceId)
+                                            .userName(userName)
+                                            .traceUpdate(batchUpdate.update())
+                                            .workspaceName(workspaceName)
+                                            .traceIdToProjectId(traceToProjectMap)
+                                            .organizationId(organizationIdLookup(ctx))
+                                            .build());
                                     eventBus.post(new TraceCostIntelligenceChanged(traceToProjectMap,
                                             batchUpdate.update(), workspaceId, userName, cipxDeviceId));
                                 });
                     });
         });
+    }
+
+    /**
+     * Lazy so the response never waits for it: only a listener that needs the organization subscribes. It keeps the
+     * request's context because listeners run on the EventBus thread, where the request's Comet credentials are gone
+     * and the lookup could only read the cache. Cached so all listeners share one lookup.
+     */
+    private Mono<String> organizationIdLookup(ContextView requestContext) {
+        return organizationResolver.organizationId().contextWrite(requestContext).cache();
     }
 
     private Mono<Void> insertUpdate(Project project, TraceUpdate traceUpdate, UUID id) {
@@ -471,9 +519,12 @@ class TraceServiceImpl implements TraceService {
 
     private Mono<TraceSearchCriteria> findProjectAndVerifyVisibility(TraceSearchCriteria criteria) {
         return projectService.resolveProjectIdAndVerifyVisibility(criteria.projectId(), criteria.projectName())
-                .map(projectId -> criteria.toBuilder()
-                        .projectId(projectId)
-                        .build());
+                .flatMap(projectId -> {
+                    var resolved = criteria.toBuilder().projectId(projectId).build();
+                    return topicReadService.filterScope(criteria.filters(), projectId)
+                            .map(topicScope -> resolved.toBuilder().topicScope(topicScope).build())
+                            .defaultIfEmpty(resolved);
+                });
     }
 
     private <T> Mono<T> failWithConflict(String error) {
@@ -620,6 +671,14 @@ class TraceServiceImpl implements TraceService {
      * since OPIK-7456 both sides of the window are Date32 and the fast pass resolves it. The resolver-query javadocs
      * cover how each pass prunes.
      */
+    @Override
+    public Mono<Set<UUID>> findTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        if (traceIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        return dao.getTraceIdsInProject(traceIds, projectId);
+    }
+
     private Mono<Map<UUID, Set<UUID>>> resolveOwningProjects(Set<UUID> ids) {
         return dao.getAllProjectIdsByTraceIdsBounded(ids)
                 .flatMap(bounded -> {
@@ -721,8 +780,8 @@ class TraceServiceImpl implements TraceService {
     @WithSpan
     public Mono<TracePage> find(int page, int size, @NonNull TraceSearchCriteria criteria) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMap(resolvedCriteria -> template
-                        .nonTransaction(connection -> dao.find(size, page, resolvedCriteria, connection))
+                .flatMap(resolvedCriteria -> TopicsReadErrors.busyOnFilterGuard(resolvedCriteria.topicScope() != null,
+                        template.nonTransaction(connection -> dao.find(size, page, resolvedCriteria, connection)))
                         .flatMap(tracePage -> {
                             // If stripAttachments=false, reinject attachments into all traces
                             var reinjectAttachments = !resolvedCriteria.stripAttachments();
@@ -811,7 +870,8 @@ class TraceServiceImpl implements TraceService {
     @WithSpan
     public Mono<ProjectStats> getStats(@NonNull TraceSearchCriteria criteria) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMap(dao::getStats)
+                .flatMap(resolvedCriteria -> TopicsReadErrors.busyOnFilterGuard(resolvedCriteria.topicScope() != null,
+                        dao.getStats(resolvedCriteria)))
                 .switchIfEmpty(Mono.just(ProjectStats.empty()));
     }
 
@@ -861,6 +921,12 @@ class TraceServiceImpl implements TraceService {
                 .flatMap(project -> deleteTraceThreadsByProjectId(project.id(), traceThreads.threadIds()));
     }
 
+    @Override
+    public Mono<Set<UUID>> getTraceIdsByThreadId(@NonNull UUID projectId, @NonNull String threadId) {
+        return template.nonTransaction(connection -> dao.getTraceIdsByThreadIds(projectId, List.of(threadId),
+                connection));
+    }
+
     private Mono<Void> deleteTraceThreadsByProjectId(@NonNull UUID projectId, @NonNull List<String> threadIds) {
         log.info("Deleting trace threads by project id '{}' and thread ids count '{}'", projectId, threadIds.size());
 
@@ -882,8 +948,17 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.search(limit, it));
+    }
+
+    @Override
+    public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
+        return search(criteria, it -> dao.searchUnbuffered(limit, it));
+    }
+
+    private Flux<Trace> search(TraceSearchCriteria criteria, Function<TraceSearchCriteria, Flux<Trace>> read) {
         return findProjectAndVerifyVisibility(criteria)
-                .flatMapMany(it -> dao.search(limit, it)
+                .flatMapMany(it -> read.apply(it)
                         .concatMap(trace -> attachmentReinjectorService.reinjectAttachments(trace,
                                 !it.stripAttachments())));
     }

@@ -1,6 +1,7 @@
 """Tests for the page size and concurrency of the experiment Compare-view read."""
 
 import json
+import logging
 import math
 import threading
 import types
@@ -70,6 +71,7 @@ class _FailingHttpxClient:
 def _dataset_item(index: int) -> Dict[str, Any]:
     compare = {
         "id": f"experiment-item-{index}",
+        "experiment_id": "some-experiment-id",
         "trace_id": f"trace-{index}",
         "dataset_item_id": f"dataset-item-{index}",
         "input": None,
@@ -102,6 +104,39 @@ def _read(total: int, **kwargs: Any) -> Dict[str, Any]:
         "requested_sizes": datasets_client.requested_sizes,
         "requested_pages": datasets_client.requested_pages,
     }
+
+
+def test_find_experiment_items_for_dataset__experiment_id_is_carried_on_each_item():
+    result = _read(total=3, max_results=3)
+
+    assert [item.experiment_id for item in result["items"]] == [
+        "some-experiment-id"
+    ] * 3
+
+
+@pytest.mark.parametrize("bad", [3, True, [], {}])
+def test_find_experiment_items_for_dataset__non_string_experiment_id_does_not_parse(
+    bad,
+):
+    datasets_client = _RecordingHttpxClient(total=1)
+    page = {"content": [_dataset_item(0)], "total": 1}
+    page["content"][0]["experiment_items"][0]["experiment_id"] = bad
+    body = json.dumps(page)
+    datasets_client.request = lambda path, *, method, params: types.SimpleNamespace(
+        status_code=200, content=body.encode("utf-8"), text=body, headers={}
+    )
+    rest_client = types.SimpleNamespace(
+        _client_wrapper=types.SimpleNamespace(httpx_client=datasets_client)
+    )
+
+    with pytest.raises(exceptions.OpikException, match="`experiment_id` is a"):
+        rest_operations.find_experiment_items_for_dataset(
+            rest_client=rest_client,
+            dataset_id="some-dataset-id",
+            experiment_ids=["some-experiment-id"],
+            truncate=False,
+            max_results=1,
+        )
 
 
 def test_find_experiment_items_for_dataset__default_page_size_is_2000():
@@ -444,6 +479,66 @@ def test_get_items__non_positive_max_results_reaches_no_compare_request(max_resu
     experiment = _experiment(experiments_client_module.ExperimentsClient(rest_client))
 
     assert experiment.get_items(max_results=max_results) == []
+
+
+@pytest.mark.parametrize(
+    "max_results, expected_count",
+    [({}, 10_000), ({"max_results": None}, 10_001)],
+)
+def test_get_items__more_than_10000_items__none_reads_every_item(
+    max_results, expected_count
+):
+    http_client = _RecordingHttpxClient(total=10_001)
+    rest_client = Mock()
+    rest_client._client_wrapper = types.SimpleNamespace(httpx_client=http_client)
+    rest_client.datasets.get_dataset_by_identifier.return_value = types.SimpleNamespace(
+        id="some-dataset-id"
+    )
+    experiment = _experiment(experiments_client_module.ExperimentsClient(rest_client))
+
+    items = experiment.get_items(**max_results)
+
+    assert len(items) == expected_count
+
+
+@pytest.mark.parametrize(
+    "total, max_results, warned",
+    [
+        (10_001, {}, True),
+        (10_000, {}, False),
+        (10_001, {"max_results": None}, False),
+    ],
+)
+def test_get_items__read_stops_at_max_results__warns_only_when_items_are_left_out(
+    total, max_results, warned, caplog
+):
+    http_client = _RecordingHttpxClient(total=total)
+    rest_client = Mock()
+    rest_client._client_wrapper = types.SimpleNamespace(httpx_client=http_client)
+    rest_client.datasets.get_dataset_by_identifier.return_value = types.SimpleNamespace(
+        id="some-dataset-id"
+    )
+    experiment = _experiment(experiments_client_module.ExperimentsClient(rest_client))
+
+    with caplog.at_level(
+        logging.WARNING, logger="opik.api_objects.experiment.rest_operations"
+    ):
+        experiment.get_items(**max_results)
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "Stopped reading experiment items" in record.getMessage()
+    ]
+    assert warnings == (
+        [
+            "Stopped reading experiment items at max_results=10000 and the "
+            "experiment has more; raise max_results to read all "
+            "of them."
+        ]
+        if warned
+        else []
+    )
 
 
 def test_public_read_signatures__page_size_and_num_threads_are_keyword_only():

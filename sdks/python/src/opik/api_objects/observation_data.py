@@ -97,7 +97,5 @@ class ObservationData:
 
     def _update_attachments(self, attachments: List[attachment.Attachment]) -> None:
         """Merge new attachments with existing ones."""
-        if self.attachments is None:
-            self.attachments = attachments
-        else:
-            self.attachments.extend(attachments)
+        # Build a new list so the caller's lists are never mutated or shared.
+        self.attachments = [*(self.attachments or []), *attachments]

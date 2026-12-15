@@ -321,6 +321,29 @@ class TestBackendValueToPythonValue:
     def test_collections__deserialized_correctly(self, value, py_type, expected):
         assert type_helpers.backend_value_to_python_value(value, py_type) == expected
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ("9007199254740993", 9007199254740993),
+            ("-9223372036854775807", -9223372036854775807),
+            (" 12345678901234567 ", 12345678901234567),
+        ],
+        ids=["above_2_pow_53", "negative_64_bit", "surrounding_whitespace"],
+    )
+    def test_int__large_integer_string__exact_value(self, value, expected):
+        result = type_helpers.backend_value_to_python_value(value, int)
+        assert result == expected
+        assert type(result) is int
+
+    @pytest.mark.parametrize(
+        "value",
+        ["inf", "-inf", "nan", "1e400", float("inf"), float("nan")],
+        ids=["inf", "minus_inf", "nan", "overflow_str", "inf_float", "nan_float"],
+    )
+    def test_int__non_finite_value__raises_type_error(self, value):
+        with pytest.raises(TypeError, match="not a finite number"):
+            type_helpers.backend_value_to_python_value(value, int)
+
     def test_none__returns_none(self):
         assert type_helpers.backend_value_to_python_value(None, str) is None
 
@@ -361,6 +384,8 @@ class TestRoundTrip:
             ("hello", str),
             (42, int),
             (0, int),
+            (2**53 + 1, int),
+            (-(2**63) + 1, int),
             (0.6, float),
             (0.0, float),
             (True, bool),
@@ -370,6 +395,8 @@ class TestRoundTrip:
             "str",
             "int",
             "int_zero",
+            "int_above_2_pow_53",
+            "int_negative_64_bit",
             "float",
             "float_zero",
             "bool_true",

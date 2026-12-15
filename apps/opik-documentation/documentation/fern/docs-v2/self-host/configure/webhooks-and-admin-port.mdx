@@ -15,20 +15,21 @@ settings control which URLs are accepted:
 
 | Variable | Default | Values |
 |---|---|---|
-| `WEBHOOK_DESTINATION_GUARD` | `relaxed` | `strict` refuses webhook URLs that resolve to loopback, link-local, private or unresolvable addresses; `relaxed` allows them |
+| `WEBHOOK_DESTINATION_GUARD` | `strict` | `strict` refuses webhook URLs that resolve to loopback, link-local, private or unresolvable addresses; `relaxed` allows them |
 | `WEBHOOK_DESTINATION_SCHEME` | `plaintext_or_tls` | `plaintext_or_tls` allows `http` and `https`; `https_only` allows `https` only. Checked in `strict` mode only |
 
-The default is `relaxed` on every launch path, as self-hosted deployments often point webhooks at internal services.
-Opik Cloud runs with `strict`. Set `strict` if every webhook goes to a public service, so that a webhook URL can't
-reach your internal network:
+The default is `strict` on every launch path, so a webhook URL can't reach your internal network. Set `relaxed` if a
+webhook goes to an internal service, for example a chat or incident tool on your private network:
 
 ```yaml
 # Helm values
 component:
   backend:
     env:
-      WEBHOOK_DESTINATION_GUARD: "strict"
+      WEBHOOK_DESTINATION_GUARD: "relaxed"
 ```
+
+For Docker Compose, export it before starting: `WEBHOOK_DESTINATION_GUARD=relaxed ./opik.sh`.
 
 Values are case-insensitive, and any other value stops the backend at startup.
 

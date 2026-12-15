@@ -4,12 +4,16 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
-from .conditions import Conditions
+from .automation_filter import AutomationFilter
 
 
 class AnnotationQueueAutomation(UniversalBaseModel):
     enabled: typing.Optional[bool] = None
-    conditions: typing.Optional[Conditions] = None
+    filter_groups: typing.Optional[typing.List[typing.List[AutomationFilter]]] = pydantic.Field(default=None)
+    """
+    Items matching every filter of any one group are added. Filters are those of the traces and threads endpoints
+    """
+
     max_items_in_queue: typing.Optional[int] = None
     clear_max_items_in_queue: typing.Optional[bool] = pydantic.Field(default=None)
     """

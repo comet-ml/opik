@@ -17,13 +17,16 @@ class RetentionUtilsTest {
             var range = RetentionUtils.computeWorkspaceRange(fraction, totalFractions);
             assertThat(range).hasSize(2);
             assertThat(range[0]).isNotNull();
-            assertThat(range[1]).isNotNull();
-            assertThat(range[0].compareTo(range[1])).isLessThan(0);
+            if (fraction < totalFractions - 1) {
+                assertThat(range[0].compareTo(range[1])).isLessThan(0);
+            } else {
+                assertThat(range[1]).isNull();
+            }
         }
     }
 
     @Test
-    @DisplayName("Fractions cover entire UUID space without gaps")
+    @DisplayName("Fractions cover entire UUID space without gaps, the last one open-ended")
     void fractionsCoverEntireUuidSpace() {
         int totalFractions = 48;
 
@@ -31,7 +34,7 @@ class RetentionUtilsTest {
         assertThat(firstRange[0]).isEqualTo("00000000");
 
         var lastRange = RetentionUtils.computeWorkspaceRange(totalFractions - 1, totalFractions);
-        assertThat(lastRange[1]).isEqualTo("~");
+        assertThat(lastRange[1]).isNull();
 
         for (int i = 0; i < totalFractions - 1; i++) {
             var current = RetentionUtils.computeWorkspaceRange(i, totalFractions);
@@ -45,6 +48,6 @@ class RetentionUtilsTest {
     void singleFractionCoversEverything() {
         var range = RetentionUtils.computeWorkspaceRange(0, 1);
         assertThat(range[0]).isEqualTo("00000000");
-        assertThat(range[1]).isEqualTo("~");
+        assertThat(range[1]).isNull();
     }
 }

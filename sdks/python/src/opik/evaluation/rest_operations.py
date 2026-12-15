@@ -45,7 +45,7 @@ def get_experiment_test_cases(
     dataset_: dataset.Dataset,
     scoring_key_mapping: Optional[ScoringKeyMappingType],
 ) -> List[test_case.TestCase]:
-    experiment_items = experiment_.get_items()
+    experiment_items = experiment_.get_items(max_results=None)
 
     # Fetch dataset items to get input data for bulk-uploaded experiment items
     dataset_items_by_id = {item["id"]: item for item in dataset_.get_items()}

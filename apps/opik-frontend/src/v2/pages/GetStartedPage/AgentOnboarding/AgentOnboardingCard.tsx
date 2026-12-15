@@ -4,6 +4,7 @@ import { Separator } from "@/ui/separator";
 interface AgentOnboardingCardProps {
   title: string;
   description?: string;
+  headerAction?: React.ReactNode;
   headerContent?: React.ReactNode;
   children: React.ReactNode;
   footer: React.ReactNode;
@@ -13,6 +14,7 @@ interface AgentOnboardingCardProps {
 const AgentOnboardingCard: React.FC<AgentOnboardingCardProps> = ({
   title,
   description,
+  headerAction,
   headerContent,
   children,
   footer,
@@ -23,7 +25,10 @@ const AgentOnboardingCard: React.FC<AgentOnboardingCardProps> = ({
       <div className="flex h-fit max-h-[calc(100vh-8rem)] w-[40.5rem] flex-col gap-5 rounded-md border bg-background p-5 shadow-lg">
         {title && (
           <div className="flex flex-col gap-1.5">
-            <h2 className="comet-title-s">{title}</h2>
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="comet-title-s">{title}</h2>
+              {headerAction}
+            </div>
             {description && (
               <p className="comet-body-s text-muted-slate">{description}</p>
             )}

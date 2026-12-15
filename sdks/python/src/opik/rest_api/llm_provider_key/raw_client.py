@@ -15,6 +15,7 @@ from ..errors.forbidden_error import ForbiddenError
 from ..errors.not_found_error import NotFoundError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
+from ..types.open_router_region_response import OpenRouterRegionResponse
 from ..types.provider_api_key_page_public import ProviderApiKeyPagePublic
 from ..types.provider_api_key_public import ProviderApiKeyPublic
 from ..types.provider_auth_config import ProviderAuthConfig
@@ -343,6 +344,42 @@ class RawLlmProviderKeyClient:
                         ),
                     ),
                 )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def get_open_router_region(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[OpenRouterRegionResponse]:
+        """
+        Get the OpenRouter region the workspace's OpenRouter requests go to, from its OpenRouter provider's base_url or the server's default OpenRouter URL
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[OpenRouterRegionResponse]
+            OpenRouter region
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "v1/private/llm-provider-key/openrouter/region",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    OpenRouterRegionResponse,
+                    parse_obj_as(
+                        type_=OpenRouterRegionResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -765,6 +802,42 @@ class AsyncRawLlmProviderKeyClient:
                         ),
                     ),
                 )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def get_open_router_region(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[OpenRouterRegionResponse]:
+        """
+        Get the OpenRouter region the workspace's OpenRouter requests go to, from its OpenRouter provider's base_url or the server's default OpenRouter URL
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[OpenRouterRegionResponse]
+            OpenRouter region
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "v1/private/llm-provider-key/openrouter/region",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    OpenRouterRegionResponse,
+                    parse_obj_as(
+                        type_=OpenRouterRegionResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)

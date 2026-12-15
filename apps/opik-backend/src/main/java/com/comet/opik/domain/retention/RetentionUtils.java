@@ -1,5 +1,6 @@
 package com.comet.opik.domain.retention;
 
+import com.comet.opik.infrastructure.db.ClickHouseErrorCodes;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -11,9 +12,11 @@ public class RetentionUtils {
 
     /**
      * Compute the workspace_id range for the given fraction.
-     * Splits the UUID hex space (00000000... to ffffffff...) into N equal ranges.
+     * Splits the UUID hex space (00000000... to ffffffff...) into N equal ranges. The last range has no end, so it
+     * also holds the workspace ids above the hex space (some are not hex UUIDs): no sentinel such as '~' works as an
+     * end, as utf8mb4_0900_ai_ci sorts punctuation before digits and letters.
      *
-     * @return String[2]: [rangeStart, rangeEnd)
+     * @return String[2]: [rangeStart, rangeEnd), rangeEnd null for the last fraction
      */
     public static String[] computeWorkspaceRange(int fraction, int totalFractions) {
         long maxVal = 0xFFFFFFFFL + 1; // 2^32
@@ -23,9 +26,7 @@ public class RetentionUtils {
         long end = (fraction == totalFractions - 1) ? maxVal : (fraction + 1) * rangeSize;
 
         String rangeStart = String.format("%08x", start);
-        String rangeEnd = (end >= maxVal)
-                ? "~" // ASCII 126, sorts after all alphanumeric chars (some workspace_ids are not hex UUIDs)
-                : String.format("%08x", end);
+        String rangeEnd = (end >= maxVal) ? null : String.format("%08x", end);
 
         return new String[]{rangeStart, rangeEnd};
     }
@@ -58,13 +59,11 @@ public class RetentionUtils {
     public static boolean isTooManyRowsException(Throwable t) {
         while (t != null) {
             String msg = t.getMessage();
-            if (msg != null && msg.contains("Code: " + CH_TOO_MANY_ROWS)) {
+            if (msg != null && msg.contains("Code: " + ClickHouseErrorCodes.TOO_MANY_ROWS)) {
                 return true;
             }
             t = t.getCause();
         }
         return false;
     }
-
-    private static final int CH_TOO_MANY_ROWS = 158;
 }

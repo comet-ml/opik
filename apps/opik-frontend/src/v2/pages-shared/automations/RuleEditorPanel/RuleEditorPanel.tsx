@@ -80,7 +80,7 @@ const RuleEditorPanel: React.FC<RuleEditorPanelProps> = ({
         </ResizableSidePanelTopBar>
       }
     >
-      {isReady || ruleType !== UI_EVALUATORS_RULE_TYPE.llm_judge ? (
+      {isReady || ruleType === UI_EVALUATORS_RULE_TYPE.python_code ? (
         <RuleEditorForm
           onClose={handleClose}
           projectId={projectId}

@@ -37,7 +37,7 @@ env:
   HF_HUB_DISABLE_TELEMETRY: "1"
   OPIK_URL_OVERRIDE: http://localhost:8080
   OPIK_CONSOLE_LOGGING_LEVEL: DEBUG
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_OPTIMIZER_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
 
 jobs:
@@ -74,10 +74,10 @@ jobs:
 
         steps:
         - name: Check out code
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         - name: Login to GHCR
-          uses: docker/login-action@v4
+          uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
           with:
             registry: ghcr.io
             username: ${{ github.actor }}
@@ -93,12 +93,12 @@ jobs:
             docker tag "ghcr.io/comet-ml/opik/opik-python-backend:$TAG" ghcr.io/comet-ml/opik/opik-python-backend:latest
 
         - name: Setup Python ${{matrix.python_version}}
-          uses: actions/setup-python@v7
+          uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
           with:
             python-version: ${{matrix.python_version}}
 
         - name: Set up uv
-          uses: astral-sh/setup-uv@v10.3.3
+          uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
         - name: Run latest Opik server
           env:
@@ -123,20 +123,12 @@ jobs:
             ${{ github.workspace }}/tests_end_to_end/installer_utils/check_backend.sh
 
         - name: Cache HuggingFace datasets
-          uses: actions/cache@v6
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
           with:
             path: ~/.cache/huggingface
             key: hf-datasets-${{ hashFiles('**/datasets/*.py') }}
             restore-keys: |
               hf-datasets-
-
-        - name: Cache LiteLLM cache
-          uses: actions/cache@v6
-          with:
-            path: ~/.litellm_cache
-            key: litellm-cache-${{ hashFiles('**/requirements.txt', '**/pyproject.toml', '**/setup.py') }}
-            restore-keys: |
-              litellm-cache-
 
         - name: Install opik_optimizer
           run: uv pip install --system .[dev]
@@ -149,9 +141,19 @@ jobs:
         - name: Run E2E tests
           run: pytest tests/e2e -vv  --junitxml=${{ github.workspace }}/test_results_${{matrix.python_version}}.xml
 
-        - name: Upload test artifacts on failure
+        # GitHub masks secrets in logs, not in uploaded artifacts.
+        - name: Check test logs for secrets
+          id: secret-scan
           if: failure()
-          uses: actions/upload-artifact@v7
+          # upload-artifact resolves paths from the workspace, not from the job's run directory.
+          working-directory: ${{ github.workspace }}
+          env:
+            SCAN_SECRET_OPENAI_API_KEY_OPTIMIZER_TESTS: ${{ secrets.OPENAI_API_KEY_OPTIMIZER_TESTS }}
+          run: python3 .github/scripts/check_reports_for_secrets.py '*.log' 'tests/**/*.log'
+
+        - name: Upload test artifacts on failure
+          if: failure() && steps.secret-scan.outcome == 'success'
+          uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
           with:
               name: opik-optimizer-e2e-logs-p${{matrix.python_version}}
               path: |
@@ -179,18 +181,18 @@ jobs:
 
         steps:
         - name: Check out code
-          uses: actions/checkout@v7
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         - name: Setup Python 3.12
-          uses: actions/setup-python@v7
+          uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
           with:
             python-version: "3.12"
 
         - name: Set up uv
-          uses: astral-sh/setup-uv@v10.3.3
+          uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
         - name: Cache HuggingFace datasets
-          uses: actions/cache@v6
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
           with:
             path: ~/.cache/huggingface
             key: hf-datasets-${{ hashFiles('**/datasets/*.py') }}
