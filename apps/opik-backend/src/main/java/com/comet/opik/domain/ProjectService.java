@@ -134,10 +134,14 @@ public interface ProjectService {
     void validateProjectIdExists(UUID projectId, String workspaceId);
 
     static Map<String, Project> groupByName(List<Project> projects) {
+        return groupByName(projects, WorkspaceUtils::stripProjectName);
+    }
+
+    static <T> Map<String, T> groupByName(List<T> projects, Function<T, String> strippedName) {
         // Keyed by the stripped name because callers look up with WorkspaceUtils.getProjectName, which strips, while
         // MySQL's PAD SPACE collation still matches a stored name with trailing spaces.
         return projects.stream().collect(Collectors.toMap(
-                WorkspaceUtils::stripProjectName,
+                strippedName,
                 Function.identity(),
                 BinaryOperatorUtils.last(),
                 () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));

@@ -11,7 +11,6 @@ import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.utils.BinaryOperatorUtils;
 import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.inject.ImplementedBy;
@@ -51,7 +50,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -212,8 +210,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             // One MySQL read for every project name the request can resolve to; only a name it misses goes through
             // getOrCreate, which creates the project.
             var candidateNames = projectNameCandidates(parsedSpans, fallbackProjectName);
-            return Offload.blocking(() -> groupByName(
-                    projectService.findIdNamesByNames(workspaceId, List.copyOf(candidateNames))))
+            return Offload.blocking(() -> ProjectService.groupByName(
+                    projectService.findIdNamesByNames(workspaceId, List.copyOf(candidateNames)),
+                    WorkspaceUtils::stripProjectName))
                     .flatMapMany(knownProjects -> otelTracesInHeaderProject(parsedSpans, fallbackProjectName,
                             knownProjects, workspaceId)
                             .flatMap(inHeaderProject -> Offload.cpu(() -> spansByProjectName(parsedSpans,
@@ -341,17 +340,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     name -> new ArrayList<>()).add(resolvedSpans.get(i));
         }
         return spansByProjectName;
-    }
-
-    /**
-     * Keyed like {@link ProjectService#groupByName}: by the stripped name, case-insensitively, as MySQL matches it.
-     */
-    private static Map<String, ProjectIdName> groupByName(List<ProjectIdName> projects) {
-        return projects.stream().collect(Collectors.toMap(
-                WorkspaceUtils::stripProjectName,
-                Function.identity(),
-                BinaryOperatorUtils.last(),
-                () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
     }
 
     /**
