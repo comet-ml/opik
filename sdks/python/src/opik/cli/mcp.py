@@ -156,13 +156,7 @@ def _flag_params(
     api_key = os.environ.get("OPIK_API_KEY", "").strip() or None
     # Checked now, so a script or an agent sees it in the exit status.
     if api_key is None and (
-        local_server
-        or mcp_detection.detect_hosted_mcp_server(
-            base_url=base_url,
-            api_url=api_url,
-            check_tls_certificate=opik_config.OpikConfig().check_tls_certificate,
-        )
-        is None
+        local_server or not _runs_mcp_server(base_url=base_url, api_url=api_url)
     ):
         needs_local_server = (
             "--local-server asks for a local MCP server"
@@ -175,6 +169,23 @@ def _flag_params(
             "not set."
         )
     return _named_opik(api_url, api_key=api_key, workspace=workspace)
+
+
+def _runs_mcp_server(base_url: str, api_url: str) -> bool:
+    check_tls_certificate = opik_config.OpikConfig().check_tls_certificate
+    return (
+        mcp_detection.detect_hosted_mcp_server(
+            base_url=base_url,
+            api_url=api_url,
+            check_tls_certificate=check_tls_certificate,
+        )
+        is not None
+        # An open-source Opik under a /opik root path runs it with no sign-in.
+        or mcp_detection.detect_open_source_mcp_server(
+            api_url=api_url, check_tls_certificate=check_tls_certificate
+        )
+        is not None
+    )
 
 
 #: The variables that take precedence over ~/.opik.config for which Opik to use.

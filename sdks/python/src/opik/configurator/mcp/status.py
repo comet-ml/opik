@@ -64,8 +64,9 @@ def _describe_block(
     block_type = block.get("type")
     if block_type in ("http", "sse") or "url" in block:
         # Branch on the recorded transport: only an HTTP server is the Opik-hosted
-        # one (OAuth, or no sign-in on open-source Opik). An SSE registration (hand-written) is reported as SSE rather
-        # than mislabeled. `url` with no type defaults to HTTP.
+        # one (OAuth, or no sign-in on open-source Opik). An SSE registration
+        # (hand-written) is reported as SSE rather than mislabeled. `url` with no
+        # type defaults to HTTP.
         url = str(block.get("url", ""))
         status.transport = (
             TRANSPORT_HOSTED_SSE if block_type == "sse" else TRANSPORT_HOSTED

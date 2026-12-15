@@ -988,9 +988,37 @@ class TestDeploymentFlag:
         assert run.params["self_hosted_comet"] is True
         assert run.params["api_url"] == "https://comet.acme.com/opik/api/"
 
+    def test_self_hosted__open_source_opik_runs_the_server__only_the_url_is_needed(
+        self,
+    ):
+        with (
+            patch.object(
+                mcp_cli.mcp_detection, "detect_hosted_mcp_server", return_value=None
+            ),
+            patch.object(
+                mcp_cli.mcp_detection,
+                "detect_open_source_mcp_server",
+                return_value="https://opik.acme.com/opik/api/v1/mcp",
+            ) as probe,
+        ):
+            run = _run_unattended(
+                ["--deployment", "self-hosted", "--url", "https://opik.acme.com"]
+            )
+
+        assert run.result.exit_code == 0, run.result.output
+        assert probe.call_args.kwargs["api_url"] == "https://opik.acme.com/opik/api/"
+        assert run.params["api_key"] is None
+
     def test_self_hosted__no_hosted_server_and_no_api_key__names_the_variable(self):
-        with patch.object(
-            mcp_cli.mcp_detection, "detect_hosted_mcp_server", return_value=None
+        with (
+            patch.object(
+                mcp_cli.mcp_detection, "detect_hosted_mcp_server", return_value=None
+            ),
+            patch.object(
+                mcp_cli.mcp_detection,
+                "detect_open_source_mcp_server",
+                return_value=None,
+            ),
         ):
             run = _run_unattended(
                 ["--deployment", "self-hosted", "--url", "https://comet.acme.com"]

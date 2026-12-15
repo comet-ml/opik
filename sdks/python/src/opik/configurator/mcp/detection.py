@@ -72,9 +72,7 @@ def detect_hosted_mcp_server(
     if not isinstance(metadata, dict) or "authorization_endpoint" not in metadata:
         return None
 
-    mcp_url = urllib.parse.urljoin(
-        url_helpers.ensure_ending_slash(api_url), MCP_ENDPOINT_PATH
-    )
+    mcp_url = _mcp_endpoint_url(api_url)
     # The Opik backend serves the metadata, while the MCP server is a service of
     # its own: with MCP OAuth on and no server deployed, the backend answers 404
     # at the MCP path. Only that answer rules the server out, so an outage does
@@ -97,9 +95,7 @@ def detect_open_source_mcp_server(
     Open-source Opik has no sign-in, so there is no OAuth metadata to look for:
     the MCP endpoint (``api_url`` plus ``v1/mcp``) is probed directly.
     """
-    mcp_url = urllib.parse.urljoin(
-        url_helpers.ensure_ending_slash(api_url), MCP_ENDPOINT_PATH
-    )
+    mcp_url = _mcp_endpoint_url(api_url)
     if not serves_mcp_without_sign_in(mcp_url, check_tls_certificate):
         return None
     return mcp_url
@@ -124,6 +120,12 @@ def serves_mcp_without_sign_in(mcp_url: str, check_tls_certificate: bool) -> boo
     except ValueError:
         return False
     return isinstance(body, dict) and body.get("jsonrpc") == "2.0"
+
+
+def _mcp_endpoint_url(api_url: str) -> str:
+    return urllib.parse.urljoin(
+        url_helpers.ensure_ending_slash(api_url), MCP_ENDPOINT_PATH
+    )
 
 
 def _probe(url: str, check_tls_certificate: bool) -> httpx.Response:
