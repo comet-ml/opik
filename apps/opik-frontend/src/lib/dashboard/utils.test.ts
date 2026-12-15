@@ -10,6 +10,8 @@ import {
   isDashboardChanged,
   createDefaultWidgetConfig,
   DASHBOARD_VERSION,
+  getDashboardLink,
+  getDashboardsListPath,
 } from "./utils";
 import {
   DashboardWidget,
@@ -386,5 +388,28 @@ describe("createDefaultWidgetConfig", () => {
     expect(config.subtitle).toBe("");
     expect(config.config).toEqual({ content: "default" });
     expect(mockResolver).toHaveBeenCalledWith(WIDGET_TYPE.TEXT_MARKDOWN);
+  });
+});
+
+describe("dashboardRoutes", () => {
+  it("links a workspace dashboard without a project", () => {
+    expect(getDashboardLink("ws", "d1")).toEqual({
+      to: "/$workspaceName/dashboards/$dashboardId",
+      params: { workspaceName: "ws", dashboardId: "d1" },
+    });
+  });
+
+  it("links a project dashboard under its project", () => {
+    expect(getDashboardLink("ws", "d1", "p1")).toEqual({
+      to: "/$workspaceName/projects/$projectId/dashboards/$dashboardId",
+      params: { workspaceName: "ws", dashboardId: "d1", projectId: "p1" },
+    });
+  });
+
+  it("goes back to the list of the dashboard's scope", () => {
+    expect(getDashboardsListPath(false)).toBe("/$workspaceName/dashboards");
+    expect(getDashboardsListPath(true)).toBe(
+      "/$workspaceName/projects/$projectId/dashboards",
+    );
   });
 });

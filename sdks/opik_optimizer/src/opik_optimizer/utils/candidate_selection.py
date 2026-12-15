@@ -47,7 +47,8 @@ def select_candidate(
     Select a candidate according to the policy and return metadata for logging.
 
     Policies:
-        - best_by_metric: score each candidate with the metric, pick the max.
+        - best_by_metric: score each candidate with the metric's objective, pick
+          the max.
         - first: pick index 0 (fast, deterministic, ignores metric).
         - concat: join all candidates into a single output string.
         - random: pick a random candidate (seeded via rng).
@@ -211,20 +212,44 @@ def _score_candidates(
     if metric is None or dataset_item is None:
         return [(candidate, 0.0) for candidate in candidates]
 
+    objective_name = getattr(metric, "__name__", None)
     scored: list[tuple[str, float]] = []
     for candidate in candidates:
         try:
-            metric_val = metric(dataset_item, candidate)
-            if isinstance(metric_val, list):
-                metric_score = max((score.value for score in metric_val), default=0.0)
-            elif hasattr(metric_val, "value"):
-                metric_score = float(metric_val.value)
-            else:
-                metric_score = float(metric_val)
+            metric_score = objective_score(
+                metric(dataset_item, candidate), objective_name
+            )
         except Exception:
-            metric_score = 0.0
-        scored.append((candidate, metric_score))
+            metric_score = None
+        scored.append((candidate, 0.0 if metric_score is None else metric_score))
     return scored
+
+
+def objective_score(metric_value: Any, objective_name: str | None) -> float | None:
+    """Return the objective score in a metric's return value, or None if it has none.
+
+    A metric returns a number, a ScoreResult, or a list of ScoreResults. In a
+    list the objective is the first result named after the metric function, as
+    in the SDK evaluator; the other results are diagnostics and never rank
+    candidates. A list without that result, or a None value, gives None.
+    """
+    if isinstance(metric_value, list):
+        objective = next(
+            (
+                result
+                for result in metric_value
+                if objective_name is not None and result.name == objective_name
+            ),
+            None,
+        )
+        value = None if objective is None else objective.value
+    elif hasattr(metric_value, "value"):
+        value = metric_value.value
+    elif hasattr(metric_value, "score"):
+        value = metric_value.score
+    else:
+        value = metric_value
+    return None if value is None else float(value)
 
 
 def extract_choice_logprob(

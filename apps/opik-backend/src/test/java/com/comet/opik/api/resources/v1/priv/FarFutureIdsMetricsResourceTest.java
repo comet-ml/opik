@@ -5,6 +5,9 @@ import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.TimeInterval;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.SpanField;
+import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.metrics.KpiCardRequest;
 import com.comet.opik.api.metrics.KpiCardRequest.EntityType;
 import com.comet.opik.api.metrics.KpiCardResponse;
@@ -28,6 +31,7 @@ import com.comet.opik.api.resources.utils.resources.ProjectMetricsResourceClient
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectMetricsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -259,9 +263,32 @@ class FarFutureIdsMetricsResourceTest {
     }
 
     /** One trace per entry, each with one span; the trace and its span take their id from the entry's instant. */
-    private void createEntities(EntityType entityType, String projectName, List<Instant> idTimes,
+    @ParameterizedTest
+    @EnumSource(value = Operator.class, names = {"IS_EMPTY", "IS_NOT_EMPTY"})
+    @DisplayName("the trace filter keeps far-future spans with their trace when the request has no window")
+    void traceFilterKeepsFarFutureSpansWithTheirTraceWithoutWindow(Operator operator) {
+        var projectName = RandomStringUtils.secure().nextAlphabetic(10);
+        // Past what the analytics dates hold, and where the legacy 32-bit id_at wraps to an earlier week
+        var spans = createEntities(EntityType.SPANS, projectName,
+                List.of(Instant.now(), Instant.parse("2250-03-01T00:00:00Z"), Instant.parse("2400-03-01T00:00:00Z")),
+                List.of(100L, 100L, 100L), List.of(false, false, false), List.of(1.0, 1.0, 1.0));
+        var filters = List.of(SpanFilter.builder()
+                .field(SpanField.TRACE)
+                .operator(operator)
+                .value("")
+                .build());
+
+        var actual = spanResourceClient.findSpans(WORKSPACE_NAME, API_KEY, projectName, null, 1, 10, null, null,
+                filters, null, null);
+
+        var expected = operator == Operator.IS_NOT_EMPTY ? spans.reversed() : List.<Span>of();
+        SpanAssertions.assertPage(actual, 1, expected.size(), expected.size());
+        SpanAssertions.assertSpan(actual.content(), expected, USER);
+    }
+
+    private List<Span> createEntities(EntityType entityType, String projectName, List<Instant> idTimes,
             List<Long> durationsMs, List<Boolean> hasErrors, List<Double> costs) {
-        createEntities(entityType, projectName, idTimes, durationsMs, hasErrors, costs, List.of());
+        return createEntities(entityType, projectName, idTimes, durationsMs, hasErrors, costs, List.of());
     }
 
     private void createThreads(UUID projectId, String projectName, List<Instant> idTimes, List<Long> durationsMs,
@@ -277,7 +304,7 @@ class FarFutureIdsMetricsResourceTest {
                         .getTraceThread(threadId, projectId, API_KEY, WORKSPACE_NAME).threadModelId()).isNotNull()));
     }
 
-    private void createEntities(EntityType entityType, String projectName, List<Instant> idTimes,
+    private List<Span> createEntities(EntityType entityType, String projectName, List<Instant> idTimes,
             List<Long> durationsMs, List<Boolean> hasErrors, List<Double> costs, List<String> threadIds) {
         var traces = new ArrayList<Trace>();
         var spans = new ArrayList<Span>();
@@ -305,6 +332,7 @@ class FarFutureIdsMetricsResourceTest {
         }
         traceResourceClient.batchCreateTraces(traces, API_KEY, WORKSPACE_NAME);
         spanResourceClient.batchCreateSpans(spans, API_KEY, WORKSPACE_NAME);
+        return spans;
     }
 
     private static KpiMetric metric(KpiMetricType type, Double current, Double previous) {

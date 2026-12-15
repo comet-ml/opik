@@ -5,6 +5,7 @@ import functools
 import json
 import logging
 import threading
+import warnings
 import weakref
 from typing import (
     Any,
@@ -1021,6 +1022,7 @@ class Opik:
                 - `start_time`, `end_time`, `created_at`, `last_updated_at`: DateTime (=, !=, >, >=, <, <=)
                 - `feedback_scores`: Numeric with dot notation (=, !=, >, >=, <, <=, is_empty, is_not_empty)
                 - `tags`, `annotation_queue_ids`: List (=, !=, contains, not_contains, is_empty, is_not_empty)
+                - `comments`: Whether the thread has comments (is_empty, is_not_empty)
                 - `duration`, `number_of_messages`: Numeric (=, !=, >, >=, <, <=)
 
                 Examples:
@@ -1401,8 +1403,7 @@ class Opik:
 
         Args:
             name: The name of the dashboard.
-            type: The dashboard type, either ``"multi_project"`` or ``"experiments"``.
-                Determines which widget types are allowed.
+            type: Deprecated and ignored. Any widget fits any dashboard.
             description: An optional description of the dashboard.
             project_name: For a project-scoped dashboard, the project name. If it does
                 not exist it will be created. Ignored when ``project_id`` is provided.
@@ -1425,12 +1426,17 @@ class Opik:
                 dashboard_validation.as_section_dicts(sections)
             )
 
-        dashboard_type = getattr(type, "value", type)
+        if type is not None:
+            warnings.warn(
+                "The `type` argument of create_dashboard() is deprecated and ignored: "
+                "any widget fits any dashboard. It will be removed in a future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
         for section in section_dicts:
             for widget in section.get("widgets", []):
-                dashboard_validation.validate_widget_for_dashboard(
-                    widget, dashboard_type
-                )
+                dashboard_validation.validate_widget(widget)
                 if project_id is not None:
                     dashboard_validation.inject_project_id(widget, project_id)
                 elif project_name is None:
@@ -1447,7 +1453,6 @@ class Opik:
         response = self._rest_client.dashboards.create_dashboard(
             name=name,
             config=config,
-            type=dashboard_type,
             description=description,
             project_id=project_id,
             project_name=project_name,
@@ -2211,6 +2216,7 @@ class Opik:
                 - `metadata`: Dictionary field (use dot notation, e.g., "metadata.model")
                 - `feedback_scores`: Numeric field (use dot notation, e.g., "feedback_scores.accuracy")
                 - `tags`: List field (use "contains" operator only)
+                - `comments`: Whether the trace has comments (use "is_empty" or "is_not_empty")
                 - `usage.total_tokens`, `usage.prompt_tokens`, `usage.completion_tokens`: Numeric usage fields
                 - `duration`, `number_of_messages`, `total_estimated_cost`: Numeric fields
 
@@ -2223,6 +2229,7 @@ class Opik:
                 - `metadata`: =, contains, >, <
                 - `feedback_scores`: =, >, <, >=, <=, is_empty, is_not_empty
                 - `tags`: contains (only)
+                - `comments`: is_empty, is_not_empty
                 - `usage.total_tokens`, `usage.prompt_tokens`, `usage.completion_tokens`, `duration`, `number_of_messages`, `total_estimated_cost`: =, !=, >, <, >=, <=
 
                 Examples:

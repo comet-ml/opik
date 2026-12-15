@@ -3,7 +3,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   Calendar,
   Clock,
-  Coins,
   Download,
   ArrowUpRight,
   Hash,
@@ -34,13 +33,15 @@ import { Trace } from "@/types/traces";
 import { Filter } from "@/types/filters";
 import { cn } from "@/lib/utils";
 import { formatDate, formatDuration } from "@/lib/date";
-import { formatCost } from "@/lib/money";
+import StatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/StatChip";
+import CostStatChip from "@/v2/pages-shared/traces/TraceStatsDisplay/CostStatChip";
 import { manageToolFilter } from "@/v2/pages-shared/traces/spanTypeFilter";
 import CopyEntityActions from "@/v2/pages-shared/traces/CopyEntityActions/CopyEntityActions";
 import useAppStore from "@/store/AppStore";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import NoData from "@/shared/NoData/NoData";
+import ExpandableSearchInput from "@/shared/ExpandableSearchInput/ExpandableSearchInput";
 import { Skeleton } from "@/ui/skeleton";
 import FeedbackScoreHoverCard from "@/shared/FeedbackScoreTag/FeedbackScoreHoverCard";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
@@ -85,6 +86,7 @@ import ThreadAnnotatePanel from "./ThreadAnnotatePanel";
 import useThreadFeedbackScoreDeleteMutation from "@/api/traces/useThreadFeedbackScoreDeleteMutation";
 import ThreadFeedbackScoresInfo from "./ThreadFeedbackScoresInfo";
 import ThreadDetailsTags from "./ThreadDetailsTags";
+import { traceMatchesSearch, useThreadSearch } from "./useThreadSearch";
 import AddToDropdown from "@/v2/pages-shared/traces/AddToDropdown/AddToDropdown";
 import ConfigurableFeedbackScoreTable from "../TraceDetailsPanel/TraceDataViewer/FeedbackScoreTable/ConfigurableFeedbackScoreTable";
 import AttachmentsList from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceDataViewer/AttachmentsList";
@@ -113,6 +115,7 @@ export type ThreadDetailsPanelProps = {
 const DEFAULT_TAB = "messages";
 // The backend counts two messages (input + output) per trace in `number_of_messages`.
 const MESSAGES_PER_TRACE = 2;
+const NO_SEARCH_MATCHES_MESSAGE = "No messages match your search";
 
 const ThreadHeaderSkeleton: React.FC = () => (
   <div className="flex flex-col gap-2">
@@ -175,7 +178,7 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
   const navigate = useNavigate();
 
   const {
-    permissions: { canAnnotateTraceSpanThread },
+    permissions: { canAnnotateTraceSpanThread, canDeleteTraces },
   } = usePermissions();
 
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
@@ -199,6 +202,14 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
     useThreadFeedbackScoreDeleteMutation();
   const [activeTab = DEFAULT_TAB, setActiveTab] = useQueryParam(
     "threadTab",
+    StringParam,
+    {
+      updateType: "replaceIn",
+    },
+  );
+
+  const [search = undefined, setSearch] = useQueryParam(
+    "thread_panel_search",
     StringParam,
     {
       updateType: "replaceIn",
@@ -265,6 +276,34 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
   // The selected trace stays visible even when internal, so the panel can scroll to it.
   const visibleTraces = useVisibleTraces(traces, traceId);
   const hiddenTracesCount = traces.length - visibleTraces.length;
+
+  // A whitespace-only search is no search, so the thread is not narrowed to turns that
+  // have nothing to highlight.
+  const searchTerm = search?.trim();
+
+  // Like the trace tree search: the thread narrows to the turns that match.
+  const searchedTraces = useMemo(
+    () =>
+      searchTerm
+        ? visibleTraces.filter((trace) => traceMatchesSearch(trace, searchTerm))
+        : visibleTraces,
+    [visibleTraces, searchTerm],
+  );
+
+  const [messagesNode, setMessagesNode] = useState<HTMLDivElement | null>(null);
+  const { findNext, findPrev } = useThreadSearch({
+    container: messagesNode,
+    search: searchTerm,
+    traces: searchedTraces,
+  });
+
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearch(value);
+      if (value) setActiveTab("messages");
+    },
+    [setSearch, setActiveTab],
+  );
 
   const { media } = useThreadMedia(visibleTraces);
 
@@ -428,12 +467,12 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
   const renderHeader = () => {
     return (
       <div className="flex flex-col gap-2">
-        <div className="comet-body-s flex w-full flex-wrap items-center gap-3 pl-1 text-foreground">
+        <div className="comet-body-s flex w-full flex-wrap items-center gap-2 text-foreground">
           <TooltipWrapper content="Thread start time">
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Calendar className="size-3.5 shrink-0 text-muted-slate" />
               {thread?.start_time ? formatDate(thread?.start_time) : "NA"}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           <TooltipWrapper
             content={
@@ -442,7 +481,7 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                 : "Number of messages in the thread"
             }
           >
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Hash className="size-3.5 shrink-0 text-muted-slate" />
               {thread?.number_of_messages
                 ? `${Math.max(
@@ -451,33 +490,31 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                     0,
                   )} messages`
                 : "NA"}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           <TooltipWrapper content="Thread duration">
-            <div className="flex items-center gap-1">
+            <StatChip>
               <Clock className="size-3.5 shrink-0 text-muted-slate" />
               {formatDuration(thread?.duration, false)}
-            </div>
+            </StatChip>
           </TooltipWrapper>
           {!isUndefined(thread?.total_estimated_cost) && (
-            <TooltipWrapper
-              content={`Estimated cost ${formatCost(
-                thread?.total_estimated_cost,
-                { modifier: "full" },
-              )}`}
-            >
-              <div className="flex items-center gap-1">
-                <Coins className="size-3.5 shrink-0 text-muted-slate" />
-                {formatCost(thread?.total_estimated_cost)}
-              </div>
-            </TooltipWrapper>
+            <CostStatChip
+              cost={thread?.total_estimated_cost}
+              target={{
+                kind: "thread",
+                projectId,
+                threadId,
+                cost: thread?.total_estimated_cost,
+              }}
+            />
           )}
           {Boolean(threadFeedbackScores.length) && (
             <FeedbackScoreHoverCard scores={threadFeedbackScores}>
-              <div className="flex items-center gap-1">
+              <StatChip>
                 <PenLine className="size-3.5 shrink-0 text-muted-slate" />
                 {threadFeedbackScores.length} scores
-              </div>
+              </StatChip>
             </FeedbackScoreHoverCard>
           )}
         </div>
@@ -524,12 +561,14 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
             <ThreadMessagesSkeleton />
           ) : (
             <MediaProvider media={media}>
-              <div style={bodyStyle}>
+              <div style={bodyStyle} ref={setMessagesNode}>
                 {traces.length > 0 && !visibleTraces.length ? (
                   <NoData message={ONLY_INTERNAL_CALLS_MESSAGE} icon={null} />
+                ) : searchTerm && !searchedTraces.length ? (
+                  <NoData message={NO_SEARCH_MATCHES_MESSAGE} icon={null} />
                 ) : (
                   <TraceMessages
-                    traces={visibleTraces}
+                    traces={searchedTraces}
                     handleOpenTrace={handleOpenTrace}
                     traceId={traceId}
                     content={
@@ -588,10 +627,23 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
           <ResizablePanel id="thread-viewer" defaultSize={70} minSize={50}>
             <div className="flex size-full flex-col">
               <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/50 px-4">
-                <span className="comet-body-xs-accented whitespace-nowrap text-foreground">
-                  Inspect
-                </span>
-                <div className="flex-auto" />
+                <div className="relative flex flex-1 items-center">
+                  <span className="comet-body-xs-accented whitespace-nowrap text-foreground">
+                    Inspect
+                  </span>
+                  <div className="flex-auto" />
+                  <ExpandableSearchInput
+                    value={search ?? undefined}
+                    placeholder="Search messages"
+                    onChange={handleSearchChange}
+                    onPrev={findPrev}
+                    onNext={findNext}
+                    disabled={isTracesPending}
+                    buttonVariant="ghost"
+                    tooltip="Search messages"
+                    overlayExpand
+                  />
+                </div>
                 {!hideAnnotateActions && (
                   <AddToDropdown
                     getDataForExport={async () => rows}
@@ -711,25 +763,31 @@ const ThreadDetailsPanel: React.FC<ThreadDetailsPanelProps> = ({
                 </TooltipWrapper>
               );
             })}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => setPopupOpen(true)}
-              variant="destructive"
-            >
-              <Trash className="mr-2 size-4" />
-              Delete
-            </DropdownMenuItem>
+            {canDeleteTraces && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setPopupOpen(true)}
+                  variant="destructive"
+                >
+                  <Trash className="mr-2 size-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <ConfirmDialog
-          open={popupOpen}
-          setOpen={setPopupOpen}
-          onConfirm={handleThreadDelete}
-          title="Delete thread"
-          description="Deleting a thread will also remove all traces linked to it and their data. This action can’t be undone. Are you sure you want to continue?"
-          confirmText="Delete thread"
-          confirmButtonVariant="destructive"
-        />
+        {canDeleteTraces && (
+          <ConfirmDialog
+            open={popupOpen}
+            setOpen={setPopupOpen}
+            onConfirm={handleThreadDelete}
+            title="Delete thread"
+            description="Deleting a thread will also remove all traces linked to it and their data. This action can’t be undone. Are you sure you want to continue?"
+            confirmText="Delete thread"
+            confirmButtonVariant="destructive"
+          />
+        )}
 
         <ResizableSidePanelArrowNavigation
           horizontalNavigation={horizontalNavigation}

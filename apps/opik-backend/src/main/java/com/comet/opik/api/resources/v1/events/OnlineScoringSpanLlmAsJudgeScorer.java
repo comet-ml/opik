@@ -17,13 +17,12 @@ import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
-import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsRequest;
+import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -126,16 +125,15 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 UserLog.RULE_ID, message.ruleId().toString());
 
         // Monitoring recorder (OPIK-6994): one hidden source=evaluator trace per span evaluation with an
-        // llm span for the scoring call. NOOP when the toggle is off — no extra writes.
-        EvaluationRecorder recorder = serviceTogglesConfig.isOnlineScoringTracingEnabled()
-                ? onlineEvaluationRecorder.begin(span, message.ruleId(), message.ruleName(),
-                        message.llmAsJudgeCode().model().name(), message.workspaceId(), message.userName())
-                : EvaluationRecorder.NOOP;
+        // llm span for the scoring call.
+        EvaluationRecorder recorder = onlineEvaluationRecorder.begin(span,
+                message.ruleId(), message.ruleName(), message.llmAsJudgeCode().model().name(),
+                message.workspaceId(), message.userName());
 
-        // Decisions models (Jev) have no chat, tools or structured output: one Decisions API call answers every
-        // score. Rule validation keeps {{span}} out of their prompts.
-        Mono<List<FeedbackScoreBatchItem>> scoresMono = OpenRouterDecisionModel.isDecisionModel(
-                message.llmAsJudgeCode().model().name())
+        // Decisions models have no chat, tools or structured output: one Decisions API call answers every score.
+        // Rule validation keeps {{span}} out of their prompts.
+        Mono<List<FeedbackScoreBatchItem>> scoresMono = DecisionModels.isDecisionsRule(
+                message.llmAsJudgeCode().model())
                         ? evaluateWithDecisionModel(message, mdc, recorder)
                         : evaluateWithChatModel(message, mdc, recorder);
 
@@ -146,11 +144,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 .flatMap(scores -> storeSpanScores(scores, span, message.userName(), message.workspaceId()))
                 .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger
                         .info("Scores for spanId '{}' stored successfully:\n\n{}", span.id(), loggedScores)))
-                .doOnError(withMdc(mdc, error -> userFacingLogger
-                        .error("Unexpected error while scoring spanId '{}' with rule '{}', error type '{}'",
-                                span.id(), message.ruleName(),
-                                // the type only: a provider's text can be in any message of the chain
-                                ProviderFailures.rootType(error))))
+                .doOnError(withMdc(mdc,
+                        error -> logScoringFailure(userFacingLogger, "spanId", span.id(), message.ruleName(), error)))
                 .then();
     }
 
@@ -272,11 +267,11 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 int estimatedTokens = DecisionScoringService.estimateTokens(request,
                         onlineScoringConfig.getAgenticToolsCharsPerToken());
                 recorder.recordPreparation(0, estimatedTokens, false);
-                if (DecisionScoringService.exceedsContext(estimatedTokens)) {
+                if (DecisionScoringService.exceedsContext(code.model().name(), estimatedTokens)) {
                     userFacingLogger.warn("Skipped evaluation, the prompt is too large for the decision model,"
                             + " spanId '{}', model '{}', estimated tokens '{}', limit '{}'", span.id(),
                             code.model().name(),
-                            estimatedTokens, DecisionScoringService.MAX_CONTEXT_TOKENS);
+                            estimatedTokens, DecisionScoringService.maxContextTokens(code.model().name()));
                     return null;
                 }
                 userFacingLogger.info("Sending spanId '{}' to decision model '{}' with '{}' questions", span.id(),
@@ -380,7 +375,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 + " expression='<path>') for a specific section")
                 .formatted(span.id(), span.id());
         ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span, new InstructionStrategy(),
+                message.llmAsJudgeCode(), span,
+                InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
                 onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson);
         ChatRequest structuredRequest = OnlineScoringEngine.prepareSpanLlmRequest(
                 message.llmAsJudgeCode(), span,

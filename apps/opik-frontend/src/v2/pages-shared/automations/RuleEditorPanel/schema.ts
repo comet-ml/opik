@@ -7,6 +7,7 @@ import isEmpty from "lodash/isEmpty";
 import isPlainObject from "lodash/isPlainObject";
 import {
   LLMJudgeObject,
+  LLMJudgeModelApi,
   EVALUATORS_RULE_SCOPE,
   UI_EVALUATORS_RULE_TYPE,
   EVALUATORS_RULE_TYPE,
@@ -47,6 +48,10 @@ import {
   LLMMessage,
   ProviderMessageType,
 } from "@/types/llm";
+import {
+  EXAMPLE_VARIABLE,
+  WHOLE_OBJECT_VARIABLE,
+} from "@/v2/pages-shared/automations/RuleEditorPanel/constants";
 import { generateRandomString } from "@/lib/utils";
 import { COLUMN_TYPE } from "@/types/shared";
 import {
@@ -66,7 +71,7 @@ import {
 
 const RuleNameSchema = z
   .string({
-    required_error: "Rule name is required",
+    error: "Rule name is required",
   })
   .min(1, { message: "Rule name is required" });
 
@@ -160,6 +165,7 @@ export const FiltersSchema = z
 
 type LLMJudgeRefineData = {
   model: string;
+  api?: LLMJudgeModelApi;
   messages: LLMMessage[];
   variables: Record<string, string>;
   parsingVariablesError?: boolean;
@@ -180,6 +186,13 @@ const isTextOnlyMessage = (message: LLMMessage) =>
   isString(message.content) ||
   message.content.every((part) => part.type === "text");
 
+// The user prompt is the last message: a judge's system prompt comes before it.
+const getUserPromptPath = (messages: LLMMessage[]) => [
+  "messages",
+  Math.max(messages.length - 1, 0),
+  "content",
+];
+
 const requirePrompt = (
   data: { messages: LLMMessage[]; parsingVariablesError?: boolean },
   ctx: z.RefinementCtx,
@@ -193,7 +206,30 @@ const requirePrompt = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message,
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
+  });
+};
+
+const requireDataToJudge = (
+  data: LLMJudgeRefineData,
+  ctx: z.RefinementCtx,
+  scope: EVALUATORS_RULE_SCOPE,
+) => {
+  const message = isDecisionModel(data.model, data.api)
+    ? `Data to judge is required, for example ${EXAMPLE_VARIABLE[scope]}.`
+    : `Data to judge is required. Try ${WHOLE_OBJECT_VARIABLE[scope]} to send the whole ${scope}.`;
+  data.messages.forEach((judgeMessage, index) => {
+    // A judge's system prompt is optional: an empty one is left out on save.
+    if (
+      judgeMessage.role === LLM_MESSAGE_ROLE.system ||
+      judgeMessage.content.length
+    )
+      return;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message,
+      path: ["messages", index, "content"],
+    });
   });
 };
 
@@ -205,7 +241,7 @@ const requirePromptVariable = (
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
     message: "Add at least one variable, for example {{input}}",
-    path: ["messages", 0, "content"],
+    path: getUserPromptPath(data.messages),
   });
 };
 
@@ -214,7 +250,7 @@ const refineDecisionModelRule = (
   ctx: z.RefinementCtx,
   scope: EVALUATORS_RULE_SCOPE,
 ) => {
-  if (!isDecisionModel(data.model) || !data.messages.length) {
+  if (!isDecisionModel(data.model, data.api) || !data.messages.length) {
     return;
   }
 
@@ -277,14 +313,16 @@ const refineDecisionModelRule = (
 const LLMJudgeBaseSchema = z.object({
   model: z
     .string({
-      required_error: "Model is required",
+      error: "Model is required",
     })
     .min(1, { message: "Model is required" }),
+  // Set by Decision model rules: gpt-6-luna is a chat model too, so its rules say which API to call.
+  api: z.literal("decisions").optional(),
   config: z.object({
     temperature: z.number().optional(),
     seed: z
       .number()
-      .int()
+      .int({ message: "Seed must be a non-negative integer" })
       .min(0, { message: "Seed must be a non-negative integer" })
       .optional()
       .nullable(),
@@ -306,26 +344,24 @@ const LLMJudgeBaseSchema = z.object({
     z.object({
       id: z.string(),
       content: z.union([
-        z.string().min(1, { message: "Prompt is required" }),
-        z
-          .array(
-            z.union([
-              z.object({ type: z.literal("text"), text: z.string() }),
-              z.object({
-                type: z.literal("image_url"),
-                image_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("video_url"),
-                video_url: z.object({ url: z.string() }),
-              }),
-              z.object({
-                type: z.literal("audio_url"),
-                audio_url: z.object({ url: z.string() }),
-              }),
-            ]),
-          )
-          .min(1, { message: "Prompt is required" }),
+        z.string(),
+        z.array(
+          z.union([
+            z.object({ type: z.literal("text"), text: z.string() }),
+            z.object({
+              type: z.literal("image_url"),
+              image_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("video_url"),
+              video_url: z.object({ url: z.string() }),
+            }),
+            z.object({
+              type: z.literal("audio_url"),
+              audio_url: z.object({ url: z.string() }),
+            }),
+          ]),
+        ),
       ]),
       role: z.nativeEnum(LLM_MESSAGE_ROLE),
     }),
@@ -340,8 +376,7 @@ const LLMJudgeBaseSchema = z.object({
         unsaved: z
           .boolean()
           .optional()
-          .default(false)
-          .refine((value) => !value, {
+          .refine((value): boolean => !value, {
             message: "Changes not saved",
           }),
       }),
@@ -372,6 +407,7 @@ export const LLMJudgeDetailsTraceFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.trace);
   requirePromptVariable(data, ctx);
@@ -427,6 +463,7 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
       }),
   ),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePrompt(data, ctx);
   refineDecisionModelRule(data, ctx, EVALUATORS_RULE_SCOPE.span);
   requirePromptVariable(data, ctx);
@@ -474,8 +511,9 @@ export const LLMJudgeDetailsSpanFormSchema = LLMJudgeBaseSchema.extend({
 export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
   variables: z.record(z.string(), z.string()),
 }).superRefine((data, ctx) => {
+  requireDataToJudge(data, ctx, EVALUATORS_RULE_SCOPE.thread);
   requirePrompt(data, ctx);
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message:
@@ -525,7 +563,7 @@ export const LLMJudgeDetailsThreadFormSchema = LLMJudgeBaseSchema.extend({
 export const BasePythonCodeFormSchema = z.object({
   metric: z
     .string({
-      required_error: "Code is required",
+      error: "Code is required",
     })
     .min(1, { message: "Code is required" }),
 });
@@ -566,11 +604,9 @@ export const BaseEvaluationRuleFormSchema = z.object({
   samplingRate: SamplingRateSchema,
   scope: ScopeSchema,
   uiType: z.nativeEnum(UI_EVALUATORS_RULE_TYPE),
-  enabled: z.boolean().default(true),
-  triggerScope: z
-    .nativeEnum(EVAL_TRIGGER_SCOPE)
-    .default(EVAL_TRIGGER_SCOPE.production),
-  filters: FiltersSchema.default([]),
+  enabled: z.boolean(),
+  triggerScope: z.nativeEnum(EVAL_TRIGGER_SCOPE),
+  filters: FiltersSchema,
 });
 
 export const LLMJudgeTraceEvaluationRuleFormSchema =
@@ -876,15 +912,19 @@ export const convertLLMJudgeObjectToLLMJudgeData = (data: LLMJudgeObject) => {
     ),
   };
   const config = model
-    ? updateProviderConfig(rawConfig, {
+    ? (updateProviderConfig(rawConfig, {
         model: model as PROVIDER_MODEL_TYPE,
         provider: getProviderFromModel(
           model as PROVIDER_MODEL_TYPE,
         ) as COMPOSED_PROVIDER_TYPE,
-      }) ?? rawConfig
+      }) ?? rawConfig)
     : rawConfig;
   return {
     model,
+    // Jev rules saved before api existed have none; give them one so that switching the model keeps the Decisions API.
+    api:
+      data.model?.api ??
+      (isDecisionModel(model) ? ("decisions" as const) : undefined),
     config,
     template: LLM_JUDGE.custom,
     messages: convertProviderToLLMMessages(data.messages),
@@ -914,9 +954,9 @@ export const convertLLMJudgeDataToLLMJudgeObject = (
     name: data.model as PROVIDER_MODEL_TYPE,
   };
 
-  if (isDecisionModel(data.model)) {
+  if (isDecisionModel(data.model, data.api)) {
     return {
-      model,
+      model: { ...model, api: "decisions" },
       messages: convertLLMToProviderMessages(data.messages),
       variables: data.variables,
       schema: data.schema,

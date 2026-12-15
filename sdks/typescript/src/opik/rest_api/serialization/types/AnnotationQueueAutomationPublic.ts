@@ -3,21 +3,24 @@
 import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
-import { ConditionsPublic } from "./ConditionsPublic.js";
+import { AutomationFilterPublic } from "./AutomationFilterPublic.js";
 
 export const AnnotationQueueAutomationPublic: core.serialization.ObjectSchema<
     serializers.AnnotationQueueAutomationPublic.Raw,
     OpikApi.AnnotationQueueAutomationPublic
 > = core.serialization.object({
     enabled: core.serialization.boolean().optional(),
-    conditions: ConditionsPublic.optional(),
+    filterGroups: core.serialization.property(
+        "filter_groups",
+        core.serialization.list(core.serialization.list(AutomationFilterPublic)).optional(),
+    ),
     maxItemsInQueue: core.serialization.property("max_items_in_queue", core.serialization.number().optional()),
 });
 
 export declare namespace AnnotationQueueAutomationPublic {
     export interface Raw {
         enabled?: boolean | null;
-        conditions?: ConditionsPublic.Raw | null;
+        filter_groups?: AutomationFilterPublic.Raw[][] | null;
         max_items_in_queue?: number | null;
     }
 }

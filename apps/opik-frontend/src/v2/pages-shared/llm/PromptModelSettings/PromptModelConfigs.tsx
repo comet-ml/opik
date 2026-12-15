@@ -30,12 +30,16 @@ import GeminiModelConfigs from "@/v2/pages-shared/llm/PromptModelSettings/provid
 import VertexAIModelConfigs from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/VertexAIModelConfigs";
 import CustomModelConfigs from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/CustomModelConfig";
 import GenericModelConfigs from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/GenericModelConfigs";
+import GeminiExtraBodyParameters from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/GeminiExtraBodyParameters";
 import {
   ANTHROPIC_PANEL,
+  GEMINI_PANEL,
   GenericPanelPresentation,
   OPENAI_PANEL,
+  VERTEX_AI_PANEL,
 } from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/genericPanels";
 import { getModelParams, toParamsRoute } from "@/lib/modelParams";
+import { getGeminiOrVertexListedParams } from "@/lib/modelUtils";
 import {
   getModelParamsVersion,
   subscribeToModelParams,
@@ -47,7 +51,10 @@ import {
   parseComposedProviderType,
 } from "@/lib/provider";
 import { ModelConfigParam } from "@/v2/pages-shared/llm/PromptModelSettings/modelConfigParams";
-import { hasVisibleControls } from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/visibleControls";
+import {
+  createSupports,
+  hasVisibleControls,
+} from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/visibleControls";
 
 interface PromptModelConfigsProps {
   provider: COMPOSED_PROVIDER_TYPE;
@@ -85,6 +92,7 @@ const PromptModelConfigs = ({
   const renderCatalogPanel = (
     params: ModelParams,
     presentation: GenericPanelPresentation,
+    extraBody?: React.ReactNode,
   ) => (
     <GenericModelConfigs
       model={model}
@@ -93,8 +101,21 @@ const PromptModelConfigs = ({
       configs={configs as Record<string, unknown>}
       unsupportedParams={unsupportedParams}
       onChange={onChange}
-    />
+    >
+      {extraBody}
+    </GenericModelConfigs>
   );
+
+  const renderGeminiExtraBody = () =>
+    createSupports(unsupportedParams)("customParameters") && (
+      <GeminiExtraBodyParameters
+        customParameters={
+          (configs as LLMGeminiConfigsType | LLMVertexAIConfigsType)
+            .custom_parameters
+        }
+        onChange={onChange}
+      />
+    );
 
   const getProviderForm = () => {
     if (provider === PROVIDER_TYPE.OPEN_AI) {
@@ -144,6 +165,14 @@ const PromptModelConfigs = ({
     }
 
     if (provider === PROVIDER_TYPE.GEMINI) {
+      const params = getGeminiOrVertexListedParams(model);
+      if (params) {
+        return renderCatalogPanel(
+          params,
+          GEMINI_PANEL,
+          renderGeminiExtraBody(),
+        );
+      }
       return (
         <GeminiModelConfigs
           configs={configs as LLMGeminiConfigsType}
@@ -155,6 +184,14 @@ const PromptModelConfigs = ({
     }
 
     if (provider === PROVIDER_TYPE.VERTEX_AI) {
+      const params = getGeminiOrVertexListedParams(model);
+      if (params) {
+        return renderCatalogPanel(
+          params,
+          VERTEX_AI_PANEL,
+          renderGeminiExtraBody(),
+        );
+      }
       return (
         <VertexAIModelConfigs
           configs={configs as LLMVertexAIConfigsType}

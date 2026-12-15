@@ -14,9 +14,9 @@ import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory.ResolvedModelInfo;
 import com.comet.opik.domain.observability.ObservabilityTraceRecorder;
 import com.comet.opik.infrastructure.ResponseFormattingConfig;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsQuestion;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsRequest;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
 import com.comet.opik.utils.JsonUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -25,8 +25,13 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -35,6 +40,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -54,6 +60,10 @@ import static org.mockito.Mockito.when;
  */
 class OnlineEvaluationRecorderTest {
 
+    private static final String ACTUAL_MODEL = "claude-" + RandomStringUtils.secure().nextAlphanumeric(16);
+    private static final String PROVIDER = "provider-" + RandomStringUtils.secure().nextAlphanumeric(16);
+    private static final String PROJECT_NAME = "project-" + RandomStringUtils.secure().nextAlphanumeric(16);
+
     private final TraceService traceService = mock(TraceService.class);
     private final SpanService spanService = mock(SpanService.class);
     private final LlmProviderFactory llmProviderFactory = mock(LlmProviderFactory.class);
@@ -66,12 +76,12 @@ class OnlineEvaluationRecorderTest {
     @BeforeEach
     void setUp() {
         when(llmProviderFactory.getResolvedModelInfo(anyString()))
-                .thenReturn(new ResolvedModelInfo("claude-actual", "anthropic"));
+                .thenReturn(new ResolvedModelInfo(ACTUAL_MODEL, PROVIDER));
     }
 
     private EvaluationRecorder recorder() {
         return onlineEvaluationRecorder.begin(
-                EvaluatedTrace.builder().id("trace-1").projectId(UUID.randomUUID()).projectName("proj")
+                EvaluatedTrace.builder().id("trace-1").projectId(UUID.randomUUID()).projectName(PROJECT_NAME)
                         .name("name").build(),
                 UUID.randomUUID(), "rule", "model", "workspace", "user");
     }
@@ -159,6 +169,51 @@ class OnlineEvaluationRecorderTest {
                 "prompt_tokens", 10, "completion_tokens", 5, "total_tokens", 15));
     }
 
+    private static Stream<Arguments> recordsLlmSpanModel() {
+        var reportedModel = ACTUAL_MODEL + "-" + RandomStringUtils.secure().nextNumeric(8);
+        return Stream.of(
+                Arguments.of(reportedModel, reportedModel),
+                Arguments.of(null, ACTUAL_MODEL),
+                Arguments.of("", ACTUAL_MODEL),
+                Arguments.of("   ", ACTUAL_MODEL));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void recordsLlmSpanModel(String responseModel, String expectedModel) {
+        stubSpanWrites();
+        var prompt = RandomStringUtils.secure().nextAlphanumeric(32);
+        var answer = RandomStringUtils.secure().nextAlphanumeric(32);
+        var inputTokens = RandomUtils.secure().randomInt(1, 1_000);
+        var outputTokens = RandomUtils.secure().randomInt(1, 1_000);
+        var request = ChatRequest.builder().messages(UserMessage.from(prompt)).build();
+        var response = ChatResponse.builder().aiMessage(AiMessage.from(answer))
+                .modelName(responseModel)
+                .tokenUsage(AnthropicTokenUsage.builder()
+                        .inputTokenCount(inputTokens).outputTokenCount(outputTokens).build())
+                .build();
+
+        recorder().recordLlmCall(request, Mono.just(response)).block();
+
+        var expectedSpan = Span.builder()
+                .projectName(PROJECT_NAME)
+                .type(SpanType.llm)
+                .name("llm_call")
+                .input(JsonUtils.valueToTree(
+                        Map.of("messages", List.of(Map.of("role", "user", "content", prompt)))))
+                .output(JsonUtils.valueToTree(Map.of("output", answer)))
+                .model(expectedModel)
+                .provider(PROVIDER)
+                .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
+                        "total_tokens", inputTokens + outputTokens))
+                .source(Source.EVALUATOR)
+                .build();
+        assertThat(capturedSpan())
+                .usingRecursiveComparison()
+                .ignoringFields("id", "traceId", "startTime", "endTime")
+                .isEqualTo(expectedSpan);
+    }
+
     @Test
     void recordsDecisionCallWithReportedCostModelAndUsage() {
         stubSpanWrites();
@@ -187,6 +242,31 @@ class OnlineEvaluationRecorderTest {
                 "prompt_tokens", 340, "completion_tokens", 40, "total_tokens", 380));
         assertThat(span.input().get("state").asText()).isEqualTo("Question: q\nAnswer: a");
         assertThat(span.output().at("/answers/answer_relevant/noul").asDouble()).isEqualTo(0.99);
+    }
+
+    @Test
+    void recordsOpenAiDecisionCallWithCachedTokensAndNoReportedCost() {
+        stubSpanWrites();
+        var request = DecisionsRequest.builder()
+                .model("gpt-6-luna")
+                .state("Question: q\nAnswer: a")
+                .questions(Map.of("q0", DecisionsQuestion.noul("Does the answer respond?")))
+                .build();
+        var response = DecisionsResponse.builder()
+                .model("gpt-6-luna-2026-09-22")
+                .answers(Map.of("q0", DecisionsResponse.Answer.builder().type("predicate").noul(0.99).build()))
+                .usage(DecisionsResponse.Usage.builder().inputTokens(2_000).outputTokens(0).cachedInputTokens(1_024)
+                        .build())
+                .build();
+
+        recorder().recordDecisionCall(request, Mono.just(response)).block();
+
+        var span = capturedSpan();
+        // OpenAI reports no cost: left empty, the span is priced from the price table when stored.
+        assertThat(span.totalEstimatedCost()).isNull();
+        assertThat(span.usage()).isEqualTo(Map.of(
+                "prompt_tokens", 2_000, "completion_tokens", 0, "total_tokens", 2_000,
+                "cache_read_input_tokens", 1_024));
     }
 
     @Test

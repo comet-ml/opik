@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.TestConfigUtils;
 import io.dropwizard.util.Duration;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -19,35 +20,28 @@ class AiLabelsConfigTest {
     private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
     private static final String URL = "https://opik-inference.example.com";
     private static final String CREDENTIAL = "credential";
+    private static final String TOKEN_FILE = "/var/run/secrets/tokens/opik-inference";
 
     static Stream<Arguments> inferenceSettings() {
         return Stream.of(
-                arguments("disabled, nothing set", false, true, null, null, List.of()),
-                // The block itself is always required; config.yml always provides it.
-                arguments("disabled, no inference block", false, false, null, null, List.of("inference")),
-                arguments("enabled, blank url", true, true, " ", CREDENTIAL, List.of("inferenceConfigured")),
-                arguments("enabled, no credential", true, true, URL, null, List.of("inferenceConfigured")));
+                arguments("disabled, nothing set", false, null, null, null, true),
+                arguments("enabled, url and credential", true, URL, CREDENTIAL, null, true),
+                arguments("enabled, url and token file", true, URL, null, TOKEN_FILE, true),
+                arguments("enabled, blank url", true, " ", CREDENTIAL, TOKEN_FILE, false),
+                arguments("enabled, no credential or token file", true, URL, null, " ", false));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("inferenceSettings")
-    void inferenceBlockIsAlwaysRequiredAndItsSettingsWhenEnabled(String description, boolean enabled,
-            boolean inferenceBlock, String url,
-            String credential, List<String> expectedViolations) {
-        var config = new AiLabelsConfig();
-        config.setEnabled(enabled);
-        if (inferenceBlock) {
-            config.getInference().setUrl(url);
-            config.getInference().setCredential(credential);
-        } else {
-            config.setInference(null);
-        }
+    void enabledRequiresTheInferenceUrlAndCredentialOrTokenFile(String description, boolean enabled, String url,
+            String credential, String tokenFile, boolean valid) {
+        var config = TestConfigUtils.loadConfigTest();
+        config.getAiLabels().setEnabled(enabled);
+        config.getInference().setUrl(url);
+        config.getInference().setCredential(credential);
+        config.getInference().setTokenFile(tokenFile);
 
-        var violations = VALIDATOR.validate(config).stream()
-                .map(violation -> violation.getPropertyPath().toString())
-                .toList();
-
-        assertThat(violations).containsExactlyInAnyOrderElementsOf(expectedViolations);
+        assertThat(VALIDATOR.validateProperty(config, "aiLabelsInferenceConfigured")).hasSize(valid ? 0 : 1);
     }
 
     @Test
@@ -78,7 +72,7 @@ class AiLabelsConfigTest {
     @MethodSource("renderMaxExecutionTimes")
     void renderMaxExecutionTimeIsAtLeastASecondAndAtMostTheTickBudget(Duration renderMaxExecutionTime,
             List<String> expectedViolations) {
-        var config = new AiLabelsConfig();
+        var config = TestConfigUtils.loadConfigTest().getAiLabels();
         config.setTickBudget(Duration.seconds(25));
         config.setRenderMaxExecutionTime(renderMaxExecutionTime);
 

@@ -8,6 +8,8 @@ import opik.logging_messages as logging_messages
 
 LOGGER = logging.getLogger(__name__)
 
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
+
 
 class ChatCompletionChunksAggregated(pydantic.BaseModel):
     choices: List[Dict[str, Any]]
@@ -61,9 +63,19 @@ def aggregate(
         }
 
         text_chunks: List[str] = []
+        reasoning_chunks: Dict[str, List[str]] = {}
         tool_calls_by_index: Dict[int, Dict[str, Any]] = {}
 
         for chunk in items:
+            # With content filtering (on by default), an Azure OpenAI stream
+            # starts with a prompt-annotation chunk whose id and model are empty
+            # and created is 0, so take each of these from the first chunk that
+            # carries it.
+            for key in ("id", "model", "created", "system_fingerprint"):
+                value = getattr(chunk, key, None)
+                if value and not aggregated_response[key]:
+                    aggregated_response[key] = value
+
             if chunk.choices and chunk.choices[0].delta:
                 delta = chunk.choices[0].delta
 
@@ -75,6 +87,15 @@ def aggregate(
 
                 if delta.content:
                     text_chunks.append(delta.content)
+
+                # OpenAI-compatible servers (DeepSeek, vLLM, Ollama, OpenRouter...)
+                # stream reasoning in a field the OpenAI SDK does not declare,
+                # `reasoning_content` or `reasoning`. Keep the key the server
+                # used, as a non-streamed response message carries it.
+                for key in _REASONING_FIELDS:
+                    reasoning = getattr(delta, key, None)
+                    if isinstance(reasoning, str) and reasoning:
+                        reasoning_chunks.setdefault(key, []).append(reasoning)
 
                 if delta.tool_calls:
                     for tool_call in delta.tool_calls:
@@ -98,6 +119,8 @@ def aggregate(
                 aggregated_response["usage"] = chunk.usage.model_dump()
 
         aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
+        for key, chunks in reasoning_chunks.items():
+            aggregated_response["choices"][0]["message"][key] = "".join(chunks)
         if tool_calls_by_index:
             aggregated_response["choices"][0]["message"]["tool_calls"] = [
                 tool_calls_by_index[index] for index in sorted(tool_calls_by_index)

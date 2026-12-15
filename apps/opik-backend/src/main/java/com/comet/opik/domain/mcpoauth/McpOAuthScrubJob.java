@@ -2,6 +2,7 @@ package com.comet.opik.domain.mcpoauth;
 
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.google.common.annotations.VisibleForTesting;
 import io.dropwizard.jobs.Job;
 import io.dropwizard.jobs.annotations.On;
 import jakarta.inject.Inject;
@@ -28,7 +29,8 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 public class McpOAuthScrubJob extends Job implements InterruptableJob {
 
-    private static final Lock JOB_LOCK = new Lock("mcp_oauth_scrub:lock");
+    @VisibleForTesting
+    static final Lock JOB_LOCK = new Lock("mcp_oauth_scrub:lock");
 
     private final @NonNull McpOAuthScrubService scrubService;
     private final @NonNull OpikConfiguration opikConfig;

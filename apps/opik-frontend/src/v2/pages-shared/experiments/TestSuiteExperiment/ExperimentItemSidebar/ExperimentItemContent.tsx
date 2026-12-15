@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import sortBy from "lodash/sortBy";
 import groupBy from "lodash/groupBy";
 import isFunction from "lodash/isFunction";
-import { Database, ListTree } from "lucide-react";
+import { Braces, Database, ListTree, MessagesSquare } from "lucide-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
   ResizableHandle,
@@ -15,6 +15,14 @@ import AttachmentsList from "@/v2/pages-shared/traces/TraceDetailsPanel/TraceDat
 import { MediaProvider } from "@/shared/PrettyLLMMessage/llmMessages";
 import { useExperimentItemMedia } from "@/hooks/useExperimentItemMedia";
 import NoData from "@/shared/NoData/NoData";
+import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
+import CopyButton from "@/shared/CopyButton/CopyButton";
+import ExperimentMessagesViewer from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/ExperimentMessagesViewer";
+import {
+  getHiddenOutputKeys,
+  outputRendersAsMessages,
+} from "@/v2/pages-shared/experiments/ExperimentMessagesViewer/outputRendersAsMessages";
+import { Button } from "@/ui/button";
 import { Tag } from "@/ui/tag";
 import {
   DatasetItem,
@@ -35,38 +43,118 @@ type ExperimentRunOutputProps = {
   item: ExperimentItem;
   projectId?: string;
   preserveKey: string;
-  maxHeight: string;
 };
+
+// 40px = SyntaxHighlighterLayout header (h-10)
+const SYNTAX_HIGHLIGHTER_HEADER_HEIGHT = 40;
 
 const ExperimentRunOutput: React.FC<ExperimentRunOutputProps> = ({
   item,
   projectId,
   preserveKey,
-  maxHeight,
 }) => {
+  // Measured on the highlighter's own box rather than the whole output area,
+  // so the raw toggle row and the attachments list above it are accounted for
+  // and the last lines of a long output stay reachable.
+  const [maxHeight, setMaxHeight] = useState("700px");
+  const handleHighlighterResize = useCallback((node: HTMLDivElement) => {
+    const available = node.clientHeight - SYNTAX_HIGHLIGHTER_HEADER_HEIGHT;
+    setMaxHeight(`${Math.max(available, 100)}px`);
+  }, []);
+  const { ref: highlighterRef } = useObserveResizeNode<HTMLDivElement>(
+    handleHighlighterResize,
+  );
+
   const { media, transformedOutput } = useExperimentItemMedia({
     output: item.output,
     traceId: item.trace_id,
     projectId,
   });
 
-  const highlighter = (
-    <SyntaxHighlighter
-      data={transformedOutput as object}
-      preserveKey={preserveKey}
-      maxHeight={maxHeight}
-    />
+  // The SDK stores a test-suite run as `{ input, output }`, the task's input
+  // and its result, so the conversation is read from inside that wrapper.
+  // Unwrapping after media extraction keeps one placeholder numbering across
+  // both sides.
+  const messages = useMemo(() => {
+    const wrapper = transformedOutput as Record<string, unknown> | undefined;
+    if (!wrapper || !outputRendersAsMessages(wrapper.output)) return null;
+    return {
+      input: wrapper.input,
+      output: wrapper.output,
+      hiddenOutputKeys: getHiddenOutputKeys(wrapper.output),
+    };
+  }, [transformedOutput]);
+
+  // In the messages view, copy what it shows: the task's result, without the
+  // task input the SDK wraps around it. The raw view still copies everything.
+  const copyText = useMemo(() => {
+    const output = item.output as Record<string, unknown> | undefined;
+    return JSON.stringify(messages ? output?.output : output, null, 2);
+  }, [item.output, messages]);
+
+  // Scoped to the item because this component is reused across rows and runs:
+  // a plain boolean would open every following item in raw mode too.
+  const [rawOutputItemId, setRawOutputItemId] = useState<string | null>(null);
+  const showRawOutput = rawOutputItemId === item.id;
+
+  const rawToggleLabel = showRawOutput ? "Show as messages" : "Show raw output";
+  const rawToggle = (
+    <TooltipWrapper content={rawToggleLabel}>
+      <Button
+        variant="outline"
+        size="icon-2xs"
+        aria-label={rawToggleLabel}
+        onClick={() => setRawOutputItemId(showRawOutput ? null : item.id)}
+      >
+        {showRawOutput ? <MessagesSquare /> : <Braces />}
+      </Button>
+    </TooltipWrapper>
   );
 
+  const content =
+    messages && !showRawOutput ? (
+      <div className="h-full overflow-y-auto">
+        <ExperimentMessagesViewer
+          key={item.id}
+          input={messages.input}
+          output={messages.output}
+          hiddenOutputKeys={messages.hiddenOutputKeys}
+          actions={
+            <>
+              {rawToggle}
+              <CopyButton
+                text={copyText}
+                message="Successfully copied output"
+                tooltipText="Copy output"
+                variant="outline"
+                size="icon-2xs"
+              />
+            </>
+          }
+        />
+      </div>
+    ) : (
+      <div className="flex h-full flex-col">
+        {messages && <div className="flex justify-end pb-1">{rawToggle}</div>}
+        <div ref={highlighterRef} className="min-h-0 flex-1">
+          <SyntaxHighlighter
+            data={transformedOutput as object}
+            preserveKey={preserveKey}
+            maxHeight={maxHeight}
+          />
+        </div>
+      </div>
+    );
+
   if (!media.length) {
-    return highlighter;
+    return content;
   }
 
   return (
     <MediaProvider media={media}>
-      <div className="flex flex-col gap-2">
+      <div className="flex h-full flex-col gap-2">
         <AttachmentsList media={media} />
-        {highlighter}
+        <div className="min-h-0 flex-1">{content}</div>
       </div>
     </MediaProvider>
   );
@@ -105,15 +193,6 @@ const SingleExperimentSection: React.FC<SingleExperimentSectionProps> = ({
   const showGoToTraces =
     activeItem && traceExist(activeItem) && traceVisible(activeItem);
 
-  const [outputMaxHeight, setOutputMaxHeight] = useState("700px");
-  const handleOutputResize = useCallback((node: HTMLDivElement) => {
-    // 40px = SyntaxHighlighterLayout header (h-10)
-    const available = node.clientHeight - 40;
-    setOutputMaxHeight(`${Math.max(available, 100)}px`);
-  }, []);
-  const { ref: outputRef } =
-    useObserveResizeNode<HTMLDivElement>(handleOutputResize);
-
   const renderRunContent = (item: ExperimentItem, idx: number) => {
     const assertions = item.assertion_results ?? [];
 
@@ -131,13 +210,12 @@ const SingleExperimentSection: React.FC<SingleExperimentSectionProps> = ({
 
     return (
       <>
-        <div ref={outputRef} className="min-h-0 flex-1 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-hidden">
           {item.output && (
             <ExperimentRunOutput
               item={item}
               projectId={projectId}
               preserveKey={`eval-suite-sidebar-output-${sectionIdx}-${idx}`}
-              maxHeight={outputMaxHeight}
             />
           )}
         </div>

@@ -82,12 +82,7 @@ class Dashboard:
 
     @property
     def type(self) -> Optional[str]:
-        """Dashboard type: ``"multi_project"`` for project-metric charts,
-        or ``"experiments"`` for experiment evaluation charts.
-
-        The type constrains which widget types are allowed (see
-        :class:`~opik.api_objects.dashboard.types.WidgetType`).
-        """
+        """Deprecated: the dashboard type is ignored. Any widget fits any dashboard."""
         return self._type
 
     @property
@@ -162,7 +157,7 @@ class Dashboard:
             raise exceptions.DashboardValidationError(
                 "size must contain both 'w' and 'h' keys"
             )
-        validation.validate_widget_for_dashboard(widget_dict, self._type)
+        validation.validate_widget(widget_dict)
         validation.inject_project_id(widget_dict, self._project_id)
 
         resolved_section_id = (
@@ -256,7 +251,7 @@ class Dashboard:
                     widget["config"] = {}
                 widget["config"].update(config_dict)
 
-            validation.validate_widget_for_dashboard(widget, self._type)
+            validation.validate_widget(widget)
             self._commit_config()
 
     def add_section(self, title: str) -> str:
@@ -286,7 +281,7 @@ class Dashboard:
         section_dicts = copy.deepcopy(validation.as_section_dicts(sections))
         for section in section_dicts:
             for widget in section.get("widgets", []):
-                validation.validate_widget_for_dashboard(widget, self._type)
+                validation.validate_widget(widget)
                 validation.inject_project_id(widget, self._project_id)
         with self._atomic_config():
             self._config["sections"] = section_dicts

@@ -7,7 +7,9 @@ import com.comet.opik.api.PromptType;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode;
+import com.comet.opik.api.evaluators.LlmAsJudgeModelApi;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
+import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.resources.v1.events.tools.GetTraceSpansTool;
 import com.comet.opik.api.resources.v1.events.tools.MediaCategory;
@@ -21,8 +23,11 @@ import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.WorkspaceNameService;
+import com.comet.opik.domain.cost.ModelPriceService;
+import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.evaluation.EvaluationRecorder;
 import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
@@ -31,11 +36,15 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryTestUtils;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsQuestion;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsRequest;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
+import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.openai.OpenAiDecisionsClient;
 import com.comet.opik.infrastructure.llm.openrouter.decisions.OpenRouterDecisionsClient;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
+import com.comet.opik.utils.HttpStatusRetryability;
 import com.comet.opik.utils.JsonUtils;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -48,8 +57,10 @@ import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.ServerErrorException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +93,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -97,6 +110,10 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class OnlineScoringLlmAsJudgeScorerTest {
+
+    // Built-in prices only, as before organization prices: every scorer test charges the bundled price table.
+    private final ModelPriceService modelPriceService = mock(ModelPriceService.class,
+            invocation -> Mono.just(PriceLayers.BUILT_IN_ONLY));
 
     @Mock
     private OnlineScoringConfig onlineScoringConfig;
@@ -126,15 +143,21 @@ class OnlineScoringLlmAsJudgeScorerTest {
     private com.comet.opik.domain.attachment.AttachmentService attachmentService;
     @Mock
     private OpenRouterDecisionsClient decisionsClient;
+    @Mock
+    private OpenAiDecisionsClient openAiDecisionsClient;
+    @Mock
+    private OnlineScoringStatusService scoringStatusService;
 
     private MockedStatic<UserFacingLoggingFactory> mockedFactory;
+    private Logger userFacingLogger;
     private OnlineScoringLlmAsJudgeScorer scorer;
 
     @BeforeEach
     void setUp() {
         mockedFactory = mockStatic(UserFacingLoggingFactory.class);
+        userFacingLogger = mock(Logger.class);
         mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
-                .thenReturn(mock(org.slf4j.Logger.class));
+                .thenReturn(userFacingLogger);
 
         OnlineScoringConfig.StreamConfiguration streamConfig = new OnlineScoringConfig.StreamConfiguration();
         streamConfig.setScorer("llm_as_judge");
@@ -160,6 +183,20 @@ class OnlineScoringLlmAsJudgeScorerTest {
         lenient().when(onlineScoringConfig.getAttachmentFetchMaxRetries()).thenReturn(5);
         lenient().when(onlineScoringConfig.getAttachmentFetchRetryDelay()).thenReturn(Duration.milliseconds(300));
 
+        lenient()
+                .when(scoringStatusService.recordRetrying(any(), any(), any(), anyBoolean(), any(), anyInt(),
+                        anyInt()))
+                .thenReturn(Mono.empty());
+        lenient().when(scoringStatusService.recordFailed(any(), any(), any(), anyBoolean(), any()))
+                .thenReturn(Mono.empty());
+        lenient().when(scoringStatusService.recordSkipped(any(), any(), any(), anyBoolean(), any()))
+                .thenReturn(Mono.empty());
+        lenient().when(scoringStatusService.clear(any(), any(), any())).thenReturn(Mono.empty());
+
+        lenient().when(onlineEvaluationRecorder.begin(
+                any(Trace.class), any(), any(), any(), any(), any()))
+                .thenReturn(EvaluationRecorder.NOOP);
+
         ToolRegistry toolRegistry = new ToolRegistry(Set.of(
                 stubTool(GetTraceSpansTool.NAME, "{}"),
                 stubTool(ReadTool.NAME, "{}")));
@@ -168,6 +205,8 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 LlmModelRegistryTestUtils.bundledRegistry());
         TraceCompressor traceCompressor = new TraceCompressor();
 
+        lenient().when(decisionsClient.provider()).thenReturn(LlmProvider.OPEN_ROUTER);
+        lenient().when(openAiDecisionsClient.provider()).thenReturn(LlmProvider.OPEN_AI);
         scorer = new OnlineScoringLlmAsJudgeScorer(
                 onlineScoringConfig,
                 serviceTogglesConfig,
@@ -184,7 +223,9 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 opikConfiguration,
                 onlineEvaluationRecorder,
                 attachmentService,
-                new DecisionScoringService(decisionsClient, llmProviderFactory));
+                new DecisionScoringService(Set.of(decisionsClient, openAiDecisionsClient), llmProviderFactory),
+                scoringStatusService,
+                modelPriceService);
     }
 
     @AfterEach
@@ -264,7 +305,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
                     PromptType.MUSTACHE,
                     hasExperimentId ? UUID.randomUUID() : null,
                     "ws-name-1",
-                    null);
+                    null, null);
         }
     }
 
@@ -806,7 +847,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             var message = new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null);
             var traceAttachment = com.comet.opik.api.attachment.AttachmentInfo.builder()
                     .entityId(trace.id())
                     .entityType(com.comet.opik.api.attachment.EntityType.TRACE)
@@ -905,6 +946,28 @@ class OnlineScoringLlmAsJudgeScorerTest {
             // Completes without error, and with nothing to store there is no store call.
             assertThatCode(() -> scorer.score(message).block()).doesNotThrowAnyException();
             verify(feedbackScoreService, never()).scoreBatchOfTraces(any());
+            verify(scoringStatusService).recordSkipped(message.trace(), message.workspaceId(), message.ruleId(), false,
+                    Reason.NO_SCORE);
+            verify(scoringStatusService, never()).clear(any(), any(), any());
+        }
+
+        @Test
+        void storingEveryScoreClearsTheRuleStatus() {
+            var message = buildScoringMessage(JsonUtils.readValue(EVALUATOR_JSON, LlmAsJudgeCode.class));
+
+            lenient().when(onlineScoringConfig.getAgenticToolsThresholdTokens()).thenReturn(1_000_000);
+            lenient().when(llmProviderFactory.getLlmProvider("gpt-test")).thenReturn(LlmProvider.OPEN_AI);
+            when(llmProviderFactory.getStructuredOutputStrategy("gpt-test"))
+                    .thenReturn(new ToolCallingStrategy());
+            lenient().when(spanService.getByTraceIds(any())).thenReturn(Flux.empty());
+            when(aiProxyService.scoreTrace(any(), any(), any()))
+                    .thenReturn(ChatResponse.builder().aiMessage(AiMessage.aiMessage(LLM_RESPONSE)).build());
+            when(feedbackScoreService.scoreBatchOfTraces(any())).thenReturn(Mono.empty());
+
+            scorer.score(message).block();
+
+            verify(scoringStatusService).clear(message.trace(), message.workspaceId(), message.ruleId());
+            verify(scoringStatusService, never()).recordSkipped(any(), any(), any(), anyBoolean(), any());
         }
 
         private TraceToScoreLlmAsJudge buildScoringMessage(LlmAsJudgeCode code) {
@@ -917,7 +980,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             return new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null);
         }
     }
 
@@ -925,6 +988,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
     class DecisionModelScoringTests {
 
         private static final String JEV_MODEL = "~typesafe/jev-latest";
+        private static final String LUNA_MODEL = "gpt-6-luna";
 
         private static final String JEV_EVALUATOR_JSON = """
                 {
@@ -980,6 +1044,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             // No chat judge, no tool loop, and no span fetch: the template doesn't reference spans.
             verifyNoInteractions(aiProxyService);
             verifyNoInteractions(spanService);
+            verify(scoringStatusService).clear(message.trace(), message.workspaceId(), message.ruleId());
         }
 
         @ParameterizedTest(name = "probability={0} → score={1}")
@@ -1005,6 +1070,8 @@ class OnlineScoringLlmAsJudgeScorerTest {
 
             assertThat(captureStoredScores()).extracting(FeedbackScoreBatchItem::name)
                     .containsExactly("answer_relevant");
+            verify(scoringStatusService).recordSkipped(message.trace(), message.workspaceId(), message.ruleId(), false,
+                    Reason.NO_SCORE);
         }
 
         @Test
@@ -1042,22 +1109,28 @@ class OnlineScoringLlmAsJudgeScorerTest {
                             .toList())
                     .build();
 
-            scorer.score(buildJevMessage(code, "question", "answer")).block();
+            var message = buildJevMessage(code, "question", "answer");
+
+            scorer.score(message).block();
 
             verifyNoInteractions(decisionsClient);
             verify(feedbackScoreService, never()).scoreBatchOfTraces(any());
+            verify(scoringStatusService).recordSkipped(message.trace(), message.workspaceId(), message.ruleId(), false,
+                    Reason.NO_SCORE);
         }
 
         @Test
         void promptOverContextLimitIsSkippedWithoutCallingTheModel() {
             // 4 chars per token (set in setUp): this answer alone is over the 32k-token limit.
             var message = buildJevMessage("question",
-                    RandomStringUtils.secure().nextAlphanumeric(DecisionScoringService.MAX_CONTEXT_TOKENS * 4 + 1));
+                    RandomStringUtils.secure().nextAlphanumeric(DecisionModels.JEV_MAX_CONTEXT_TOKENS * 4 + 1));
 
             scorer.score(message).block();
 
             verifyNoInteractions(decisionsClient);
             verify(feedbackScoreService, never()).scoreBatchOfTraces(any());
+            verify(scoringStatusService).recordSkipped(message.trace(), message.workspaceId(), message.ruleId(), false,
+                    Reason.NO_SCORE);
         }
 
         @Test
@@ -1067,6 +1140,22 @@ class OnlineScoringLlmAsJudgeScorerTest {
             when(decisionsClient.decide(any(), any())).thenReturn(Mono.error(failure));
 
             assertThatThrownBy(() -> scorer.score(message).block()).isSameAs(failure);
+        }
+
+        @Test
+        void regionRefusalIsDroppedAsPermanentAndLogsItsOwnReason() {
+            var message = buildJevMessage("question", "answer");
+            var refusal = new ProviderRequestRefusedException(
+                    ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU);
+            when(decisionsClient.decide(any(), any())).thenReturn(Mono.error(refusal));
+
+            assertThatThrownBy(() -> scorer.score(message).block())
+                    .isInstanceOfSatisfying(BadRequestException.class, error -> assertThat(
+                            HttpStatusRetryability.isPermanent(error.getResponse().getStatus())).isTrue())
+                    .hasMessage(refusal.getMessage());
+            verify(userFacingLogger).error("Scoring request refused, {} '{}', rule '{}', reason '{}'",
+                    "traceId", message.trace().id(), message.ruleName(), refusal.getMessage());
+            verify(feedbackScoreService, never()).scoreBatchOfTraces(any());
         }
 
         @ParameterizedTest(name = "templateHasSpans={0} → fetch={1}")
@@ -1086,6 +1175,57 @@ class OnlineScoringLlmAsJudgeScorerTest {
             // Unlike chat models on OpenRouter, a decisions model never takes the agentic path, so the
             // tool-calling provider alone doesn't trigger the fetch.
             assertThat(scorer.shouldFetchSpans(message)).isEqualTo(expected);
+        }
+
+        @Test
+        void gpt6LunaRuleOnTheDecisionsApiScoresThroughOpenAi() {
+            var lunaConfig = LlmProviderClientApiConfig.builder()
+                    .apiKey(RandomStringUtils.secure().nextAlphanumeric(16))
+                    .provider(LlmProvider.OPEN_AI)
+                    .build();
+            when(llmProviderFactory.getClientApiConfig(anyString(), eq(LUNA_MODEL))).thenReturn(lunaConfig);
+            var requestCaptor = ArgumentCaptor.forClass(DecisionsRequest.class);
+            when(openAiDecisionsClient.decide(requestCaptor.capture(), eq(lunaConfig)))
+                    .thenReturn(Mono.just(response(Map.of("q0", 0.93, "q1", 0.2))));
+
+            scorer.score(buildJevMessage(lunaCode(LlmAsJudgeModelApi.DECISIONS), "question", "answer")).block();
+
+            assertThat(requestCaptor.getValue().model()).isEqualTo(LUNA_MODEL);
+            assertThat(requestCaptor.getValue().questions()).containsOnlyKeys("q0", "q1");
+            assertThat(captureStoredScores())
+                    .extracting(FeedbackScoreBatchItem::name, score -> score.value().intValue())
+                    .containsExactly(tuple("answer_relevant", 1), tuple("answer_correct", 0));
+            // Picking the client asks every client for its provider, in the set's unspecified order.
+            verify(decisionsClient, never()).decide(any(), any());
+            verifyNoInteractions(aiProxyService);
+        }
+
+        @Test
+        void gpt6LunaRuleWithoutApiStaysOnTheChatJudge() {
+            lenient().when(onlineScoringConfig.getAgenticToolsThresholdTokens()).thenReturn(1_000_000);
+            lenient().when(llmProviderFactory.getLlmProvider(anyString())).thenReturn(LlmProvider.OPEN_AI);
+            lenient().when(llmProviderFactory.getStructuredOutputStrategy(anyString()))
+                    .thenReturn(new ToolCallingStrategy());
+            lenient().when(spanService.getByTraceIds(any())).thenReturn(Flux.empty());
+            when(aiProxyService.scoreTrace(any(), argThat(params -> LUNA_MODEL.equals(params.name())), any()))
+                    .thenReturn(ChatResponse.builder().aiMessage(AiMessage.aiMessage("""
+                            {"answer_relevant": {"score": true, "reason": "on topic"},
+                             "answer_correct": {"score": false, "reason": "wrong"}}
+                            """)).build());
+
+            scorer.score(buildJevMessage(lunaCode(null), "question", "answer")).block();
+
+            assertThat(captureStoredScores()).extracting(FeedbackScoreBatchItem::name)
+                    .containsExactly("answer_relevant", "answer_correct");
+            verifyNoInteractions(decisionsClient);
+            verifyNoInteractions(openAiDecisionsClient);
+        }
+
+        private LlmAsJudgeCode lunaCode(LlmAsJudgeModelApi api) {
+            var code = JsonUtils.readValue(JEV_EVALUATOR_JSON, LlmAsJudgeCode.class);
+            return code.toBuilder()
+                    .model(code.model().toBuilder().name(LUNA_MODEL).api(api).build())
+                    .build();
         }
 
         private List<FeedbackScoreBatchItem> captureStoredScores() {
@@ -1123,7 +1263,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             return new TraceToScoreLlmAsJudge(
                     trace, UUID.randomUUID(), UUID.randomUUID().toString(), code,
                     UUID.randomUUID().toString(), UUID.randomUUID().toString(), null, Map.of(),
-                    PromptType.MUSTACHE, null, null, null);
+                    PromptType.MUSTACHE, null, null, null, null);
         }
     }
 
@@ -1256,7 +1396,6 @@ class OnlineScoringLlmAsJudgeScorerTest {
         void recordsTheFailedEvaluationOnceAndDoesNotFallBackWhenTheSpansCannotBeFetched() {
             var message = suiteMessage(List.of("judge-b"));
             stubJudgeRouting();
-            when(serviceTogglesConfig.isOnlineScoringTracingEnabled()).thenReturn(true);
             var monitored = new MonitoredEvaluation();
             when(onlineEvaluationRecorder.begin(any(Trace.class), any(), any(), anyString(), any(), any()))
                     .thenReturn(monitored);
@@ -1278,7 +1417,6 @@ class OnlineScoringLlmAsJudgeScorerTest {
         void monitorsEachJudgeAttemptOnItsOwnTrace() {
             var message = suiteMessage(List.of("judge-b"));
             stubJudgeRouting();
-            when(serviceTogglesConfig.isOnlineScoringTracingEnabled()).thenReturn(true);
             var judgeA = new MonitoredEvaluation();
             var judgeB = new MonitoredEvaluation();
             when(onlineEvaluationRecorder.begin(any(Trace.class), any(), any(), eq("judge-a"), any(), any()))
@@ -1323,8 +1461,13 @@ class OnlineScoringLlmAsJudgeScorerTest {
             when(feedbackScoreService.scoreBatchOfTraces(scoresCaptor.capture())).thenReturn(Mono.empty());
             when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
 
-            scorer.onRetired(message, new ClientErrorException("Incorrect API key provided", 401)).block();
+            var failureMessage = RandomStringUtils.secure().nextAlphanumeric(20);
+            var failure = new ClientErrorException(failureMessage, 401);
 
+            scorer.onRetired(message, failure).block();
+
+            verify(scoringStatusService).recordFailed(message.trace(), message.workspaceId(), message.ruleId(), true,
+                    Reason.AUTHENTICATION);
             assertThat(scoresCaptor.getValue())
                     .extracting(FeedbackScoreBatchItem::name)
                     .containsExactly("Is polite", "Is short");
@@ -1334,18 +1477,35 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 assertThat(item.categoryName()).isEqualTo(TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY);
                 assertThat(item.reason())
                         .contains("judge-a, judge-b")
-                        .contains("Incorrect API key provided");
+                        .contains(failureMessage);
             });
             verify(testSuiteAssertionCounterService, times(1))
                     .decrementAndFinishIfComplete(message.workspaceId(), message.experimentId());
         }
 
         @Test
-        void retiredOnlineScoringRuleMessageIsLeftAlone() {
+        void retiredOnlineScoringRuleMessageOnlyRecordsTheFailure() {
             var message = suiteMessage(null).toBuilder().categoryName(null).build();
+            var failure = new ClientErrorException(RandomStringUtils.secure().nextAlphanumeric(20), 401);
 
-            scorer.onRetired(message, new ClientErrorException("invalid x-api-key", 401)).block();
+            scorer.onRetired(message, failure).block();
 
+            verify(scoringStatusService).recordFailed(message.trace(), message.workspaceId(), message.ruleId(), false,
+                    Reason.AUTHENTICATION);
+            verifyNoInteractions(feedbackScoreService, testSuiteAssertionCounterService);
+        }
+
+        @Test
+        void aFailedDeliveryTheStreamWillRetryIsRecordedAsRetrying() {
+            var message = suiteMessage(null);
+            var failure = new ServerErrorException(RandomStringUtils.secure().nextAlphanumeric(20), 503);
+            var maxDeliveries = RandomUtils.secure().randomInt(2, 11);
+            var deliveryCount = RandomUtils.secure().randomInt(1, maxDeliveries);
+
+            scorer.onRetrying(message, failure, deliveryCount, maxDeliveries).block();
+
+            verify(scoringStatusService).recordRetrying(message.trace(), message.workspaceId(), message.ruleId(), true,
+                    Reason.SERVER_ERROR, deliveryCount, maxDeliveries);
             verifyNoInteractions(feedbackScoreService, testSuiteAssertionCounterService);
         }
 
@@ -1466,7 +1626,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
                 PromptType.MUSTACHE,
                 experimentId,
                 "ws-name-1",
-                null);
+                null, null);
     }
 
     /** Silences "unused import" on Span — used implicitly through Flux<Span>. */

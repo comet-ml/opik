@@ -9,6 +9,9 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.AgentBlueprint;
 import com.comet.opik.domain.AgentConfig;
 import com.comet.opik.domain.AgentConfigService;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -70,7 +73,10 @@ public class AgentConfigsResource {
 
         log.info("Creating config for project '{}'", request.projectName());
 
-        AgentBlueprint createdBlueprint = agentConfigService.createConfig(request).block();
+        AgentBlueprint createdBlueprint = agentConfigService.createConfig(request)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         log.info("Created config with blueprint '{}' for project '{}'", createdBlueprint.id(), request.projectName());
 
@@ -99,7 +105,10 @@ public class AgentConfigsResource {
 
         log.info("Creating blueprint from mask '{}' for project '{}'", maskId, projectId);
 
-        AgentBlueprint blueprint = agentConfigService.createBlueprintFromMask(projectId, maskId).block();
+        AgentBlueprint blueprint = agentConfigService.createBlueprintFromMask(projectId, maskId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         log.info("Created blueprint '{}' from mask '{}' for project '{}'", blueprint.id(), maskId, projectId);
 
@@ -129,7 +138,10 @@ public class AgentConfigsResource {
                 : request.projectName();
         log.info("Removing config keys for project '{}'", projectIdentifier);
 
-        AgentBlueprint blueprint = agentConfigService.removeConfigKeys(request).block();
+        AgentBlueprint blueprint = agentConfigService.removeConfigKeys(request)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         if (blueprint == null) {
             log.info("No config keys to remove for project '{}'", projectIdentifier);
@@ -163,7 +175,10 @@ public class AgentConfigsResource {
 
         log.info("Adding blueprint to config for project '{}'", request.projectName());
 
-        AgentBlueprint blueprint = agentConfigService.updateConfig(request).block();
+        AgentBlueprint blueprint = agentConfigService.updateConfig(request)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         log.info("Added blueprint '{}' to config for project '{}'", blueprint.id(), request.projectName());
 
@@ -277,12 +292,16 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response createOrUpdateEnvs(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigEnvUpdate.class))) @NotNull @Valid AgentConfigEnvUpdate request) {
 
         log.info("Creating or updating environments for project '{}'", request.projectId());
 
-        agentConfigService.createOrUpdateEnvs(request).block();
+        agentConfigService.createOrUpdateEnvs(request)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         return Response.noContent().build();
     }
@@ -294,6 +313,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response setEnvByBlueprintName(
             @PathParam("env_name") String envName,
             @PathParam("project_id") UUID projectId,
@@ -302,7 +322,10 @@ public class AgentConfigsResource {
         log.info("Setting environment '{}' to blueprint '{}' for project '{}'",
                 envName, request.blueprintName(), projectId);
 
-        agentConfigService.setEnvByBlueprintName(projectId, envName, request.blueprintName()).block();
+        agentConfigService.setEnvByBlueprintName(projectId, envName, request.blueprintName())
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
 
         return Response.noContent().build();
     }
@@ -313,6 +336,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "204", description = "Environment deleted"),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
     public Response deleteEnv(
             @PathParam("env_name") String envName,
             @PathParam("project_id") UUID projectId) {

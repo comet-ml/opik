@@ -26,6 +26,7 @@ import com.comet.opik.domain.DemoData;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
@@ -54,6 +55,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.AgentConfigValueAssertionUtils.assertConfigValue;
@@ -155,6 +157,41 @@ class AgentConfigsResourceTest {
     @AfterAll
     void tearDownAll() {
         wireMock.server().stop();
+    }
+
+    @Nested
+    @DisplayName("Required permissions")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissionsTest {
+
+        Stream<Arguments> environmentWrites() {
+            return Stream.of(
+                    Arguments.of("create or update", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.createOrUpdateEnvs(
+                                    factory.manufacturePojo(AgentConfigEnvUpdate.class), apiKey, workspaceName,
+                                    HttpStatus.SC_FORBIDDEN)),
+                    Arguments.of("set by blueprint name", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.setEnvByBlueprintName("prod",
+                                    UUID.randomUUID(), factory.manufacturePojo(AgentConfigEnvSetByName.class), apiKey,
+                                    workspaceName, HttpStatus.SC_FORBIDDEN)),
+                    Arguments.of("delete", (BiConsumer<String, String>) (apiKey,
+                            workspaceName) -> agentConfigsResourceClient.deleteEnv("prod", UUID.randomUUID(), apiKey,
+                                    workspaceName, HttpStatus.SC_FORBIDDEN)));
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("environmentWrites")
+        @DisplayName("Agent config environment writes return 403 when PROMPT_EDIT permission is denied")
+        void environmentWriteReturnsForbiddenWhenPermissionDenied(String endpoint,
+                BiConsumer<String, String> callExpectingForbidden) {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
+
+            callExpectingForbidden.accept(apiKey, workspaceName);
+        }
     }
 
     @Nested

@@ -55,9 +55,16 @@ export const LIST_OPERATORS: FilterOperator[] = [
   "is_not_empty",
 ];
 
+export const COMMENTS_OPERATORS: FilterOperator[] = [
+  "is_not_empty",
+  "is_empty",
+];
+
 export const FEEDBACK_SCORE_OPERATORS: FilterOperator[] = [
   ">=",
   "<=",
+  ">",
+  "<",
   "=",
   "is_not_empty",
   "is_empty",

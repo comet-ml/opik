@@ -18,7 +18,7 @@ import {
   resolveQuickFilterTarget,
   stringifyFilterValue,
 } from "@/v2/pages/LogsPage/TracesSpansTab/quickAttributeFilter";
-import { getPinnedChipsStorageKey } from "@/shared/filter-chips/hooks/useFilterChips";
+import { usePinnedChipIds } from "@/shared/filter-chips/hooks/useFilterChips";
 import {
   LOGS_DEFAULT_PINNED_CHIPS,
   LOGS_TABLE_ID,
@@ -39,17 +39,17 @@ const REDIRECT_HINT: Record<TRACE_DATA_TYPE, string> = {
 };
 
 const usePinChip = (type: TRACE_DATA_TYPE) => {
-  const [, setPinnedIds] = useLocalStorageState<string[]>(
-    getPinnedChipsStorageKey(LOGS_TABLE_ID[type]),
-    { defaultValue: LOGS_DEFAULT_PINNED_CHIPS[type] },
+  const [, setPinnedIds] = usePinnedChipIds(
+    LOGS_TABLE_ID[type],
+    LOGS_DEFAULT_PINNED_CHIPS[type],
   );
 
   return useCallback(
     (chipId: string) =>
-      setPinnedIds((prev = LOGS_DEFAULT_PINNED_CHIPS[type]) =>
+      setPinnedIds((prev) =>
         prev.includes(chipId) ? prev : [...prev, chipId],
       ),
-    [setPinnedIds, type],
+    [setPinnedIds],
   );
 };
 

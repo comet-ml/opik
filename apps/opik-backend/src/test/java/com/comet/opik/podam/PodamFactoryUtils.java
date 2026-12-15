@@ -17,6 +17,10 @@ import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.attachment.StartMultipartUploadRequest;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessage;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessageContent;
+import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.SpanField;
+import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.validation.InRange;
 import com.comet.opik.podam.manufacturer.AnnotationQueueAnnotatorViewManufacturer;
 import com.comet.opik.podam.manufacturer.AnnotationQueueAutomationManufacturer;
@@ -29,6 +33,7 @@ import com.comet.opik.podam.manufacturer.GuardrailCheckTypeManufacturer;
 import com.comet.opik.podam.manufacturer.JsonNodeTypeManufacturer;
 import com.comet.opik.podam.manufacturer.LlmAsJudgeMessageContentManufacturer;
 import com.comet.opik.podam.manufacturer.LlmAsJudgeMessageManufacturer;
+import com.comet.opik.podam.manufacturer.LlmAsJudgeModelParametersManufacturer;
 import com.comet.opik.podam.manufacturer.NumericalFeedbackDetailTypeManufacturer;
 import com.comet.opik.podam.manufacturer.ProjectConfigurationTypeManufacturer;
 import com.comet.opik.podam.manufacturer.PromptVersionManufacturer;
@@ -48,6 +53,7 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Pattern;
+import org.apache.commons.lang3.RandomStringUtils;
 import uk.co.jemos.podam.api.AttributeMetadata;
 import uk.co.jemos.podam.api.DataProviderStrategy;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -58,10 +64,12 @@ import uk.co.jemos.podam.typeManufacturers.AbstractTypeManufacturer;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static com.comet.opik.api.FeedbackDefinition.CategoricalFeedbackDefinition;
 import static com.comet.opik.api.FeedbackDefinition.NumericalFeedbackDefinition;
@@ -103,6 +111,9 @@ public class PodamFactoryUtils {
         strategy.addOrReplaceTypeManufacturer(Guardrail.class, GuardrailCheckTypeManufacturer.INSTANCE);
         strategy.addOrReplaceTypeManufacturer(VisibilityMode.class, getVisibilityModeManufacturer());
         strategy.addOrReplaceTypeManufacturer(ExperimentType.class, getExperimentTypeManufacturer());
+        strategy.addOrReplaceTypeManufacturer(SpanFilter.class, getSpanFilterManufacturer());
+        strategy.addOrReplaceTypeManufacturer(LlmAsJudgeModelParameters.class,
+                LlmAsJudgeModelParametersManufacturer.INSTANCE);
         strategy.addOrReplaceTypeManufacturer(Project.Configuration.class,
                 ProjectConfigurationTypeManufacturer.INSTANCE);
         strategy.addOrReplaceTypeManufacturer(LlmAsJudgeMessageContent.class,
@@ -132,6 +143,29 @@ public class PodamFactoryUtils {
             public ExperimentType getType(DataProviderStrategy dataProviderStrategy,
                     AttributeMetadata attributeMetadata, ManufacturingContext manufacturingContext) {
                 return ExperimentType.REGULAR;
+            }
+        };
+    }
+
+    /**
+     * Spans are sampled for online scoring before their trace is received, so automation rules reject the
+     * {@link SpanField#TRACE} filter. Random span filters leave it out, so the evaluators made from them are valid.
+     */
+    private static AbstractTypeManufacturer<SpanFilter> getSpanFilterManufacturer() {
+        var fields = Arrays.stream(SpanField.values())
+                .filter(field -> field != SpanField.TRACE)
+                .toList();
+        return new AbstractTypeManufacturer<>() {
+            @Override
+            public SpanFilter getType(DataProviderStrategy dataProviderStrategy,
+                    AttributeMetadata attributeMetadata, ManufacturingContext manufacturingContext) {
+                var random = ThreadLocalRandom.current();
+                return SpanFilter.builder()
+                        .field(fields.get(random.nextInt(fields.size())))
+                        .operator(Operator.values()[random.nextInt(Operator.values().length)])
+                        .key(RandomStringUtils.randomAlphanumeric(10))
+                        .value(RandomStringUtils.randomAlphanumeric(10))
+                        .build();
             }
         };
     }
