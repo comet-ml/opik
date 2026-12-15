@@ -4942,6 +4942,30 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("says what was changed when closing with changes not saved", async () => {
+      withRates();
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), { target: { value: "11" } });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(
+        await screen.findByText(
+          "The prices you changed here aren't saved yet.",
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+      fireEvent.change(rateInput("Web searches"), { target: { value: "10" } });
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Renegotiated" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(
+        await screen.findByText("The note you changed here isn't saved yet."),
+      ).toBeInTheDocument();
+    });
+
     it("removes a model's rate", async () => {
       withRates();
       renderTab(ADMIN);

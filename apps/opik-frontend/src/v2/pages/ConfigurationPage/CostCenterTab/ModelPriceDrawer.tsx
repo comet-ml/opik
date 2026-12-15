@@ -263,6 +263,13 @@ const rateLinesOf = (
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
 const FIELD_PROBLEM_INDEX = /^fields\[(\d+)\]/;
 
+const DISCARD_MESSAGES = {
+  prices: "The prices you changed here aren't saved yet.",
+  note: "The note you changed here isn't saved yet.",
+  pricesAndNote: "The prices and note you changed here aren't saved yet.",
+  other: "Your changes here aren't saved yet.",
+};
+
 // Literal classes, so Tailwind finds them: the picked kind takes its tag's colours from the table.
 const TYPE_TOGGLE_ON: Partial<Record<CatalogType, string>> = {
   override:
@@ -521,11 +528,37 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   };
 
   const hasUnsavedChanges = isDirty && canEdit;
+  // Names what changed, as EM does: the prices (rates among them), the note, both, or something else.
+  const discardMessage = () => {
+    const saved = loaded.row;
+    const isOtherChange =
+      (isNew && Boolean(model.trim() || provider.trim())) ||
+      kind !== (saved?.kind ?? "fixed") ||
+      (kind === "alias" &&
+        (aliasModel.trim() !== (saved?.alias_of?.model ?? "") ||
+          aliasProvider.trim() !== (saved?.alias_of?.provider ?? ""))) ||
+      hasOwnFieldEdit;
+    if (isOtherChange) return DISCARD_MESSAGES.other;
+    const next = buildRow();
+    const pricesChanged =
+      PRICE_FIELDS.some(
+        (field) =>
+          canonicalPrice(next[field]) !== canonicalPrice(saved?.[field]),
+      ) ||
+      (next.custom_rates !== undefined &&
+        JSON.stringify(canonicalRates(next.custom_rates)) !==
+          JSON.stringify(canonicalRates(saved?.custom_rates ?? [])));
+    const noteChanged = note.trim() !== (saved?.note ?? "").trim();
+    if (pricesChanged && noteChanged) return DISCARD_MESSAGES.pricesAndNote;
+    if (pricesChanged) return DISCARD_MESSAGES.prices;
+    if (noteChanged) return DISCARD_MESSAGES.note;
+    return DISCARD_MESSAGES.other;
+  };
   const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
     {
       condition: hasUnsavedChanges,
       title: "Discard your changes?",
-      description: "The prices and note you changed here aren't saved yet.",
+      description: hasUnsavedChanges ? discardMessage() : undefined,
       confirmText: "Discard",
       cancelText: "Keep editing",
       onLeave: () => setOpen(false),
