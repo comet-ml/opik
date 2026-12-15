@@ -77,6 +77,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
@@ -180,6 +181,11 @@ class EvaluationStartersResourceTest {
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
                                 // Lets a test log a trace whose id is dated far ahead, as older data can be.
                                 new CustomConfig("uuidValidation.auditOnly", "true"),
+                                // On so a caller who is shown masked data can be told apart; the test users hold
+                                // original_data_view.
+                                new CustomConfig("redaction.enabled", "true"),
+                                new CustomConfig("redaction.rules", """
+                                        [{"regex":"\\\\d{3}-\\\\d{3}-\\\\d{4}","replace":"[PHONE]"}]"""),
                                 new CustomConfig("evaluationStarters.minTraces", String.valueOf(MIN_TRACES)),
                                 new CustomConfig("evaluationStarters.maxSuggested", String.valueOf(MAX_SUGGESTED)),
                                 new CustomConfig("evaluationStarters.maxCases", String.valueOf(MAX_CASES)),
@@ -221,9 +227,11 @@ class EvaluationStartersResourceTest {
 
         ClientSupportUtils.config(client);
 
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, TEST_WORKSPACE, WORKSPACE_ID, USER);
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), OTHER_API_KEY, OTHER_WORKSPACE, OTHER_WORKSPACE_ID,
-                USER);
+        var seesOriginalData = List.of(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue());
+        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), API_KEY, TEST_WORKSPACE, WORKSPACE_ID,
+                USER, seesOriginalData);
+        AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), OTHER_API_KEY, OTHER_WORKSPACE,
+                OTHER_WORKSPACE_ID, USER, seesOriginalData);
         mockReportPath(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
         mockReportPath(OTHER_API_KEY, OTHER_WORKSPACE, OTHER_WORKSPACE_ID);
 
@@ -1794,15 +1802,15 @@ class EvaluationStartersResourceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class Permissions {
 
-        @Test
-        void everyEndpointWithoutProjectDataViewReturnsForbidden() {
+        @ParameterizedTest
+        @EnumSource(value = WorkspaceUserPermission.class, names = {"PROJECT_DATA_VIEW", "DATASET_CREATE"})
+        void everyClientEndpointWithoutEitherPermissionReturnsForbidden(WorkspaceUserPermission missing) {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+                    missing.getValue());
             var projectId = UUID.randomUUID();
             var buildId = UUID.randomUUID();
-            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
 
             List<Supplier<jakarta.ws.rs.core.Response>> calls = List.of(
                     () -> startersClient.callGetOffer(projectId, apiKey, workspaceName),
@@ -1812,8 +1820,7 @@ class EvaluationStartersResourceTest {
                             codeProposal(projectId, EvaluationStarter.GROUNDED), apiKey, workspaceName),
                     () -> startersClient.callStartBuild(starterBuild(projectId, EvaluationStarter.GROUNDED), apiKey,
                             workspaceName),
-                    () -> startersClient.callGetBuild(buildId, apiKey, workspaceName),
-                    () -> startersClient.callReportBuild(buildId, report, apiKey, workspaceName));
+                    () -> startersClient.callGetBuild(buildId, apiKey, workspaceName));
             for (var call : calls) {
                 try (var actualResponse = call.get()) {
                     assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
@@ -1822,16 +1829,43 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void createFromProposalWithoutDatasetCreateReturnsForbidden() {
+        void reportBuildWithoutProjectDataViewReturnsForbidden() {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.DATASET_CREATE.getValue());
+                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
+            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
 
-            try (var actualResponse = startersClient.callCreateFromProposal(
-                    codeProposal(UUID.randomUUID(), EvaluationStarter.GROUNDED), apiKey, workspaceName)) {
+            try (var actualResponse = startersClient.callReportBuild(UUID.randomUUID(), report, apiKey,
+                    workspaceName)) {
                 assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
             }
+        }
+
+        @Test
+        void startingAndReadingABuildWhenTheCallerIsShownMaskedDataReturnsForbidden() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            // A member of the same workspace who holds no original_data_view.
+            var apiKey = UUID.randomUUID().toString();
+            AuthTestUtils.mockTargetWorkspaceWithPermissions(wireMock.server(), apiKey, TEST_WORKSPACE, WORKSPACE_ID,
+                    USER, List.of());
+
+            List<Supplier<jakarta.ws.rs.core.Response>> calls = List.of(
+                    () -> startersClient.callStartBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                            apiKey, TEST_WORKSPACE),
+                    () -> startersClient.callGetBuild(build.id(), apiKey, TEST_WORKSPACE));
+            for (var call : calls) {
+                try (var actualResponse = call.get()) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+                    assertThat(actualResponse.readEntity(String.class))
+                            .contains(WorkspaceUserPermission.ORIGINAL_DATA_VIEW.getValue());
+                }
+            }
+            // The offer holds counts only, so it is still theirs to read.
+            assertThat(startersClient.getOffer(project.id(), apiKey, TEST_WORKSPACE).projectId())
+                    .isEqualTo(project.id());
         }
     }
 }

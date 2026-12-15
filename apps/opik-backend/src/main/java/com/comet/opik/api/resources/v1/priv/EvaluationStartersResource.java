@@ -13,6 +13,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.infrastructure.redaction.RedactionGuard;
 import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -67,7 +68,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "200", description = "Evaluation starters", content = @Content(schema = @Schema(implementation = EvaluationStarterOffer.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response get(@QueryParam("project_id") @NotNull UUID projectId) {
         requireEnabled();
         EvaluationStarterOffer offer = service.getOffer(projectId)
@@ -84,7 +85,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "204", description = "No Content"),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response dismiss(@QueryParam("project_id") @NotNull UUID projectId) {
         requireEnabled();
         service.dismiss(projectId);
@@ -98,7 +99,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "204", description = "No Content"),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response undoDismissal(@QueryParam("project_id") @NotNull UUID projectId) {
         requireEnabled();
         service.undoDismissal(projectId);
@@ -160,11 +161,12 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited
     public Response startBuild(
             @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterBuildRequest.class))) @NotNull @Valid EvaluationStarterBuildRequest request) {
         requireEnabled();
+        requireUnmaskedCaller();
         EvaluationStarterBuild build = service.startBuild(request);
 
         return Response.status(Response.Status.CREATED).entity(build).build();
@@ -176,10 +178,17 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "200", description = "Build", content = @Content(schema = @Schema(implementation = EvaluationStarterBuild.class))),
             @ApiResponse(responseCode = "404", description = "Build not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response getBuild(@PathParam("id") @NotNull UUID id) {
         requireEnabled();
+        requireUnmaskedCaller();
         return Response.ok(service.getBuild(id)).build();
+    }
+
+    // A build reads the project's traces with the workspace owner's key and answers with text written from them, so
+    // a caller who is shown masked data could read the original through it.
+    private void requireUnmaskedCaller() {
+        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(), "An evaluation starter build");
     }
 
     // Off reads as a deployment without the feature, so clients need one case for both.
