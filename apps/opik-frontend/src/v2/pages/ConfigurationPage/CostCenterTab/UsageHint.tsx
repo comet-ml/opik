@@ -8,9 +8,16 @@ const EXAMPLE_AMOUNT = 3;
 type UsageHintProps = {
   fields: ModelPriceFieldDef[];
   hasTokenPrices: boolean;
+  hasCacheRead: boolean;
+  hasCacheWrite: boolean;
 };
 
-const UsageHint: React.FC<UsageHintProps> = ({ fields, hasTokenPrices }) => {
+const UsageHint: React.FC<UsageHintProps> = ({
+  fields,
+  hasTokenPrices,
+  hasCacheRead,
+  hasCacheWrite,
+}) => {
   // A token field is counted inside the provider's own token counts, so only the others need a key a span sends.
   const sent = fields.filter((field) => field.unit !== "token");
   if (!sent.length) return null;
@@ -21,6 +28,12 @@ const UsageHint: React.FC<UsageHintProps> = ({ fields, hasTokenPrices }) => {
           ["prompt_tokens", 1200],
           ["completion_tokens", 400],
         ] as [string, number][])
+      : []),
+    ...(hasCacheRead
+      ? ([["cache_read_input_tokens", 300]] as [string, number][])
+      : []),
+    ...(hasCacheWrite
+      ? ([["cache_creation_input_tokens", 100]] as [string, number][])
       : []),
     ...sent.map((field): [string, number] => [field.field_key, EXAMPLE_AMOUNT]),
   ];
@@ -41,6 +54,9 @@ const UsageHint: React.FC<UsageHintProps> = ({ fields, hasTokenPrices }) => {
       <pre className="comet-code overflow-x-auto rounded-md bg-background px-3 py-2 text-foreground">
         {usage}
       </pre>
+      {(hasCacheRead || hasCacheWrite) && (
+        <p>Cached tokens are counted inside prompt_tokens.</p>
+      )}
       <p>Keys an integration reports under original_usage count too.</p>
     </ExpandableHint>
   );

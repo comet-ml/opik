@@ -1559,6 +1559,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           <UsageHint
             fields={formulaRates.map(({ field }) => field)}
             hasTokenPrices={lines.some((line) => Number(line.value) > 0)}
+            hasCacheRead={lines.some(
+              (line) =>
+                line.field === "cache_read_price" && Number(line.value) > 0,
+            )}
+            hasCacheWrite={lines.some(
+              (line) =>
+                line.field === "cache_write_price" && Number(line.value) > 0,
+            )}
           />
         )}
 
