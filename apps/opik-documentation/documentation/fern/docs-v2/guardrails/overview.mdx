@@ -21,7 +21,7 @@ Guardrails are real-time checks that run inline with your LLM calls to catch uns
 
 PII, Topic, prompt injection, and custom classifier rules, and the policies that hold them, are checked by Opik and are available to organizations on the Enterprise plan of Opik Cloud. Anywhere else, these checks fail closed: `validate` raises `GuardrailValidationError` rather than letting the text through. The LLM judge rule runs in the SDK instead.
 
-In a workspace, seeing policies and models, running checks, and logging their results need the **View guardrail policies** permission. Creating, changing, and deleting policies and models, including fine-tuning, need **Manage guardrail policies**. The default **Manage** and **Write** roles have both, and **Read** has the first. See [Roles and permissions](/administration/roles_and_permissions).
+In a workspace, the **Guardrails** page needs the **View guardrail policies** permission, and creating, changing, and deleting policies and models, including fine-tuning, needs **Manage guardrail policies**. The default **Manage** and **Write** roles have both, and **Read** has the first. Running checks from your application needs neither. See [Roles and permissions](/administration/roles_and_permissions).
 
 ## Concepts
 

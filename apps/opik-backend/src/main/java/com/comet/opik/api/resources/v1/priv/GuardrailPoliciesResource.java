@@ -89,11 +89,10 @@ public class GuardrailPoliciesResource {
     @Path("/{id}")
     @Operation(operationId = "getGuardrailPolicyById", summary = "Get guardrail policy by id", description = "Get guardrail policy by id", responses = {
             @ApiResponse(responseCode = "200", description = "Guardrail policy", content = @Content(schema = @Schema(implementation = GuardrailPolicy.class))),
-            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy view permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Guardrail policy not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
     @JsonView(GuardrailPolicy.View.Public.class)
-    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response getGuardrailPolicyById(@PathParam("id") UUID id) {
         guardrailsAccess.check();
 
@@ -104,10 +103,9 @@ public class GuardrailPoliciesResource {
     @Operation(operationId = "findGuardrailPolicies", summary = "Find guardrail policies", description = "Find guardrail policies in a workspace", responses = {
             @ApiResponse(responseCode = "200", description = "Guardrail policy page", content = @Content(schema = @Schema(implementation = GuardrailPolicyPage.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request: names is not a JSON array of strings", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy view permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
     @JsonView(GuardrailPolicy.View.Public.class)
-    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW)
     public Response findGuardrailPolicies(
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
             @QueryParam("size") @Min(1) @DefaultValue("10") int size,

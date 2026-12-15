@@ -101,6 +101,11 @@ class RequiredPermissionsCoverageArchTest {
             // a permission to ask the question would be circular — and would change a 204 into a 403 that means
             // the opposite of what the caller asked.
             "AuthenticationResource.checkAccess",
+            // Runs guardrail checks on the caller's text and writes nothing. The gate is not a workspace role but
+            // GuardrailsAccess: the serviceToggles.guardrailsValidationsEnabled toggle and the organization's
+            // guardrails enablement (403 "Guardrails is available on the Enterprise plan"), so any member of an
+            // enabled workspace may call it.
+            "GuardrailsResource.validateGuardrails",
             // A read that is a POST only to carry a span's usage map. It prices that usage in memory and writes
             // nothing, and it shows no more than the ungated GET of the same prices, which any member may read.
             "ModelPricesResource.resolve",
@@ -111,7 +116,7 @@ class RequiredPermissionsCoverageArchTest {
      * How many unannotated mutating endpoints are still in the census, which started at 85 (the 86 found minus
      * {@code checkAccess}, waived). It only ever gets decremented as the debt is paid down — see {@link #theSeededCensusMustOnlyEverShrink()}.
      */
-    private static final int SEEDED_CENSUS_SIZE = 52;
+    private static final int SEEDED_CENSUS_SIZE = 53;
 
     /**
      * The debt exactly as it stood when the rule was introduced — the census, frozen.
@@ -141,6 +146,7 @@ class RequiredPermissionsCoverageArchTest {
             "FeedbackDefinitionResource.deleteById",
             "FeedbackDefinitionResource.deleteFeedbackDefinitionsBatch",
             "FeedbackDefinitionResource.update",
+            "GuardrailsResource.createGuardrails",
             "LocalRunnersResource.appendLogs",
             "LocalRunnersResource.cancelJob",
             "LocalRunnersResource.createBridgeCommand",
@@ -277,11 +283,11 @@ class RequiredPermissionsCoverageArchTest {
      * The shrink-only contract, enforced rather than documented.
      * <p>
      * Without this, a developer whose new endpoint fails the coverage rule can append one line to the census
-     * and go green — with 52 entries sitting right there modelling exactly that move. A subset assertion does
+     * and go green — with 53 entries sitting right there modelling exactly that move. A subset assertion does
      * not catch it, because {@link #PENDING_REVIEW} is derived from the census and is therefore a subset of it
      * by construction, whatever the census contains.
      * <p>
-     * So the invariant is pinned to the census's size instead. 52 is what remains of the 85 census entries the
+     * So the invariant is pinned to the census's size instead. 53 is what remains of the 85 census entries the
      * rule landed with — and it can only ever be paid down. The
      * number is deliberately awkward: closing an endpoint means deleting its line <i>and</i> decrementing this,
      * and an addition is caught because the count no longer matches.

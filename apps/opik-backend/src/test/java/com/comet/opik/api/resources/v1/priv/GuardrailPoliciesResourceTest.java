@@ -334,27 +334,8 @@ class GuardrailPoliciesResourceTest {
         }
     }
 
-    Stream<Arguments> reads() {
-        return Stream.of(
-                Arguments.of("get", "/" + randomUUID()),
-                Arguments.of("find", ""));
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("reads")
-    @DisplayName("reading policies needs the guardrail policy view permission")
-    void readWithoutGuardrailPolicyViewPermissionIsForbidden(String endpoint, String path) {
-        var workspace = new Workspace(randomUUID().toString(), randomUUID().toString(), randomUUID().toString());
-        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), workspace.apiKey(), workspace.name(),
-                WorkspaceUserPermission.GUARDRAIL_POLICY_VIEW.getValue());
-
-        try (var response = request(workspace, path).get()) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-        }
-    }
-
     @Test
-    @DisplayName("a member with view but not update reads policies")
+    @DisplayName("a member without the guardrail policy update permission reads policies")
     void readWithoutGuardrailPolicyUpdatePermissionIsAllowed() {
         var workspace = newWorkspace();
         var created = create(workspace, piiPolicy("support-bot"));
