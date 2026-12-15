@@ -4852,6 +4852,21 @@ describe("CostCenterTab", () => {
         expect(screen.queryByLabelText("Unit")).toBeNull();
       });
 
+      it("counts the organization's custom fields toward the limit, with one being added", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        expect(screen.getByText("1 of 50 custom fields")).toBeInTheDocument();
+        fireEvent.blur(addPrice("tool_calls"));
+        fireEvent.click(
+          within(popover()).getByRole("button", { name: "Cancel" }),
+        );
+        fireEvent.change(rateInput("Tool calls"), { target: { value: "1" } });
+
+        expect(screen.getByText("2 of 50 custom fields")).toBeInTheDocument();
+      });
+
       it("offers no edit on a built-in field", () => {
         withRates();
         const loaded = shownList();
