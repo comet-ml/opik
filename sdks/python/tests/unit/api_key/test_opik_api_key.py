@@ -114,6 +114,10 @@ def test_parse_api_key__happy_path__wrong_padding(raw_key):
         "WyJ4Il0=",
         # base64 of '"x"' -- JSON, but not an attribute dict
         "Ingi",
+        # valid segment with its tail cut off (truncated copy)
+        "eyJiYXNlVXJsIjogImh0dHBzOi8vb3Bpay5leGFtcGxlLmNv",
+        # valid base64, but not valid UTF-8 (UnicodeDecodeError path)
+        "//79",
     ],
 )
 def test_parse_api_key__malformed_attributes(attr_string, capture_log):

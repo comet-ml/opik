@@ -70,7 +70,9 @@ PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES = (
 PARSE_API_KEY_TOO_MANY_PARTS = "Too many parts (%d) found in the Opik API key"
 
 PARSE_API_KEY_MALFORMED_ATTRIBUTES = (
-    "Can not parse the attributes encoded in the Opik API key"
+    "Can not parse the attributes encoded in the Opik API key, so the Opik URL "
+    "is not taken from the key. Check that the key was copied in full, or set "
+    "the URL with `url_override` or the OPIK_URL_OVERRIDE environment variable"
 )
 
 LLM_PROVIDER_RATE_LIMIT_ERROR_DETECTED_IN_EVALUATE_FUNCTION = "LLM provider rate limit error detected. We recommend reducing the amount of parallel requests by setting `task_threads` evaluation parameter to a smaller number"

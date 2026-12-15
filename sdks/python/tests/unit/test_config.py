@@ -264,3 +264,27 @@ def test_read_config_file_value_with_percent_sign(tmp_path, monkeypatch):
 
     with patch("builtins.open", wraps=io.open):
         assert OpikConfig().project_name == "100% coverage"
+
+
+@pytest.mark.parametrize(
+    "attr_string, expected_url_override",
+    [
+        # {"baseUrl": "https://opik.example.com/"}
+        (
+            "eyJiYXNlVXJsIjogImh0dHBzOi8vb3Bpay5leGFtcGxlLmNvbS8ifQ==",
+            "https://opik.example.com/opik/api/",
+        ),
+        ("!!!not-base64!!!", "https://www.comet.com/opik/api/"),
+        ("aGVsbG8=", "https://www.comet.com/opik/api/"),
+        ("WyJ4Il0=", "https://www.comet.com/opik/api/"),
+    ],
+)
+def test_opik_config__url_override_from_api_key_attributes(
+    monkeypatch, tmp_path, attr_string, expected_url_override
+):
+    monkeypatch.setenv("OPIK_CONFIG_PATH", str(tmp_path / "missing.config"))
+    monkeypatch.delenv("OPIK_URL_OVERRIDE", raising=False)
+
+    config = OpikConfig(api_key="abc123*" + attr_string)
+
+    assert config.url_override == expected_url_override
