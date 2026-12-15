@@ -38,8 +38,7 @@ async function lastLiveAnswer(test: string): Promise<LiveAnswer | undefined> {
 // Sends the test's calls to the real provider, and skips the test, with the
 // reason, when its key is not set. A failure after the provider's last answer
 // to this test was a failure of its own (rate limit, no credits, outage,
-// retired model) also skips it on pull requests; a live run (main) has no
-// proxy and fails on it, since the provider is what that run watches.
+// retired model) also skips it.
 export function liveLlm<C extends TestContext>(
   provider: Provider,
   reason: string,

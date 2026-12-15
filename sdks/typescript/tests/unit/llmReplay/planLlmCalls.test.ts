@@ -5,20 +5,21 @@ const recordings = () => true;
 const noRecordings = () => false;
 
 describe("planLlmCalls", () => {
-  it("replays on a pull request without keys, and live tests skip", () => {
+  it("replays without keys; live tests skip and requests without a recording fail", () => {
     const { plan, summary } = planLlmCalls({}, recordings);
 
     expect(plan).toEqual({
       openai: { mode: "replay", upstream: undefined, liveKey: undefined },
       anthropic: { mode: "replay", upstream: undefined, liveKey: undefined },
     });
-    expect(summary).toContain("live tests skip: no OPENAI_API_KEY");
+    expect(summary).toContain(
+      "no OPENAI_API_KEY: live tests skip, requests without a recording fail",
+    );
   });
 
-  it("replays on a pull request with keys, which only live tests use", () => {
+  it("replays with keys, which live tests and requests without a recording use", () => {
     const { plan } = planLlmCalls(
       {
-        OPIK_TEST_LLM_MODE: "replay",
         OPENAI_API_KEY: "k1",
         ANTHROPIC_API_KEY: "k2",
       },
@@ -29,17 +30,12 @@ describe("planLlmCalls", () => {
     expect(plan.anthropic).toMatchObject({ mode: "replay", liveKey: "k2" });
   });
 
-  it("starts no proxy on main and manual runs", () => {
-    const { plan, summary } = planLlmCalls(
-      { OPIK_TEST_LLM_MODE: "live", OPENAI_API_KEY: "k1" },
-      recordings,
-    );
+  it("proxies a provider that has a key and no recordings", () => {
+    const { plan } = planLlmCalls({ OPENAI_API_KEY: "k1" }, noRecordings);
 
-    expect(plan).toEqual({});
-    expect(summary).toContain("openai live");
-    expect(summary).toContain(
-      "anthropic off (no ANTHROPIC_API_KEY: its tests skip)",
-    );
+    expect(plan).toEqual({
+      openai: { mode: "replay", upstream: undefined, liveKey: "k1" },
+    });
   });
 
   it("leaves a provider with no key and no recordings to skip, and says why", () => {
@@ -93,11 +89,5 @@ describe("planLlmCalls", () => {
     expect(() =>
       planLlmCalls({ OPIK_TEST_LLM_RECORD: "missing" }, recordings),
     ).toThrow(/needs OPENAI_API_KEY or ANTHROPIC_API_KEY/);
-  });
-
-  it("refuses an unknown mode", () => {
-    expect(() =>
-      planLlmCalls({ OPIK_TEST_LLM_MODE: "stub" }, recordings),
-    ).toThrow(/must be replay or live/);
   });
 });

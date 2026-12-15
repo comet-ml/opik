@@ -17,14 +17,12 @@ declare module "vitest" {
 
 // Decides, per provider, where the integration suite's LLM calls go.
 //
-// OPIK_TEST_LLM_MODE=replay (the default; pull requests): tests answer from
-//   recordings, and a request with no recording fails the run, key or not.
-//   Only the tests that need the real provider (liveLlm.ts) call it, with its
-//   key; without the key they skip. A provider with neither key nor
+// By default (replay) tests answer from recordings. A request with no
+//   recording goes to the provider when its key is set, and fails the run
+//   when it is not. The tests that need the real provider (liveLlm.ts) always
+//   call it; without the key they skip. A provider with neither key nor
 //   recordings is not proxied: its tests skip on hasOpenAiApiKey() and
 //   friends.
-// OPIK_TEST_LLM_MODE=live (pushes to main, manual runs): no proxy; every call
-//   goes to the provider, and the tests whose key is missing skip.
 // OPIK_TEST_LLM_RECORD=missing (with a key): requests that have a recording
 //   replay it; the others go to the provider through the proxy, which saves
 //   the answer. OPIK_TEST_LLM_RECORD=all sends and saves every request.
@@ -32,10 +30,6 @@ export function planLlmCalls(
   env: NodeJS.ProcessEnv,
   hasRecordings: (provider: Provider) => boolean,
 ): { plan: ProxyPlan; summary: string } {
-  const mode = env.OPIK_TEST_LLM_MODE || "replay";
-  if (mode !== "replay" && mode !== "live") {
-    throw new Error(`OPIK_TEST_LLM_MODE must be replay or live, not ${mode}`);
-  }
   const record = env.OPIK_TEST_LLM_RECORD || undefined;
   if (record !== undefined && record !== "missing" && record !== "all") {
     throw new Error(
@@ -58,7 +52,7 @@ export function planLlmCalls(
           onlyMissing: record === "missing",
         };
       }
-    } else if (mode === "replay" && (liveKey || hasRecordings(provider))) {
+    } else if (liveKey || hasRecordings(provider)) {
       plan[provider] = { mode: "replay", upstream, liveKey };
     }
     const route = plan[provider];
@@ -66,10 +60,8 @@ export function planLlmCalls(
     const via = upstream && route ? ` via ${new URL(upstream).host}` : "";
     summary.push(
       route
-        ? `${provider} ${route.mode}${via}${route.liveKey ? " (live tests: on)" : ` (live tests skip: no ${apiKeyEnv})`}`
-        : liveKey
-          ? `${provider} live`
-          : `${provider} off (no ${apiKeyEnv}${mode === "replay" && !recording ? " and no recordings" : ""}: its tests skip)`,
+        ? `${provider} ${route.mode}${via}${route.liveKey ? " (live tests: on)" : ` (no ${apiKeyEnv}: live tests skip, requests without a recording fail)`}`
+        : `${provider} off (no ${apiKeyEnv}${recording ? "" : " and no recordings"}: its tests skip)`,
     );
   }
   if (recording && Object.keys(plan).length === 0) {
@@ -77,7 +69,7 @@ export function planLlmCalls(
       `OPIK_TEST_LLM_RECORD=${record} needs OPENAI_API_KEY or ANTHROPIC_API_KEY`,
     );
   }
-  const label = recording ? `record ${record}` : mode;
+  const label = recording ? `record ${record}` : "replay";
   return { plan, summary: `🧪 LLM calls (${label}): ${summary.join(", ")}` };
 }
 
@@ -119,6 +111,11 @@ export default async function setup(project: TestProject) {
     if (failed.length > 0) {
       console.warn(
         `⚠️ ${failed.length} live LLM request(s) failed on the provider's side:\n  ${failed.map((answer) => answer.description).join("\n  ")}`,
+      );
+    }
+    if (proxy.fallbacks.length > 0) {
+      console.warn(
+        `⚠️ ${proxy.fallbacks.length} LLM request(s) had no recording and went to the provider. The weekly recording refresh saves them; to record them now, run with OPIK_TEST_LLM_RECORD=missing:\n  ${[...new Set(proxy.fallbacks)].join("\n  ")}`,
       );
     }
     // A test can pass on a fallback path after an unanswered request, so the

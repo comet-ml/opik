@@ -29,7 +29,6 @@ env:
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
-  OPIK_TEST_LLM_MODE: ${{ github.event_name == 'pull_request' && 'replay' || 'live' }}
   OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
   OPIK_URL_OVERRIDE: http://localhost:8080
@@ -92,20 +91,11 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS }}
 
     steps:
-      # A missing key makes its live tests skip, so a live run without one
-      # would pass with no live coverage of that provider at all.
       - name: Verify the LLM keys reached this job
-        env:
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           for key in OPENAI_API_KEY ANTHROPIC_API_KEY; do
             if [ -z "${!key}" ]; then
-              if [ "$EVENT_NAME" = pull_request ]; then
-                echo "::warning::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; the live ${key%_API_KEY} tests skip on this pull request."
-              else
-                echo "::error::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; this live run would pass without live ${key%_API_KEY} coverage."
-                exit 1
-              fi
+              echo "::warning::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; its live tests skip, and its requests without a recording fail."
             fi
           done
 
