@@ -1077,10 +1077,20 @@ s3Config:
   s3BucketName: 'test-bucket'
   # Description: AWS S3 presign url timeout
   preSignUrlTimeoutSec: 60
-  # Description: Url for local MinIO or Aws
+  # Description: Endpoint of the object storage. Only used when the provider is s3-compatible; must include http:// or https://
   s3Url: http://localhost:9000
-  # Description: Whether installation uses MinIO or AWS S3
+  # Description: Deprecated, use OBJECT_STORAGE_PROVIDER and OBJECT_STORAGE_TRANSFER_MODE. Only read when both are unset:
+  #  true means s3-compatible + proxy, false means aws + direct
   isMinIO: true
+  # Default: derived from IS_MINIO. Set together with OBJECT_STORAGE_TRANSFER_MODE
+  # Description: Object storage API to talk to. Options: aws (endpoint resolved by the SDK, S3_URL ignored),
+  #  s3-compatible (MinIO, Ceph, GCS interoperability, ... reached at S3_URL with path-style addressing)
+  #  Left unset here so the tests that only set isMinIO cover the fallback
+  objectStorageProvider:
+  # Default: derived from IS_MINIO. Set together with OBJECT_STORAGE_PROVIDER
+  # Description: How file bytes reach clients. Options: direct (clients use presigned URLs and talk to the object storage,
+  #  which must be reachable from them), proxy (the backend carries the bytes)
+  objectStorageTransferMode:
 
 # Attachments configuration
 attachmentsConfig:

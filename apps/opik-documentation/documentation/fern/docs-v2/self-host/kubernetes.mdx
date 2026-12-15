@@ -229,7 +229,7 @@ clickhouse:
 
 ## Use S3 bucket for Opik
 
-The chart deploys MinIO by default and configures the backend for it (`S3_URL` points to the in-cluster MinIO and `IS_MINIO` stays `true`). To use S3 you must also set `minio.enabled: false`, otherwise the backend is not configured for S3 even when `S3_BUCKET` is set.
+The chart deploys MinIO by default and configures the backend for it (`S3_URL` points to the in-cluster MinIO, with `OBJECT_STORAGE_PROVIDER: s3-compatible` and `OBJECT_STORAGE_TRANSFER_MODE: proxy`). To use S3 you must also set `minio.enabled: false`, otherwise the backend is not configured for S3 even when `S3_BUCKET` is set.
 
 ### Using AWS key and secret keys
 
@@ -271,6 +271,39 @@ component:
       annotations:
         eks.amazonaws.com/role-arn: <your IAM Role arn>
 ```
+
+## Use another S3-compatible object storage
+
+For an S3-compatible store other than the bundled MinIO (an external MinIO, Ceph, Google Cloud Storage through its S3-compatible API, ...), set the provider to `s3-compatible` and point `S3_URL` at it. The URL must include `http://` or `https://`.
+
+```yaml wordWrap
+minio:
+  enabled: false
+
+component:
+  backend:
+    env:
+      OBJECT_STORAGE_PROVIDER: s3-compatible
+      OBJECT_STORAGE_TRANSFER_MODE: proxy
+      S3_URL: https://<your_storage_endpoint>
+      S3_BUCKET: <your_bucket_name>
+      S3_REGION: <region>
+      AWS_ACCESS_KEY_ID: <your access key>
+      AWS_SECRET_ACCESS_KEY: <your secret key>
+```
+
+`OBJECT_STORAGE_TRANSFER_MODE` controls how attachment bytes travel:
+
+| Value | Behavior | Requirements |
+| --- | --- | --- |
+| `proxy` | The backend uploads and downloads on behalf of clients. | None. |
+| `direct` | SDKs and browsers use presigned URLs and talk to the store themselves. | The store must be reachable from clients, and the bucket needs a CORS configuration that allows the Opik UI origin. Use an `https://` endpoint: a presigned URL grants access to whoever sees it. |
+
+`OBJECT_STORAGE_PROVIDER: aws` uses the endpoint the AWS SDK resolves for `S3_REGION` and ignores `S3_URL`.
+
+<Note>
+  `IS_MINIO` is deprecated. It is only read when `OBJECT_STORAGE_PROVIDER` and `OBJECT_STORAGE_TRANSFER_MODE` are both unset: `true` means `s3-compatible` + `proxy`, `false` means `aws` + `direct`. The two new settings must be set together.
+</Note>
 
 ## Configure ClickHouse force-merge (LWD reclaim)
 
