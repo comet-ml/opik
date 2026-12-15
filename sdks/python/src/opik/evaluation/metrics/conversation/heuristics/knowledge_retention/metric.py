@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
-from typing import Callable, List, Optional, Sequence, Set
+from typing import Callable, List, Optional, Sequence, Set, Tuple
 
 from opik.evaluation.metrics.conversation import types as conversation_types
 from opik.evaluation.metrics.conversation.conversation_thread_metric import (
@@ -63,13 +63,14 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 # semicolon ("I'm vegan, can you plan my dinners?").
 _CLAUSE_BOUNDARY = re.compile(r"[,;]\s+")
 
-# "May" is a month as well as a request word, so it only marks a request right
-# before "I" or "we" ("May I ...", "... may we ...").
+# "May" is a month as well as a request word, so it only marks a request at the
+# start of a clause and right before "I" or "we" ("May I ...", "..., may we ...").
+# Mid-clause ("When may I visit?") the "?" already marks the request.
 _AMBIGUOUS_REQUEST_KEYWORDS = {"may"}
 _FIRST_PERSON = {"i", "we"}
 
-# Words that open a question, used only for clauses of a sentence that ends
-# with "?", so that a relative clause ("..., which is cold.") is not a question.
+# Words that open a question, used only for clauses of a sentence with a "?",
+# so that a relative clause ("..., which is cold.") is not a question.
 _QUESTION_OPENERS = {
     "what",
     "when",
@@ -90,9 +91,11 @@ _QUESTION_OPENERS = {
     "will",
 }
 
-# In a turn that makes a request, a sentence made only of these words ("Hello
-# there.", "Thanks!") is a greeting or an acknowledgement, not a fact to retain.
-_GREETING_WORDS = {
+# In a turn that makes a request, a sentence or a kept lead-in made only of these
+# words is not a fact to retain: greetings and thanks ("Hello there.", "Thank you
+# so much.") and lead-ins before a request ("Also, ...", "Sorry, ...", "Quick
+# question, ...").
+_FILLER_WORDS = {
     "hello",
     "thanks",
     "thank",
@@ -103,6 +106,21 @@ _GREETING_WORDS = {
     "evening",
     "greetings",
     "cheers",
+    "much",
+    "very",
+    "again",
+    "everyone",
+    "also",
+    "actually",
+    "anyway",
+    "honestly",
+    "sorry",
+    "great",
+    "sure",
+    "quick",
+    "question",
+    "more",
+    "thing",
 }
 
 
@@ -170,7 +188,7 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
             if not content or not role:
                 continue
             if role == "user":
-                statements = self._drop_request_sentences(content)
+                statements = self._extract_statements(content)
                 # A turn with no fact words left ("Ok. Can you add bread?")
                 # must not take one of the ``turns_to_consider`` slots.
                 if not self._extract_terms([statements]):
@@ -219,41 +237,44 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
                 tokens.add(token)
         return tokens
 
-    def _drop_request_sentences(self, text: str) -> str:
+    def _extract_statements(self, text: str) -> str:
         """Return the facts stated in a user turn: each sentence loses the part
         from where a request starts, so a question in one sentence or clause no
         longer discards the facts stated next to it. In a turn that made a
-        request, a greeting-only sentence ("Hello there.") is dropped too, as
-        the whole turn used to be."""
+        request, a greeting or a lead-in left on its own ("Hello there.",
+        "Also,") is dropped too."""
         statements = []
         made_request = False
         for sentence in _SENTENCE_BOUNDARY.split(text):
-            statement = self._drop_request_clauses(sentence)
-            if statement.strip() != sentence.strip():
-                made_request = True
+            statement, sentence_made_request = self._drop_request_clauses(sentence)
+            made_request = made_request or sentence_made_request
             if statement:
                 statements.append(statement)
         if made_request:
             statements = [
-                statement
-                for statement in statements
-                if not self._is_greeting(statement)
+                statement for statement in statements if not self._is_filler(statement)
             ]
         return " ".join(statements)
 
-    def _drop_request_clauses(self, sentence: str) -> str:
+    def _drop_request_clauses(self, sentence: str) -> Tuple[str, bool]:
         """Return the clauses before the one that opens a request, the whole
         sentence if it has no request, or nothing if it is a request throughout
-        ("Italian food, please.")."""
+        ("Italian food, please."), and whether the sentence made a request."""
         if not sentence.strip():
-            return ""
+            return "", False
         is_question = "?" in sentence
         clauses = _CLAUSE_BOUNDARY.split(sentence)
         for index, clause in enumerate(clauses):
             if self._opens_request(clause, is_question):
-                statement = ", ".join(clauses[:index])
-                return "" if self._is_user_request(statement) else statement
-        return "" if self._is_user_request(sentence) else sentence
+                statement = ", ".join(
+                    kept for kept in clauses[:index] if not self._is_filler(kept)
+                )
+                if self._is_user_request(statement):
+                    return "", True
+                return statement, True
+        if self._is_user_request(sentence):
+            return "", True
+        return sentence, False
 
     def _opens_request(self, clause: str, is_question: bool) -> bool:
         tokens = self._normalizer(clause).split()
@@ -265,9 +286,9 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
             return True
         return tokens[0] in _FIRST_PERSON and _is_request_word(tokens, 1)
 
-    def _is_greeting(self, statement: str) -> bool:
+    def _is_filler(self, statement: str) -> bool:
         terms = self._extract_terms([statement])
-        return bool(terms) and terms <= _GREETING_WORDS
+        return bool(terms) and terms <= _FILLER_WORDS
 
     def _is_user_request(self, text: str) -> bool:
         if "?" in text:
@@ -283,4 +304,4 @@ def _is_request_word(tokens: List[str], index: int) -> bool:
         return False
     if token not in _AMBIGUOUS_REQUEST_KEYWORDS:
         return True
-    return index + 1 < len(tokens) and tokens[index + 1] in _FIRST_PERSON
+    return index == 0 and len(tokens) > 1 and tokens[1] in _FIRST_PERSON
