@@ -1,4 +1,5 @@
 import {
+  appliedRateLookup,
   builtInLookup,
   builtInsOf,
   catalogEntriesOf,
@@ -27,9 +28,11 @@ import {
   replaceOne,
   upsertMany,
 } from "./single";
+import type { CatalogEntry } from "./catalog";
 import type {
   ModelPriceCatalogEntry,
   ModelPriceRates,
+  ModelPriceRow,
   PriceField,
 } from "./types";
 
@@ -1143,5 +1146,47 @@ describe("matchingNames", () => {
       "openai",
       "anthropic",
     ]);
+  });
+});
+
+describe("appliedRateLookup", () => {
+  const entry = (
+    model: string,
+    provider: string,
+    row?: Partial<ModelPriceRow>,
+  ): CatalogEntry => ({
+    key: `${model}|${provider}`,
+    model,
+    provider,
+    type: row?.kind === "alias" ? "alias" : row ? "custom" : "default",
+    prices: {},
+    ...(row && { row: { model, provider, kind: "fixed", ...row } }),
+  });
+  const SEARCHES = [{ field_key: "web_search_requests", rate: "10" }];
+  const ALIAS = entry("team-llm", "", {
+    kind: "alias",
+    alias_of: { model: "acme-llm", provider: "" },
+  });
+
+  it("finds an alias's rate through the one provider that prices its target, when the span's provider doesn't", () => {
+    const lookup = appliedRateLookup([
+      ALIAS,
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+    ]);
+
+    expect(lookup(ALIAS, "web_search_requests")).toEqual({
+      rate: "10",
+      viaAlias: true,
+    });
+  });
+
+  it("finds none when two providers price the target, as the backend can't pick one", () => {
+    const lookup = appliedRateLookup([
+      ALIAS,
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+      entry("acme-llm", "together", { custom_rates: SEARCHES }),
+    ]);
+
+    expect(lookup(ALIAS, "web_search_requests")).toBeUndefined();
   });
 });
