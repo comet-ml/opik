@@ -5,22 +5,23 @@
  * - echo: basic echo function
  * - echo_config: echo with a configurable greeting (used in mask tests)
  *
- * Stays alive via setInterval to simulate a long-running server process.
+ * Runs on plain node against the built SDK (`npm run build`): no tsx download
+ * and no transpiling of the SDK sources at startup, so the agents register fast.
  */
 
-import { OpikClient as Opik } from "@/client/Client";
-import { track } from "@/decorators/track";
+import process from "node:process";
+import { Opik, track } from "../../../dist/index.js";
 
 const echo = track(
   { entrypoint: true, name: "echo", params: [{ name: "message", type: "string" }] },
-  async (message: string): Promise<string> => {
+  async (message) => {
     return `echo: ${message}`;
   }
 );
 
 const echo_config = track(
   { entrypoint: true, name: "echo_config", params: [{ name: "message", type: "string" }] },
-  async (message: string): Promise<string> => {
+  async (message) => {
     const client = new Opik();
     await client.createConfig({ greeting: "default-greeting" });
     const cfg = await client.getOrCreateConfig({
