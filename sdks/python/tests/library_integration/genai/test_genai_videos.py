@@ -33,7 +33,8 @@ pytestmark = [
     pytest.mark.usefixtures("use_us_central1_for_veo"),
 ]
 
-VIDEO_MODEL = "veo-3.1-fast-generate-preview"
+# The GA id: Vertex no longer serves the -preview Veo models (404 NOT_FOUND).
+VIDEO_MODEL = "veo-3.1-fast-generate-001"
 
 VIDEO_CONFIG = GenerateVideosConfig(
     duration_seconds=4,
