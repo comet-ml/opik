@@ -97,9 +97,14 @@ const rateBillingOf = (field: ModelPriceFieldDef) => {
     : "instead of Opik's built-in price";
 };
 
+const isCharged = (price?: string) => Number(price) > 0;
+
 const rateTermsOf = (rates: FormulaRate[]) =>
   rates
-    .filter(({ rate }) => isDecimal(canonicalPrice(rate)))
+    .filter(({ rate }) => {
+      const price = canonicalPrice(rate);
+      return isDecimal(price) && isCharged(price);
+    })
     .map(({ field, rate }, index) => ({
       field,
       sub: String(index + 1),
@@ -129,7 +134,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
         : tokens,
       ...termOf(field, saved, builtIn),
     };
-  });
+  }).filter(({ price }) => isCharged(price));
 
   return (
     <ExpandableHint
@@ -141,20 +146,23 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
         <mrow>
           <mtext>cost</mtext>
           <mo>=</mo>
-          <mfrac>
-            <mrow>
-              {terms.map(({ sub, price }, index) => (
-                <React.Fragment key={sub}>
-                  {index > 0 && <mo>+</mo>}
-                  <Variable letter="T" sub={sub} />
-                  <mo>·</mo>
-                  <mn>{price ? formatPrice(price) : "$0"}</mn>
-                </React.Fragment>
-              ))}
-            </mrow>
-            <mn>1,000,000</mn>
-          </mfrac>
-          {rateTerms.map(({ field, sub, rate }) => {
+          {terms.length > 0 && (
+            <mfrac>
+              <mrow>
+                {terms.map(({ sub, price }, index) => (
+                  <React.Fragment key={sub}>
+                    {index > 0 && <mo>+</mo>}
+                    <Variable letter="T" sub={sub} />
+                    <mo>·</mo>
+                    <mn>{formatPrice(price)}</mn>
+                  </React.Fragment>
+                ))}
+              </mrow>
+              <mn>1,000,000</mn>
+            </mfrac>
+          )}
+          {!terms.length && !rateTerms.length && <mn>$0</mn>}
+          {rateTerms.map(({ field, sub, rate }, index) => {
             const product = (
               <>
                 <Variable letter="N" sub={sub} />
@@ -164,7 +172,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
             );
             return (
               <React.Fragment key={field.field_key}>
-                <mo>+</mo>
+                {(terms.length > 0 || index > 0) && <mo>+</mo>}
                 {field.rate_per === 1 ? (
                   product
                 ) : (

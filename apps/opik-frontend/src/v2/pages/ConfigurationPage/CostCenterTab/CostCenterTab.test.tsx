@@ -1584,7 +1584,7 @@ describe("CostCenterTab", () => {
       );
     });
 
-    it("shows a free row's unset cache price as $0 and doesn't save it", async () => {
+    it("leaves a free row's prices out of the formula and doesn't save its cache price", async () => {
       catalogState.current = catalogOf(3, [
         overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
@@ -1604,8 +1604,9 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "How the cost is calculated" }),
       );
-      expect(screen.getByTestId("price-formula")).toHaveTextContent(
-        /Tcr\s*cache read tokens · \$0 because input is free/,
+      expect(screen.getByTestId("price-formula")).toHaveTextContent("cost=$0");
+      expect(screen.getByTestId("price-formula")).not.toHaveTextContent(
+        "cache read tokens",
       );
 
       fireEvent.change(screen.getByLabelText("Note"), {
@@ -1780,7 +1781,7 @@ describe("CostCenterTab", () => {
       });
     });
 
-    it("prices a new model's empty fields at $0 or the input price", () => {
+    it("leaves a new model's unpriced fields out of the formula, and bills cache at the input price", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
@@ -1790,9 +1791,9 @@ describe("CostCenterTab", () => {
       );
       const formula = screen.getByTestId("price-formula");
       expect(formula).toHaveTextContent(
-        "cost=Tin·$1.00+Tout·$0+Tcr·$1.00+Tcw·$1.001,000,000",
+        "cost=Tin·$1.00+Tcr·$1.00+Tcw·$1.001,000,000",
       );
-      expect(formula).toHaveTextContent(/Tout\s*output tokens · no price set/);
+      expect(formula).not.toHaveTextContent("output tokens");
     });
 
     it("says which cache prices fall back to the input price", () => {
@@ -4284,6 +4285,34 @@ describe("CostCenterTab", () => {
           "Last updated",
         ]);
       });
+    });
+
+    it("shows only the custom rate for a model priced by it alone", () => {
+      withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          ...loaded.rows,
+          {
+            id: "row-9",
+            model: "acme-transcribe",
+            provider: "",
+            kind: "fixed",
+            custom_rates: [{ field_key: "web_search_requests", rate: "4" }],
+          },
+        ],
+      });
+      renderTab(ADMIN);
+
+      openRow("acme-transcribe");
+      fireEvent.click(
+        screen.getByRole("button", { name: "How the cost is calculated" }),
+      );
+
+      const formula = screen.getByTestId("price-formula");
+      expect(formula).toHaveTextContent("cost=N1·$41,000");
+      expect(formula).not.toHaveTextContent("input tokens");
     });
 
     it("adds each custom rate to the cost formula", () => {
