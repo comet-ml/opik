@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, Callable, List
 from threading import Lock
 
+from opik_backend.job_credentials import KEY_ENVS as JOB_CREDENTIAL_KEY_ENVS
 from opik_backend.subprocess_log_config import SubprocessLogConfig
 
 logger = logging.getLogger(__name__)
@@ -211,6 +212,8 @@ class IsolatedSubprocessExecutor:
             dict: Complete environment dictionary for the subprocess
         """
         env = os.environ.copy()
+        for name in JOB_CREDENTIAL_KEY_ENVS:
+            env.pop(name, None)
         if env_vars:
             # Filter out None values and log them - subprocess.Popen requires all values to be strings
             for key, value in env_vars.items():

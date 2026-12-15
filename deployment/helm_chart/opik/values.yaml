@@ -423,6 +423,11 @@ component:
       # OPTSTUDIO_LLM_MAX_TOKENS: "8192"
       # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day)
       # RQ_WORKER_TTL_FAILURE: "86400"
+      # Key that decrypts the Opik API key in Optimization Studio jobs: base64 of
+      # 32 random bytes, shared with the backend only. Needed only when the
+      # backend runs with authentication. Set the previous key while rotating.
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY: ""
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY: ""
 
     # LLM provider API keys are no longer injected via environment variables.
     # Configure them per workspace in the Opik UI under "AI Providers" — the

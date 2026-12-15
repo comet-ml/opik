@@ -17,6 +17,11 @@ from typing import Any, Dict, Tuple, cast
 from opentelemetry import trace
 
 from opik_backend.executor_isolated import IsolatedSubprocessExecutor
+from opik_backend.job_credentials import (
+    JobCredentialError,
+    resolve_opik_api_key,
+    without_credentials,
+)
 from opik_backend.subprocess_logger import create_optimization_log_collector
 from opik_backend.studio import (
     OPIK_GATEWAY_BASE_URL,
@@ -134,7 +139,7 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
             "evaluation": {"metrics": [{"type": "...", "parameters": {...}}]},
             "optimizer": {"type": "gepa", "parameters": {...}}
         },
-        "opik_api_key": "optional-api-key-for-cloud"
+        "opik_api_key_enc": "optional encrypted API key for cloud (see job_credentials)"
     }
 
     Args:
@@ -151,7 +156,21 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
     with tracer.start_as_current_span("process_optimizer_job") as span:
         # Parse job message first (don't log raw args/kwargs - they contain API keys)
         job_message = _parse_job_message(args, kwargs)
-        context = OptimizationJobContext.from_job_message(job_message)
+        try:
+            opik_api_key = resolve_opik_api_key(job_message)
+        except JobCredentialError:
+            # Without the key the run can't reach the API to mark itself failed: the backend's
+            # stalled-run reaper is the backstop. The exception text never carries key material.
+            logger.error(
+                "Cannot read the job credential for optimization %s",
+                job_message.get("optimization_id"),
+            )
+            raise
+        context = OptimizationJobContext.from_job_message(
+            job_message, opik_api_key=opik_api_key
+        )
+        # The subprocess gets the key through env_vars only, never in its job data.
+        job_message = without_credentials(job_message)
 
         # Set span attributes for tracing
         span.set_attribute("optimization_id", str(context.optimization_id))
