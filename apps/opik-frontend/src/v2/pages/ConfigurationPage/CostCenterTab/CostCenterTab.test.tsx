@@ -5518,7 +5518,12 @@ describe("CostCenterTab", () => {
       expect(preview).toHaveTextContent(
         "Added field Platform fee (platform_fee), quoted per unit",
       );
-      expect(preview).toHaveTextContent("rate platform_fee not set → 0.5");
+      expect(preview).toHaveTextContent(
+        "rate platform_fee not set → $0.5 per unit",
+      );
+      expect(preview).toHaveTextContent(
+        "rate web_search_requests $10 → $12 per 1K requests",
+      );
       const { request } = mutateAsync.mock.lastCall![0];
       expect(request.fields).toEqual([
         {

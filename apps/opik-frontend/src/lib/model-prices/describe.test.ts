@@ -219,6 +219,73 @@ describe("describe", () => {
     );
   });
 
+  it("says what each rate in a dry-run result is quoted per, for saved and new fields", () => {
+    const searches = {
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+    };
+    const fee = {
+      field_key: "platform_fee",
+      label: "Platform fee",
+      category: "other" as const,
+      unit: "unit" as const,
+      rate_per: 1,
+    };
+    const rated = (
+      ...custom_rates: { field_key: string; rate: string }[]
+    ): ModelPriceRow => ({ ...GPT_4O, custom_rates });
+
+    expect(
+      describeReplaceResult(
+        {
+          version: 7,
+          saved: false,
+          created: [
+            {
+              model: "acme-search",
+              provider: "",
+              kind: "fixed",
+              custom_rates: [
+                { field_key: "web_search_requests", rate: "0.01" },
+              ],
+            },
+          ],
+          updated: [
+            {
+              before: rated({ field_key: "web_search_requests", rate: "10" }),
+              after: rated(
+                { field_key: "web_search_requests", rate: "12" },
+                { field_key: "platform_fee", rate: "0.5" },
+                { field_key: "unknown_key", rate: "2" },
+              ),
+            },
+            {
+              before: rated({ field_key: "web_search_requests", rate: "10" }),
+              after: rated(),
+            },
+          ],
+          deleted: [],
+          unchanged: 0,
+          fields_created: [fee],
+          warnings: [],
+        },
+        hasBuiltIn,
+        [searches],
+      ),
+    ).toMatchObject({
+      created: [
+        "acme-search on any provider: built-in token prices, if any · web_search_requests $0.01 per 1K requests",
+      ],
+      updated: [
+        "gpt-4o on openai: rate platform_fee not set → $0.5 per unit, rate unknown_key not set → 2, rate web_search_requests $10 → $12 per 1K requests",
+        "gpt-4o on openai: rate web_search_requests $10 per 1K requests → removed",
+      ],
+    });
+  });
+
   it("describes a dry-run result", () => {
     expect(
       describeReplaceResult(

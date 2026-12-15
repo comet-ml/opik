@@ -1,13 +1,20 @@
 import type {
   BuiltInPrice,
+  ModelPriceFieldDef,
   ModelPriceHistoryEntry,
+  ModelPriceRate,
   ModelPriceReplaceResult,
   ModelPriceRow,
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
 import { inheritedPrice, isSameRow, toEditableRow } from "./rows";
-import { describeFieldChanges, describeRawRate, fieldLabel } from "./fields";
+import {
+  describeFieldChanges,
+  describeRawRate,
+  fieldLabel,
+  findField,
+} from "./fields";
 import { describeRatePer } from "./units";
 
 export const PRICE_LABELS: Record<PriceField, string> = {
@@ -49,12 +56,29 @@ export const describeAliasTarget = (row: ModelPriceRow) => {
     : `${model}${SPANS_OWN_PROVIDER_SUFFIX}`;
 };
 
-export const describePrices = (row: ModelPriceRow) => {
+const perOf = (key: string, fields: ModelPriceFieldDef[]) => {
+  const field = findField(fields, key);
+  return field
+    ? ` per ${describeRatePer(field.rate_per, field.unit)}`
+    : undefined;
+};
+
+const describeRate = (rate: ModelPriceRate, fields: ModelPriceFieldDef[]) => {
+  const per = perOf(rate.field_key, fields);
+  return per ? `${rate.field_key} $${rate.rate}${per}` : describeRawRate(rate);
+};
+
+export const describePrices = (
+  row: ModelPriceRow,
+  fields: ModelPriceFieldDef[] = [],
+) => {
   const editable = toEditableRow(row);
   const parts = PRICE_FIELDS.filter((field) => editable[field]).map(
     (field) => `${PRICE_LABELS[field].toLowerCase()} ${editable[field]}`,
   );
-  const rates = (editable.custom_rates ?? []).map(describeRawRate);
+  const rates = (editable.custom_rates ?? []).map((rate) =>
+    describeRate(rate, fields),
+  );
   // Tokens then bill at Opik's built-in price, or nothing for a model it has no price for.
   if (!parts.length && rates.length)
     parts.push("built-in token prices, if any");
@@ -62,7 +86,11 @@ export const describePrices = (row: ModelPriceRow) => {
   return parts.length ? parts.join(" · ") : "built-in prices";
 };
 
-const describeRateChanges = (from: ModelPriceRow, to: ModelPriceRow) => {
+const describeRateChanges = (
+  from: ModelPriceRow,
+  to: ModelPriceRow,
+  fields: ModelPriceFieldDef[],
+) => {
   const before = new Map(
     (from.custom_rates ?? []).map((rate) => [rate.field_key, rate.rate]),
   );
@@ -72,23 +100,30 @@ const describeRateChanges = (from: ModelPriceRow, to: ModelPriceRow) => {
   const keys = [...new Set([...before.keys(), ...after.keys()])].sort();
   return keys
     .filter((key) => before.get(key) !== after.get(key))
-    .map(
-      (key) =>
-        `rate ${key} ${before.get(key) ?? "not set"} → ${
-          after.get(key) ?? "removed"
-        }`,
-    );
+    .map((key) => {
+      const was = before.get(key);
+      const now = after.get(key);
+      const per = perOf(key, fields);
+      if (!per) return `rate ${key} ${was ?? "not set"} → ${now ?? "removed"}`;
+      return now === undefined
+        ? `rate ${key} $${was}${per} → removed`
+        : `rate ${key} ${was === undefined ? "not set" : `$${was}`} → $${now}${per}`;
+    });
 };
 
-export const describeRowPrice = (row: ModelPriceRow) =>
+export const describeRowPrice = (
+  row: ModelPriceRow,
+  fields: ModelPriceFieldDef[] = [],
+) =>
   row.kind === "alias"
     ? `priced like ${describeAliasTarget(row)}`
-    : describePrices(row);
+    : describePrices(row, fields);
 
 export const describeChanges = (
   before: ModelPriceRow,
   after: ModelPriceRow,
   builtInOf: BuiltInOf,
+  fields: ModelPriceFieldDef[] = [],
 ): string[] => {
   const from = toEditableRow(before);
   const to = toEditableRow(after);
@@ -113,7 +148,7 @@ export const describeChanges = (
     lines.push(
       to.kind === "alias"
         ? `now priced like ${describeAliasTarget(to)}`
-        : `now has its own prices: ${describePrices(to)}`,
+        : `now has its own prices: ${describePrices(to, fields)}`,
     );
   } else if (to.kind === "alias") {
     if (describeAliasTarget(from) !== describeAliasTarget(to)) {
@@ -131,7 +166,7 @@ export const describeChanges = (
         );
       }
     });
-    lines.push(...describeRateChanges(from, to));
+    lines.push(...describeRateChanges(from, to, fields));
   }
   if (from.note !== to.note) {
     lines.push("note changed");
@@ -259,32 +294,41 @@ export const groupLoadedHistory = (
 export const describeReplaceResult = (
   result: ModelPriceReplaceResult,
   builtInOf: BuiltInOf,
-) => ({
-  created: result.created.map(
-    (row) => `${rowLabel(row)}: ${describeRowPrice(row)}`,
-  ),
-  updated: result.updated.map((change) => {
-    const changes = describeChanges(change.before, change.after, builtInOf);
-    return `${rowLabel(change.after)}: ${
-      changes.length ? changes.join(", ") : "no visible change"
-    }`;
-  }),
-  deleted: result.deleted.map((row) => rowLabel(row)),
-  fieldsCreated: (result.fields_created ?? []).map(
-    (field) =>
-      `${fieldLabel(field)}, quoted per ${describeRatePer(
-        field.rate_per,
-        field.unit,
-      )}`,
-  ),
-  fieldsUpdated: (result.fields_updated ?? []).map((change) => {
-    const changes = describeFieldChanges(change.before, change.after);
-    return `${fieldLabel(change.after)}: ${
-      changes.length ? changes.join(", ") : "no visible change"
-    }`;
-  }),
-  fieldsDeleted: (result.fields_deleted ?? []).map(fieldLabel),
-});
+  savedFields: ModelPriceFieldDef[] = [],
+) => {
+  const fields = [...(result.fields_created ?? []), ...savedFields];
+  return {
+    created: result.created.map(
+      (row) => `${rowLabel(row)}: ${describeRowPrice(row, fields)}`,
+    ),
+    updated: result.updated.map((change) => {
+      const changes = describeChanges(
+        change.before,
+        change.after,
+        builtInOf,
+        fields,
+      );
+      return `${rowLabel(change.after)}: ${
+        changes.length ? changes.join(", ") : "no visible change"
+      }`;
+    }),
+    deleted: result.deleted.map((row) => rowLabel(row)),
+    fieldsCreated: (result.fields_created ?? []).map(
+      (field) =>
+        `${fieldLabel(field)}, quoted per ${describeRatePer(
+          field.rate_per,
+          field.unit,
+        )}`,
+    ),
+    fieldsUpdated: (result.fields_updated ?? []).map((change) => {
+      const changes = describeFieldChanges(change.before, change.after);
+      return `${fieldLabel(change.after)}: ${
+        changes.length ? changes.join(", ") : "no visible change"
+      }`;
+    }),
+    fieldsDeleted: (result.fields_deleted ?? []).map(fieldLabel),
+  };
+};
 
 export const summarizeBatch = (counts: {
   added: number;

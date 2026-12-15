@@ -256,7 +256,11 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   };
 
   const described = preview
-    ? describeReplaceResult(preview.result, builtInLookup(builtIns))
+    ? describeReplaceResult(
+        preview.result,
+        builtInLookup(builtIns),
+        fieldsOf(list),
+      )
     : undefined;
   const changeCount = described
     ? described.created.length + described.updated.length
