@@ -1247,6 +1247,52 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void createFromProposalKeepsTwentyRealTurnsWhenExperimentRunsAreNewer() {
+            var project = createProject();
+            String threadId = randomText();
+            Instant base = Instant.now().minus(2, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+            // More real turns than a case keeps, then experiment runs on the same thread, newer than all of them.
+            var realTurns = IntStream.range(0, 22)
+                    .mapToObj(turn -> trace(project).toBuilder()
+                            .threadId(threadId)
+                            .startTime(base.plusSeconds(turn * 10L))
+                            .endTime(base.plusSeconds(turn * 10L + 5))
+                            .build())
+                    .toList();
+            var experimentRuns = IntStream.range(22, 25)
+                    .mapToObj(turn -> trace(project).toBuilder()
+                            .threadId(threadId)
+                            .source(Source.EXPERIMENT)
+                            .startTime(base.plusSeconds(turn * 10L))
+                            .endTime(base.plusSeconds(turn * 10L + 5))
+                            .build())
+                    .toList();
+            var last = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .startTime(base.plusSeconds(250))
+                    .endTime(base.plusSeconds(255))
+                    .build();
+            traceResourceClient.batchCreateTraces(
+                    Stream.of(realTurns, experimentRuns, List.of(last)).flatMap(List::stream).toList(), API_KEY,
+                    TEST_WORKSPACE);
+            var cases = List.of(traceCase(last.id()));
+            var readyBuild = readyBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                    readyReport(cases, List.of()));
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .flow(EvaluationStarterFlow.STARTER)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .build();
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(itemOfTrace(items(actualBuild.datasetId()), last).data().get("earlier_turns"))
+                    .isEqualTo(JsonUtils.valueToTree(realTurns.subList(2, 22).stream()
+                            .map(EvaluationStartersResourceTest::turn)
+                            .toList()));
+        }
+
+        @Test
         void createFromProposalKeepsATracesOwnEarlierTurnsField() {
             var project = createProject();
             String threadId = randomText();

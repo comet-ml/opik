@@ -417,6 +417,10 @@ public class EvaluationStarterService {
                 .projectId(trace.projectId())
                 .filters(List.of(
                         new TraceFilter(TraceField.THREAD_ID, Operator.EQUAL, null, trace.threadId()),
+                        // Only what the application logged, as for the cases themselves: a run of an experiment
+                        // on the same thread was never a turn of the user's conversation. In the query and not
+                        // after it, or such runs would take the place of real turns in the page.
+                        new TraceFilter(TraceField.SOURCE, Operator.EQUAL, null, Source.SDK.getValue()),
                         new TraceFilter(TraceField.END_TIME, Operator.LESS_THAN_EQUAL, null,
                                 trace.startTime().toString())))
                 .sortingFields(List.of(SortingField.builder()
@@ -429,9 +433,6 @@ public class EvaluationStarterService {
                 .build())
                 .map(page -> page.content().stream()
                         .filter(turn -> byStart.compare(turn, trace) < 0)
-                        // Only what the application logged, as for the cases themselves: a run of an experiment
-                        // on the same thread was never a turn of the user's conversation.
-                        .filter(EvaluationStarterService::isTheApplications)
                         .sorted(byStart)
                         .toList())
                 .map(turns -> turns.subList(Math.max(0, turns.size() - MAX_EARLIER_TURNS), turns.size()));
