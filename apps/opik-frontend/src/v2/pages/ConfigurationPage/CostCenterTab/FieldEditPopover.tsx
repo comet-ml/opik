@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
@@ -28,6 +28,7 @@ type FieldEditFormProps = {
   // The backend refuses a new unit or amount on a field a model rates, so only a field this save adds can change them.
   isNew: boolean;
   usedBy: number;
+  draft: React.MutableRefObject<FieldEdit | undefined>;
   onDone: (edit: FieldEdit) => void;
   onCancel: () => void;
 };
@@ -37,6 +38,7 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   field,
   isNew,
   usedBy,
+  draft,
   onDone,
   onCancel,
 }) => {
@@ -45,6 +47,18 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   const [ratePer, setRatePer] = useState(field.rate_per);
   const name = label.trim();
   const isValid = Boolean(name) && name.length <= MAX_LABEL_LENGTH;
+  const isChanged =
+    name !== field.label || unit !== field.unit || ratePer !== field.rate_per;
+
+  useEffect(() => {
+    draft.current =
+      isValid && isChanged
+        ? { label: name, unit, rate_per: ratePer }
+        : undefined;
+    return () => {
+      draft.current = undefined;
+    };
+  }, [draft, isValid, isChanged, name, unit, ratePer]);
 
   return (
     <>
@@ -115,7 +129,11 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
         <Button
           size="sm"
           disabled={!isValid}
-          onClick={() => onDone({ label: name, unit, rate_per: ratePer })}
+          onClick={() =>
+            isChanged
+              ? onDone({ label: name, unit, rate_per: ratePer })
+              : onCancel()
+          }
         >
           Done
         </Button>
@@ -124,7 +142,10 @@ const FieldEditForm: React.FC<FieldEditFormProps> = ({
   );
 };
 
-type FieldEditPopoverProps = Omit<FieldEditFormProps, "onCancel" | "field"> & {
+type FieldEditPopoverProps = Omit<
+  FieldEditFormProps,
+  "onCancel" | "field" | "draft"
+> & {
   field?: ModelPriceFieldDef;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -140,32 +161,42 @@ const FieldEditPopover: React.FC<FieldEditPopoverProps> = ({
   onDone,
   children,
   ...form
-}) => (
-  <Popover open={open} onOpenChange={onOpenChange}>
-    <PopoverAnchor asChild>{children}</PopoverAnchor>
-    <PopoverContent
-      align="start"
-      aria-label="Edit field"
-      className="flex w-72 flex-col gap-3 p-3"
-      onClick={(event) => event.stopPropagation()}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        onClosed();
-      }}
-    >
-      {field && (
-        <FieldEditForm
-          {...form}
-          field={field}
-          onDone={(edit) => {
-            onDone(edit);
-            onOpenChange(false);
-          }}
-          onCancel={() => onOpenChange(false)}
-        />
-      )}
-    </PopoverContent>
-  </Popover>
-);
+}) => {
+  // A unit picked and then a click into the rate box would otherwise be lost without a word, leaving the rate quoted
+  // per the wrong amount, so a click outside keeps the edit as Done does; only Cancel and Escape drop it.
+  const draft = useRef<FieldEdit | undefined>(undefined);
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverAnchor asChild>{children}</PopoverAnchor>
+      <PopoverContent
+        align="start"
+        aria-label="Edit field"
+        className="flex w-72 flex-col gap-3 p-3"
+        onClick={(event) => event.stopPropagation()}
+        onInteractOutside={() => {
+          if (draft.current) onDone(draft.current);
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onClosed();
+        }}
+      >
+        {field && (
+          <FieldEditForm
+            {...form}
+            field={field}
+            draft={draft}
+            onDone={(edit) => {
+              onDone(edit);
+              onOpenChange(false);
+            }}
+            onCancel={() => onOpenChange(false)}
+          />
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+};
 
 export default FieldEditPopover;

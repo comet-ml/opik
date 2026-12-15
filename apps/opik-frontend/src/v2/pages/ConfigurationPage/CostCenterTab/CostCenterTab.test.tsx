@@ -5119,6 +5119,38 @@ describe("CostCenterTab", () => {
         });
       });
 
+      it("keeps the editor's changes on a click outside, and drops them on Escape", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        fireEvent.blur(addPrice("tool_calls"));
+        await pick(screen.getByLabelText("Amount"), "1K");
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+        fireEvent.pointerDown(rateInput("Tool calls"));
+        fireEvent.click(rateInput("Tool calls"));
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Edit field" }),
+          ).toBeNull(),
+        );
+        expect(rateLine("Tool calls")).toHaveTextContent("/1K units");
+
+        fireEvent.click(
+          screen.getByRole("button", { name: "Priced per: 1K units" }),
+        );
+        await pick(screen.getByLabelText("Amount"), "1M");
+        fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("dialog", { name: "Edit field" }),
+          ).toBeNull(),
+        );
+        expect(rateLine("Tool calls")).toHaveTextContent("/1K units");
+      });
+
       it("opens a new field's editor once, as soon as its key is typed", () => {
         withRates();
         renderTab(ADMIN);
