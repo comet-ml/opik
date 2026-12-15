@@ -20,6 +20,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.io.Serializable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
@@ -53,6 +54,8 @@ public class CacheInterceptor implements MethodInterceptor {
     private final @NonNull CacheConfiguration cacheConfiguration;
     private final @NonNull LongCounter lookups;
     private final Map<String, Map<Result, Attributes>> lookupAttributes = new ConcurrentHashMap<>();
+    /** Each key expression compiled once: interpreting it again on every cached call costs CPU on hot paths. */
+    private final Map<String, Serializable> compiledKeys = new ConcurrentHashMap<>();
 
     public CacheInterceptor(@NonNull Provider<CacheManager> cacheManager,
             @NonNull CacheConfiguration cacheConfiguration, @NonNull Meter meter) {
@@ -342,7 +345,9 @@ public class CacheInterceptor implements MethodInterceptor {
             params.put("$" + parameters[i].getName(), value != null ? value : ""); // Null safety
         }
 
-        String evaluatedKey = Objects.requireNonNull(MVEL.evalToString(key, params),
+        var compiledKey = compiledKeys.computeIfAbsent(key, MVEL::compileExpression);
+        String evaluatedKey = Objects.requireNonNull(
+                Objects.toString(MVEL.executeExpression(compiledKey, params), null),
                 "Key expression cannot return be null");
         if (evaluatedKey.isEmpty() || evaluatedKey.equals("null")) {
             throw new IllegalArgumentException("Key expression cannot return an empty string");

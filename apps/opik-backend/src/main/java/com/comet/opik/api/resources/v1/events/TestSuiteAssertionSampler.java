@@ -116,6 +116,19 @@ public class TestSuiteAssertionSampler {
             return;
         }
 
+        // The judge model, and so the workspace's providers, matter only for traces of a test suite dataset. With
+        // none in the batch, every path below only decrements the counter of each trace's experiment.
+        if (completeTraces.stream()
+                .noneMatch(trace -> getMetadataString(trace, TestSuiteMetadataKeys.DATASET_ID).isPresent())) {
+            decrementIncomplete
+                    .then(Flux.fromIterable(completeTraces)
+                            .flatMap(trace -> decrementAssertionCounterForTrace(trace, tracesBatch.workspaceId()))
+                            .then())
+                    .contextWrite(reactiveContext)
+                    .block();
+            return;
+        }
+
         var connectedProviders = getConnectedProviders(tracesBatch.workspaceId());
         var judgeModels = SupportedJudgeProvider.resolveModels(connectedProviders);
         String modelName = judgeModels.stream().findFirst()
