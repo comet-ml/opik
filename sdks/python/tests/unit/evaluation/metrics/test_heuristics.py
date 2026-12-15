@@ -929,6 +929,60 @@ def test_chrf_metric__non_positive_char_order__raises_value_error(char_order):
         ChrF(char_order=char_order, track=False)
 
 
+def test_chrf_metric__word_order__computes_chrf_plus_plus():
+    # word_order used to be stored and never read: ChrF(word_order=2) returned
+    # the plain chrF score, so the documented chrF++ setup silently scored as
+    # chrF. The expected value is sacrebleu's chrF++ for this pair
+    # (sentence_chrf(..., word_order=2) / 100), where plain chrF is 0.7425.
+    result = ChrF(track=False, word_order=2).score(
+        output="Paris is the capital of France.",
+        reference="The capital of France is Paris.",
+    )
+
+    assert result.value == pytest.approx(0.7057, abs=1e-4)
+
+
+def test_chrf_metric__word_order__changes_the_score():
+    output = "Paris is the capital of France."
+    reference = "The capital of France is Paris."
+
+    word_unigrams = ChrF(track=False, word_order=1).score(
+        output=output, reference=reference
+    )
+    word_bigrams = ChrF(track=False, word_order=2).score(
+        output=output, reference=reference
+    )
+
+    assert word_unigrams.value != pytest.approx(word_bigrams.value)
+
+
+def test_chrf_metric__word_order_identical_short_strings__score_is_one():
+    # Orders neither side can produce must not drag an identical pair below
+    # 1.0, matching the effective-order handling of the character orders.
+    result = ChrF(track=False, word_order=2).score(
+        output="hi there", reference="hi there"
+    )
+
+    assert result.value == pytest.approx(1.0)
+
+
+def test_chrf_metric__word_order_no_overlap__score_is_zero():
+    result = ChrF(track=False, word_order=2).score(output="aaa", reference="bbb")
+
+    assert result.value == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("word_order", ["2", 2.0, None, True])
+def test_chrf_metric__non_integer_word_order__raises_value_error(word_order):
+    with pytest.raises(ValueError, match="word_order must be an integer"):
+        ChrF(word_order=word_order, track=False)
+
+
+def test_chrf_metric__negative_word_order__raises_value_error():
+    with pytest.raises(ValueError, match="word_order must be at least 0"):
+        ChrF(word_order=-1, track=False)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
