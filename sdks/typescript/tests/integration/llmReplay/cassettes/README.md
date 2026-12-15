@@ -11,5 +11,5 @@ around each answer is synthetic: an `openai` file says so in
 message. They pin the request the SDK builds and give the tests an answer to
 work with, and say nothing about a provider's wire format or model: the live run
 on `main` covers that, and the log-probabilities test calls OpenAI on pull
-requests. Recording with `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` set replaces
-them with real ones.
+requests. The Record LLM Answers workflow with `record: all` replaces them with
+real ones.

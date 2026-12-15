@@ -54,7 +54,7 @@ describe("planLlmCalls", () => {
   it("records only the providers that have a key", () => {
     const { plan } = planLlmCalls(
       {
-        OPIK_TEST_LLM_RECORD: "true",
+        OPIK_TEST_LLM_RECORD: "all",
         OPENAI_API_KEY: "k1",
         OPENAI_BASE_URL: "http://up",
       },
@@ -62,13 +62,36 @@ describe("planLlmCalls", () => {
     );
 
     expect(plan).toEqual({
-      openai: { mode: "record", upstream: "http://up", liveKey: "k1" },
+      openai: {
+        mode: "record",
+        upstream: "http://up",
+        liveKey: "k1",
+        onlyMissing: false,
+      },
     });
+  });
+
+  it("records only the requests that have no recording", () => {
+    const { plan } = planLlmCalls(
+      { OPIK_TEST_LLM_RECORD: "missing", OPENAI_API_KEY: "k1" },
+      recordings,
+    );
+
+    expect(plan.openai?.onlyMissing).toBe(true);
+  });
+
+  it("refuses an unknown record value", () => {
+    expect(() =>
+      planLlmCalls(
+        { OPIK_TEST_LLM_RECORD: "true", OPENAI_API_KEY: "k1" },
+        recordings,
+      ),
+    ).toThrow(/must be missing or all/);
   });
 
   it("refuses to record without a key", () => {
     expect(() =>
-      planLlmCalls({ OPIK_TEST_LLM_RECORD: "true" }, recordings),
+      planLlmCalls({ OPIK_TEST_LLM_RECORD: "missing" }, recordings),
     ).toThrow(/needs OPENAI_API_KEY or ANTHROPIC_API_KEY/);
   });
 

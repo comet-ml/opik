@@ -26,9 +26,21 @@ describe("LLM record/replay proxy", () => {
   // Workers send the real key when recording and a placeholder when replaying.
   const workerKey = new Map<LlmProxy, string>();
 
-  const start = async (mode: "record" | "replay", liveKey?: string) => {
+  const start = async (
+    mode: "record" | "replay",
+    liveKey?: string,
+    onlyMissing?: boolean,
+  ) => {
     const proxy = await startLlmProxy(
-      { openai: { mode, upstream: upstreamUrl, liveKey } },
+      {
+        openai: {
+          mode,
+          upstream: upstreamUrl,
+          // A recording run always has the real key: the workers send it.
+          liveKey: liveKey ?? (mode === "record" ? SECRET : undefined),
+          onlyMissing,
+        },
+      },
       new CassetteStore(dir, [SECRET]),
     );
     proxies.push(proxy);
@@ -104,6 +116,55 @@ describe("LLM record/replay proxy", () => {
     expect(await replayed.json()).toEqual({ answer: "from the model" });
     expect(upstreamCalls).toHaveLength(1);
     expect(replaying.misses).toEqual([]);
+  });
+
+  it("records only new requests and keeps existing recordings when asked to", async () => {
+    await post(await start("record"), { model: "m", input: "hi" });
+    const before = fs.readFileSync(path.join(dir, "openai", recordings()[0]));
+    upstreamReply = { status: 200, body: { answer: "a new answer" } };
+
+    const proxy = await start("record", undefined, true);
+    const kept = await post(proxy, { model: "m", input: "hi" });
+    const added = await post(proxy, { model: "m", input: "bye" });
+
+    expect(await kept.json()).toEqual({ answer: "from the model" });
+    expect(await added.json()).toEqual({ answer: "a new answer" });
+    expect(upstreamCalls).toHaveLength(2);
+    expect(recordings()).toHaveLength(2);
+    expect(
+      fs
+        .readFileSync(path.join(dir, "openai", recordings()[0]))
+        .equals(before) ||
+        fs
+          .readFileSync(path.join(dir, "openai", recordings()[1]))
+          .equals(before),
+    ).toBe(true);
+    expect(proxy.used("openai").size).toBe(2);
+  });
+
+  it("lists the requests of a recording run whose answer could not be saved", async () => {
+    upstreamReply = { status: 429, body: { error: { message: "slow down" } } };
+    const proxy = await start("record");
+
+    await post(proxy, { model: "m", input: "hi" });
+    expect(proxy.unrecorded("openai")).toHaveLength(1);
+
+    upstreamReply = { status: 200, body: { answer: "from the model" } };
+    await post(proxy, { model: "m", input: "hi" });
+    expect(proxy.unrecorded("openai")).toEqual([]);
+  });
+
+  it("lists a request whose new answer was not saved even when an old recording exists", async () => {
+    await post(await start("record"), { model: "m", input: "hi" });
+    upstreamReply = { status: 500, body: { error: { message: "down" } } };
+
+    const all = await start("record");
+    await post(all, { model: "m", input: "hi" });
+    const missing = await start("record", undefined, true);
+    await post(missing, { model: "m", input: "hi" });
+
+    expect(all.unrecorded("openai")).toHaveLength(1);
+    expect(missing.unrecorded("openai")).toEqual([]);
   });
 
   it("asks the provider once for identical requests in one recording run", async () => {
@@ -207,7 +268,7 @@ describe("LLM record/replay proxy", () => {
 
     expect(response.status).toBe(404);
     expect((await response.json()).error.message).toMatch(
-      /No recording for this openai request.*OPIK_TEST_LLM_RECORD=true/,
+      /No recording for this openai request.*OPIK_TEST_LLM_RECORD=missing/,
     );
     expect(proxy.misses).toHaveLength(1);
     expect(upstreamCalls).toHaveLength(1);
@@ -313,6 +374,18 @@ describe("LLM record/replay proxy", () => {
 
       expect(upstreamCalls).toHaveLength(1);
       expect(proxy.misses).toEqual([]);
+    });
+
+    it("never answers a recording run's own-key request from a recording", async () => {
+      await post(await start("record"), { model: "m" });
+      upstreamReply = { status: 401, body: { error: { message: "bad key" } } };
+      const proxy = await start("record", undefined, true);
+
+      const response = await post(proxy, { model: "m" }, "sk-wrong-key");
+
+      expect(response.status).toBe(401);
+      expect(upstreamCalls).toHaveLength(2);
+      expect(proxy.used("openai").size).toBe(0);
     });
 
     it.each(["replay", "record"] as const)(

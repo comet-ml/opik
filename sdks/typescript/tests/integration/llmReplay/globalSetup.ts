@@ -25,8 +25,9 @@ declare module "vitest" {
 //   friends.
 // OPIK_TEST_LLM_MODE=live (pushes to main, manual runs): no proxy; every call
 //   goes to the provider, and the tests whose key is missing skip.
-// OPIK_TEST_LLM_RECORD=true (with a key): calls go to the provider through
-//   the proxy, which saves each answer.
+// OPIK_TEST_LLM_RECORD=missing (with a key): requests that have a recording
+//   replay it; the others go to the provider through the proxy, which saves
+//   the answer. OPIK_TEST_LLM_RECORD=all sends and saves every request.
 export function planLlmCalls(
   env: NodeJS.ProcessEnv,
   hasRecordings: (provider: Provider) => boolean,
@@ -35,7 +36,13 @@ export function planLlmCalls(
   if (mode !== "replay" && mode !== "live") {
     throw new Error(`OPIK_TEST_LLM_MODE must be replay or live, not ${mode}`);
   }
-  const recording = env.OPIK_TEST_LLM_RECORD === "true";
+  const record = env.OPIK_TEST_LLM_RECORD || undefined;
+  if (record !== undefined && record !== "missing" && record !== "all") {
+    throw new Error(
+      `OPIK_TEST_LLM_RECORD must be missing or all, not ${record}`,
+    );
+  }
+  const recording = record !== undefined;
   const plan: ProxyPlan = {};
   const summary: string[] = [];
   for (const provider of Object.keys(PROVIDERS) as Provider[]) {
@@ -43,7 +50,14 @@ export function planLlmCalls(
     const liveKey = env[apiKeyEnv] || undefined;
     const upstream = env[baseUrlEnv];
     if (recording) {
-      if (liveKey) plan[provider] = { mode: "record", upstream, liveKey };
+      if (liveKey) {
+        plan[provider] = {
+          mode: "record",
+          upstream,
+          liveKey,
+          onlyMissing: record === "missing",
+        };
+      }
     } else if (mode === "replay" && (liveKey || hasRecordings(provider))) {
       plan[provider] = { mode: "replay", upstream, liveKey };
     }
@@ -60,10 +74,11 @@ export function planLlmCalls(
   }
   if (recording && Object.keys(plan).length === 0) {
     throw new Error(
-      "OPIK_TEST_LLM_RECORD=true needs OPENAI_API_KEY or ANTHROPIC_API_KEY",
+      `OPIK_TEST_LLM_RECORD=${record} needs OPENAI_API_KEY or ANTHROPIC_API_KEY`,
     );
   }
-  return { plan, summary: `🧪 LLM calls (${mode}): ${summary.join(", ")}` };
+  const label = recording ? `record ${record}` : mode;
+  return { plan, summary: `🧪 LLM calls (${label}): ${summary.join(", ")}` };
 }
 
 export default async function setup(project: TestProject) {
@@ -110,7 +125,19 @@ export default async function setup(project: TestProject) {
     // run fails here whatever the tests reported.
     if (proxy.misses.length > 0) {
       throw new Error(
-        `${proxy.misses.length} LLM request(s) had no recording. Record them with the provider key set and OPIK_TEST_LLM_RECORD=true:\n  ${[...new Set(proxy.misses)].join("\n  ")}`,
+        `${proxy.misses.length} LLM request(s) had no recording. Record them with the provider key set and OPIK_TEST_LLM_RECORD=missing:\n  ${[...new Set(proxy.misses)].join("\n  ")}`,
+      );
+    }
+    // Tests can pass on a fallback path here too; a run that leaves requests
+    // without a recording must not be pruned or committed as complete.
+    const unrecorded = planned.flatMap((provider) =>
+      plan[provider]!.mode === "record"
+        ? proxy.unrecorded(provider).map((key) => `${provider} ${key}`)
+        : [],
+    );
+    if (unrecorded.length > 0) {
+      throw new Error(
+        `${unrecorded.length} LLM request(s) got no answer that could be saved (a provider error, a rate limit or a refused write; see the test output):\n  ${unrecorded.join("\n  ")}`,
       );
     }
     if (process.env.OPIK_TEST_LLM_PRUNE === "true") {

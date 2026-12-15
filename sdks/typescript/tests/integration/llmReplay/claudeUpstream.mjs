@@ -6,7 +6,7 @@
 //   PORT=18400 node tests/integration/llmReplay/claudeUpstream.mjs
 //   OPENAI_API_KEY=unused OPENAI_BASE_URL=http://127.0.0.1:18400/v1 \
 //   ANTHROPIC_API_KEY=unused ANTHROPIC_BASE_URL=http://127.0.0.1:18400/v1 \
-//     OPIK_TEST_LLM_RECORD=true npm run test:integration
+//     OPIK_TEST_LLM_RECORD=all npm run test:integration
 //
 // Only the text of each answer is a model's, and there are no token
 // log-probabilities. The provider envelope around it is written here, so these

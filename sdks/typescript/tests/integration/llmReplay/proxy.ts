@@ -17,13 +17,24 @@ import {
 //   REPLAY_KEY, or no key: replay mode only. Answered from its recording;
 //               without one it fails, and the run with it. It never goes to
 //               the provider.
-//   other:      a key the test chose itself, or the real key in a recording
-//               run. Forwarded as sent, never with the real key swapped in;
-//               saved only in a recording run.
+//   the real key: a recording run. Answered as its mode says, and saved.
+//   other:      a key the test chose itself. Forwarded as sent, never with
+//               the real key swapped in, never answered from or saved to a
+//               recording.
 export type ProviderMode = "record" | "replay";
 
 export type ProxyPlan = Partial<
-  Record<Provider, { mode: ProviderMode; upstream?: string; liveKey?: string }>
+  Record<
+    Provider,
+    {
+      mode: ProviderMode;
+      upstream?: string;
+      liveKey?: string;
+      // Record mode: answer from a recording when there is one, so only new
+      // requests reach the provider and existing recordings stay as they are.
+      onlyMissing?: boolean;
+    }
+  >
 >;
 
 // The provider's answer to one request of a live test. A live test that fails
@@ -43,6 +54,10 @@ export interface LlmProxy {
   misses: string[];
   live: LiveAnswer[];
   used: (provider: Provider) => Set<string>;
+  // Recording run: requests whose answer this run could not save (rate limit,
+  // provider error, refused write). With onlyMissing, a request answered from
+  // an existing recording is not one of them.
+  unrecorded: (provider: Provider) => string[];
   close: () => Promise<void>;
 }
 
@@ -88,6 +103,7 @@ export async function startLlmProxy(
   const misses: string[] = [];
   const live: LiveAnswer[] = [];
   const used = new Map<Provider, Set<string>>();
+  const saved = new Set<string>();
   // A model does not answer the same request the same way twice, and replay
   // has one answer per request: a recording run asks once per request too.
   const asked = new Map<string, Promise<Reply>>();
@@ -162,6 +178,7 @@ export async function startLlmProxy(
           body: parseBody(reply.body),
         },
       });
+      saved.add(`${provider} ${key}`);
     }
     return reply;
   }
@@ -221,7 +238,11 @@ export async function startLlmProxy(
       );
     }
 
-    if (route.mode === "replay" && sentKey !== REPLAY_KEY && sentKey !== "") {
+    const ownKey =
+      route.mode === "replay"
+        ? sentKey !== REPLAY_KEY && sentKey !== ""
+        : sentKey !== route.liveKey;
+    if (ownKey) {
       return forward(provider, req, path, body);
     }
 
@@ -238,9 +259,14 @@ export async function startLlmProxy(
       // 404 and not 5xx: the AI SDK retries server errors with a backoff.
       return json(404, {
         error: {
-          message: `No recording for this ${provider} request (${method} ${path}, key ${key}). Record it with ${apiKeyEnv} set and OPIK_TEST_LLM_RECORD=true.`,
+          message: `No recording for this ${provider} request (${method} ${path}, key ${key}). Record it with ${apiKeyEnv} set and OPIK_TEST_LLM_RECORD=missing.`,
         },
       });
+    }
+
+    if (route.onlyMissing) {
+      const reply = recorded(provider, key);
+      if (reply) return reply;
     }
 
     const id = `${provider} ${key}`;
@@ -286,6 +312,12 @@ export async function startLlmProxy(
     misses,
     live,
     used: (provider) => used.get(provider) ?? new Set(),
+    unrecorded: (provider) =>
+      [...(used.get(provider) ?? [])].filter(
+        (key) =>
+          !saved.has(`${provider} ${key}`) &&
+          !(plan[provider]?.onlyMissing && store.read(provider, key)),
+      ),
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

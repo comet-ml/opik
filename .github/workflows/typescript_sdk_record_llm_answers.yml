@@ -1,0 +1,224 @@
+name: TypeScript SDK Record LLM Answers
+run-name: "Record TS SDK LLM answers on ${{ github.ref_name }} by @${{ github.actor }}"
+# Runs the integration suite with the provider keys and commits the recordings
+# that changed to the branch it was started on. See "LLM calls" in
+# sdks/typescript/design/TESTING.md.
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+    inputs:
+      record:
+        description: "missing: record only the requests that have no recording. all: record every request again."
+        type: choice
+        options:
+          - missing
+          - all
+        default: missing
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
+  OPIK_SENTRY_ENABLE: False
+  OPIK_ANALYTICS_ENABLE: False
+  OPIK_URL_OVERRIDE: http://localhost:8080
+jobs:
+  # Recordings reach the default branch only through a reviewed pull request.
+  check-branch:
+    name: Check the branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Refuse the default branch and tags
+        env:
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ] || [ "${REF#refs/heads/}" = "$REF" ]; then
+            echo "::error::Start this workflow on a pull request's branch, not on $REF."
+            exit 1
+          fi
+
+  build-opik:
+    needs: check-branch
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build_e2e_docker.yaml
+
+  record:
+    needs: build-opik
+    name: Record LLM answers
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
+      OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS }}
+      OPIK_TEST_LLM_RECORD: ${{ inputs.record }}
+      OPIK_TEST_LLM_PRUNE: "true"
+    steps:
+      - name: Verify the LLM keys reached this job
+        run: |
+          for key in OPENAI_API_KEY ANTHROPIC_API_KEY; do
+            if [ -z "${!key}" ]; then
+              echo "::error::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; its requests cannot be recorded."
+              exit 1
+            fi
+          done
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # A run queued behind another on the same branch would be refused at the
+      # push: stop before spending a full run.
+      - name: Check the branch is still at this commit
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          tip="$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)"
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::${BRANCH} moved since this run started (${GITHUB_SHA} -> ${tip:-deleted}); start it again."
+            exit 1
+          fi
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull Docker images from GHCR
+        env:
+          TAG: ${{ needs.build-opik.outputs.image_tag }}
+        run: |
+          docker pull "ghcr.io/comet-ml/opik/opik-backend:$TAG"
+          docker pull "ghcr.io/comet-ml/opik/opik-python-backend:$TAG"
+          docker tag "ghcr.io/comet-ml/opik/opik-backend:$TAG" ghcr.io/comet-ml/opik/opik-backend:latest
+          docker tag "ghcr.io/comet-ml/opik/opik-python-backend:$TAG" ghcr.io/comet-ml/opik/opik-python-backend:latest
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "26"
+
+      - name: Run latest Opik server
+        env:
+          OPIK_USAGE_REPORT_ENABLED: false
+          COMPOSE_BAKE: false
+          TOGGLE_RUNNERS_ENABLED: "true"
+          OPIK_BACKEND_PULL_POLICY: never
+          PYTHON_BACKEND_PULL_POLICY: never
+        run: ./opik.sh --backend --port-mapping
+
+      - name: Check Opik server availability
+        shell: bash
+        run: |
+          chmod +x "$GITHUB_WORKSPACE"/tests_end_to_end/installer_utils/*.sh
+          cd "$GITHUB_WORKSPACE/deployment/docker-compose"
+          "$GITHUB_WORKSPACE/tests_end_to_end/installer_utils/check_docker_compose_pods.sh"
+          "$GITHUB_WORKSPACE/tests_end_to_end/installer_utils/check_backend.sh"
+
+      - name: Install TypeScript SDK dependencies
+        working-directory: sdks/typescript
+        run: npm ci --no-audit
+
+      - name: Build TypeScript SDK
+        working-directory: sdks/typescript
+        run: npm run build
+
+      - name: Record
+        id: record
+        working-directory: sdks/typescript
+        run: npm run test:integration
+
+      # GitHub masks secrets in logs, not in uploaded artifacts.
+      - name: Check recordings for secrets
+        id: secret-scan
+        if: always()
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
+          SCAN_SECRET_ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS: ${{ secrets.ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS }}
+        run: python3 .github/scripts/check_reports_for_secrets.py sdks/typescript/tests/integration/llmReplay/cassettes
+
+      - name: Upload recordings
+        if: always() && steps.secret-scan.outcome == 'success' && steps.record.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: llm-recordings
+          path: sdks/typescript/tests/integration/llmReplay/cassettes
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Stop opik server
+        if: always()
+        run: ./opik.sh --stop
+
+  # A separate job without the provider keys: the test code never runs next to
+  # a token that can push.
+  commit:
+    needs: record
+    name: Commit recordings
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # comet-ci App token: checks don't run on a commit that GITHUB_TOKEN pushes.
+      - name: Mint comet-ci App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          owner: comet-ml
+          repositories: opik
+          permission-contents: write
+
+      # The commit the recordings were made from: the push below goes ahead
+      # only if the branch is still there.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Replace the recordings
+        run: rm -rf sdks/typescript/tests/integration/llmReplay/cassettes
+
+      - name: Download recordings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: llm-recordings
+          path: sdks/typescript/tests/integration/llmReplay/cassettes
+
+      - name: Commit and push
+        env:
+          BRANCH: ${{ github.ref_name }}
+          RECORD: ${{ inputs.record }}
+        run: |
+          git add -A sdks/typescript/tests/integration/llmReplay/cassettes
+          if git diff --cached --quiet; then
+            echo "::notice::The recordings did not change."
+            exit 0
+          fi
+          git diff --cached --stat
+          git config user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config user.name "comet-ci"
+          git commit -m "test(ts-sdk): record LLM answers (${RECORD})"
+          # Recordings belong to the code they were made from: refuse a branch
+          # that moved, was reset or was deleted while this ran.
+          tip="$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)"
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::${BRANCH} moved while recording (${GITHUB_SHA} -> ${tip:-deleted}); start the workflow again."
+            exit 1
+          fi
+          git push origin "HEAD:refs/heads/${BRANCH}"
