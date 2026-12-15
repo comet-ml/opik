@@ -494,7 +494,7 @@ describe("filtering and sorting the catalog", () => {
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
     expect(
-      filterCatalog(catalog, { filters: [is("type", "Set by you")] }),
+      filterCatalog(catalog, { filters: [is("type", "Your organization's")] }),
     ).toHaveLength(3);
     expect(
       models(

@@ -874,7 +874,7 @@ describe("CostCenterTab", () => {
       );
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Set by you");
+      ).toHaveTextContent("Your organization's");
     });
 
     it("keeps the type filter cleared once the user clears it", async () => {

@@ -53,7 +53,7 @@ export const catalogTypeLabel = (type: string): string =>
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Set by you";
+export const NOT_DEFAULT_LABEL = "Your organization's";
 
 export interface CatalogEntry {
   key: string;

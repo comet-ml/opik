@@ -14,7 +14,10 @@ import {
 const LEGEND: { type: CatalogType; label?: string; meaning: string }[] = [
   { type: "default", meaning: "Opik's public price for the model" },
   { type: "override", meaning: "Your price, used instead of Opik's" },
-  { type: "custom", meaning: "A model Opik has no price for, priced by you" },
+  {
+    type: "custom",
+    meaning: "A model Opik has no price for, priced by your organization",
+  },
   {
     type: "alias",
     label: "gpt-4o-mini",
