@@ -20,7 +20,7 @@ public record EvaluationStarterProposal(
         @NotNull UUID projectId,
         @Schema(description = "Name of the dataset or test suite to create") @NotBlank @Size(max = Project.NAME_MAX_LENGTH) String name,
         @Size(max = 255) String description,
-        @NotNull EvaluationStarterFlow flow,
+        @Schema(description = "How the cases were made. May be left out: it is 'code' without a build, and the build's own with one") EvaluationStarterFlow flow,
         @Schema(description = "The build whose proposal this is. Required unless flow is code") UUID buildId,
         @NotNull EvaluationStarter starterId,
         @Schema(description = "The client that ran the flow, e.g. claude_code") @NotBlank @Size(max = 50) String harness,

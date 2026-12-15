@@ -60,6 +60,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
+import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 
 /**
  * Evaluation starters: what a project can be offered, and creating the dataset or test suite a user accepted.
@@ -154,6 +156,18 @@ public class EvaluationStarterService {
         analyticsService.trackEvent(DISMISSED_EVENT, Map.of("project_id", projectId.toString()));
     }
 
+    /** A build keeps the user's goal and a proposal drawn from the project's traces: it goes with the project. */
+    public void deleteByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return;
+        }
+        transactionTemplate.inTransaction(WRITE, handle -> {
+            handle.attach(EvaluationStarterBuildDAO.class).deleteByProjectIds(workspaceId, projectIds);
+            handle.attach(EvaluationStarterDismissalDAO.class).deleteByProjectIds(workspaceId, projectIds);
+            return null;
+        });
+    }
+
     public void undoDismissal(@NonNull UUID projectId) {
         String workspaceId = requestContext.get().getWorkspaceId();
         projectService.validateProjectIdExists(projectId, workspaceId);
@@ -226,6 +240,10 @@ public class EvaluationStarterService {
                     "The report names another starter than its build, build starter '%s', reported starter '%s'"
                             .formatted(build.starterId().getId(), report.starterId().getId()));
         }
+        if (build.status() != EvaluationStarterBuildStatus.BUILDING) {
+            throw new ClientErrorException("The build already has a result, build '%s'".formatted(id),
+                    Response.Status.CONFLICT);
+        }
         EvaluationStarter starter = build.starterId() != null ? build.starterId() : report.starterId();
         String proposal = null;
         switch (report.status()) {
@@ -244,6 +262,13 @@ public class EvaluationStarterService {
                 requireEachTraceOnce(report.cases());
                 List<EvaluationStarterCheck> checks = ListUtils.emptyIfNull(report.checks());
                 validateChecks(starter, checks, report.cases());
+                // The proposal is a model's output: a trace it names has to be one of this project's before it
+                // is stored and shown to a client.
+                tracesOf(build.projectId(), report.cases().stream()
+                        .map(EvaluationStarterCase::traceId)
+                        .collect(Collectors.toSet()))
+                        .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                        .block();
                 proposal = JsonUtils.writeValueAsString(Map.of("cases", report.cases(), "checks", checks));
             }
             case TOO_FEW, TOO_BROAD, FAILED -> {
@@ -267,6 +292,29 @@ public class EvaluationStarterService {
                 report.status().getValue(),
                 workspaceId);
         return findBuild(workspaceId, id);
+    }
+
+    /** The proposal with its flow filled in: 'code' without a build, the build's own with one. */
+    public EvaluationStarterProposal withFlow(@NonNull EvaluationStarterProposal proposal) {
+        if (proposal.buildId() == null) {
+            return proposal.flow() != null
+                    ? proposal
+                    : proposal.toBuilder().flow(EvaluationStarterFlow.CODE).build();
+        }
+        if (proposal.flow() == EvaluationStarterFlow.CODE) {
+            return proposal;
+        }
+        if (proposal.flow() != null
+                && proposal.cases().stream().anyMatch(starterCase -> starterCase.traceId() == null)) {
+            // Left for the case check, which says what is wrong with the cases before the build is looked up.
+            return proposal;
+        }
+        EvaluationStarterBuild build = findBuild(requestContext.get().getWorkspaceId(), proposal.buildId());
+        if (proposal.flow() != null && proposal.flow() != build.flow()) {
+            throw new BadRequestException("The flow is not the build's, flow '%s', build flow '%s'"
+                    .formatted(proposal.flow().getValue(), build.flow().getValue()));
+        }
+        return proposal.toBuilder().flow(build.flow()).build();
     }
 
     public Dataset createDataset(@NonNull EvaluationStarterProposal proposal) {
@@ -515,6 +563,24 @@ public class EvaluationStarterService {
                     "The starter creates a dataset, which keeps no assertions on a case, starter '%s'"
                             .formatted(starter.getId()));
         }
+        // An assertion's sentence names its score, so the same one twice on a case would clash.
+        Set<String> onTheSet = new HashSet<>();
+        for (EvaluationStarterCheck check : checks) {
+            if (check.kind() == EvaluationStarterCheckKind.ASSERTION && StringUtils.isNotBlank(check.text())
+                    && !onTheSet.add(check.text())) {
+                throw new BadRequestException("An assertion is on the set twice, assertion '%s'"
+                        .formatted(check.text()));
+            }
+        }
+        for (EvaluationStarterCase starterCase : cases) {
+            Set<String> onTheCase = new HashSet<>(onTheSet);
+            for (String assertion : ListUtils.emptyIfNull(starterCase.assertions())) {
+                if (!onTheCase.add(assertion)) {
+                    throw new BadRequestException(
+                            "An assertion would be judged twice on one case, assertion '%s'".formatted(assertion));
+                }
+            }
+        }
         for (EvaluationStarterCheck check : checks) {
             switch (check.kind()) {
                 case ASSERTION -> {
@@ -562,7 +628,8 @@ public class EvaluationStarterService {
                 node.set(INPUT, turn.input());
                 node.set(OUTPUT, turn.output());
             });
-            data.put(EARLIER_TURNS, turns);
+            // An agent that logs its own history under this name keeps it: its input stays as it was sent.
+            data.putIfAbsent(EARLIER_TURNS, turns);
         }
         return DatasetItem.builder()
                 .id(idGenerator.generateId())
@@ -595,7 +662,10 @@ public class EvaluationStarterService {
     }
 
     private EvaluationStarterOffer toOffer(UUID projectId, StoredOffer stored, EvaluationStarterSignals signals) {
-        List<EvaluationStarterBuild> builds = stored.builds();
+        // A row of a starter this version no longer knows has no place in the offer.
+        List<EvaluationStarterBuild> builds = stored.builds().stream()
+                .filter(build -> build.starterId() != null)
+                .toList();
         // The latest build of a starter wins.
         Map<EvaluationStarter, UUID> datasetByStarter = builds.stream().collect(Collectors.toMap(
                 EvaluationStarterBuild::starterId, EvaluationStarterBuild::datasetId, (first, second) -> second));

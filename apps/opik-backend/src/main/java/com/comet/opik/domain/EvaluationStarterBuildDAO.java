@@ -11,6 +11,7 @@ import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.config.RegisterArgumentFactory;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 
@@ -18,6 +19,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @RegisterRowMapper(EvaluationStarterBuildDAO.BuildRowMapper.class)
@@ -73,6 +75,10 @@ interface EvaluationStarterBuildDAO {
             @Bind("datasetId") UUID datasetId,
             @Bind("proposal") String proposal);
 
+    @SqlUpdate("DELETE FROM evaluation_starter_builds WHERE workspace_id = :workspaceId AND project_id IN (<projectIds>)")
+    void deleteByProjectIds(@Bind("workspaceId") String workspaceId,
+            @BindList("projectIds") Set<UUID> projectIds);
+
     @SqlUpdate("UPDATE evaluation_starter_builds SET client_id = :clientId WHERE workspace_id = :workspaceId AND id = :id")
     void setClientId(@Bind("workspaceId") String workspaceId, @Bind("id") UUID id, @Bind("clientId") String clientId);
 
@@ -110,7 +116,7 @@ interface EvaluationStarterBuildDAO {
                     .workspaceId(rs.getString("workspace_id"))
                     .projectId(UUID.fromString(rs.getString("project_id")))
                     .flow(EvaluationStarterFlow.fromString(rs.getString("flow")))
-                    .starterId(starterId == null ? null : EvaluationStarter.fromId(starterId))
+                    .starterId(starterId == null ? null : EvaluationStarter.findById(starterId).orElse(null))
                     .harness(rs.getString("harness"))
                     .status(EvaluationStarterBuildStatus.fromString(rs.getString("status")))
                     .goal(rs.getString("goal"))

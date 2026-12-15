@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
 import java.util.Arrays;
+import java.util.Optional;
 
 /** The fixed list of evaluation starters. The type of the created object follows the starter. */
 @Getter
@@ -37,6 +38,11 @@ public enum EvaluationStarter {
     private final DatasetType type;
 
     @JsonCreator
+    /** For stored rows: a starter removed since the row was written reads as none. */
+    public static Optional<EvaluationStarter> findById(String id) {
+        return Arrays.stream(values()).filter(starter -> starter.id.equals(id)).findFirst();
+    }
+
     public static EvaluationStarter fromId(String id) {
         return Arrays.stream(values())
                 .filter(starter -> starter.id.equals(id))

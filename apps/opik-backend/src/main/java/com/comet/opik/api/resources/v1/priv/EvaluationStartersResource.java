@@ -119,8 +119,9 @@ public class EvaluationStartersResource {
     @RateLimited
     public Response createFromProposal(
             @HeaderParam(IDEMPOTENCY_KEY) @Size(max = 64) String clientId,
-            @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterProposal.class))) @NotNull @Valid EvaluationStarterProposal proposal) {
+            @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterProposal.class))) @NotNull @Valid EvaluationStarterProposal request) {
         requireEnabled();
+        EvaluationStarterProposal proposal = service.withFlow(request);
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Creating from an evaluation starter, starter '{}', flow '{}', project '{}', workspace '{}'",
                 proposal.starterId().getId(), proposal.flow().getValue(), proposal.projectId(), workspaceId);
@@ -139,7 +140,13 @@ public class EvaluationStartersResource {
                     .block();
             build = service.recordBuild(dataset, proposal, clientId);
         } catch (RuntimeException exception) {
-            service.discard(dataset.id());
+            try {
+                service.discard(dataset.id());
+            } catch (RuntimeException discardFailure) {
+                log.error("Failed to discard the dataset of a failed evaluation starter create, dataset '{}'",
+                        dataset.id(), discardFailure);
+                exception.addSuppressed(discardFailure);
+            }
             throw exception;
         }
 

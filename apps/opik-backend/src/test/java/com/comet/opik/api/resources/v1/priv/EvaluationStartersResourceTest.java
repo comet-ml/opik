@@ -65,6 +65,8 @@ import jakarta.ws.rs.core.HttpHeaders;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
+import org.awaitility.Awaitility;
+import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -203,10 +205,12 @@ class EvaluationStartersResourceTest {
     private DatasetResourceClient datasetResourceClient;
     private AgentInsightsResourceClient agentInsightsResourceClient;
     private ServiceTogglesConfig serviceToggles;
+    private Jdbi jdbi;
 
     @BeforeAll
     void setUpAll(ClientSupport client, Injector injector) {
         this.serviceToggles = injector.getInstance(OpikConfiguration.class).getServiceToggles();
+        this.jdbi = injector.getInstance(Jdbi.class);
         String baseUrl = TestUtils.getBaseUrl(client);
         this.startersClient = new EvaluationStartersResourceClient(client);
         this.projectResourceClient = new ProjectResourceClient(client, baseUrl, factory);
@@ -342,6 +346,11 @@ class EvaluationStartersResourceTest {
 
     private static EvaluationStarterCase codeCase() {
         return EvaluationStarterCase.builder().input(json("question")).expectedOutput(json("answer")).build();
+    }
+
+    // A report is refused unless its traces are the project's, so a case that is reported needs a real one.
+    private EvaluationStarterCase loggedTraceCase(TestProject project) {
+        return traceCase(createTraces(project, 1).getFirst().id());
     }
 
     private static EvaluationStarterCase traceCase(UUID traceId) {
@@ -620,6 +629,46 @@ class EvaluationStartersResourceTest {
             var actualOffer = startersClient.getOffer(project.id(), API_KEY, TEST_WORKSPACE);
 
             assertThat(actualOffer.traceCount()).isEqualTo(MIN_TRACES);
+        }
+
+        @Test
+        void getOfferSkipsABuildWhoseStarterIsNoLongerKnown() {
+            var project = createProject();
+            var build = startersClient.createFromProposal(codeProposal(project.id(), EvaluationStarter.GROUNDED),
+                    API_KEY, TEST_WORKSPACE);
+            jdbi.useHandle(handle -> handle
+                    .createUpdate("UPDATE evaluation_starter_builds SET starter_id = :starter WHERE id = :id")
+                    .bind("starter", randomText())
+                    .bind("id", build.id().toString())
+                    .execute());
+
+            var actualOffer = startersClient.getOffer(project.id(), API_KEY, TEST_WORKSPACE);
+            var actualBuild = startersClient.getBuild(build.id(), API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualOffer.starters()).extracting(EvaluationStarterOption::datasetId).containsOnlyNulls();
+            assertThat(actualBuild.starterId()).isNull();
+        }
+
+        @Test
+        void deletingTheProjectDeletesItsBuildsAndItsDismissal() {
+            var project = createProject();
+            var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,
+                    TEST_WORKSPACE);
+            startersClient.dismiss(project.id(), API_KEY, TEST_WORKSPACE);
+
+            projectResourceClient.deleteProject(project.id(), API_KEY, TEST_WORKSPACE);
+
+            Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                try (var actualResponse = startersClient.callGetBuild(build.id(), API_KEY, TEST_WORKSPACE)) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+                }
+                long dismissals = jdbi.withHandle(handle -> handle
+                        .createQuery("SELECT COUNT(*) FROM evaluation_starter_dismissals WHERE project_id = :id")
+                        .bind("id", project.id().toString())
+                        .mapTo(Long.class)
+                        .one());
+                assertThat(dismissals).isZero();
+            });
         }
 
         @Test
@@ -1086,6 +1135,104 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
+        void createFromProposalWithoutAFlowTakesTheBuildsFlow() {
+            var project = createProject();
+            var cases = List.of(loggedTraceCase(project));
+            var request = goalBuild(project.id());
+            var readyBuild = readyBuild(request, readyReport(cases, List.of()).toBuilder()
+                    .starterId(EvaluationStarter.GROUNDED)
+                    .build());
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .flow(null)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .build();
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualBuild.flow()).isEqualTo(EvaluationStarterFlow.GOAL);
+            assertThat(actualBuild.status()).isEqualTo(EvaluationStarterBuildStatus.ACCEPTED);
+        }
+
+        @Test
+        void createFromProposalWhenTheFlowIsNotTheBuildsReturnsBadRequest() {
+            var project = createProject();
+            var cases = List.of(loggedTraceCase(project));
+            var readyBuild = readyBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                    readyReport(cases, List.of()));
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .flow(EvaluationStarterFlow.GOAL)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .build();
+
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "The flow is not the build's, flow 'goal', build flow 'starter'");
+            }
+            assertThat(datasetsOf(project.id())).isEmpty();
+        }
+
+        @Test
+        void createFromProposalWhenAnAssertionRepeatsReturnsBadRequest() {
+            var project = createProject();
+            var check = assertion();
+            var twiceOnTheSet = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .checks(List.of(check, check))
+                    .build();
+            var onTheSetAndACase = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .checks(List.of(check))
+                    .cases(List.of(codeCase().toBuilder().assertions(List.of(check.text())).build()))
+                    .build();
+
+            try (var actualResponse = startersClient.callCreateFromProposal(twiceOnTheSet, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "An assertion is on the set twice, assertion '%s'".formatted(check.text()));
+            }
+            try (var actualResponse = startersClient.callCreateFromProposal(onTheSetAndACase, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "An assertion would be judged twice on one case, assertion '%s'".formatted(check.text()));
+            }
+            assertThat(datasetsOf(project.id())).isEmpty();
+        }
+
+        @Test
+        void createFromProposalKeepsATracesOwnEarlierTurnsField() {
+            var project = createProject();
+            String threadId = randomText();
+            Instant base = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+            var first = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .startTime(base)
+                    .endTime(base.plusSeconds(5))
+                    .build();
+            var ownHistory = JsonUtils.getJsonNodeFromString("""
+                    {"question": "and now?", "earlier_turns": ["as the agent logged them"]}""");
+            var second = trace(project).toBuilder()
+                    .threadId(threadId)
+                    .input(ownHistory)
+                    .startTime(base.plusSeconds(10))
+                    .endTime(base.plusSeconds(15))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(first, second), API_KEY, TEST_WORKSPACE);
+            var cases = List.of(traceCase(second.id()));
+            var readyBuild = readyBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED),
+                    readyReport(cases, List.of()));
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED).toBuilder()
+                    .flow(EvaluationStarterFlow.STARTER)
+                    .buildId(readyBuild.id())
+                    .cases(cases)
+                    .build();
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(itemOfTrace(items(actualBuild.datasetId()), second).data().get("earlier_turns"))
+                    .isEqualTo(ownHistory.get("earlier_turns"));
+        }
+
+        @Test
         void createFromProposalWhenTraceOfAnotherProjectReturnsBadRequestAndLeavesNoSet() {
             var project = createProject();
             var otherProject = createProject();
@@ -1093,7 +1240,15 @@ class EvaluationStartersResourceTest {
             var otherTrace = createTraces(otherProject, 1).getFirst();
             var cases = List.of(traceCase(trace.id()), traceCase(otherTrace.id()));
             var request = starterBuild(project.id(), EvaluationStarter.GROUNDED);
-            var readyBuild = readyBuild(request, readyReport(cases, List.of()));
+            var build = startersClient.startBuild(request, API_KEY, TEST_WORKSPACE);
+            // The build may not propose it, and a client may not add it to what the build proposed.
+            try (var actualResponse = startersClient.callReportBuild(build.id(), readyReport(cases, List.of()),
+                    API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "Some proposed traces are not in this project, missing '1'");
+            }
+            var readyBuild = startersClient.reportBuild(build.id(),
+                    readyReport(List.of(traceCase(trace.id())), List.of()), API_KEY, TEST_WORKSPACE);
             var proposal = EvaluationStarterProposal.builder()
                     .projectId(project.id())
                     .name(randomText())
@@ -1320,8 +1475,8 @@ class EvaluationStartersResourceTest {
             var request = starterBuild(project.id(), EvaluationStarter.NO_PERSONAL_DATA);
             var build = startersClient.startBuild(request, API_KEY, TEST_WORKSPACE);
             var cases = List.of(
-                    traceCase(ID_GENERATOR.generateId()).toBuilder().assertions(List.of(randomText())).build(),
-                    traceCase(ID_GENERATOR.generateId()));
+                    loggedTraceCase(project).toBuilder().assertions(List.of(randomText())).build(),
+                    loggedTraceCase(project));
             var checks = List.of(assertion(), assertion());
 
             var actualBuild = startersClient.reportBuild(build.id(), readyReport(cases, checks), API_KEY,
@@ -1364,7 +1519,7 @@ class EvaluationStartersResourceTest {
         void reportBuildWhenGoalMapsTheBuildToTheReportedStarter() {
             var project = createProject();
             var build = startersClient.startBuild(goalBuild(project.id()), API_KEY, TEST_WORKSPACE);
-            var cases = List.of(traceCase(ID_GENERATOR.generateId()));
+            var cases = List.of(loggedTraceCase(project));
             var report = readyReport(cases, List.of()).toBuilder().starterId(EvaluationStarter.GROUNDED).build();
 
             var actualBuild = startersClient.reportBuild(build.id(), report, API_KEY, TEST_WORKSPACE);
@@ -1444,7 +1599,7 @@ class EvaluationStartersResourceTest {
             var project = createProject();
             var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.CORRECT_ANSWER),
                     API_KEY, TEST_WORKSPACE);
-            var report = readyReport(List.of(traceCase(ID_GENERATOR.generateId())), List.of(metric())).toBuilder()
+            var report = readyReport(List.of(loggedTraceCase(project)), List.of(metric())).toBuilder()
                     .starterId(EvaluationStarter.CORRECT_ANSWER)
                     .build();
 
@@ -1516,7 +1671,7 @@ class EvaluationStartersResourceTest {
                     .failureReason("timed_out")
                     .build());
 
-            var cases = List.of(traceCase(ID_GENERATOR.generateId()));
+            var cases = List.of(loggedTraceCase(project));
             var actualReportedBuild = startersClient.reportBuild(build.id(), readyReport(cases, List.of()), API_KEY,
                     TEST_WORKSPACE);
 
