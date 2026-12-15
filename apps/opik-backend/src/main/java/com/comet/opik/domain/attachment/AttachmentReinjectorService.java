@@ -36,6 +36,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Service responsible for reinjecting attachment data back into trace/span payloads
@@ -87,7 +88,7 @@ public class AttachmentReinjectorService {
             BiFunction<T, List<JsonNode>, T> withFields) {
     }
 
-    private record Scan(List<String> jsonFields, Set<String> references) {
+    private record Scanned<T>(T entity, List<String> jsonFields, Set<String> references) {
     }
 
     /**
@@ -139,8 +140,9 @@ public class AttachmentReinjectorService {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
             return Flux.fromIterable(batch)
-                    .flatMapSequential(entity -> findAttachments(entity, payload))
+                    .flatMapSequential(entity -> scan(entity, payload))
                     .collectList()
+                    .flatMap(scanned -> findAttachments(scanned, payload))
                     .flatMap(found -> download(found, workspaceId)
                             .flatMap(contents -> Flux.fromIterable(found)
                                     .flatMapSequential(entityFound -> replace(entityFound, contents, payload))
@@ -148,7 +150,7 @@ public class AttachmentReinjectorService {
         });
     }
 
-    private <T> Mono<Found<T>> findAttachments(T entity, Payload<T> payload) {
+    private <T> Mono<Scanned<T>> scan(T entity, Payload<T> payload) {
         List<JsonNode> fields = payload.fields().apply(entity);
         // The scan grows with the payload
         return Offload.cpu(() -> {
@@ -159,16 +161,46 @@ public class AttachmentReinjectorService {
             jsonFields.stream()
                     .filter(Objects::nonNull)
                     .forEach(json -> references.addAll(AttachmentUtils.extractAttachmentReferences(json)));
-            return new Scan(jsonFields, references);
-        })
-                .flatMap(scan -> scan.references().isEmpty()
-                        ? Mono.just(Found.unchanged(entity))
-                        : attachmentService
-                                .getAttachmentInfoByEntity(payload.id().apply(entity), payload.entityType(),
-                                        payload.projectId().apply(entity))
-                                .map(stored -> stored.isEmpty()
-                                        ? Found.unchanged(entity)
-                                        : new Found<>(entity, scan.jsonFields(), match(scan.references(), stored))));
+            return new Scanned<>(entity, jsonFields, references);
+        });
+    }
+
+    /**
+     * Looks up the stored attachments of every entity in the batch that references one, in one query scoped to the
+     * workspace of the call. Only attachments stored under the entity's own project count.
+     */
+    private <T> Mono<List<Found<T>>> findAttachments(List<Scanned<T>> scanned, Payload<T> payload) {
+        Set<UUID> entityIds = scanned.stream()
+                .filter(entityScan -> !entityScan.references().isEmpty())
+                .map(entityScan -> payload.id().apply(entityScan.entity()))
+                .collect(Collectors.toSet());
+        if (entityIds.isEmpty()) {
+            return Mono.just(scanned.stream().map(entityScan -> Found.unchanged(entityScan.entity())).toList());
+        }
+        return attachmentService.getAttachmentInfoByEntityIds(payload.entityType(), entityIds)
+                .map(stored -> {
+                    Map<UUID, List<AttachmentInfo>> storedByEntity = stored.stream()
+                            .collect(Collectors.groupingBy(AttachmentInfo::entityId));
+                    return scanned.stream()
+                            .map(entityScan -> found(entityScan, storedByEntity, payload))
+                            .toList();
+                });
+    }
+
+    private static <T> Found<T> found(Scanned<T> entityScan, Map<UUID, List<AttachmentInfo>> storedByEntity,
+            Payload<T> payload) {
+        T entity = entityScan.entity();
+        UUID projectId = payload.projectId().apply(entity);
+        List<AttachmentInfo> stored = storedByEntity.getOrDefault(payload.id().apply(entity), List.of()).stream()
+                .filter(attachment -> projectId.equals(attachment.containerId()))
+                .toList();
+        if (entityScan.references().isEmpty() || stored.isEmpty()) {
+            return Found.unchanged(entity);
+        }
+        Map<String, AttachmentInfo> matched = match(entityScan.references(), stored);
+        return matched.isEmpty()
+                ? Found.unchanged(entity)
+                : new Found<>(entity, entityScan.jsonFields(), matched);
     }
 
     private static Map<String, AttachmentInfo> match(Set<String> references, List<AttachmentInfo> stored) {
