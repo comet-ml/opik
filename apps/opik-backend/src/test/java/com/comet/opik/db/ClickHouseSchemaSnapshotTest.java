@@ -114,7 +114,7 @@ class ClickHouseSchemaSnapshotTest {
 
         assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN %s ORDER BY ALL"
                 .formatted(DATABASES)))
-                .containsExactly("default\tDATABASECHANGELOGLOCK", DATABASE_NAME + "\treplayed");
+                .containsExactly("default\tDATABASECHANGELOGLOCK", "%s\treplayed".formatted(DATABASE_NAME));
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
     }
 

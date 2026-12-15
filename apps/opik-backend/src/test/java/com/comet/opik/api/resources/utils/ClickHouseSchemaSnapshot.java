@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.utils;
 
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.template.TemplateUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.hash.Hasher;
 import com.google.common.hash.Hashing;
@@ -219,29 +220,27 @@ public class ClickHouseSchemaSnapshot {
     }
 
     /**
-     * Gives {@code target} the tables, views and rows of {@code source}, which the changelog built on the same server.
-     * A no-op when {@code target} already holds the same tables and columns, as on a server reused from an earlier run.
-     * The Liquibase ledger stays one for the server.
+     * Gives {@code target} the tables, views and rows of {@code source}, which the changelog built on the same server,
+     * in place of what it held: on a server reused from an earlier run that is the data of the earlier tests, and the
+     * schema and rows of an older changelog. The Liquibase ledger stays one for the server.
      * <p>
      * Every statement is the one ClickHouse holds for the source table with the database name replaced, so the
      * replicated tables of the copy get their own ZooKeeper paths. A database name that is also a word of a column
      * default or a comment would be replaced there too, so the copy is compared with its source at the end.
      */
     static void copyDatabase(ClickHouseContainer container, String source, String target) {
-        if (differences(container, source, target).isEmpty()) {
-            return;
-        }
-        run(container, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(target));
+        run(container, TemplateUtils.newST("DROP DATABASE IF EXISTS `<target>` SYNC").add("target", target).render());
         Pattern sourceName = Pattern.compile("(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])".formatted(Pattern.quote(source)));
         List<String> tables = new ArrayList<>();
         List<String> rows = new ArrayList<>();
         List<String> late = new ArrayList<>();
-        tables.add(run(container, "SHOW CREATE DATABASE `%s` FORMAT TabSeparatedRaw".formatted(source)).strip());
-        for (JsonNode table : jsonRows(container, """
+        tables.add(run(container, TemplateUtils.newST("SHOW CREATE DATABASE `<source>` FORMAT TabSeparatedRaw")
+                .add("source", source).render()).strip());
+        for (JsonNode table : jsonRows(container, TemplateUtils.newST("""
                 SELECT name, engine, create_table_query, total_rows FROM system.tables
-                WHERE database = '%s' AND NOT startsWith(name, '.inner')
+                WHERE database = '<source>' AND NOT startsWith(name, '.inner')
                 ORDER BY name
-                FORMAT JSONEachRow""".formatted(source))) {
+                FORMAT JSONEachRow""").add("source", source).render())) {
             String createQuery = sourceName.matcher(table.get("create_table_query").asText()).replaceAll(target);
             if (LATE_ENGINES.contains(table.get("engine").asText())) {
                 late.add(createQuery);
@@ -249,16 +248,18 @@ public class ClickHouseSchemaSnapshot {
             }
             tables.add(createQuery);
             if (table.path("total_rows").asLong(0) > 0) {
-                rows.add("INSERT INTO `%1$s`.`%3$s` SELECT * FROM `%2$s`.`%3$s`"
-                        .formatted(target, source, table.get("name").asText()));
+                rows.add(TemplateUtils.newST("INSERT INTO `<target>`.`<table>` SELECT * FROM `<source>`.`<table>`")
+                        .add("target", target).add("source", source).add("table", table.get("name").asText())
+                        .render());
             }
         }
         tables.set(0, sourceName.matcher(tables.getFirst()).replaceAll(target));
         Stream.of(tables, rows, late).flatMap(List::stream).forEach(statement -> run(container, statement));
         List<String> differences = differences(container, source, target);
         if (!differences.isEmpty()) {
-            throw new IllegalStateException("The copy '%s' of the ClickHouse database '%s' differs from it: %s"
-                    .formatted(target, source, differences));
+            throw new IllegalStateException(
+                    "ClickHouse database copy differs from its source, target '%s', source '%s', differences '%s'"
+                            .formatted(target, source, differences));
         }
         log.info("Copied the ClickHouse database '{}' to '{}', tables '{}'", source, target,
                 tables.size() + late.size() - 1);
@@ -266,23 +267,23 @@ public class ClickHouseSchemaSnapshot {
 
     /** Tables and columns that {@code source} and {@code target} do not hold in the same way. */
     static List<String> differences(ClickHouseContainer container, String source, String target) {
-        String shape = """
-                SELECT concat(table, '.', name, ' ', type, ' ', default_kind, ' ', default_expression, ' ',
-                    toString(is_in_partition_key), toString(is_in_sorting_key), toString(is_in_primary_key)) AS line
-                FROM system.columns WHERE database = '%1$s'
-                UNION ALL
-                SELECT concat(name, ' ', engine, ' ', replaceAll(engine_full, '%1$s', '<database>'), ' ',
-                    replaceAll(as_select, '%1$s', '<database>')) AS line
-                FROM system.tables WHERE database = '%1$s' AND NOT startsWith(name, '.inner')""";
-        return run(container, """
+        return run(container, TemplateUtils.newST("""
                 SELECT line FROM (
                     SELECT line, countIf(side = 1) AS in_source, countIf(side = 2) AS in_target FROM (
-                        SELECT line, 1 AS side FROM (%s)
-                        UNION ALL
-                        SELECT line, 2 AS side FROM (%s)
+                        SELECT line, side FROM (
+                            SELECT concat(table, '.', name, ' ', type, ' ', default_kind, ' ', default_expression, ' ',
+                                toString(is_in_partition_key), toString(is_in_sorting_key),
+                                toString(is_in_primary_key)) AS line, if(database = '<source>', 1, 2) AS side
+                            FROM system.columns WHERE database IN ('<source>', '<target>')
+                            UNION ALL
+                            SELECT concat(name, ' ', engine, ' ', replaceAll(engine_full, database, '{database}'), ' ',
+                                replaceAll(as_select, database, '{database}')) AS line,
+                                if(database = '<source>', 1, 2) AS side
+                            FROM system.tables
+                            WHERE database IN ('<source>', '<target>') AND NOT startsWith(name, '.inner')
+                        )
                     ) GROUP BY line HAVING in_source != in_target
-                ) ORDER BY line FORMAT TabSeparatedRaw"""
-                .formatted(shape.formatted(source), shape.formatted(target)))
+                ) ORDER BY line FORMAT TabSeparatedRaw""").add("source", source).add("target", target).render())
                 .lines()
                 .filter(line -> !line.isBlank())
                 .toList();

@@ -9,8 +9,6 @@ import java.util.Map;
 
 public class MySQLContainerUtils {
 
-    private static final String DATABASE_NAME = "opik";
-
     public static MySQLContainer newMySQLContainer() {
         return newMySQLContainer(true);
     }
@@ -33,14 +31,14 @@ public class MySQLContainerUtils {
                 .withUrlParam("rewriteBatchedStatements", "true")
                 .withUrlParam("connectionTimeZone", "UTC")
                 .withUrlParam("forceConnectionTimeZoneToSession", "true")
-                .withDatabaseName(DATABASE_NAME)
+                .withDatabaseName(ForkDatabases.BASE_NAME)
                 .withPassword("opik")
                 .withUsername("opik")
                 .withReuse(reusable);
     }
 
     public static Map<String, String> migrationParameters() {
-        return migrationParameters(DATABASE_NAME);
+        return migrationParameters(ForkDatabases.BASE_NAME);
     }
 
     static Map<String, String> migrationParameters(String databaseName) {
@@ -60,13 +58,9 @@ public class MySQLContainerUtils {
             super(image);
         }
 
-        private boolean isSharedByForks() {
-            return ForkDatabases.ENABLED && isShouldBeReused();
-        }
-
         @Override
         protected void doStart() {
-            if (!isSharedByForks()) {
+            if (!ForkDatabases.isShared(this)) {
                 super.doStart();
                 return;
             }
@@ -102,19 +96,19 @@ public class MySQLContainerUtils {
             if (!forkDatabaseCreated) {
                 return url;
             }
-            String forkUrl = url.replaceFirst("/%s\\?".formatted(DATABASE_NAME),
+            String forkUrl = url.replaceFirst("/%s\\?".formatted(ForkDatabases.BASE_NAME),
                     "/%s?".formatted(ForkDatabases.databaseName()));
             // The URL is built by Testcontainers: if its form changes, the JVMs must not quietly share one database
             if (forkUrl.equals(url)) {
                 throw new IllegalStateException("No database '%s' to replace in the MySQL URL '%s'"
-                        .formatted(DATABASE_NAME, url));
+                        .formatted(ForkDatabases.BASE_NAME, url));
             }
             return forkUrl;
         }
 
         @Override
         public void stop() {
-            if (!isSharedByForks()) {
+            if (!ForkDatabases.isShared(this)) {
                 super.stop();
             }
         }

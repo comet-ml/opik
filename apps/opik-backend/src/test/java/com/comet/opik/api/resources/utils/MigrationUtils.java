@@ -53,7 +53,7 @@ public class MigrationUtils {
      * {@link ClickHouseSchemaSnapshot}.
      */
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
-        if (ClickHouseContainerUtils.isSharedByForks(container)) {
+        if (ForkDatabases.isShared(container)) {
             migrateSharedClickHouse(container);
             return;
         }

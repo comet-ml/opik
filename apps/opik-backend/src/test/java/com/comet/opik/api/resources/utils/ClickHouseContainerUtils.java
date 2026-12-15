@@ -35,7 +35,7 @@ public class ClickHouseContainerUtils {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             CONTAINERS.forEach(container -> {
                 // A server the test JVMs share outlives this one
-                if (container.isRunning() && !isSharedByForks(container)) {
+                if (container.isRunning() && !ForkDatabases.isShared(container)) {
                     container.stop();
                 }
             });
@@ -162,18 +162,13 @@ public class ClickHouseContainerUtils {
         return Map.of(DATABASE_NAME_VARIABLE, databaseName);
     }
 
-    /** True for a reusable server when each fork has its own database: the other test JVMs use it too. */
-    static boolean isSharedByForks(GenericContainer<?> container) {
-        return ForkDatabases.ENABLED && container.isShouldBeReused();
-    }
-
     /**
      * The database the changelog is applied to on this server. On a server the forks share it is the base database,
      * which every fork then copies: the changelog keeps one ledger for the whole server, so it can run for one
      * database name only.
      */
     static String changelogDatabaseName(ClickHouseContainer container) {
-        return isSharedByForks(container) ? ForkDatabases.BASE_NAME : DATABASE_NAME;
+        return ForkDatabases.isShared(container) ? ForkDatabases.BASE_NAME : DATABASE_NAME;
     }
 
     /** Finds or starts a shared server under the lock of the test JVMs, and never stops it. */
@@ -185,7 +180,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (isSharedByForks(this)) {
+            if (ForkDatabases.isShared(this)) {
                 ForkDatabases.locked(super::doStart);
             } else {
                 super.doStart();
@@ -194,7 +189,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         public void stop() {
-            if (!isSharedByForks(this)) {
+            if (!ForkDatabases.isShared(this)) {
                 super.stop();
             }
         }
@@ -208,7 +203,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (isSharedByForks(this)) {
+            if (ForkDatabases.isShared(this)) {
                 ForkDatabases.locked(super::doStart);
             } else {
                 super.doStart();
@@ -217,7 +212,7 @@ public class ClickHouseContainerUtils {
 
         @Override
         public void stop() {
-            if (!isSharedByForks(this)) {
+            if (!ForkDatabases.isShared(this)) {
                 super.stop();
             }
         }

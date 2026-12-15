@@ -5,6 +5,7 @@ import com.google.common.io.Resources;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.utility.TestcontainersConfiguration;
 
@@ -59,7 +60,17 @@ public class ForkDatabases {
 
     /** {@code opik}, or {@code opik_<fork number>} with a database for each fork. */
     public static String databaseName() {
-        return BASE_NAME + FORK_SUFFIX;
+        return "%s%s".formatted(BASE_NAME, FORK_SUFFIX);
+    }
+
+    /** The database of fork {@code fork}, with a database for each fork. */
+    static String databaseName(int fork) {
+        return "%s_%d".formatted(BASE_NAME, fork);
+    }
+
+    /** True for a reusable server when each fork has its own database: the other test JVMs use it too. */
+    static boolean isShared(GenericContainer<?> container) {
+        return ENABLED && container.isShouldBeReused();
     }
 
     /** The value of the label that gives this JVM its own container of a kind that is not shared. */
@@ -107,13 +118,13 @@ public class ForkDatabases {
             if (!matcher.find()) {
                 throw new IllegalStateException("users.xml has nothing that matches '%s'".formatted(pattern));
             }
-            config = matcher.replaceAll(match -> Matcher.quoteReplacement(match.group()
-                    + IntStream.rangeClosed(1, MAX_FORKS)
-                            .mapToObj(fork -> BASE_NAME + "_" + fork)
+            config = matcher.replaceAll(match -> Matcher.quoteReplacement("%s%s".formatted(match.group(),
+                    IntStream.rangeClosed(1, MAX_FORKS)
+                            .mapToObj(ForkDatabases::databaseName)
                             .map(database -> IntStream.rangeClosed(1, match.groupCount())
                                     .mapToObj(match::group)
                                     .collect(Collectors.joining(database)))
-                            .collect(Collectors.joining())));
+                            .collect(Collectors.joining()))));
         }
         return config;
     }
