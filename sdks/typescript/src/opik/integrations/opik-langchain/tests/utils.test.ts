@@ -323,112 +323,135 @@ describe("Utils", () => {
       });
     });
 
-    // What ChatAnthropic returns: LangChain's usage, and Anthropic's own, whose
-    // input_tokens never includes the cache.
-    const anthropicGenerations = (inputTokens: number) => [
-      [
-        {
-          text: "Hi",
-          message: new AIMessage({
-            content: "Hi",
-            usage_metadata: {
-              input_tokens: inputTokens,
-              output_tokens: 20,
-              total_tokens: inputTokens + 20,
-              input_token_details: { cache_creation: 2000, cache_read: 1000 },
-            },
-            response_metadata: {
-              usage: {
-                input_tokens: 5000,
-                cache_creation_input_tokens: 2000,
-                cache_read_input_tokens: 1000,
-                output_tokens: 20,
-              },
-            },
-          }),
-        },
-      ],
-    ];
-    const anthropicExpected = {
-      prompt_tokens: 8000,
-      completion_tokens: 20,
-      total_tokens: 8020,
-      "original_usage.prompt_tokens": 8000,
-      "original_usage.completion_tokens": 20,
-      "original_usage.total_tokens": 8020,
-      "original_usage.prompt_tokens_details.cached_tokens": 1000,
-      "original_usage.cache_read_input_tokens": 1000,
-      "original_usage.cache_creation_input_tokens": 2000,
-    };
-
-    it("should keep cache writes as original usage", () => {
-      // @langchain/anthropic 1.2.2 and later count the cache in input_tokens.
-      expect(usageFromLLMResult(anthropicGenerations(8000))).toEqual(
-        anthropicExpected,
-      );
-    });
-
-    it("should count the cache in the prompt for older ChatAnthropic versions", () => {
-      // Earlier versions leave it out, here with more new input than cache.
-      expect(usageFromLLMResult(anthropicGenerations(5000))).toEqual(
-        anthropicExpected,
-      );
-    });
-
-    // What a streamed ChatAnthropic call returns: Anthropic's own usage loses
-    // input_tokens, so LangChain's input count can't be checked against it.
-    const streamedAnthropicGenerations = (inputTokens: number) => [
-      [
-        {
-          text: "Hi",
-          message: new AIMessage({
-            content: "Hi",
-            usage_metadata: {
-              input_tokens: inputTokens,
-              output_tokens: 20,
-              total_tokens: inputTokens + 20,
-              input_token_details: { cache_creation: 0, cache_read: 3000 },
-            },
-            response_metadata: {
-              usage: {
-                cache_creation_input_tokens: 0,
-                cache_read_input_tokens: 3000,
-              },
-            },
-          }),
-        },
-      ],
+    // The call's real counts are random, so a case can't pass because of the
+    // particular numbers. The cache is read from Anthropic's usage, which keeps
+    // one copy, whatever LangChain's usage says.
+    const anthropicCases = [
+      {
+        name: "not streamed, input counts the cache",
+        streamed: false,
+        cache: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "not streamed, input leaves out the cache",
+        streamed: false,
+        cache: true,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "streamed, input counts the cache",
+        streamed: true,
+        cache: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "streamed, input leaves out a cache larger than it",
+        streamed: true,
+        cache: true,
+        smallInput: true,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "streamed, cache counts doubled in LangChain's usage",
+        streamed: true,
+        cache: true,
+        doubled: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "not streamed, no cache used",
+        streamed: false,
+        cache: false,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "not streamed, with the 5 minute and 1 hour split of cache writes",
+        streamed: false,
+        cache: true,
+        split: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
     ];
 
-    it("should not send cache details for a streamed ChatAnthropic call it can't place", () => {
-      // 5,000 tokens could be new input alone (before 1.2.2) or include the
-      // cache (1.2.2 and later), so only the totals are logged.
-      expect(usageFromLLMResult(streamedAnthropicGenerations(5000))).toEqual({
-        prompt_tokens: 5000,
-        completion_tokens: 20,
-        total_tokens: 5020,
-      });
-    });
+    it.each(anthropicCases)("should log ChatAnthropic usage: $name", (kase) => {
+      const split = "split" in kase && kase.split;
+      const small = "smallInput" in kase && kase.smallInput;
+      const doubled = "doubled" in kase && kase.doubled;
+      const newInput = randomBetween(1, 500);
+      const read = kase.cache ? randomBetween(small ? 501 : 1, 5000) : 0;
+      const created = kase.cache ? randomBetween(0, 5000) : 0;
+      const output = randomBetween(1, 500);
+      const lcInput = kase.lcInput(newInput, read, created);
+      const lcFactor = doubled ? 2 : 1;
+      const fiveMinutes = split ? Math.floor(created / 2) : undefined;
 
-    it("should count the cache in the prompt for a streamed ChatAnthropic call with less input than cache", () => {
-      // Only versions before 1.2.2 can report less input than cache.
-      expect(usageFromLLMResult(streamedAnthropicGenerations(50))).toEqual({
-        prompt_tokens: 3050,
-        completion_tokens: 20,
-        total_tokens: 3070,
-        "original_usage.prompt_tokens": 3050,
-        "original_usage.completion_tokens": 20,
-        "original_usage.total_tokens": 3070,
-        "original_usage.prompt_tokens_details.cached_tokens": 3000,
-        "original_usage.cache_read_input_tokens": 3000,
-        "original_usage.cache_creation_input_tokens": 0,
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: lcInput,
+                output_tokens: output,
+                total_tokens: lcInput + output,
+                input_token_details: {
+                  cache_creation: created * lcFactor,
+                  cache_read: read * lcFactor,
+                },
+              },
+              response_metadata: {
+                usage: {
+                  // A streamed message keeps Anthropic's usage without it.
+                  ...(kase.streamed ? {} : { input_tokens: newInput }),
+                  cache_creation_input_tokens: created,
+                  cache_read_input_tokens: read,
+                  ...(split
+                    ? {
+                        cache_creation: {
+                          ephemeral_5m_input_tokens: fiveMinutes,
+                          ephemeral_1h_input_tokens: created - fiveMinutes!,
+                        },
+                      }
+                    : {}),
+                },
+              },
+            }),
+          },
+        ],
+      ];
+
+      const prompt = newInput + read + created;
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: prompt,
+        completion_tokens: output,
+        total_tokens: prompt + output,
+        "original_usage.prompt_tokens": prompt,
+        "original_usage.completion_tokens": output,
+        "original_usage.total_tokens": prompt + output,
+        "original_usage.prompt_tokens_details.cached_tokens": read,
+        "original_usage.cache_read_input_tokens": read,
+        "original_usage.cache_creation_input_tokens": created,
+        ...(split
+          ? {
+              "original_usage.cache_creation.ephemeral_5m_input_tokens":
+                fiveMinutes,
+              "original_usage.cache_creation.ephemeral_1h_input_tokens":
+                created - fiveMinutes!,
+            }
+          : {}),
       });
     });
 
     it("should read tokenUsage from llmOutput", () => {
       expect(
         usageFromLLMResult([[{ text: "Hi" }]], {
-          tokenUsage: { promptTokens: 10, completionTokens: 4, totalTokens: 14 },
+          tokenUsage: {
+            promptTokens: 10,
+            completionTokens: 4,
+            totalTokens: 14,
+          },
         })
       ).toEqual(expected);
     });
@@ -450,3 +473,7 @@ describe("Utils", () => {
     });
   });
 });
+
+function randomBetween(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}

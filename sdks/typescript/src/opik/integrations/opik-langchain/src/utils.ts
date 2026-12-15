@@ -132,41 +132,67 @@ type TokenUsage = {
   totalTokens?: number;
 };
 
-// @langchain/anthropic before 1.2.2 leaves the cache out of input_tokens,
-// unlike LangChain's other chat models. Anthropic's own usage, kept on the
-// message, shows it: its input_tokens never includes the cache. A streamed
-// message keeps that usage without input_tokens, so then only an input count
-// smaller than the cache gives an older version away. Returns undefined when
-// it can't be told whether input_tokens includes the cache.
-const withCacheInInput = (
+const numberOrUndefined = (value: unknown): number | undefined =>
+  typeof value === "number" ? value : undefined;
+
+// @langchain/anthropic leaves the cache out of input_tokens before 1.2.2 for
+// streamed calls and before 1.3.12 for the others, unlike LangChain's other
+// chat models. Some versions also double the cache counts of streamed calls in
+// usage_metadata. Anthropic's own usage, kept on the message in
+// response_metadata, has one copy of the cache counts, so they are read from
+// there. Its input_tokens never includes the cache, so for calls that aren't
+// streamed it shows whether LangChain's count does. A streamed message keeps
+// that usage without input_tokens, so there only an input count smaller than
+// the cache gives an older version away; any other count is taken to include
+// the cache.
+const withAnthropicCache = (
   usage: UsageMetadata,
   message: AIMessage,
-): UsageMetadata | undefined => {
+): { usage: UsageMetadata; cacheCreation?: Record<string, number> } => {
   const anthropicUsage = message.response_metadata?.usage;
-  const cache =
-    (usage.input_token_details?.cache_read ?? 0) +
-    (usage.input_token_details?.cache_creation ?? 0);
   if (
-    !cache ||
     !isObject(anthropicUsage) ||
     !("cache_read_input_tokens" in anthropicUsage)
   ) {
-    return usage;
+    return { usage };
   }
+  const cacheRead = numberOrUndefined(anthropicUsage.cache_read_input_tokens);
+  const cacheCreation = numberOrUndefined(
+    anthropicUsage.cache_creation_input_tokens,
+  );
+  const cache = (cacheRead ?? 0) + (cacheCreation ?? 0);
   const cacheLeftOut =
     typeof anthropicUsage.input_tokens === "number"
       ? anthropicUsage.input_tokens === usage.input_tokens
-      : usage.input_tokens < cache || undefined;
-  if (cacheLeftOut === undefined) {
-    return undefined;
-  }
-  if (!cacheLeftOut) {
-    return usage;
-  }
+      : usage.input_tokens < cache;
+  const writes = isObject(anthropicUsage.cache_creation)
+    ? cleanObject({
+        "cache_creation.ephemeral_5m_input_tokens": numberOrUndefined(
+          anthropicUsage.cache_creation.ephemeral_5m_input_tokens,
+        ),
+        "cache_creation.ephemeral_1h_input_tokens": numberOrUndefined(
+          anthropicUsage.cache_creation.ephemeral_1h_input_tokens,
+        ),
+      })
+    : {};
   return {
-    ...usage,
-    input_tokens: usage.input_tokens + cache,
-    total_tokens: usage.total_tokens + cache,
+    usage: {
+      ...usage,
+      input_tokens: cacheLeftOut
+        ? usage.input_tokens + cache
+        : usage.input_tokens,
+      total_tokens: cacheLeftOut
+        ? usage.total_tokens + cache
+        : usage.total_tokens,
+      input_token_details: {
+        ...usage.input_token_details,
+        ...cleanObject({
+          cache_read: cacheRead,
+          cache_creation: cacheCreation,
+        }),
+      },
+    },
+    cacheCreation: writes as Record<string, number>,
   };
 };
 
@@ -175,8 +201,9 @@ const withCacheInInput = (
 // provider.
 const originalUsageFromUsageMetadata = (
   usage: UsageMetadata,
+  extra: Record<string, number> = {},
 ): Record<string, number> => {
-  const details = {
+  const details = cleanObject({
     "prompt_tokens_details.cached_tokens":
       usage.input_token_details?.cache_read,
     "prompt_tokens_details.audio_tokens": usage.input_token_details?.audio,
@@ -185,23 +212,22 @@ const originalUsageFromUsageMetadata = (
     "completion_tokens_details.reasoning_tokens":
       usage.output_token_details?.reasoning,
     "completion_tokens_details.audio_tokens": usage.output_token_details?.audio,
-  };
-  if (Object.values(details).every((value) => typeof value !== "number")) {
+    ...extra,
+  });
+  if (Object.keys(details).length === 0) {
     return {};
   }
 
-  const originalUsage: Record<string, number> = {};
-  for (const [key, value] of Object.entries({
-    prompt_tokens: usage.input_tokens,
-    completion_tokens: usage.output_tokens,
-    total_tokens: usage.total_tokens,
-    ...details,
-  })) {
-    if (typeof value === "number") {
-      originalUsage[`original_usage.${key}`] = value;
-    }
-  }
-  return originalUsage;
+  return Object.fromEntries(
+    Object.entries(
+      cleanObject({
+        prompt_tokens: usage.input_tokens,
+        completion_tokens: usage.output_tokens,
+        total_tokens: usage.total_tokens,
+        ...details,
+      }),
+    ).map(([key, value]) => [`original_usage.${key}`, value]),
+  ) as Record<string, number>;
 };
 
 // Every LangChain chat model puts the call's usage on the returned AIMessage.
@@ -220,10 +246,10 @@ export const usageFromLLMResult = (
         (generation as ChatGeneration).message as AIMessage | undefined,
     )
     .find((message) => message?.usage_metadata !== undefined);
-  const cacheAwareUsage =
+  const anthropic =
     message?.usage_metadata &&
-    withCacheInInput(message.usage_metadata, message);
-  const usageMetadata = cacheAwareUsage ?? message?.usage_metadata;
+    withAnthropicCache(message.usage_metadata, message);
+  const usageMetadata = anthropic?.usage;
 
   const tokenUsage: TokenUsage = usageMetadata
     ? {
@@ -239,7 +265,9 @@ export const usageFromLLMResult = (
       completion_tokens: tokenUsage.completionTokens,
       total_tokens: tokenUsage.totalTokens,
     }),
-    ...(cacheAwareUsage ? originalUsageFromUsageMetadata(cacheAwareUsage) : {}),
+    ...(anthropic
+      ? originalUsageFromUsageMetadata(anthropic.usage, anthropic.cacheCreation)
+      : {}),
   } as Record<string, number>;
 };
 
