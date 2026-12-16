@@ -10,6 +10,7 @@ import { MAX_DECIMALS } from "./validation";
 import {
   CUSTOM_RATES_KEY,
   RatedUpload,
+  SKIPPED_RATES_NOTE,
   readUploadedRates,
   resolveUploadedRates,
 } from "./uploadRates";
@@ -244,6 +245,7 @@ export const parseLiteLlmUpload = (
   const errors: string[] = [];
   const rated: RatedUpload[] = [];
   let zeroCachePrices = 0;
+  let skippedRates = false;
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
@@ -285,14 +287,24 @@ export const parseLiteLlmUpload = (
       row.note = entry.note.trim();
     }
     // A model left without custom_rates keeps its saved rates.
-    if (fields && entry[CUSTOM_RATES_KEY] !== undefined) {
+    if (entry[CUSTOM_RATES_KEY] !== undefined) {
       const read = readUploadedRates(entry[CUSTOM_RATES_KEY]);
-      if (read.errors.length) {
+      if (!fields) {
+        skippedRates ||= read.rates.length > 0 || read.errors.length > 0;
+      } else if (read.errors.length) {
         read.errors.forEach((error) => errors.push(`${model}: ${error}.`));
         return;
+      } else {
+        // LiteLLM prices everything per one unit, so a rate that doesn't say what it's quoted per is read the same way.
+        rated.push({
+          row,
+          where: model,
+          rates: read.rates.map((rate) =>
+            rate.per === undefined ? { ...rate, isPerUnit: true } : rate,
+          ),
+        });
+        priced ||= read.rates.length > 0;
       }
-      rated.push({ row, where: model, rates: read.rates });
-      priced ||= read.rates.length > 0;
     }
     if (priced) {
       rows.push(row);
@@ -309,7 +321,10 @@ export const parseLiteLlmUpload = (
   return {
     rows,
     errors: [...errors, ...(resolved?.errors ?? [])],
-    notes: zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : [],
+    notes: [
+      ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
+      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
+    ],
     newFields: resolved?.newFields ?? [],
   };
 };

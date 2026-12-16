@@ -16,6 +16,7 @@ import { LiteLlmUpload, parseLiteLlmUpload } from "./litellm";
 import {
   CUSTOM_RATES_KEY,
   RatedUpload,
+  SKIPPED_RATES_NOTE,
   readUploadedRates,
   resolveUploadedRates,
   withoutExponent,
@@ -82,9 +83,6 @@ export const PRICE_FILE_COLUMNS = [
 // Only an export with custom rates on writes it. With them off, the upload reads it just to say the rates aren't
 // imported, as the backend refuses rates then.
 const CUSTOM_RATES_COLUMN = CUSTOM_RATES_KEY;
-
-const SKIPPED_RATES_NOTE =
-  "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
 
 const MAX_TYPO_DISTANCE = 2;
 

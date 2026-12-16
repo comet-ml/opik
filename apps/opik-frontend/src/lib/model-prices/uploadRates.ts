@@ -1,5 +1,5 @@
 import type { ModelPriceFieldDef, ModelPriceRow } from "./types";
-import { canonicalPrice } from "./rows";
+import { canonicalPrice, shiftDecimalRight } from "./rows";
 import {
   MAX_RATE_PER,
   MAX_RATES_PER_ROW,
@@ -12,6 +12,9 @@ import {
 import { describeRatePer } from "./units";
 
 export const CUSTOM_RATES_KEY = "custom_rates";
+
+export const SKIPPED_RATES_NOTE =
+  "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
 
 const EXPONENT = /^(-?)(\d+)(?:\.(\d*))?[eE]([+-]?\d+)$/;
 const MAX_EXPONENT = 30;
@@ -35,6 +38,7 @@ export interface UploadedRate {
   field_key: string;
   rate: string;
   per?: number;
+  isPerUnit?: boolean;
 }
 
 export interface RatedUpload {
@@ -144,6 +148,26 @@ export const readUploadedRates = (value: unknown): ReadRates => {
 const describePer = (per: number, field: ModelPriceFieldDef) =>
   describeRatePer(per, field.unit);
 
+const QUOTED_RATE_SIGNIFICANT_DIGITS = 12;
+
+const isPowerOfTen = (value: number) => /^10*$/.test(String(value));
+
+// Float math turns 0.07 * 3 into 0.21000000000000002, so a unit count that isn't a power of ten rounds the product.
+const quotedRateOf = (perUnit: string, ratePer: number) =>
+  isPowerOfTen(ratePer)
+    ? shiftDecimalRight(perUnit, String(ratePer).length - 1)
+    : canonicalPrice(
+        withoutExponent(
+          String(
+            Number(
+              (Number(perUnit) * ratePer).toPrecision(
+                QUOTED_RATE_SIGNIFICANT_DIGITS,
+              ),
+            ),
+          ),
+        ),
+      );
+
 // Keys are matched to the organization's fields as the backend matches them; a key with no field becomes a new one,
 // read from its name and quoted per what the file says, saved with the prices.
 export const resolveUploadedRates = (
@@ -165,6 +189,7 @@ export const resolveUploadedRates = (
         errors.push(`${where}: "${key}" is listed twice.`);
       }
       seen.add(key.toLowerCase());
+      let field = known;
       if (known) {
         if (rate.per !== undefined && rate.per !== known.rate_per) {
           errors.push(
@@ -182,14 +207,25 @@ export const resolveUploadedRates = (
         if (problem) {
           errors.push(`${where}: ${key}: ${problem.message}`);
         } else {
-          const field = newFieldOf(key);
-          added.set(key.toLowerCase(), {
-            ...field,
-            rate_per: rate.per ?? field.rate_per,
-          });
+          const named = newFieldOf(key);
+          field = { ...named, rate_per: rate.per ?? named.rate_per };
+          added.set(key.toLowerCase(), field);
         }
       }
-      return { field_key: key, rate: rate.rate };
+      if (!rate.isPerUnit || !field) return { field_key: key, rate: rate.rate };
+      const quoted = quotedRateOf(rate.rate, field.rate_per);
+      const tooHigh = validateRate(quoted);
+      if (tooHigh) {
+        errors.push(
+          `${where}: ${key} is $${Number(quoted).toLocaleString(
+            "en-US",
+          )} per ${describePer(
+            field.rate_per,
+            field,
+          )}, as a LiteLLM file's rates are per one unit. ${tooHigh.message}.`,
+        );
+      }
+      return { field_key: key, rate: quoted };
     });
   });
   return { errors, newFields: Array.from(added.values()) };

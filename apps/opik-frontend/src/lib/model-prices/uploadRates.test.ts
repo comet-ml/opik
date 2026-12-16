@@ -201,9 +201,9 @@ describe("custom rates in an upload", () => {
         "gpt-5": {
           litellm_provider: "openai",
           input_cost_per_token: 0.000001,
-          custom_rates: { web_search_requests: 10, platform_fee: 0.001 },
+          custom_rates: { web_search_requests: 0.01, platform_fee: 0.001 },
         },
-        "search-only": { custom_rates: { web_search_requests: 25 } },
+        "search-only": { custom_rates: { web_search_requests: 0.025 } },
         broken: { input_cost_per_token: 0.000001, custom_rates: { x: 0 } },
       }),
       FIELDS,
@@ -227,6 +227,47 @@ describe("custom rates in an upload", () => {
     ]);
   });
 
+  it("reads a LiteLLM file's rates per one unit, like its token prices, and quotes them per their field's unit", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "gpt-5": {
+          input_cost_per_token: 0.000001,
+          custom_rates: {
+            web_search_requests: 0.01,
+            audio_input_tokens: 0.00004,
+            web_fetch_requests: 0.002,
+          },
+        },
+        "search-bot": { custom_rates: "web_search_requests=8/1000" },
+      }),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows.map((row) => row.custom_rates)).toEqual([
+      [
+        { field_key: "web_search_requests", rate: "10" },
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_fetch_requests", rate: "0.002" },
+      ],
+      [{ field_key: "web_search_requests", rate: "8" }],
+    ]);
+    expect(
+      upload.newFields?.map((field) => [field.field_key, field.rate_per]),
+    ).toEqual([["web_fetch_requests", 1]]);
+
+    expect(
+      parsePriceUpload(
+        JSON.stringify({
+          "gpt-5": { custom_rates: { audio_input_tokens: 2 } },
+        }),
+        FIELDS,
+      ).errors,
+    ).toEqual([
+      "gpt-5: audio_input_tokens is $2,000,000 per 1M tok, as a LiteLLM file's rates are per one unit. At most 1,000,000.",
+    ]);
+  });
+
   it("leaves rates out, as before, while custom rates are off", () => {
     const json = parsePriceUpload(
       JSON.stringify({
@@ -238,6 +279,16 @@ describe("custom rates in an upload", () => {
     );
     expect(json.rows[0]).not.toHaveProperty("custom_rates");
     expect(json.newFields).toEqual([]);
+    expect(json.notes).toEqual([
+      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
+    ]);
+    expect(
+      parsePriceUpload(
+        JSON.stringify({
+          "gpt-5": { input_cost_per_token: 0.000001, custom_rates: {} },
+        }),
+      ).notes,
+    ).toEqual([]);
 
     const csv = parsePriceUpload(
       [CSV_HEADER, "a,x,Custom,1,web_search_requests=1/1000"].join("\n"),

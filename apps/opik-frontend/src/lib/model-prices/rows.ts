@@ -33,6 +33,14 @@ export const shiftDecimalLeft = (digits: string, places: number) => {
   return canonicalPrice(`${head}.${tail}`);
 };
 
+export const shiftDecimalRight = (digits: string, places: number) => {
+  const [integer, fraction = ""] = digits.split(".");
+  const padded = fraction.padEnd(places, "0");
+  return canonicalPrice(
+    `${integer}${padded.slice(0, places)}.${padded.slice(places)}`,
+  );
+};
+
 export const isPriceEdited = (
   base?: string | null,
   mine?: string | null,

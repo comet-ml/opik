@@ -372,18 +372,19 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                     </li>
                     {customRatesEnabled && (
                       <li>
-                        Custom rates are keyed by usage key: in JSON{" "}
+                        Custom rates are keyed by usage key. In JSON
+                        they&apos;re per one unit, like the token prices:{" "}
                         <code>
                           &quot;custom_rates&quot;: {"{"}
                           &quot;web_search_requests&quot;: 0.01{"}"}
-                        </code>
-                        , in a CSV a cell like{" "}
+                        </code>{" "}
+                        is $0.01 per request. In a CSV, a cell like{" "}
                         <code>
                           web_search_requests=10/1000; image_count=0.04
-                        </code>
-                        . A rate is in dollars per the number after the slash,
-                        or per the unit its field is quoted in. A key with no
-                        field yet adds one.
+                        </code>{" "}
+                        is in dollars per the number after the slash, or per the
+                        unit its field is quoted in. A key with no field yet
+                        adds one.
                       </li>
                     )}
                   </ul>

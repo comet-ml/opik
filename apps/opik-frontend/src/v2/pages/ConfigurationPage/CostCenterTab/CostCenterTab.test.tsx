@@ -5696,7 +5696,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByText("File format"));
       expect(screen.getByTestId("batch-update-format")).toHaveTextContent(
-        "Custom rates are keyed by usage key",
+        'Custom rates are keyed by usage key. In JSON they\'re per one unit, like the token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request.',
       );
       fireEvent.change(screen.getByRole("textbox"), {
         target: {
@@ -5704,7 +5704,7 @@ describe("CostCenterTab", () => {
             "gpt-4o": {
               litellm_provider: "openai",
               input_cost_per_token: 0.000002,
-              custom_rates: { web_search_requests: 12, platform_fee: 0.5 },
+              custom_rates: { web_search_requests: 0.012, platform_fee: 0.5 },
             },
           }),
         },
