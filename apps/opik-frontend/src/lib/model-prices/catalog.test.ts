@@ -650,6 +650,57 @@ describe("filtering and sorting the catalog", () => {
     ]);
   });
 
+  it("sorts by the input or output price the table shows, an alias by its target's, with no price last both ways", () => {
+    const entryOf = (
+      model: string,
+      prices: Partial<Record<PriceField, string>>,
+      extra: Partial<CatalogEntry> = {},
+    ): CatalogEntry => ({
+      key: model,
+      model,
+      provider: "openai",
+      type: "default",
+      prices,
+      ...extra,
+    });
+    const priced = [
+      entryOf("mid", { input_price: "2", output_price: "8" }),
+      entryOf("video", { input_price: "9" }, { billedPer: "second" }),
+      entryOf("cheap", { input_price: "0.5", output_price: "1" }),
+      entryOf(
+        "alias",
+        {},
+        {
+          type: "alias",
+          row: {
+            model: "alias",
+            provider: "openai",
+            kind: "alias",
+            alias_of: { model: "cheap" },
+          },
+          aliasPrices: { input_price: "1" },
+        },
+      ),
+      entryOf("free", { input_price: "0", output_price: "0" }),
+      entryOf("unpriced", {}),
+    ];
+
+    expect(
+      models(sortCatalog(priced, "asc", undefined, "input_price")),
+    ).toEqual(["free", "cheap", "alias", "mid", "unpriced", "video"]);
+    expect(
+      models(sortCatalog(priced, "desc", undefined, "input_price")),
+    ).toEqual(["mid", "alias", "cheap", "free", "unpriced", "video"]);
+    expect(models(sortCatalog(priced, "asc", "che", "output_price"))).toEqual([
+      "free",
+      "cheap",
+      "mid",
+      "alias",
+      "unpriced",
+      "video",
+    ]);
+  });
+
   it("ranks the exact name, then the same name behind a prefix, then names that start with the search", () => {
     const searchable = catalogEntriesOf([
       defaultOf("azure/gpt-5", "azure"),

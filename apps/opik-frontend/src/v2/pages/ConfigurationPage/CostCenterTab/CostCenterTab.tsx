@@ -303,6 +303,7 @@ const CostCenterTab: React.FC = () => {
     },
   );
   const sortDirection = sorting[0]?.desc ? "desc" : "asc";
+  const sortColumn = sorting[0]?.id;
   const changeSorting: OnChangeFn<ColumnSort[]> = (updater) => {
     setSorting(updater);
     setPage(1);
@@ -314,8 +315,9 @@ const CostCenterTab: React.FC = () => {
         filterCatalog(catalog, { search, filters: chips.filters }),
         sortDirection,
         search,
+        sortColumn,
       ),
-    [catalog, search, chips.filters, sortDirection],
+    [catalog, search, chips.filters, sortDirection, sortColumn],
   );
   // DataTable lifts pinned rows only within the page it is given, and shows
   // them in the order they were pinned. Ordering the list the same way puts

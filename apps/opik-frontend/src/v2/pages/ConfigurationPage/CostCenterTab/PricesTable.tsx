@@ -36,6 +36,7 @@ import {
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
+  SORTABLE_PRICE_COLUMNS,
   describeAliasTarget,
   describeRatePer,
   priceFromTypeOf,
@@ -316,10 +317,13 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
+      // TanStack starts a column high to low unless its first row's value is text, and these columns read no value
+      // (the list comes sorted), so a price would sort from the most expensive first.
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(priceColumns, {
         selectedColumns,
         columnsOrder,
-      }),
+        sortableColumns: SORTABLE_PRICE_COLUMNS,
+      }).map((column) => ({ ...column, sortDescFirst: false })),
       ...(canEdit
         ? [
             {

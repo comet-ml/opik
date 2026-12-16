@@ -794,6 +794,34 @@ describe("CostCenterTab", () => {
       expect(shownModels()[0]).toBe("team-model");
     });
 
+    it("sorts by input price in both directions, ties by model", () => {
+      renderTab(ADMIN);
+      const sortByInput = () =>
+        fireEvent.click(
+          within(
+            screen.getByRole("columnheader", { name: /^Input/ }),
+          ).getByText(/^Input/),
+        );
+
+      sortByInput();
+      expect(shownModels()).toEqual([
+        "gpt-4o-mini",
+        "acme-llama-70b",
+        "gpt-4o",
+        "claude-sonnet-4-5",
+        "team-model",
+      ]);
+
+      sortByInput();
+      expect(shownModels()).toEqual([
+        "claude-sonnet-4-5",
+        "team-model",
+        "gpt-4o",
+        "acme-llama-70b",
+        "gpt-4o-mini",
+      ]);
+    });
+
     it("remembers the sort in this browser", () => {
       const { unmount } = renderTab(ADMIN);
 

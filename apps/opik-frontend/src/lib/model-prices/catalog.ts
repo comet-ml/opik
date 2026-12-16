@@ -487,12 +487,50 @@ export const filterCatalog = (
 const defaultsLast = (entry: CatalogEntry) =>
   entry.type === "default" ? 1 : 0;
 
+export const SORTABLE_PRICE_COLUMNS = Object.keys(PRICE_FILTER_FIELDS);
+
+// The price the table shows for the entry: an alias shows its target's, and a model billed per second or per
+// character none.
+const shownPriceOf = (entry: CatalogEntry, field: PriceField) => {
+  if (entry.row?.kind === "alias") return entry.aliasPrices?.[field];
+  return entry.billedPer ? undefined : entry.prices[field];
+};
+
+const byName = (left: CatalogEntry, right: CatalogEntry) =>
+  left.model.localeCompare(right.model, undefined, { sensitivity: "base" }) ||
+  left.provider.localeCompare(right.provider);
+
+const sortByPrice = (
+  entries: CatalogEntry[],
+  field: PriceField,
+  sign: number,
+): CatalogEntry[] => {
+  const priceOf = (entry: CatalogEntry) => {
+    const price = shownPriceOf(entry, field);
+    return price ? Number(price) : undefined;
+  };
+  return [...entries].sort((left, right) => {
+    const leftPrice = priceOf(left);
+    const rightPrice = priceOf(right);
+    if (leftPrice === undefined || rightPrice === undefined) {
+      return (
+        Number(leftPrice === undefined) - Number(rightPrice === undefined) ||
+        byName(left, right)
+      );
+    }
+    return sign * (leftPrice - rightPrice) || byName(left, right);
+  });
+};
+
 export const sortCatalog = (
   entries: CatalogEntry[],
   direction: "asc" | "desc",
   search?: string,
+  column = "model",
 ): CatalogEntry[] => {
   const sign = direction === "asc" ? 1 : -1;
+  const priceField = PRICE_FILTER_FIELDS[column];
+  if (priceField) return sortByPrice(entries, priceField, sign);
   const needle = (search ?? "").trim().toLowerCase();
   return [...entries].sort(
     (left, right) =>
