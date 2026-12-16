@@ -19,10 +19,12 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,12 +41,14 @@ import static org.awaitility.Awaitility.await;
  * <p>
  * The file holds the database, every table and view, and the rows the migrations left, the Liquibase changelog tables
  * included: after a load, Liquibase finds nothing to apply. Its name holds {@link #key}, so a changed
- * migration, parameter, image or server config gives a new file and a real replay. A file that does not work is deleted
- * and the changelog replays.
+ * migration, parameter, image or server config gives a new file and a real replay. When a file does not work, the
+ * server is emptied, the changelog replays and the file saved after it replaces the old one.
  * <p>
- * Test JVMs can share the directory: a save renames a whole file into place. A server that is not empty always replays,
- * and so does every server with {@code -Dopik.test.schemaSnapshot=false}. {@code -Dopik.test.schemaSnapshotDir} sets
- * the directory, by default {@code opik-test-clickhouse-schema} under {@code java.io.tmpdir}.
+ * Test JVMs can share the directory: a save renames a whole file into place, and one JVM at a time migrates a server
+ * for each key, so two JVMs on one reused server do not both load the schema, and a JVM waiting on another one's replay
+ * then loads its file. A server that is not empty always replays, and so does every server with
+ * {@code -Dopik.test.schemaSnapshot=false}. {@code -Dopik.test.schemaSnapshotDir} sets the directory, by default
+ * {@code opik-test-clickhouse-schema} under {@code java.io.tmpdir}.
  */
 @Slf4j
 @UtilityClass
@@ -65,11 +69,16 @@ public class ClickHouseSchemaSnapshot {
     private static final String DATABASES = "('default', '%s')".formatted(ClickHouseContainerUtils.DATABASE_NAME);
     /** Created after the tables they read from or write to, and after those tables got their rows. */
     private static final Set<String> LATE_ENGINES = Set.of("Distributed", "Dictionary", "View", "MaterializedView");
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    /**
+     * A stalled server fails the setup within a minute, not at the CI job timeout. A statement waits as long as on the
+     * Liquibase JDBC path; no statement of a saved schema comes near it.
+     */
+    private static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(30);
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     /** Runs {@code changelog} on the server. An empty server first gets the saved schema, when there is one. */
     static void migrate(ClickHouseContainer container, Runnable changelog) {
-        if (ENABLED && isEmpty(container)) {
+        if (ENABLED) {
             migrate(container, DIRECTORY.resolve("opik-test-clickhouse-schema-%s.sql".formatted(key(container))),
                     changelog);
         } else {
@@ -77,8 +86,45 @@ public class ClickHouseSchemaSnapshot {
         }
     }
 
-    /** {@link #migrate(ClickHouseContainer, Runnable)} on an empty server, with the snapshot in {@code file}. */
+    /**
+     * {@link #migrate(ClickHouseContainer, Runnable)} with the snapshot in {@code file}, holding a lock on it for this
+     * JVM and the others. Without the lock, the changelog runs and no snapshot is read or saved.
+     */
     public static void migrate(ClickHouseContainer container, Path file, Runnable changelog) {
+        synchronized (ClickHouseSchemaSnapshot.class) {
+            try (FileChannel lock = lock(file)) {
+                if (lock != null && isEmpty(container)) {
+                    migrateEmpty(container, file, changelog);
+                } else {
+                    changelog.run();
+                }
+            } catch (IOException exception) {
+                log.warn("Could not release the lock of the saved ClickHouse schema, file '{}'", file, exception);
+            }
+        }
+    }
+
+    /** Null when the lock cannot be taken. Closing the channel releases it. */
+    private static FileChannel lock(Path file) {
+        Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+        try {
+            Files.createDirectories(lockFile.getParent());
+            FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            try {
+                channel.lock();
+                return channel;
+            } catch (IOException | RuntimeException exception) {
+                channel.close();
+                throw exception;
+            }
+        } catch (IOException exception) {
+            log.warn("Could not lock the saved ClickHouse schema, replaying the changelog, file '{}'", lockFile,
+                    exception);
+            return null;
+        }
+    }
+
+    private static void migrateEmpty(ClickHouseContainer container, Path file, Runnable changelog) {
         if (restore(container, file)) {
             try {
                 // Liquibase checks the restored ledger and finds nothing to apply
@@ -87,7 +133,7 @@ public class ClickHouseSchemaSnapshot {
             } catch (RuntimeException exception) {
                 log.warn("The ClickHouse changelog failed on the restored schema, replaying it, file '{}'", file,
                         exception);
-                deleteSnapshotAndEmptyServer(container, file);
+                emptyServer(container);
             }
         }
         changelog.run();
@@ -118,7 +164,10 @@ public class ClickHouseSchemaSnapshot {
         return hasher.hash().toString().substring(0, 16);
     }
 
-    /** Loads the saved schema into an empty server. False when there is none, or when it did not load. */
+    /**
+     * Loads the saved schema into an empty server. False when there is none, or when it did not load. The file stays:
+     * a load can fail for reasons outside it, and a bad file is replaced by the save after the replay.
+     */
     public static boolean restore(ClickHouseContainer container, Path file) {
         if (!Files.exists(file)) {
             return false;
@@ -132,18 +181,13 @@ public class ClickHouseSchemaSnapshot {
         } catch (IOException | RuntimeException exception) {
             log.warn("Could not load the saved ClickHouse schema, replaying the changelog, file '{}'", file,
                     exception);
-            deleteSnapshotAndEmptyServer(container, file);
+            emptyServer(container);
             return false;
         }
     }
 
-    /** Drops what the saved schema created too, so the changelog replays on an empty server. */
-    private static void deleteSnapshotAndEmptyServer(ClickHouseContainer container, Path file) {
-        try {
-            Files.deleteIfExists(file);
-        } catch (IOException exception) {
-            log.warn("Could not delete the saved ClickHouse schema, file '{}'", file, exception);
-        }
+    /** Drops what the saved schema created, so the changelog replays on an empty server. */
+    private static void emptyServer(ClickHouseContainer container) {
         run(container, "DROP DATABASE IF EXISTS `%s` SYNC".formatted(ClickHouseContainerUtils.DATABASE_NAME));
         for (JsonNode table : jsonRows(container, """
                 SELECT name FROM system.tables WHERE database = 'default'
@@ -224,6 +268,7 @@ public class ClickHouseSchemaSnapshot {
                         .formatted(container.getHost(), container.getMappedPort(8123))))
                 .header("X-ClickHouse-User", container.getUsername())
                 .header("X-ClickHouse-Key", container.getPassword())
+                .timeout(STATEMENT_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(statement, StandardCharsets.UTF_8))
                 .build();
         try {
