@@ -42,6 +42,7 @@ export const useOptimizationsView = ({
 }: UseOptimizationsViewParams) => {
   // Workspace-wide probe: keepPreviousData holds only the current page, so a
   // RUNNING run on another page wouldn't otherwise keep the poll alive.
+  // Only the total is read, hence size=0.
   const { data: activeData } = useOptimizationsList(
     {
       workspaceName,
@@ -49,7 +50,7 @@ export const useOptimizationsView = ({
       datasetId: datasetId || "",
       filters: ACTIVE_OPTIMIZATION_FILTER,
       page: 1,
-      size: 1,
+      size: 0,
     },
     {
       enabled: pollWhileInProgress,

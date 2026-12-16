@@ -13,17 +13,24 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.google.inject.Injector;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.Result;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,13 +60,15 @@ class OptimizationsResourceFindProjectOptimizationsTest {
     private OptimizationResourceClient optimizationResourceClient;
     private DatasetResourceClient datasetResourceClient;
     private ProjectResourceClient projectResourceClient;
+    private ConnectionFactory connectionFactory;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, Injector injector) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.optimizationResourceClient = new OptimizationResourceClient(client, baseURI, factory);
         this.datasetResourceClient = new DatasetResourceClient(client, baseURI);
         this.projectResourceClient = new ProjectResourceClient(client, baseURI, factory);
+        this.connectionFactory = injector.getInstance(ConnectionFactory.class);
 
         ClientSupportUtils.config(client);
     }
@@ -200,6 +209,46 @@ class OptimizationsResourceFindProjectOptimizationsTest {
     }
 
     @Test
+    @DisplayName("when size is 0, then return the filtered total without running the list query")
+    void whenSizeIsZero__thenReturnTotalWithoutListQuery() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        var workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+        var projectName = "project-" + UUID.randomUUID();
+        var projectId = projectResourceClient.createProject(projectName, apiKey, workspaceName);
+
+        var matchingName = "matching-" + UUID.randomUUID();
+        optimizationResourceClient.create(
+                optimizationResourceClient.createPartialOptimization().name(matchingName).projectName(projectName)
+                        .build(),
+                apiKey, workspaceName);
+        optimizationResourceClient.create(
+                optimizationResourceClient.createPartialOptimization().projectName(projectName).build(),
+                apiKey, workspaceName);
+
+        var actualProjectPage = optimizationResourceClient.findByProject(
+                projectId, apiKey, workspaceName, 1, 0, null, null, null, 200);
+        var actualFilteredPage = optimizationResourceClient.findByProject(
+                projectId, apiKey, workspaceName, 1, 0, null, matchingName, null, 200);
+        var actualWorkspacePage = optimizationResourceClient.find(
+                apiKey, workspaceName, 1, 0, null, null, null, 200);
+
+        var expectedPage = new Optimization.OptimizationPage(1, 0, 2, List.of(), List.of());
+        assertThat(actualProjectPage).isEqualTo(expectedPage);
+        assertThat(actualFilteredPage).isEqualTo(expectedPage.toBuilder().total(1).build());
+        assertThat(actualWorkspacePage).isEqualTo(expectedPage);
+
+        // The size=1 read comes last, so once its list query is logged, one of the reads above would be too.
+        optimizationResourceClient.findByProject(projectId, apiKey, workspaceName, 1, 1, null, null, null, 200);
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(30))
+                .untilAsserted(() -> assertThat(listQueryComments(workspaceId))
+                        .singleElement().asString().contains("size=1"));
+    }
+
+    @Test
     @DisplayName("when filtering by datasetId, then return only optimizations with that dataset")
     void whenFilteringByDatasetId__thenReturnMatchingOptimizations() {
         var apiKey = UUID.randomUUID().toString();
@@ -227,6 +276,22 @@ class OptimizationsResourceFindProjectOptimizationsTest {
 
         assertThat(page.total()).isEqualTo(1);
         assertOptimizationsMatch(page.content(), List.of(matched));
+    }
+
+    private List<String> listQueryComments(String workspaceId) {
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> Flux.from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
+                        .flatMap(Result::getRowsUpdated)
+                        .thenMany(Flux.from(connection.createStatement("""
+                                SELECT log_comment
+                                FROM system.query_log
+                                WHERE type = 'QueryFinish' AND is_initial_query
+                                AND log_comment LIKE 'find_optimizations%'
+                                AND position(log_comment, :workspace_id) > 0
+                                """).bind("workspace_id", workspaceId).execute()))
+                        .flatMap(result -> result.map((row, metadata) -> row.get("log_comment", String.class))))
+                .collectList()
+                .block();
     }
 
     /**

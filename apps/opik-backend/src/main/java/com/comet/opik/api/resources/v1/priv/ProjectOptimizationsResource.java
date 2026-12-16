@@ -62,7 +62,7 @@ public class ProjectOptimizationsResource {
     public Response find(
             @PathParam("projectId") UUID projectId,
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
-            @QueryParam("size") @Min(1) @DefaultValue("10") int size,
+            @QueryParam("size") @Min(0) @DefaultValue("10") @Schema(description = "Page size. 0 returns only the total, with empty content") int size,
             @QueryParam("dataset_id") UUID datasetId,
             @QueryParam("dataset_name") String datasetName,
             @QueryParam("name") @Schema(description = "Filter optimizations by name (partial match, case insensitive)") String name,

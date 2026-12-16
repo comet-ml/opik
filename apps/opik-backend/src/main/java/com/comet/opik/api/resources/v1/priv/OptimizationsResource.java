@@ -102,7 +102,7 @@ public class OptimizationsResource {
     @RequiredPermissions(WorkspaceUserPermission.OPTIMIZATION_RUN_VIEW)
     public Response find(
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
-            @QueryParam("size") @Min(1) @DefaultValue("10") int size,
+            @QueryParam("size") @Min(0) @DefaultValue("10") @Schema(description = "Page size. 0 returns only the total, with empty content") int size,
             @QueryParam("dataset_id") UUID datasetId,
             @QueryParam("name") @Schema(description = "Filter optimizations by name (partial match, case insensitive)") String name,
             @QueryParam("dataset_name") @Schema(description = "Filter optimizations by dataset name (partial match)") String datasetName,

@@ -5,7 +5,7 @@ type UseOptimizationsExistenceParams = {
   projectId?: string;
 };
 
-// Unfiltered size=1 probe so the empty state is decided independently of the
+// Unfiltered count-only probe (size=0) so the empty state is decided independently of the
 // filtered/paginated list (filters/search can't trigger the onboarding screen).
 export const useOptimizationsExistence = ({
   workspaceName,
@@ -15,7 +15,7 @@ export const useOptimizationsExistence = ({
     workspaceName,
     projectId,
     page: 1,
-    size: 1,
+    size: 0,
   });
 
   // Empty only on a successful zero-count probe; while pending/errored `data`

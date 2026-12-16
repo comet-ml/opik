@@ -1367,13 +1367,20 @@ class OptimizationDAOImpl implements OptimizationDAO {
                 });
     }
 
+    /**
+     * A {@code size} of 0 asks for the total alone, so it is answered by {@link #COUNT}: {@link #FIND} would scan the
+     * traces of the projects in scope to build rows nobody reads.
+     */
     @Override
     public Mono<Optimization.OptimizationPage> find(int page, int size,
             @NonNull OptimizationSearchCriteria searchCriteria) {
         return getCount(searchCriteria)
                 .filter(totalCount -> totalCount > 0)
-                .flatMap(totalCount -> hasExperimentsForDirectFilters(searchCriteria)
-                        .flatMap(hasExperiments -> find(page, size, totalCount, searchCriteria, hasExperiments)))
+                .flatMap(totalCount -> size == 0
+                        ? Mono.just(new Optimization.OptimizationPage(page, 0, totalCount, List.of(), List.of()))
+                        : hasExperimentsForDirectFilters(searchCriteria)
+                                .flatMap(hasExperiments -> find(page, size, totalCount, searchCriteria,
+                                        hasExperiments)))
                 .defaultIfEmpty(Optimization.OptimizationPage.empty(page, List.of()));
     }
 

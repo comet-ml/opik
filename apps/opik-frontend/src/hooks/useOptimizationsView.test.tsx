@@ -1,0 +1,99 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import api from "@/api/api";
+import { ACTIVE_OPTIMIZATION_FILTER } from "@/lib/optimizations";
+import { processFilters } from "@/lib/filters";
+import { useOptimizationsExistence } from "./useOptimizationsExistence";
+import { useOptimizationsView } from "./useOptimizationsView";
+import useProjectOnboardingStats from "./useProjectOnboardingStats";
+
+const WORKSPACE = "workspace";
+const PROJECT_ID = "project-id";
+const OPTIMIZATIONS_URL = `/v1/private/projects/${PROJECT_ID}/optimizations`;
+
+const get = vi.spyOn(api, "get");
+
+const mockTotal = (total: number) =>
+  get.mockResolvedValue({ data: { content: [], sortable_by: [], total } });
+
+const optimizationsParams = () =>
+  get.mock.calls
+    .filter(([url]) => url === OPTIMIZATIONS_URL)
+    .map(([, config]) => config?.params);
+
+const render = <T,>(hook: () => T) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return renderHook(hook, { wrapper });
+};
+
+describe("optimization queries that read only the total", () => {
+  beforeEach(() => get.mockReset());
+
+  it.each([
+    [0, true],
+    [3, false],
+  ])(
+    "existence probe with total %i sets isEmpty to %s",
+    async (total, isEmpty) => {
+      mockTotal(total);
+
+      const { result } = render(() =>
+        useOptimizationsExistence({
+          workspaceName: WORKSPACE,
+          projectId: PROJECT_ID,
+        }),
+      );
+
+      await waitFor(() => expect(result.current.isPending).toBe(false));
+      expect(result.current.isEmpty).toBe(isEmpty);
+      expect(optimizationsParams()).toEqual([
+        expect.objectContaining({ page: 1, size: 0 }),
+      ]);
+    },
+  );
+
+  it("active-run probe asks for the total, the list keeps its page size", async () => {
+    mockTotal(3);
+
+    const { result } = render(() =>
+      useOptimizationsView({
+        workspaceName: WORKSPACE,
+        projectId: PROJECT_ID,
+        page: 1,
+        rowSelection: {},
+        pollWhileInProgress: true,
+      }),
+    );
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(optimizationsParams()).toEqual([
+      expect.objectContaining({
+        ...processFilters(ACTIVE_OPTIMIZATION_FILTER),
+        size: 0,
+      }),
+      expect.objectContaining({ size: 100 }),
+    ]);
+  });
+
+  it("onboarding stats ask for the optimizations total only", async () => {
+    mockTotal(3);
+
+    const { result } = render(() => useProjectOnboardingStats(PROJECT_ID));
+
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        traceCount: 3,
+        experimentCount: 3,
+        optimizationCount: 3,
+      }),
+    );
+    expect(optimizationsParams()).toEqual([{ size: 0, page: 1 }]);
+  });
+});
