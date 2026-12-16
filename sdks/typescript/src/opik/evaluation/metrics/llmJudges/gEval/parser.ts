@@ -1,6 +1,6 @@
 import { EvaluationScoreResult } from "@/evaluation/types";
 import { MetricComputationError } from "../../errors";
-import { extractJsonContentOrRaise } from "../parsingHelpers";
+import { extractJsonContentOrRaise, toJudgeScore } from "../parsingHelpers";
 import { logger } from "@/utils/logger";
 
 const GEVAL_SCORE_CALC_FAILED =
@@ -21,7 +21,7 @@ export function parseModelOutputString(
       throw new Error(`GEval score is required but got ${rawScore}`);
     }
 
-    const scoreRaw = Number(rawScore);
+    const scoreRaw = toJudgeScore(rawScore);
 
     if (isNaN(scoreRaw) || scoreRaw < 0 || scoreRaw > 10) {
       throw new Error(
