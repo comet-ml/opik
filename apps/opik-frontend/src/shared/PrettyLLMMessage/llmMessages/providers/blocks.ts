@@ -66,16 +66,16 @@ export const tokenUsage = ({
   };
 };
 
-type BlocksMapper = (
-  content: unknown,
-  role: MessageRole,
-) => LLMBlockDescriptor[];
+// How a format maps its content blocks and recognizes a tool result.
+type MessageFormat = {
+  mapBlocks: (content: unknown, role: MessageRole) => LLMBlockDescriptor[];
+  isToolResult: (block: unknown) => boolean;
+};
 
 // A user turn that only returns tool results reads as a tool message.
 export const messageTurn = (
   message: Json,
-  mapBlocks: BlocksMapper,
-  isToolResult: (block: unknown) => boolean,
+  { mapBlocks, isToolResult }: MessageFormat,
 ): Turn => {
   const role = onlyToolResults(message.content, isToolResult)
     ? "tool"
@@ -86,13 +86,12 @@ export const messageTurn = (
 // A request with its system prompt beside the messages, as Anthropic and Bedrock Converse take it.
 export const systemAndMessagesInput = (
   data: Json,
-  mapBlocks: BlocksMapper,
-  isToolResult: (block: unknown) => boolean,
+  format: MessageFormat,
 ): LLMMapperResult => ({
   messages: toMessages("input", [
-    { role: "system", blocks: mapBlocks(data.system, "system") },
+    { role: "system", blocks: format.mapBlocks(data.system, "system") },
     ...(isArray(data.messages) ? data.messages.filter(isJson) : []).map(
-      (message) => messageTurn(message, mapBlocks, isToolResult),
+      (message) => messageTurn(message, format),
     ),
   ]),
 });

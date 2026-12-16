@@ -83,7 +83,7 @@ const isToolResult = (block: unknown): boolean =>
   isJson(block) && block.type === "tool_result";
 
 const mapInput = (data: Json): LLMMapperResult =>
-  systemAndMessagesInput(data, mapBlocks, isToolResult);
+  systemAndMessagesInput(data, { mapBlocks, isToolResult });
 
 const usageOf = (usage: unknown): LLMMapperResult["usage"] => {
   if (

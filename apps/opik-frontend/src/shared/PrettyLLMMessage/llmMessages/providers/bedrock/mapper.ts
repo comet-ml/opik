@@ -86,7 +86,7 @@ const isToolResult = (block: unknown): boolean =>
   isJson(block) && isJson(block.toolResult);
 
 const mapInput = (data: Json): LLMMapperResult =>
-  systemAndMessagesInput(data, mapBlocks, isToolResult);
+  systemAndMessagesInput(data, { mapBlocks, isToolResult });
 
 const mapOutput = (data: Json): LLMMapperResult => {
   if (!isJson(data.output) || !isJson(data.output.message)) {
@@ -96,7 +96,7 @@ const mapOutput = (data: Json): LLMMapperResult => {
   return {
     messages: toMessages("output", [
       withFinishReason(
-        messageTurn(data.output.message, mapBlocks, isToolResult),
+        messageTurn(data.output.message, { mapBlocks, isToolResult }),
         data.stopReason,
       ),
     ]),
