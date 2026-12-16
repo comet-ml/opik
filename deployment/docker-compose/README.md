@@ -167,13 +167,16 @@ backend, MySQL, Redis, etc.) by the same delta.
 
 ## Sizing the Backend `/tmp`
 
-The backend mounts `/tmp` as an in-memory tmpfs, capped at 1 GiB by default. It holds dataset uploads while they
-are processed and the native compression library the backend loads, so it uses up to that much RAM. Set
-`OPIK_BACKEND_TMPFS_SIZE` to change the cap, with a Docker size suffix (`k`, `m` or `g`):
+The backend mounts `/tmp` as an in-memory tmpfs, capped at 2 GiB by default. It holds dataset uploads while they
+are processed and the native compression library the backend loads, so it uses up to that much RAM. A dataset
+upload takes about twice its size in `/tmp` while it is received, and keeps one copy until its items are saved, so
+keep the cap above twice `JACKSON_MAX_REQUEST_SIZE_BYTES` (512 MiB by default). An upload that does not fit fails
+with HTTP 500 and `No space left on device` in the backend log. Set `OPIK_BACKEND_TMPFS_SIZE` to change the cap,
+with a Docker size suffix (`k`, `m` or `g`):
 
 ```bash
-# Give the backend's /tmp up to 2 GiB of RAM
-OPIK_BACKEND_TMPFS_SIZE=2g ./opik.sh
+# Give the backend's /tmp up to 4 GiB of RAM
+OPIK_BACKEND_TMPFS_SIZE=4g ./opik.sh
 ```
 
 The mount is `exec` so the backend can load that native library from `/tmp`; keep it when overriding the
