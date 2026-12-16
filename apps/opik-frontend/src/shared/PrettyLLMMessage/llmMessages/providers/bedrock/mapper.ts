@@ -17,6 +17,7 @@ import {
   MediaKind,
   mediaBlock,
   textBlock,
+  onlyToolResults,
 } from "../blocks";
 
 type Block = Record<string, unknown>;
@@ -108,12 +109,12 @@ const mapBlocks = (
   return blocks;
 };
 
-// A user turn that only returns tool results reads as a tool message.
 const roleOf = (message: Record<string, unknown>): MessageRole =>
-  isArray(message.content) &&
-  message.content.length > 0 &&
-  message.content.every(
-    (block) => isPlainObject(block) && isPlainObject(block.toolResult),
+  onlyToolResults(
+    message.content,
+    (block) =>
+      isPlainObject(block) &&
+      isPlainObject((block as Record<string, unknown>).toolResult),
   )
     ? "tool"
     : (message.role as MessageRole);

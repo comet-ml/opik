@@ -18,6 +18,7 @@ import {
   mediaBlock,
   mediaKindOf,
   textBlock,
+  onlyToolResults,
 } from "../blocks";
 import { isGeminiContent, isGeminiPart } from "./detector";
 
@@ -106,9 +107,9 @@ const isFunctionResponse = (part: unknown): boolean =>
   isPlainObject(part) &&
   isPlainObject(field(part as Part, "function_response", "functionResponse"));
 
-// Gemini names the assistant "model"; a turn that only returns function results reads as a tool message.
+// Gemini names the assistant "model".
 const roleOf = (role: unknown, parts: unknown[]): MessageRole => {
-  if (parts.length > 0 && parts.every(isFunctionResponse)) return "tool";
+  if (onlyToolResults(parts, isFunctionResponse)) return "tool";
   if (role === "model") return "assistant";
   if (role === "function" || role === "tool") return "tool";
   return "user";

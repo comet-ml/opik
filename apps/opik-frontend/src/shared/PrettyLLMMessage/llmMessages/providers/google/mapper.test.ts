@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { mapGoogleMessages } from "./mapper";
+import { codeBlock, formatJson } from "../blocks";
 
 describe("mapGoogleMessages", () => {
   describe("Input formats", () => {
@@ -116,6 +117,39 @@ describe("mapGoogleMessages", () => {
       const [text, file] = result.messages[0].blocks;
       expect(text.blockType).toBe("text");
       expect(file.blockType === "code" && file.props.label).toBe("File");
+    });
+  });
+
+  describe("Part types", () => {
+    it("should show code execution, non-media inline data and unknown parts as code", () => {
+      const result = mapGoogleMessages(
+        {
+          contents: [
+            {
+              role: "model",
+              parts: [
+                { executable_code: { language: "PYTHON", code: "print(1)" } },
+                { code_execution_result: { outcome: "OK", output: "1" } },
+                {
+                  inline_data: {
+                    mime_type: "application/pdf",
+                    data: "JVBERi0x",
+                  },
+                },
+                { function_call: "get_weather" },
+              ],
+            },
+          ],
+        },
+        { fieldType: "input" },
+      );
+
+      expect(result.messages[0].blocks).toEqual([
+        codeBlock("print(1)", "Executable code"),
+        codeBlock("1", "Code execution result"),
+        codeBlock(formatJson({ mime_type: "application/pdf" }), "Inline data"),
+        codeBlock(formatJson({ function_call: "get_weather" }), "Part"),
+      ]);
     });
   });
 

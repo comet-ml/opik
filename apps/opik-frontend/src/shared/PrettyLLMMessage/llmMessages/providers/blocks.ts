@@ -1,3 +1,4 @@
+import isArray from "lodash/isArray";
 import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
 import {
@@ -69,6 +70,16 @@ export const mediaBlock = (
   };
 };
 
+export const isRemoteUrl = (value: unknown): value is string =>
+  isString(value) && /^(data:|https?:\/\/)/i.test(value);
+
+// A turn whose blocks are all tool results reads as a tool message.
+export const onlyToolResults = (
+  content: unknown,
+  isToolResult: (block: unknown) => boolean,
+): boolean =>
+  isArray(content) && content.length > 0 && content.every(isToolResult);
+
 /**
  * A URL the media blocks can load for inline base64 data. Attachment placeholders and data or remote URLs are
  * kept, so the blocks can resolve them as they do for the other formats.
@@ -81,7 +92,7 @@ export const inlineDataUrl = (
   if (
     isPlaceholder(data) ||
     isBackendAttachmentPlaceholder(data) ||
-    /^(data:|https?:\/\/)/i.test(data)
+    isRemoteUrl(data)
   ) {
     return data;
   }
@@ -91,6 +102,3 @@ export const inlineDataUrl = (
     "application/octet-stream";
   return `data:${type};base64,${data}`;
 };
-
-export const isRemoteUrl = (value: unknown): value is string =>
-  isString(value) && /^(data:|https?:\/\/)/i.test(value);
