@@ -247,11 +247,24 @@ def get_exception_type(error_traceback: str) -> str:
 
     LangChain stores a run's error as ``repr(error)`` followed by the traceback,
     e.g. ``ValueError('boom')Traceback ...``, so the name is the text before the
-    first ``(``. Falls back to ``"Exception"`` when the string does not start that
-    way, e.g. for an exception class with a custom ``__repr__``.
+    first ``(``. An exception class with a custom ``__repr__``, such as pydantic's
+    ``ValidationError``, is named by the first unindented line of the last
+    traceback section instead (``module.Name: message``). Falls back to
+    ``"Exception"`` when neither is found.
     """
     match = re.match(r"[A-Za-z_]\w*(?=\()", error_traceback)
-    return match.group(0) if match else "Exception"
+    if match:
+        return match.group(0)
+
+    _, _, last_traceback = error_traceback.rpartition(
+        "Traceback (most recent call last):"
+    )
+    for line in last_traceback.splitlines():
+        if line and not line[0].isspace():
+            match = re.match(r"[A-Za-z_][\w.]*", line)
+            return match.group(0).rsplit(".", 1)[-1] if match else "Exception"
+
+    return "Exception"
 
 
 def extract_resume_value_from_command(obj: Any) -> Optional[str]:

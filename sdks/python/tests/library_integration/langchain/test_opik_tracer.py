@@ -1,7 +1,9 @@
 import copy
 from typing import Any, Dict, List, Optional
 
+import pydantic
 import pytest
+from langchain_core import runnables
 from langchain_core.language_models import fake, llms
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools import tool
@@ -532,7 +534,17 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
         ),
         ("RateLimitError('Error code: 429')", "RateLimitError"),
         ("GeneratorExit()Traceback (most recent call last):\n  ...", "GeneratorExit"),
-        ("<custom repr>Traceback (most recent call last):\n  ...", "Exception"),
+        # Custom __repr__: the name comes from the traceback's exception line
+        (
+            "1 validation error for Model\nx\n  Input should be a valid integer"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n'
+            "    Model(x='a')\n\n"
+            "pydantic_core._pydantic_core.ValidationError: 1 validation error for Model\n"
+            "x\n  Input should be a valid integer",
+            "ValidationError",
+        ),
+        ("<custom repr>", "Exception"),
         ("", "Exception"),
     ],
 )
@@ -552,6 +564,20 @@ def test_opik_tracer__invocation_raises__exception_type_logged(fake_backend):
     llm_span = trace_tree.spans[-1]
     assert trace_tree.error_info["exception_type"] == "RuntimeError"
     assert llm_span.error_info["exception_type"] == "RuntimeError"
+
+
+def test_opik_tracer__pydantic_validation_fails__exception_type_logged(fake_backend):
+    class Answer(pydantic.BaseModel):
+        score: int
+
+    tracer = OpikTracer()
+    with pytest.raises(pydantic.ValidationError):
+        runnables.RunnableLambda(lambda text: Answer(score=text)).invoke(
+            "not a number", config={"callbacks": [tracer]}
+        )
+    tracer.flush()
+
+    assert fake_backend.trace_trees[0].error_info["exception_type"] == "ValidationError"
 
 
 class _RunDictRecorder(BaseTracer):
