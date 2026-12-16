@@ -534,7 +534,7 @@ class OptimizationServiceImpl implements OptimizationService {
     private Mono<Optimization> getWithAggregatesOrRow(Optimization row) {
         return optimizationDAO.getById(row.id())
                 .onErrorResume(error -> {
-                    log.warn("Failed to read the aggregates of optimization '{}' for its completion event",
+                    log.warn("Failed to read the aggregates for the completion event of optimization '{}'",
                             row.id(), error);
                     return Mono.empty();
                 })
