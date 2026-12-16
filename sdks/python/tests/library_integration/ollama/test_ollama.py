@@ -12,6 +12,7 @@ from opik.integrations.ollama import (
     track_ollama,
 )
 
+from ... import llm_constants
 from ...testlib import (
     ANY_BUT_NONE,
     ANY_DICT,
@@ -20,7 +21,7 @@ from ...testlib import (
     assert_equal,
 )
 
-MODEL = "llama3.2"
+MODEL = llm_constants.OLLAMA_LLAMA
 
 
 def _response(content="Blue, due to Rayleigh scattering.", done=True, **overrides):
@@ -145,14 +146,16 @@ def test_ollama_chat__usage_mapped_from_ollama_counters(fake_backend, monkeypatc
     opik.flush_tracker()
 
     usage = fake_backend.trace_trees[0].spans[0].usage
-    assert usage["prompt_tokens"] == 10
-    assert usage["completion_tokens"] == 8
-    assert usage["total_tokens"] == 18
-    # the native counters survive rather than being dropped
-    assert usage["original_usage.eval_count"] == 8
-    # durations are nanoseconds and would overflow the backend's int usage
-    # values, so they go to metadata instead of usage
-    assert not any(key.endswith("_duration") for key in usage)
+    # Same shape as the LangChain integration logs for Ollama. Durations are
+    # nanoseconds and would overflow the backend's int usage values, so they go
+    # to metadata instead of usage.
+    assert usage == {
+        "prompt_tokens": 10,
+        "completion_tokens": 8,
+        "total_tokens": 18,
+        "original_usage.prompt_eval_count": 10,
+        "original_usage.eval_count": 8,
+    }
     metadata = fake_backend.trace_trees[0].spans[0].metadata
     assert metadata["eval_duration"] == 11_000_000_000
     assert metadata["total_duration"] == 12_323_049_000
