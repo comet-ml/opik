@@ -314,6 +314,45 @@ class PricedFieldChecks {
     }
 
     /**
+     * A rate of 0 makes the row's field free, so a new one is refused as the forms refuse it; a row that already saved
+     * that field at 0 keeps it. {@code saved} holds the stored row each draft updates. Drafts are in request order, so a
+     * draft's position is its row, but their rates are sorted by key, so a rate is named by its place as sent. A row
+     * sent without rates keeps its saved ones, so it has no new rate to check.
+     */
+    List<Problem> checkNewZeroRates(@NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<Optional<ModelPriceRow>> saved) {
+        var errors = new ArrayList<Problem>();
+        for (int index = 0; index < drafts.size(); index++) {
+            JsonNode sentRates = sentRows.get(index).get(CUSTOM_RATES);
+            if (sentRates == null || !sentRates.isArray()) {
+                continue;
+            }
+            Map<String, BigDecimal> rates = ratesByKey(drafts.get(index).price());
+            Map<String, BigDecimal> savedRates = saved.get(index)
+                    .map(row -> ratesByKey(row.price()))
+                    .orElse(Map.of());
+            for (int i = 0; i < sentRates.size(); i++) {
+                String key = keyOf(sentRates.get(i).path(FIELD_KEY).asText(""));
+                if (isZero(rates.get(key)) && !isZero(savedRates.get(key))) {
+                    String path = "%s[%d].%s".formatted(CUSTOM_RATES, i, RATE);
+                    errors.add(problem(index, path, Code.RATE_NOT_POSITIVE,
+                            "%s must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
+                                    .formatted(path, key)));
+                }
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    Map<String, BigDecimal> ratesByKey(@NonNull CustomModelPrice price) {
+        return price.customRates().stream().collect(Collectors.toMap(CustomRate::fieldKey, CustomRate::rate));
+    }
+
+    private boolean isZero(@Nullable BigDecimal rate) {
+        return rate != null && rate.signum() == 0;
+    }
+
+    /**
      * Rows store only a rate, and read rate_per and unit from the field when they price, so changing either would
      * silently reprice every row that rates the field. That's refused while a row of the save rates it.
      */

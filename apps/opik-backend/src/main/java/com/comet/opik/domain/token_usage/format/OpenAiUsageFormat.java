@@ -60,11 +60,13 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.first("prompt_tokens_details.audio_tokens", "audio.input_tokens"))
+                .audioPromptTokens(keys.first("prompt_tokens_details.audio_tokens", "audio.input_tokens",
+                        "audio_input_tokens"))
                 .completionTokens(keys.get("completion_tokens"))
                 .reasoningTokens(keys.first("completion_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.first("completion_tokens_details.audio_tokens", "audio.output_tokens"))
+                .audioCompletionTokens(keys.first("completion_tokens_details.audio_tokens", "audio.output_tokens",
+                        "audio_output_tokens"))
                 .totalTokens(keys.get("total_tokens"))
                 .textPromptTokens(keys.find("prompt_tokens_details.text_tokens"))
                 .textCompletionTokens(keys.find("completion_tokens_details.text_tokens"))
@@ -84,11 +86,13 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.first("input_tokens_details.audio_tokens", "audio.input_tokens"))
+                .audioPromptTokens(keys.first("input_tokens_details.audio_tokens", "audio.input_tokens",
+                        "audio_input_tokens"))
                 .completionTokens(keys.get("output_tokens"))
                 .reasoningTokens(keys.first("output_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.first("output_tokens_details.audio_tokens", "audio.output_tokens"))
+                .audioCompletionTokens(keys.first("output_tokens_details.audio_tokens", "audio.output_tokens",
+                        "audio_output_tokens"))
                 // gpt-image-1 reports its image tokens under its own details keys
                 .imagePromptTokens(keys.first("input_tokens_details.image_tokens", "image.input_tokens"))
                 .imageCompletionTokens(keys.first("output_tokens_details.image_tokens", "image.output_tokens"))

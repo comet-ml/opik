@@ -1,5 +1,7 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
 import com.comet.opik.utils.JsonUtils;
@@ -14,6 +16,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -277,7 +280,7 @@ class PricedFieldChecksTest {
         }
 
         @Test
-        void zeroRateOnAudioOrReasoningTokensIsRejectedButZeroOnAFieldIsFree() {
+        void zeroRateOnAudioOrReasoningTokensIsRejectedBeforeTheSavedRowsAreRead() {
             var result = CustomModelPriceValidator.validate(
                     List.of(fixedRow(List.of(rate("audio_input_tokens", "0"), rate("reasoning_tokens", 0),
                             rate("video_duration_seconds", "0"), rate("web_search_requests", "0")))),
@@ -463,6 +466,99 @@ class PricedFieldChecksTest {
                     List.of(rated, unrated));
 
             assertThat(problems).isEmpty();
+        }
+    }
+
+    @Nested
+    class NewZeroRates {
+
+        private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+
+        private static ModelPriceRow saved(String model, String provider, String fieldKey, String rate) {
+            return ModelPriceRow.builder()
+                    .id(ID_GENERATOR.generateId())
+                    .price(CustomModelPrice.builder()
+                            .modelName(model)
+                            .provider(provider)
+                            .kind(CustomModelPrice.Kind.FIXED)
+                            .inputPerMillion(BigDecimal.ONE)
+                            .customRates(List.of(CustomRate.builder().fieldKey(fieldKey).rate(new BigDecimal(rate))
+                                    .build()))
+                            .build())
+                    .createdAt(Instant.now())
+                    .createdBy(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .lastUpdatedAt(Instant.now())
+                    .lastUpdatedBy(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .build();
+        }
+
+        private static JsonNode row(String model, String provider, Object customRates) {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("model", model);
+            row.put("provider", provider);
+            row.put("kind", "fixed");
+            row.put("input_price", "1");
+            if (customRates != null) {
+                row.put("custom_rates", customRates);
+            }
+            return JsonUtils.getMapper().valueToTree(row);
+        }
+
+        // As the store runs it: the sent rows validated, then their omitted rates restored from the saved rows.
+        private static List<Problem> check(List<JsonNode> sentRows, List<ModelPriceRow> stored) {
+            var result = CustomModelPriceValidator.validate(sentRows, null, true);
+            assertThat(result.errors()).isEmpty();
+            var complete = ModelPriceDiff.keepOmittedRates(stored, result.rows());
+            return CustomModelPriceValidator.checkNewZeroRates(sentRows, complete, stored);
+        }
+
+        private static Problem zeroRate(int row, int position, String fieldKey) {
+            String path = "custom_rates[%d].rate".formatted(position);
+            return Problem.builder()
+                    .row(row)
+                    .field(path)
+                    .code(Code.RATE_NOT_POSITIVE)
+                    .message("%s must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
+                            .formatted(path, fieldKey))
+                    .build();
+        }
+
+        @Test
+        void newZeroRateIsRefusedAtItsPlaceAsSent() {
+            var problems = check(List.of(row(MODEL, "openai", List.of(rate("web_search_requests", "1"),
+                    rate("video_duration_seconds", "0"), rate("frames", 0)))), List.of());
+
+            assertThat(problems).containsExactly(zeroRate(0, 1, "video_duration_seconds"), zeroRate(0, 2, "frames"));
+        }
+
+        @Test
+        void zeroRateTheRowAlreadySavedIsKept() {
+            var problems = check(List.of(row(MODEL, "openai", List.of(rate("frames", "0.0")))),
+                    List.of(saved(MODEL, "openai", "frames", "0")));
+
+            assertThat(problems).isEmpty();
+        }
+
+        @Test
+        void rowSentWithoutRatesKeepsItsSavedZeroRate() {
+            var problems = check(List.of(row(MODEL, "openai", null)),
+                    List.of(saved(MODEL, "openai", "frames", "0")));
+
+            assertThat(problems).isEmpty();
+        }
+
+        @Test
+        void zeroRateSavedOnAnotherRowOrFieldIsStillNew() {
+            var other = MODEL + "-other";
+
+            var problems = check(List.of(
+                    row(MODEL, "openai", List.of(rate("web_search_requests", "0"))),
+                    row(MODEL, "azure", List.of(rate("frames", "0"))),
+                    row(other, "openai", List.of(rate("frames", "0")))),
+                    List.of(saved(MODEL, "openai", "frames", "0"), saved(other, "openai", "frames", "2")));
+
+            assertThat(problems).containsExactly(zeroRate(0, 0, "web_search_requests"), zeroRate(1, 0, "frames"),
+                    zeroRate(2, 0, "frames"));
         }
     }
 }
