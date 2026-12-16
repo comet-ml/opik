@@ -56,8 +56,8 @@ jobs:
                 GH_REPO: ${{ github.repository }}
               run: |
                 # A run cancelled while it waited for the one before it has no times
-                runs=$(gh run list --workflow backend_tests.yml --branch main --event push --status completed --limit 10 \
-                  --json databaseId,conclusion --jq '[.[] | select(.conclusion != "cancelled")][:3][].databaseId')
+                runs=$(gh run list --workflow backend_tests.yml --branch main --event push --status completed --limit 20 \
+                  --json databaseId,conclusion --jq '[.[] | select(.conclusion != "cancelled")][:10][].databaseId')
                 for run in $runs; do
                   gh run download "$run" --pattern 'backend-class-times-*' --dir "$RUNNER_TEMP/class-times/$run" || echo "Run $run has no class run times" &
                 done
