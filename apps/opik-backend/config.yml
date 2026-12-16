@@ -1667,6 +1667,27 @@ optimizationStalledReaper:
   #   reintroduces that starvation risk.
   candidateScanFactor: ${OPTIMIZATION_STALLED_REAPER_CANDIDATE_SCAN_FACTOR:-10}
 
+# Evaluation starters: ready-made dataset and test suite definitions offered per project
+evaluationStarters:
+  # Default: 10
+  # Description: Traces a project needs before starters are built from its traces; below it cases come from the code
+  minTraces: ${EVALUATION_STARTERS_MIN_TRACES:-10}
+  # Default: 7d
+  # Description: How far back traces and spans are counted to decide which starters to suggest
+  signalWindow: ${EVALUATION_STARTERS_SIGNAL_WINDOW:-7d}
+  # Default: 3
+  # Description: Starters suggested first; the rest are offered on request
+  maxSuggested: ${EVALUATION_STARTERS_MAX_SUGGESTED:-3}
+  # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
+  # Description: Platform endpoint that starts a starter build on the Ollie pod
+  triggerUrl: ${EVALUATION_STARTERS_TRIGGER_URL:-http://react-svc:8080/opik/ollie/generate-evaluation-starter}
+  # Default: 15m
+  # Description: How long a build may stay in progress before it reads as failed
+  buildTimeout: ${EVALUATION_STARTERS_BUILD_TIMEOUT:-15m}
+  # Default: 15
+  # Description: Cases a build may propose
+  maxCases: ${EVALUATION_STARTERS_MAX_CASES:-15}
+
 # Environment CRUD configuration
 environment:
   # Maximum number of environments allowed per workspace.
@@ -2238,6 +2259,11 @@ serviceToggles:
   #   ones included) are sent without guidance. Close notes are accepted either way; the UI hides "Close as not
   #   useful" and the other guidance controls when it is off.
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
+  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
+  #   offer reads 'unavailable' and cases come from the code.
+  evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
   # Default: false
   # Description: Whether the project homepage is enabled. When false, the Ollie page is the default project page.
   projectHomepageEnabled: ${TOGGLE_PROJECT_HOMEPAGE_ENABLED:-"false"}
