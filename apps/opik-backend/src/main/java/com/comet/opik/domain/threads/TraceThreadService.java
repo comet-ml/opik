@@ -40,7 +40,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.comet.opik.utils.ErrorUtils.failWithNotFound;
@@ -268,55 +267,28 @@ class TraceThreadServiceImpl implements TraceThreadService {
                 .build();
 
         return Mono.deferContextual(context -> getThreadsByIds(traceThreads, criteria)
-                .flatMap(existingThreads -> saveThreads(traceThreads, existingThreads)
-                        .doOnSuccess(entry -> {
-                            List<TraceThreadModel> savedThreads = entry.getValue();
-                            Long count = entry.getKey();
+                .flatMap(existingThreads -> {
+                    Set<UUID> existingThreadModelIds = existingThreads.stream()
+                            .map(TraceThreadModel::id)
+                            .collect(Collectors.toSet());
+                    Map<Boolean, List<TraceThreadModel>> threadsByExisting = traceThreads.stream()
+                            .collect(Collectors.partitioningBy(thread -> existingThreadModelIds.contains(thread.id())));
+                    List<TraceThreadModel> createdThreads = threadsByExisting.get(false);
 
-                            Set<UUID> existingThreadModelIds = existingThreads.stream()
-                                    .map(TraceThreadModel::id)
-                                    .collect(Collectors.toSet());
+                    // An existing thread is rewritten from its stored row, so a tag write since the read is kept
+                    return traceThreadDAO.save(createdThreads)
+                            .zipWith(traceThreadDAO.saveExisting(projectId, threadsByExisting.get(true)), Long::sum)
+                            .doOnSuccess(count -> {
+                                if (!createdThreads.isEmpty()) {
+                                    eventBus.post(new TraceThreadsCreated(createdThreads, projectId,
+                                            context.get(RequestContext.WORKSPACE_ID),
+                                            context.get(RequestContext.USER_NAME)));
+                                }
 
-                            List<TraceThreadModel> createdThreadIds = savedThreads
-                                    .stream()
-                                    .filter(thread -> !existingThreadModelIds.contains(thread.id()))
-                                    .toList();
-
-                            if (!createdThreadIds.isEmpty()) {
-                                eventBus.post(new TraceThreadsCreated(createdThreadIds, projectId,
-                                        context.get(RequestContext.WORKSPACE_ID),
-                                        context.get(RequestContext.USER_NAME)));
-                            }
-
-                            log.info("Saved '{}' trace threads for projectId: '{}'", count, projectId);
-                        })
-                        .then()));
-    }
-
-    private Mono<Map.Entry<Long, List<TraceThreadModel>>> saveThreads(List<TraceThreadModel> traceThreads,
-            List<TraceThreadModel> existingThreads) {
-
-        Map<UUID, TraceThreadModel> threadModelMap = existingThreads.stream()
-                .collect(Collectors.toMap(TraceThreadModel::id, Function.identity()));
-
-        List<TraceThreadModel> threadsToSave = traceThreads.stream()
-                .map(thread -> {
-                    TraceThreadModel existingThread = threadModelMap.get(thread.id());
-
-                    if (existingThread != null) {
-                        // Update existing thread with new values
-                        return existingThread.toBuilder()
-                                .status(thread.status())
-                                .lastUpdatedBy(thread.lastUpdatedBy())
-                                .lastUpdatedAt(thread.lastUpdatedAt())
-                                .build();
-                    }
-                    return thread;
+                                log.info("Saved '{}' trace threads for projectId: '{}'", count, projectId);
+                            });
                 })
-                .toList();
-
-        return traceThreadDAO.save(threadsToSave)
-                .map(count -> Map.entry(count, threadsToSave));
+                .then());
     }
 
     private Mono<List<TraceThreadModel>> getThreadsByIds(List<TraceThreadModel> traceThreads,
