@@ -38,6 +38,9 @@ rows there, set `AI_LABELS_ENABLED_WORKSPACES` to the ids this returns. Otherwis
 SELECT workspace_id FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY workspace_id;
 ```
 
+With ai-labels on, the backend compares the two at startup and logs a warning with the number of enabled rows missing
+from the list. A workspace taken off the list on purpose counts too, until its row is disabled.
+
 A rollback to such a version reads the table again, as it was left. If the list has changed since the upgrade, bring the
 table's rows in line with it before rolling back.
 

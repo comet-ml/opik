@@ -3,6 +3,7 @@ package com.comet.opik.domain.ailabels;
 import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.LogCaptureUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
@@ -119,6 +120,7 @@ import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.InstanceOfAssertFactories.STRING;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -632,6 +634,40 @@ class AiLabelsTickTest {
         assertThat(submits(DECIDE_PATH, workspaceId)).singleElement()
                 .satisfies(body -> assertThat(items(body)).extracting(item -> item.path("item_id").asText())
                         .containsExactly(traceId.toString()));
+    }
+
+    @Test
+    @DisplayName("enabled rows of the old opt-in table that the config misses are counted in a warning")
+    void unlistedRowsAreWarnedAbout() {
+        var listed = ID_GENERATOR.generateId().toString();
+        var unlisted = ID_GENERATOR.generateId().toString();
+        oldOptIn(listed, true);
+        oldOptIn(unlisted, true);
+        oldOptIn(ID_GENERATOR.generateId().toString(), false);
+        AiLabelsTestUtils.setEnabled(config(), listed, true);
+
+        assertThat(unlistedRowWarnings()).singleElement(STRING).endsWith("count '1'");
+
+        AiLabelsTestUtils.setEnabled(config(), unlisted, true);
+
+        assertThat(unlistedRowWarnings()).isEmpty();
+
+        config().setEnabledWorkspaces(Set.of("*"));
+
+        assertThat(unlistedRowWarnings()).isEmpty();
+    }
+
+    private List<String> unlistedRowWarnings() {
+        return LogCaptureUtils.logEventsOf(workspaceService::warnAboutUnlistedRows).stream()
+                .filter(event -> event.contains("ai_label_workspaces"))
+                .toList();
+    }
+
+    /** Raw SQL, since only earlier versions wrote this table. */
+    private void oldOptIn(String workspaceId, boolean enabled) {
+        template.inTransaction(WRITE, handle -> handle.execute(
+                "INSERT INTO ai_label_workspaces (workspace_id, enabled, added_by) VALUES (?, ?, ?)",
+                workspaceId, enabled, RandomStringUtils.secure().nextAlphanumeric(32)));
     }
 
     @Test
