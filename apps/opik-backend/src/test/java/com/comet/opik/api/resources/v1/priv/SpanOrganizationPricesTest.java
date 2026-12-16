@@ -551,4 +551,22 @@ class SpanOrganizationPricesTest {
         assertCost(updatedAlone.id(), "11");
         assertCost(updatedInABatch.id(), "11");
     }
+
+    @Test
+    void usageUpdatePricesASpanWhoseModelIsOnlyInItsMetadata() {
+        var trace = createTrace();
+        var metadata = JsonUtils.createObjectNode().put("model", pricedModel);
+        var updatedAlone = spanOn(trace, null, ONE_MILLION_IN_100K_OUT).toBuilder().metadata(metadata).build();
+        var updatedInABatch = spanOn(trace, null, ONE_MILLION_IN_100K_OUT).toBuilder().metadata(metadata).build();
+        spanResourceClient.batchCreateSpans(List.of(updatedAlone, updatedInABatch), API_KEY, WORKSPACE_NAME);
+        assertCost(updatedAlone.id(), "2.00");
+        assertCost(updatedInABatch.id(), "2.00");
+        var update = updateOn(trace).usage(ONE_MILLION_EACH).build();
+
+        spanResourceClient.updateSpan(updatedAlone.id(), update, API_KEY, WORKSPACE_NAME);
+        batchUpdate(Set.of(updatedInABatch.id()), update);
+
+        assertCost(updatedAlone.id(), "11");
+        assertCost(updatedInABatch.id(), "11");
+    }
 }

@@ -2076,6 +2076,7 @@ public class SpanDAO {
                 model,
                 provider,
                 usage,
+                metadata,
                 total_estimated_cost,
                 total_estimated_cost_version,
                 last_updated_at
@@ -2457,19 +2458,19 @@ public class SpanDAO {
 
     private Publisher<? extends Result> update(UUID id, SpanUpdate spanUpdate, Connection connection,
             Span existingSpan, PriceLayers priceLayers) {
-        var finalUpdate = withStoredPricingInputs(spanUpdate, existingSpan);
-
-        // Priced once, so the SQL names the cost columns exactly when the binder binds them.
-        var cost = costToWrite(finalUpdate, isManualCost(existingSpan), priceLayers);
+        // Priced once, so the SQL names the cost columns exactly when the binder binds them. The stored values fill in
+        // the pricing only: written back, the stored metadata would carry the provider its read adds.
+        var cost = costToWrite(withStoredPricingInputs(spanUpdate, existingSpan), isManualCost(existingSpan),
+                priceLayers);
         return makeFluxContextAware((userName, workspaceId) -> {
-            var template = newUpdateTemplate(finalUpdate, UPDATE, cost, "update_span", workspaceId, userName);
+            var template = newUpdateTemplate(spanUpdate, UPDATE, cost, "update_span", workspaceId, userName);
             var idWeeks = idWeeks(Set.of(id));
             idWeeks.ifPresent(_ -> template.add("id_weeks", true));
             var statement = connection.createStatement(template.render());
             statement.bind("id", id);
             idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
-            bindUpdateParams(finalUpdate, statement, cost);
+            bindUpdateParams(spanUpdate, statement, cost);
 
             bindUserNameAndWorkspace(statement, userName, workspaceId);
 
@@ -3086,13 +3087,8 @@ public class SpanDAO {
         if (span.totalEstimatedCost() != null) {
             return new SpanCost(span.totalEstimatedCost(), "");
         }
-        // Later we could just use span.model(), but now it's still located inside metadata
-        String model = StringUtils.isNotBlank(span.model())
-                ? span.model()
-                : Optional.ofNullable(span.metadata())
-                        .map(metadata -> metadata.get("model"))
-                        .map(JsonNode::asText).orElse("");
-        var priced = pricer.price(model, span.provider(), span.usage(), span.metadata());
+        var priced = pricer.price(modelToPrice(span.model(), span.metadata()), span.provider(), span.usage(),
+                span.metadata());
         return new SpanCost(priced.cost(), CostVersion.of(priced, pricer.layers(), span.usage()));
     }
 
@@ -3111,8 +3107,8 @@ public class SpanDAO {
         if (manualCostExists) {
             return Optional.empty();
         }
-        var priced = pricer.price(spanUpdate.model(), spanUpdate.provider(), spanUpdate.usage(),
-                spanUpdate.metadata());
+        var priced = pricer.price(modelToPrice(spanUpdate.model(), spanUpdate.metadata()), spanUpdate.provider(),
+                spanUpdate.usage(), spanUpdate.metadata());
         var version = CostVersion.of(priced, pricer.layers(), spanUpdate.usage());
         if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
             return Optional.of(new SpanCost(priced.cost(), version));
@@ -3121,6 +3117,16 @@ public class SpanDAO {
             return Optional.of(new SpanCost(null, version));
         }
         return Optional.empty();
+    }
+
+    // Later we could just use the model, but some clients still log it only inside metadata.
+    private static String modelToPrice(@Nullable String model, @Nullable JsonNode metadata) {
+        return StringUtils.isNotBlank(model)
+                ? model
+                : Optional.ofNullable(metadata)
+                        .map(node -> node.get("model"))
+                        .map(JsonNode::asText)
+                        .orElse("");
     }
 
     static boolean repricesSpan(@NonNull SpanUpdate spanUpdate) {
@@ -3143,6 +3149,7 @@ public class SpanDAO {
                         ? spanUpdate.provider()
                         : storedSpan.provider())
                 .usage(spanUpdate.usage() != null ? spanUpdate.usage() : storedSpan.usage())
+                .metadata(spanUpdate.metadata() != null ? spanUpdate.metadata() : storedSpan.metadata())
                 .build();
     }
 
