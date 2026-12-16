@@ -285,6 +285,22 @@ key as it is stored, quote it in brackets:
 
 The filter icon next to a metadata value in the UI already uses this form.
 
+### Span links
+
+A span link points to a span that is related to the span without being its parent, often in another trace. For
+example, a span that starts a new trace for each request can link to the trace of the incoming request. Opik stores
+the links of each span in its metadata under `opentelemetry.links`, in the order the span lists them. The root span
+passes them to the trace. Each link has these keys:
+
+| Key | Value |
+| --- | --- |
+| `trace_id` | The trace id of the linked span, as lowercase hex |
+| `span_id` | The span id of the linked span, as lowercase hex |
+| `trace_state` | The W3C trace state of the link, only when it has one |
+| `attributes` | The attributes of the link, only when it has some |
+
+A link doesn't change the parent or the trace of the span in Opik.
+
 ### Routing spans to a project
 
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
@@ -497,7 +513,7 @@ for each invocation, as shown in [Troubleshooting](#troubleshooting).
 
 
     def invoke(payload: dict) -> str:
-        # Keep a link to the incoming trace, so that other backends can still connect the two traces
+        # Keep a link to the incoming trace: Opik stores it in the span metadata, and other backends can connect the two traces
         incoming = trace.get_current_span().get_span_context()
         links = [Link(incoming)] if incoming.is_valid else []
 
