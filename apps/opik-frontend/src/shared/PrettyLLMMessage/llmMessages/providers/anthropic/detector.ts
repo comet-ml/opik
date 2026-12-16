@@ -25,6 +25,14 @@ const ANTHROPIC_RESPONSE_BLOCK_TYPES = [
   "web_search_tool_result",
 ];
 
+// Fields and block types only the OpenAI format has: a request carrying them is OpenAI even with a top-level system.
+const OPENAI_ONLY_MESSAGE_FIELDS = [
+  "tool_calls",
+  "function_call",
+  "tool_call_id",
+];
+const OPENAI_ONLY_BLOCK_TYPES = ["image_url", "input_audio", "file", "refusal"];
+
 type Block = Record<string, unknown>;
 
 const isBlockList = (value: unknown): value is Block[] =>
@@ -37,7 +45,14 @@ const isAnthropicMessage = (message: unknown): boolean => {
   const m = message as Record<string, unknown>;
   return (
     (m.role === "user" || m.role === "assistant") &&
-    (isString(m.content) || isBlockList(m.content))
+    (isString(m.content) || isBlockList(m.content)) &&
+    !OPENAI_ONLY_MESSAGE_FIELDS.some((field) => field in m) &&
+    !(
+      isBlockList(m.content) &&
+      m.content.some((block) =>
+        OPENAI_ONLY_BLOCK_TYPES.includes(block.type as string),
+      )
+    )
   );
 };
 

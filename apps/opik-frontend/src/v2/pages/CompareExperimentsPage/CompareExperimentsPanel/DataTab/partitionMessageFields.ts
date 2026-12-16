@@ -4,6 +4,8 @@ import { mapAndCombineMessages } from "@/shared/PrettyLLMMessage/llmMessages";
 export type PartitionedMessageFields = {
   messageData: DatasetItem["data"];
   remainingData: DatasetItem["data"];
+  // A conversation left in the remaining data would take over its pretty view and hide the other columns.
+  remainingHasMessages: boolean;
 };
 
 /**
@@ -25,6 +27,7 @@ export const partitionMessageFields = (
   const messageCount = (fields: Record<string, unknown>) =>
     mapAndCombineMessages(fields, undefined).messages.length;
   let renderedCount = 0;
+  let remainingHasMessages = false;
 
   Object.entries(data ?? {}).forEach(([key, value]) => {
     const ownCount = messageCount({ [key]: value });
@@ -36,8 +39,9 @@ export const partitionMessageFields = (
       renderedCount = combinedCount;
     } else {
       remainingData[key] = value;
+      remainingHasMessages ||= ownCount > 0;
     }
   });
 
-  return { messageData, remainingData };
+  return { messageData, remainingData, remainingHasMessages };
 };

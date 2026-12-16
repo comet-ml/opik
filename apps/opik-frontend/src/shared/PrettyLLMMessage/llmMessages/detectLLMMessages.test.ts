@@ -104,6 +104,48 @@ describe("detectLLMMessages", () => {
       },
       "bedrock",
     ],
+    [
+      "an OpenAI request with a top-level system and an image part",
+      "input",
+      {
+        system: "Be brief.",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "What is this?" },
+              {
+                type: "image_url",
+                image_url: { url: "https://example.com/a.png" },
+              },
+            ],
+          },
+        ],
+      },
+      "openai",
+    ],
+    [
+      "an OpenAI request with a top-level system and a tool call",
+      "input",
+      {
+        system: "Be brief.",
+        messages: [
+          { role: "user", content: "Weather in Paris?" },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [
+              {
+                id: "call_1",
+                type: "function",
+                function: { name: "get_weather", arguments: "{}" },
+              },
+            ],
+          },
+        ],
+      },
+      "openai",
+    ],
     ["a Gemini request", "input", { contents: "Hello" }, "google"],
     [
       "a Gemini response",
