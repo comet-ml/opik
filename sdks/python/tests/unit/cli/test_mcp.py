@@ -989,8 +989,10 @@ class TestDeploymentFlag:
         assert run.params["api_url"] == "https://comet.acme.com/opik/api/"
 
     def test_self_hosted__open_source_opik_runs_the_server__only_the_url_is_needed(
-        self,
+        self, monkeypatch
     ):
+        # Certificates off for another Opik must not reach this probe.
+        monkeypatch.setenv("OPIK_CHECK_TLS_CERTIFICATE", "false")
         with (
             patch.object(
                 mcp_cli.mcp_detection, "detect_hosted_mcp_server", return_value=None
@@ -1003,8 +1005,6 @@ class TestDeploymentFlag:
         ):
             run = _run_unattended(
                 ["--deployment", "self-hosted", "--url", "https://opik.acme.com"],
-                # Certificates off for another Opik must not reach this probe.
-                saved=_config(api_key=None, check_tls_certificate=False),
             )
 
         assert run.result.exit_code == 0, run.result.output
@@ -1087,12 +1087,47 @@ class TestUnattendedWithoutConfig:
     ):
         """It names an Opik, so a local one that happens to answer is not it."""
         monkeypatch.setenv("OPIK_URL_OVERRIDE", "https://comet.acme.com/opik/api/")
-        run = _run_unattended([], local_opik_answers=True)
+        with patch.object(
+            mcp_cli.mcp_detection, "detect_open_source_mcp_server", return_value=None
+        ):
+            run = _run_unattended([], local_opik_answers=True)
 
         assert run.result.exit_code != 0
         assert "OPIK_URL_OVERRIDE names an Opik but no API key" in run.result.output
         assert "--deployment cloud" in run.result.output
         assert run.params is None
+
+    def test_a_saved_open_source_opik_under_a_root_path__needs_no_key(self):
+        with patch.object(
+            mcp_cli.mcp_detection,
+            "detect_open_source_mcp_server",
+            return_value="https://opik.acme.com/opik/api/v1/mcp",
+        ) as probe:
+            run = _run_unattended(
+                [],
+                saved=_config(
+                    api_key=None, url_override="https://opik.acme.com/opik/api/"
+                ),
+            )
+
+        assert run.result.exit_code == 0, run.result.output
+        assert probe.call_args.kwargs["api_url"] == "https://opik.acme.com/opik/api/"
+        assert run.params["api_url"] == "https://opik.acme.com/opik/api/"
+        assert run.params["api_key"] is None
+
+    def test_a_saved_open_source_opik__local_server_asked_for__is_not_probed(self):
+        with patch.object(
+            mcp_cli.mcp_detection, "detect_open_source_mcp_server"
+        ) as probe:
+            run = _run_unattended(
+                ["--local-server"],
+                saved=_config(
+                    api_key=None, url_override="https://opik.acme.com/opik/api/"
+                ),
+            )
+
+        assert run.result.exit_code != 0
+        probe.assert_not_called()
 
     def test_ignore_opik_config__names_the_flag_that_works_without_a_terminal(self):
         run = _run_unattended(["--ignore-opik-config"])

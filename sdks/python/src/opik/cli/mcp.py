@@ -172,18 +172,28 @@ def _flag_params(
 
 
 def _runs_mcp_server(base_url: str, api_url: str) -> bool:
-    # The setting the run itself uses, not the saved one, which was for another Opik.
-    check_tls_certificate = _named_opik(api_url)["check_tls_certificate"]
+    # Not the saved setting: "don't check certificates" was for another Opik.
     return (
         mcp_detection.detect_hosted_mcp_server(
-            base_url=base_url,
-            api_url=api_url,
-            check_tls_certificate=check_tls_certificate,
+            base_url=base_url, api_url=api_url, check_tls_certificate=True
         )
         is not None
         # An open-source Opik under a /opik root path runs it with no sign-in.
         or mcp_detection.detect_open_source_mcp_server(
-            api_url=api_url, check_tls_certificate=check_tls_certificate
+            api_url=api_url, check_tls_certificate=True
+        )
+        is not None
+    )
+
+
+def _is_open_source_with_mcp_server(params: McpSetupParams) -> bool:
+    """Whether a saved Opik that looks like a Comet platform is an open-source one
+    under a ``/opik`` root path, running the MCP server: no API key is missing."""
+    return (
+        params["self_hosted_comet"]
+        and mcp_detection.detect_open_source_mcp_server(
+            api_url=params["api_url"],
+            check_tls_certificate=params["check_tls_certificate"],
         )
         is not None
     )
@@ -451,7 +461,10 @@ def run_configure(
                 workspace=workspace,
                 local_server=local_server,
             )
-        elif saved is not None and not _needs_opik_configuration(params):
+        elif saved is not None and (
+            not _needs_opik_configuration(params)
+            or (not local_server and _is_open_source_with_mcp_server(params))
+        ):
             # A redirect from `opik configure` has just shown these settings.
             if invoked_via == "direct":
                 install_view.render_connection(
