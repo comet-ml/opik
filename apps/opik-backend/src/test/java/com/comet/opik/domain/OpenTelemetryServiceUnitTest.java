@@ -26,10 +26,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.BatchOptions;
 import org.redisson.api.BatchResult;
-import org.redisson.api.RBatchReactive;
-import org.redisson.api.RBucketReactive;
+import org.redisson.api.RBatch;
+import org.redisson.api.RBucketAsync;
+import org.redisson.api.RedissonClient;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.RedisConnectionException;
+import org.redisson.misc.CompletableFutureWrapper;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -76,13 +78,15 @@ class OpenTelemetryServiceUnitTest {
     @Mock
     private RedissonReactiveClient redisson;
     @Mock
-    private RBatchReactive lookupBatch;
+    private RedissonClient redissonClient;
     @Mock
-    private RBatchReactive storeBatch;
+    private RBatch lookupBatch;
     @Mock
-    private RBucketReactive<Object> lookupBucket;
+    private RBatch storeBatch;
     @Mock
-    private RBucketReactive<Object> storeBucket;
+    private RBucketAsync<Object> lookupBucket;
+    @Mock
+    private RBucketAsync<Object> storeBucket;
 
     private OpenTelemetryServiceImpl service;
     private String projectName;
@@ -107,11 +111,11 @@ class OpenTelemetryServiceUnitTest {
                 .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                redisson);
+                redisson, redissonClient);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
-        when(redisson.createBatch(any(BatchOptions.class))).thenReturn(lookupBatch, storeBatch);
+        when(redissonClient.createBatch(any(BatchOptions.class))).thenReturn(lookupBatch, storeBatch);
         doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
         lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
         lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
@@ -123,34 +127,37 @@ class OpenTelemetryServiceUnitTest {
 
     @Test
     void storesTheBatchWhenTheRedisLookupFails() {
-        doReturn(Mono.error(new RedisConnectionException("stale pool"))).when(lookupBatch).execute();
+        doReturn(new CompletableFutureWrapper<>(new RedisConnectionException("stale pool"))).when(lookupBatch)
+                .executeAsync();
         var startMillis = System.currentTimeMillis() - 1_000;
 
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
-        verify(lookupBucket).getAndExpire(TTL);
+        verify(lookupBucket).getAndExpireAsync(TTL);
         // the mapping may still exist in Redis; overwriting it would split every later batch of the trace
-        verify(storeBucket, never()).set(any(), any(Duration.class));
+        verify(storeBucket, never()).setAsync(any(), any(Duration.class));
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
     }
 
     @Test
     void storesTheBatchWhenTheRedisStoreFails() {
-        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
-        doReturn(Mono.error(new RedisConnectionException("stale pool"))).when(storeBatch).execute();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>(new RedisConnectionException("stale pool"))).when(storeBatch)
+                .executeAsync();
         var startMillis = System.currentTimeMillis() - 1_000;
 
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
         // the lookup succeeded and found nothing, so the store is attempted and its failure swallowed
-        verify(storeBucket).set(expectedOpikTraceId(startMillis), TTL);
+        verify(storeBucket).setAsync(expectedOpikTraceId(startMillis), TTL);
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
     }
 
     @Test
     void retriesTraceAndSpanBatchInsertsThatTimeOut() {
-        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
-        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
         var traceAttempts = new AtomicInteger();
         var spanAttempts = new AtomicInteger();
         when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
@@ -170,8 +177,9 @@ class OpenTelemetryServiceUnitTest {
 
     @Test
     void completesTheTraceWriteWhenTheSpanWriteFails() {
-        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
-        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
         var traceWriteCompleted = new AtomicBoolean();
         when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.delay(Duration.ofMillis(100))
@@ -188,7 +196,7 @@ class OpenTelemetryServiceUnitTest {
 
     @Test
     void propagatesNonRedisErrors() {
-        doReturn(Mono.error(new IllegalStateException("bug"))).when(lookupBatch).execute();
+        doReturn(new CompletableFutureWrapper<>(new IllegalStateException("bug"))).when(lookupBatch).executeAsync();
 
         StepVerifier.create(parseAndStore(System.currentTimeMillis()))
                 .verifyError(IllegalStateException.class);
@@ -198,8 +206,9 @@ class OpenTelemetryServiceUnitTest {
 
     @Test
     void skipsResourceAttributeCopiesBeyondTheJsonDocumentLimit() {
-        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
-        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
         var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
         var smallService = RandomStringUtils.randomAlphanumeric(10);
         var largeService = RandomStringUtils.randomAlphanumeric(10);

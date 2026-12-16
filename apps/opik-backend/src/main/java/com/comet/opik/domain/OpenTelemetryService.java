@@ -26,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.redisson.api.BatchOptions;
+import org.redisson.api.RedissonClient;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.RedisException;
 import reactor.core.Exceptions;
@@ -75,6 +76,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull SpanService spanService;
     private final @NonNull ProjectService projectService;
     private final @NonNull RedissonReactiveClient redisson;
+    /** The trace id mapping's batches: a failed reactive batch drops one error per command, each logged at ERROR. */
+    private final @NonNull RedissonClient redissonClient;
     private final @NonNull OpenTelemetryConfig config;
     private final @NonNull JacksonConfig jacksonConfig;
 
@@ -84,13 +87,15 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull TraceService traceService,
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
-            @NonNull RedissonReactiveClient redisson) {
+            @NonNull RedissonReactiveClient redisson,
+            @NonNull RedissonClient redissonClient) {
         this.config = config;
         this.jacksonConfig = jacksonConfig;
         this.traceService = traceService;
         this.spanService = spanService;
         this.projectService = projectService;
         this.redisson = redisson;
+        this.redissonClient = redissonClient;
     }
 
     @Override
@@ -400,19 +405,19 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     Duration.ofNanos(otelTimestampNanos).toMillis()).toString());
         });
 
-        var lookup = redisson.createBatch(BatchOptions.defaults());
-        redisKeys.forEach(redisKey -> lookup.getBucket(redisKey).getAndExpire(ttl));
+        var lookup = redissonClient.createBatch(BatchOptions.defaults());
+        redisKeys.forEach(redisKey -> lookup.getBucket(redisKey).getAndExpireAsync(ttl));
 
         // A Redis error must not fail the batch: exporters retry a few times and then drop the spans. Fall back
         // to fresh ids, at the cost of possibly splitting a trace spread across batches. A failed lookup skips
         // the store, so a mapping that may still exist is never overwritten.
-        return lookup.execute()
+        return Mono.fromCompletionStage(lookup::executeAsync)
                 .<Optional<List<?>>>map(result -> Optional.of(result.getResponses()))
                 .onErrorResume(RedisException.class,
                         error -> onRedisError("lookup", redisKeys.size(), error).thenReturn(Optional.empty()))
                 .flatMap(cached -> {
                     Map<String, UUID> opikTraceIds = HashMap.newHashMap(redisKeys.size());
-                    var store = redisson.createBatch(BatchOptions.defaults());
+                    var store = redissonClient.createBatch(BatchOptions.defaults());
                     int misses = 0;
                     for (int i = 0; i < redisKeys.size(); i++) {
                         var cachedOpikTraceId = cached.isPresent() ? (String) cached.get().get(i) : null;
@@ -421,7 +426,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                             log.debug(
                                     "Creating the OTel to Opik trace id mapping in Redis, otelTraceIdRedisKey '{}', opikTraceId '{}'",
                                     redisKeys.get(i), opikTraceId);
-                            store.getBucket(redisKeys.get(i)).set(opikTraceId, ttl);
+                            store.getBucket(redisKeys.get(i)).setAsync(opikTraceId, ttl);
                             misses++;
                         }
                         opikTraceIds.put(otelTraceIdsBase64.get(i), UUID.fromString(opikTraceId));
@@ -430,7 +435,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         return Mono.just(opikTraceIds);
                     }
                     int storedKeys = misses;
-                    return store.execute()
+                    return Mono.fromCompletionStage(store::executeAsync)
                             .then()
                             .onErrorResume(RedisException.class, error -> onRedisError("store", storedKeys, error))
                             .thenReturn(opikTraceIds);
