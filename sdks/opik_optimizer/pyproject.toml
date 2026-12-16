@@ -45,7 +45,12 @@ dependencies = [
     "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
     "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
     "mcp>=1.0.0",
-    "opik>=1.9.7",
+    # 2.4.22 is the first release whose JSON accelerator is meteorjson. Every opik
+    # before it pulls orjson, which writes past its output buffer on deeply nested
+    # arrays in all of 3.10.6-3.13.0 and has no fixed release. The optimizer hands
+    # user datasets to opik's dataset and experiment encoders, so an older opik
+    # would reach that path with data we do not control.
+    "opik>=2.4.22",
     "optuna",
     "pandas",
     "pydantic",
