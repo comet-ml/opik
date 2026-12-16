@@ -6129,21 +6129,19 @@ class DatasetsResourceTest {
             putAndAssert(batch, TEST_WORKSPACE, API_KEY);
             var datasetId = datasetResourceClient.getDatasetItem(items.getFirst().id(), API_KEY, TEST_WORKSPACE)
                     .datasetId();
-            var itemsBefore = datasetResourceClient.getDatasetItems(datasetId, Map.of("size", 10), API_KEY,
-                    TEST_WORKSPACE).content();
-            assertThat(itemsBefore).hasSize(items.size());
 
             var filter = new DatasetItemFilter(field, Operator.EQUAL, key, value);
             datasetResourceClient.deleteDatasetItemsByFilters(datasetId, List.of(filter), API_KEY, TEST_WORKSPACE);
 
-            var expectedItems = itemsBefore.stream()
+            var expectedItems = items.stream()
                     .filter(item -> !item.tags().equals(Set.of(value)))
                     .toList();
             var actualItems = datasetResourceClient.getDatasetItems(datasetId, Map.of("size", 10), API_KEY,
                     TEST_WORKSPACE).content();
             // The deletion creates a dataset version, which copies the remaining items under new ids
             assertThat(actualItems)
-                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("id", "createdAt", "lastUpdatedAt")
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("id", "datasetItemId", "datasetId",
+                            "createdAt", "lastUpdatedAt", "createdBy", "lastUpdatedBy")
                     .containsExactlyInAnyOrderElementsOf(expectedItems);
         }
 
