@@ -22,6 +22,11 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +42,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ClickHouseSchemaSnapshotTest {
 
     private static final String DATABASES = "('default', '%s')".formatted(DATABASE_NAME);
+
+    /** {@code -- next statement} separates the statements of a snapshot file; it is not run as SQL. */
+    private static final String SMALL_SNAPSHOT = """
+            CREATE DATABASE opik
+            -- next statement
+            CREATE TABLE opik.loaded (id UInt8) ENGINE = MergeTree ORDER BY id
+            -- next statement
+            INSERT INTO opik.loaded VALUES (1)""";
 
     /**
      * The definition of every table and view (columns, codecs, keys, TTL, indices and projections are part of it), and
@@ -56,6 +69,7 @@ class ClickHouseSchemaSnapshotTest {
     private final ClickHouseContainer replayed = newServer();
     private final ClickHouseContainer restored = newServer();
     private final ClickHouseContainer emptied = newServer();
+    private final ClickHouseContainer shared = newServer();
 
     @BeforeAll
     void startServers() {
@@ -94,7 +108,7 @@ class ClickHouseSchemaSnapshotTest {
                     ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}') ORDER BY id
                     -- next statement
                     CREATE TABLE default.left_by_the_snapshot (id UInt8) ENGINE = MergeTree ORDER BY id"""})
-    void badSnapshotIsDeletedAndTheServerEmptiedBeforeTheReplay(String badSnapshot, @TempDir Path directory)
+    void badSnapshotIsReplacedAndTheServerEmptiedBeforeTheReplay(String badSnapshot, @TempDir Path directory)
             throws Exception {
         execute(emptied, "DROP DATABASE IF EXISTS opik SYNC",
                 "DROP TABLE IF EXISTS default.DATABASECHANGELOGLOCK SYNC");
@@ -115,6 +129,45 @@ class ClickHouseSchemaSnapshotTest {
                 .formatted(DATABASES)))
                 .containsExactly("default\tDATABASECHANGELOGLOCK", "opik\treplayed");
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
+    }
+
+    @Test
+    void snapshotIsKeptWhenTheLoadFailsForAReasonOutsideIt(@TempDir Path directory) throws Exception {
+        execute(shared, "DROP DATABASE IF EXISTS opik SYNC", "CREATE DATABASE opik");
+        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), SMALL_SNAPSHOT);
+
+        assertThat(ClickHouseSchemaSnapshot.restore(shared, snapshot)).isFalse();
+
+        assertThat(Files.readString(snapshot)).isEqualTo(SMALL_SNAPSHOT);
+    }
+
+    @Test
+    void twoMigrationsOfOneServerAtOnceLoadTheSnapshotOnce(@TempDir Path directory) throws Exception {
+        execute(shared, "DROP DATABASE IF EXISTS opik SYNC");
+        // Both migrations find the server empty before either one loads a table
+        String slowSnapshot = "SELECT sleep(2)\n-- next statement\n%s".formatted(SMALL_SNAPSHOT);
+        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), slowSnapshot);
+        // Works on the loaded schema and on an empty server; it adds no row, so a replay leaves the table empty
+        Runnable changelog = () -> execute(shared, "CREATE DATABASE IF NOT EXISTS opik",
+                "CREATE TABLE IF NOT EXISTS opik.loaded (id UInt8) ENGINE = MergeTree ORDER BY id");
+        var start = new CyclicBarrier(2);
+        Runnable migration = () -> {
+            try {
+                start.await();
+            } catch (InterruptedException | BrokenBarrierException exception) {
+                throw new IllegalStateException(exception);
+            }
+            ClickHouseSchemaSnapshot.migrate(shared, snapshot, changelog);
+        };
+
+        // Two threads of their own: the barrier would wait forever on a pool that runs one task at a time
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            CompletableFuture.allOf(CompletableFuture.runAsync(migration, threads),
+                    CompletableFuture.runAsync(migration, threads)).get(60, TimeUnit.SECONDS);
+        }
+
+        assertThat(query(shared, "SELECT id FROM opik.loaded")).containsExactly("1");
+        assertThat(Files.readString(snapshot)).isEqualTo(slowSnapshot);
     }
 
     @Test
