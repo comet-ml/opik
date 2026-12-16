@@ -391,7 +391,13 @@ def my_llm_function(user_question: str) -> str:
 
 Python Opik SDK 包含许多 LLM 作为评判者的指标，帮助你评估 LLM 应用。请在[指标文档](https://www.comet.com/docs/opik/evaluation/metrics/overview/?from=llm&utm_source=opik&utm_medium=github&utm_content=metrics_2_link&utm_campaign=opik)中了解更多。
 
-要使用它们，只需导入相关指标并使用 `score` 函数：
+这些指标通过 LiteLLM 调用 LLM。LiteLLM 是 SDK 的可选依赖项，请先安装它：
+
+```bash
+pip install "opik[evaluation]"
+```
+
+然后只需导入相关指标并使用 `score` 函数：
 
 ```python
 from opik.evaluation.metrics import Hallucination
