@@ -145,6 +145,22 @@ def reason_to_text(value: Any) -> str:
     return str(value)
 
 
+_WRAPPER_CLOSE_TAG_PATTERN = re.compile(r"</(opik_[a-z_]+)\s*>", re.IGNORECASE)
+
+
+def escape_prompt_data(value: object) -> str:
+    """Escape the ``opik_`` closing tags inside a value a judge prompt wraps.
+
+    A value that carries the closing tag of its wrapper, such as
+    ``</opik_output>``, would end that section early, so the tag becomes
+    ``&lt;/opik_output&gt;``, the replacement ``escapePromptData`` makes in the
+    TypeScript SDK. A look-alike such as ``</opik-output>`` is not matched. The
+    value is rendered with ``format()``, as ``str.format`` and an f-string
+    render it, so any other value reaches the judge as it did before.
+    """
+    return _WRAPPER_CLOSE_TAG_PATTERN.sub(r"&lt;/\1&gt;", format(value, ""))
+
+
 def _extract_presumably_json_dict_or_raise(content: str) -> Any:
     first_paren = content.find("{")
     last_paren = content.rfind("}")
