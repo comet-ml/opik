@@ -2,7 +2,7 @@ package com.comet.opik.domain;
 
 import com.comet.opik.api.Project;
 import com.comet.opik.api.SpanBatch;
-import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceBatch;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -24,6 +24,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.redisson.api.BatchOptions;
+import org.redisson.api.BatchResult;
+import org.redisson.api.RBatchReactive;
 import org.redisson.api.RBucketReactive;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.RedisConnectionException;
@@ -32,8 +35,10 @@ import reactor.test.StepVerifier;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -68,7 +73,13 @@ class OpenTelemetryServiceUnitTest {
     @Mock
     private RedissonReactiveClient redisson;
     @Mock
-    private RBucketReactive<Object> bucket;
+    private RBatchReactive lookupBatch;
+    @Mock
+    private RBatchReactive storeBatch;
+    @Mock
+    private RBucketReactive<Object> lookupBucket;
+    @Mock
+    private RBucketReactive<Object> storeBucket;
 
     private OpenTelemetryServiceImpl service;
     private String projectName;
@@ -93,53 +104,56 @@ class OpenTelemetryServiceUnitTest {
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
-        doReturn(bucket).when(redisson).getBucket(redisKey);
-        lenient().when(traceService.create(any(Trace.class)))
-                .thenAnswer(invocation -> Mono.just(invocation.<Trace>getArgument(0).id()));
-        lenient().when(spanService.create(any(SpanBatch.class)))
+        when(redisson.createBatch(any(BatchOptions.class))).thenReturn(lookupBatch, storeBatch);
+        doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
+        lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
+        lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
+        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+                .thenAnswer(invocation -> Mono.just((long) invocation.<TraceBatch>getArgument(0).traces().size()));
+        lenient().when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<SpanBatch>getArgument(0).spans().size()));
     }
 
     @Test
     void storesTheBatchWhenTheRedisLookupFails() {
-        when(bucket.getAndExpire(TTL)).thenReturn(Mono.error(new RedisConnectionException("stale pool")));
+        doReturn(Mono.error(new RedisConnectionException("stale pool"))).when(lookupBatch).execute();
         var startMillis = System.currentTimeMillis() - 1_000;
 
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
+        verify(lookupBucket).getAndExpire(TTL);
         // the mapping may still exist in Redis; overwriting it would split every later batch of the trace
-        verify(bucket, never()).set(expectedOpikTraceId(startMillis), TTL);
+        verify(storeBucket, never()).set(any(), any(Duration.class));
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
     }
 
     @Test
     void storesTheBatchWhenTheRedisStoreFails() {
-        when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
+        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
+        doReturn(Mono.error(new RedisConnectionException("stale pool"))).when(storeBatch).execute();
         var startMillis = System.currentTimeMillis() - 1_000;
-        when(bucket.set(expectedOpikTraceId(startMillis), TTL))
-                .thenReturn(Mono.<Void>error(new RedisConnectionException("stale pool")));
 
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
         // the lookup succeeded and found nothing, so the store is attempted and its failure swallowed
-        verify(bucket).set(expectedOpikTraceId(startMillis), TTL);
+        verify(storeBucket).set(expectedOpikTraceId(startMillis), TTL);
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
     }
 
     @Test
     void propagatesNonRedisErrors() {
-        when(bucket.getAndExpire(TTL)).thenReturn(Mono.error(new IllegalStateException("bug")));
+        doReturn(Mono.error(new IllegalStateException("bug"))).when(lookupBatch).execute();
 
         StepVerifier.create(parseAndStore(System.currentTimeMillis()))
                 .verifyError(IllegalStateException.class);
 
-        verify(spanService, never()).create(any(SpanBatch.class));
+        verify(spanService, never()).create(any(SpanBatch.class), any(ProjectIdName.class));
     }
 
     @Test
     void skipsResourceAttributeCopiesBeyondTheJsonDocumentLimit() {
-        when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
-        when(bucket.set(any(String.class), any(Duration.class))).thenReturn(Mono.empty());
+        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
+        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
         var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
         var smallService = RandomStringUtils.randomAlphanumeric(10);
         var largeService = RandomStringUtils.randomAlphanumeric(10);
@@ -202,7 +216,7 @@ class OpenTelemetryServiceUnitTest {
                 .toList();
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
-        verify(spanService).create(batchCaptor.capture());
+        verify(spanService).create(batchCaptor.capture(), any(ProjectIdName.class));
         assertThat(batchCaptor.getValue().spans()).containsExactlyInAnyOrderElementsOf(expectedSpans);
     }
 
@@ -232,14 +246,15 @@ class OpenTelemetryServiceUnitTest {
                 .expectNext(2L)
                 .verifyComplete();
 
-        var traceCaptor = ArgumentCaptor.forClass(Trace.class);
-        verify(traceService).create(traceCaptor.capture());
-        var traceId = traceCaptor.getValue().id();
+        var traceBatchCaptor = ArgumentCaptor.forClass(TraceBatch.class);
+        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class));
+        assertThat(traceBatchCaptor.getValue().traces()).hasSize(1);
+        var traceId = traceBatchCaptor.getValue().traces().getFirst().id();
         assertThat(traceId.version()).isEqualTo(7);
         assertThat(traceId.getMostSignificantBits() >>> 16).isEqualTo(startMillis);
 
         var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
-        verify(spanService).create(batchCaptor.capture());
+        verify(spanService).create(batchCaptor.capture(), any(ProjectIdName.class));
         assertThat(batchCaptor.getValue().spans())
                 .hasSize(2)
                 .allSatisfy(span -> assertThat(span.traceId()).isEqualTo(traceId));
@@ -278,4 +293,12 @@ class OpenTelemetryServiceUnitTest {
         return service.parseAndStoreSpans(request, projectName)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId));
     }
+
+    /** The lookup batch's result when Redis holds no mapping for the request's one trace. */
+    private static BatchResult<?> lookupMissed() {
+        var responses = new ArrayList<>();
+        responses.add(null);
+        return new BatchResult<>(responses, 0);
+    }
+
 }

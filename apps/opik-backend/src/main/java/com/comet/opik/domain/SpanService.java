@@ -403,6 +403,22 @@ public class SpanService {
 
     @WithSpan
     public Mono<Long> create(@NonNull SpanBatch batch) {
+        return create(batch, projectNames -> Flux.fromIterable(projectNames)
+                .flatMap(projectService::getOrCreate)
+                .map(ProjectIdName::from)
+                .collectList());
+    }
+
+    /**
+     * Creates spans of one project the caller already resolved, for callers that store many batches of one project.
+     */
+    @WithSpan
+    public Mono<Long> create(@NonNull SpanBatch batch, @NonNull ProjectIdName project) {
+        return create(batch, __ -> Mono.just(List.of(project)));
+    }
+
+    private Mono<Long> create(SpanBatch batch,
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.spans().isEmpty(), "Batch spans must not be empty");
 
@@ -443,9 +459,7 @@ public class SpanService {
                     String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    Mono<List<Span>> resolveProjects = Flux.fromIterable(projectNames)
-                            .flatMap(projectService::getOrCreate)
-                            .collectList()
+                    Mono<List<Span>> resolveProjects = projectsByNames.apply(projectNames)
                             .map(projects -> bindSpanToProjectAndId(dedupedSpans, projects));
 
                     return resolveProjects
@@ -530,8 +544,8 @@ public class SpanService {
         });
     }
 
-    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<Project> projects) {
-        Map<String, Project> projectPerName = projects.stream()
+    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<ProjectIdName> projects) {
+        Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
                         WorkspaceUtils::stripProjectName,
                         Function.identity(),
@@ -542,7 +556,7 @@ public class SpanService {
                 .stream()
                 .map(span -> {
                     String projectName = WorkspaceUtils.getProjectName(span.projectName());
-                    Project project = projectPerName.get(projectName);
+                    ProjectIdName project = projectPerName.get(projectName);
 
                     if (project == null) {
                         log.warn("Project not found for span project '{}' and default '{}'", span.projectName(),

@@ -4,6 +4,7 @@ import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.Trace;
+import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
@@ -28,6 +29,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.redisson.api.BatchOptions;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.RedisException;
 import reactor.core.publisher.Flux;
@@ -205,12 +207,22 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         GeneralMappingRules.OPIK_PARENT_SPAN_ID_ATTR, invalidOpikIdSpanCount, workspaceId);
             }
 
-            return otelTracesInHeaderProject(parsedSpans, fallbackProjectName, workspaceId)
-                    .flatMap(inHeaderProject -> Offload.cpu(() -> spansByProjectName(parsedSpans, inHeaderProject,
-                            fallbackProjectName, workspaceId)))
-                    .flatMapMany(spansByProjectName -> Flux.fromIterable(spansByProjectName.entrySet()))
-                    .flatMap(entry -> projectService.getOrCreate(entry.getKey())
-                            .map(project -> Map.entry(project, entry.getValue())))
+            // One MySQL read for every project name the request can resolve to; only a name it misses goes through
+            // getOrCreate, which creates the project.
+            var candidateNames = projectNameCandidates(parsedSpans, fallbackProjectName);
+            return Offload.blocking(() -> ProjectService.groupByName(
+                    projectService.findIdNamesByNames(workspaceId, List.copyOf(candidateNames)),
+                    WorkspaceUtils::stripProjectName))
+                    .flatMapMany(knownProjects -> otelTracesInHeaderProject(parsedSpans, fallbackProjectName,
+                            knownProjects, workspaceId)
+                            .flatMap(inHeaderProject -> Offload.cpu(() -> spansByProjectName(parsedSpans,
+                                    inHeaderProject, fallbackProjectName, workspaceId)))
+                            .flatMapMany(spansByProjectName -> Flux.fromIterable(spansByProjectName.entrySet()))
+                            .flatMap(entry -> Optional.ofNullable(knownProjects.get(entry.getKey()))
+                                    .map(Mono::just)
+                                    .orElseGet(
+                                            () -> projectService.getOrCreate(entry.getKey()).map(ProjectIdName::from))
+                                    .map(project -> Map.entry(project, entry.getValue()))))
                     .collect(Collectors.toMap(entry -> entry.getKey().id(), Function.identity(),
                             OpenTelemetryServiceImpl::mergeSpans))
                     .flatMapMany(spansByProjectId -> {
@@ -236,7 +248,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * OTel trace, so a lookup never splits a trace across projects.
      */
     private Mono<Set<ByteString>> otelTracesInHeaderProject(List<ParsedOtelSpan> parsedSpans,
-            String fallbackProjectName, String workspaceId) {
+            String fallbackProjectName, Map<String, ProjectIdName> knownProjects, String workspaceId) {
         var headerProject = WorkspaceUtils.getProjectName(fallbackProjectName);
         Set<ByteString> otelTraceIds = new HashSet<>();
         for (var span : parsedSpans) {
@@ -248,7 +260,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         if (otelTraceIds.isEmpty()) {
             return Mono.just(Set.of());
         }
-        return Offload.blocking(() -> projectService.findByNames(workspaceId, List.of(headerProject)))
+        var knownHeaderProject = knownProjects.get(headerProject);
+        Mono<List<ProjectIdName>> headerProjects = knownHeaderProject != null
+                ? Mono.just(List.of(knownHeaderProject))
+                : Offload.blocking(() -> projectService.findIdNamesByNames(workspaceId, List.of(headerProject)));
+        return headerProjects
                 .flatMap(projects -> projects.isEmpty()
                         ? Mono.just(Set.<ByteString>of())
                         : otelTracesInProject(parsedSpans, otelTraceIds, projects.getFirst().id(), workspaceId));
@@ -326,8 +342,22 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return spansByProjectName;
     }
 
-    private static Map.Entry<Project, List<ParsedOtelSpan>> mergeSpans(Map.Entry<Project, List<ParsedOtelSpan>> left,
-            Map.Entry<Project, List<ParsedOtelSpan>> right) {
+    /**
+     * Every name {@link #spansByProjectName} can put a span under: the header project's and each span's own.
+     */
+    private static Set<String> projectNameCandidates(List<ParsedOtelSpan> parsedSpans, String fallbackProjectName) {
+        Set<String> names = new HashSet<>();
+        names.add(WorkspaceUtils.getProjectName(fallbackProjectName));
+        for (var span : parsedSpans) {
+            if (span.projectName() != null) {
+                names.add(WorkspaceUtils.getProjectName(span.projectName()));
+            }
+        }
+        return names;
+    }
+
+    private static Map.Entry<ProjectIdName, List<ParsedOtelSpan>> mergeSpans(
+            Map.Entry<ProjectIdName, List<ParsedOtelSpan>> left, Map.Entry<ProjectIdName, List<ParsedOtelSpan>> right) {
         return Map.entry(left.getKey(), Stream.concat(left.getValue().stream(), right.getValue().stream()).toList());
     }
 
@@ -340,7 +370,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return hidden > 0 ? described + " and " + hidden + " more" : described;
     }
 
-    private static String describeProjects(Collection<Map.Entry<Project, List<ParsedOtelSpan>>> spansByProject) {
+    private static String describeProjects(
+            Collection<Map.Entry<ProjectIdName, List<ParsedOtelSpan>>> spansByProject) {
         var described = spansByProject.stream()
                 .sorted(Map.Entry.comparingByValue(Comparator.comparingInt(List<ParsedOtelSpan>::size).reversed()))
                 .limit(MAX_LOGGED_PROJECT_NAMES)
@@ -356,7 +387,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         return count + (count == 1 ? " span" : " spans");
     }
 
-    private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, Project project, String integrationName) {
+    private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, ProjectIdName project,
+            String integrationName) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
@@ -371,7 +403,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             // whose spans all join an existing Opik trace: span ids derive from the mapped trace id, so the mapping
             // keeps a parent and a child exported in different requests on the same ids.
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
-                    .flatMap(traceIds -> doStoreSpans(otelSpans, links, traceIds, project.name(), integrationName));
+                    // The mapping resumes on the redisson-netty thread that answered: convert the spans on the CPU pool.
+                    .flatMap(traceIds -> Offload.cpu(
+                            () -> doStoreSpans(otelSpans, links, traceIds, project, integrationName)))
+                    .flatMap(Function.identity());
         });
     }
 
@@ -384,7 +419,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
-            Map<String, UUID> traceIdMapper, String projectName, String integrationName) {
+            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
+        String projectName = project.name();
 
         // Track trace IDs that came from opik.trace_id attribute overrides.
         // These spans connect to existing OPIK traces, so we must not create new traces for them.
@@ -432,96 +468,154 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 .filter(span -> !overriddenTraceIds.contains(span.traceId()))
                 .filter(span -> seenTraceIds.add(span.traceId()))
                 .toList();
-        return Flux.fromStream(rootSpansByTraceId.stream())
-                .flatMap(rootSpan -> {
-                    // Extract thread_id from root span metadata if present
-                    String threadId = null;
-                    if (rootSpan.metadata() != null && rootSpan.metadata().has("thread_id")) {
-                        threadId = rootSpan.metadata().get("thread_id").asText();
-                    }
+        // Only a stored trace needs the per-trace create, which merges into it and answers a trace in another project
+        // with a conflict. One lookup per request finds them, across the workspace: a Redis miss doesn't rule a stored
+        // trace out, since the mapping is per project and the Opik id derives from the OTel one. Every root without a
+        // stored trace goes into one batch insert.
+        Set<UUID> rootTraceIds = rootSpansByTraceId.stream()
+                .map(com.comet.opik.api.Span::traceId)
+                .collect(Collectors.toSet());
 
-                    var traceBuilder = Trace.builder()
-                            .id(rootSpan.traceId())
-                            .name(rootSpan.name())
-                            .projectName(rootSpan.projectName())
-                            .startTime(rootSpan.startTime())
-                            .endTime(rootSpan.endTime())
-                            .duration(rootSpan.duration())
-                            .input(rootSpan.input())
-                            .output(rootSpan.output())
-                            .metadata(rootSpan.metadata())
-                            .tags(rootSpan.tags())
-                            .errorInfo(rootSpan.errorInfo())
-                            .environment(rootSpan.environment())
-                            .source(Source.SDK);
+        Mono<Long> createSpans = Mono.defer(() -> {
+            var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
 
-                    if (StringUtils.isNotBlank(threadId)) {
-                        traceBuilder.threadId(threadId);
-                    }
+            log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", projectName,
+                    dedupedSpans.size());
+
+            return spanService.create(spanBatch, project);
+        });
+
+        if (rootSpansByTraceId.isEmpty()) {
+            return createSpans;
+        }
+
+        return traceService.getProjectIdsByTraceIds(rootTraceIds)
+                .flatMap(storedProjectIds -> {
+                    var rootsByStored = rootSpansByTraceId.stream()
+                            .collect(Collectors.partitioningBy(span -> storedProjectIds.containsKey(span.traceId())));
+                    var newTraces = rootsByStored.get(false).stream().map(OpenTelemetryServiceImpl::toTrace).toList();
+
+                    Mono<Void> createNewTraces = newTraces.isEmpty()
+                            ? Mono.empty()
+                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project).then();
 
                     // Exporters batch by time, so another top-level span of a trace that an earlier batch created can
                     // arrive later; the trace exists and the batch's spans still belong to it. Failing would drop the
                     // whole batch: a lone conflict as a 409 the exporter doesn't retry, several as a 500 that every
                     // retry repeats. A trace in another project stays an IdentifierMismatchException.
-                    return traceService.create(traceBuilder.build())
-                            .onErrorResume(EntityAlreadyExistsException.class, _ -> {
-                                log.info("Trace already exists, storing its spans, projectName '{}', traceId '{}'",
-                                        projectName, rootSpan.traceId());
-                                return Mono.empty();
-                            });
-                })
-                .doOnNext(traceId -> log.debug("Created trace, traceId '{}'", traceId))
-                .then(Mono.defer(() -> {
-                    var spanBatch = SpanBatch.builder().spans(dedupedSpans).build();
+                    Mono<Void> createOnStoredTraces = Flux.fromIterable(rootsByStored.get(true))
+                            .flatMap(rootSpan -> traceService.create(toTrace(rootSpan), project)
+                                    .onErrorResume(EntityAlreadyExistsException.class, _ -> {
+                                        log.info(
+                                                "Trace already exists, storing its spans, projectName '{}', traceId '{}'",
+                                                projectName, rootSpan.traceId());
+                                        return Mono.empty();
+                                    }))
+                            .then();
 
-                    log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", projectName,
-                            dedupedSpans.size());
+                    // A stored trace in another project fails the request before any span is written, as when traces
+                    // were all created before spans. New traces can't conflict, so their batch and the spans are
+                    // written concurrently: a span row does not need its trace row.
+                    return createOnStoredTraces.then(Mono.zip(createNewTraces.thenReturn(Boolean.TRUE), createSpans,
+                            (__, spans) -> spans));
+                });
+    }
 
-                    return spanService.create(spanBatch);
-                }));
+    private static Trace toTrace(com.comet.opik.api.Span rootSpan) {
+        var traceBuilder = Trace.builder()
+                .id(rootSpan.traceId())
+                .name(rootSpan.name())
+                .projectName(rootSpan.projectName())
+                .startTime(rootSpan.startTime())
+                .endTime(rootSpan.endTime())
+                .duration(rootSpan.duration())
+                .input(rootSpan.input())
+                .output(rootSpan.output())
+                .metadata(rootSpan.metadata())
+                .tags(rootSpan.tags())
+                .errorInfo(rootSpan.errorInfo())
+                .environment(rootSpan.environment())
+                .source(Source.SDK);
+
+        if (rootSpan.metadata() != null && rootSpan.metadata().has("thread_id")) {
+            String threadId = rootSpan.metadata().get("thread_id").asText();
+            if (StringUtils.isNotBlank(threadId)) {
+                traceBuilder.threadId(threadId);
+            }
+        }
+        return traceBuilder.build();
     }
 
     private Mono<Map<String, UUID>> otelToOpikTraceIdMapper(Map<ByteString, Long> otelTraceIds, UUID projectId,
             String workspaceId) {
         // checks Redis for the otel traceIds in the batch; have we seen them before?
-        // maps (base64 otel id -> UUIDv7 opik id)
-        return Flux.fromIterable(otelTraceIds.entrySet()).flatMap(otelPack -> {
-            var otelTraceId = otelPack.getKey();
-            var otelTimestamp = Duration.ofNanos(otelPack.getValue()).toMillis();
-
+        // maps (base64 otel id -> UUIDv7 opik id). One pipelined Redis batch looks up every trace of the request
+        // and a second stores the ids of those it missed, instead of one or two round trips per trace.
+        if (otelTraceIds.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+        var ttl = config.getTtl().toJavaDuration();
+        List<String> otelTraceIdsBase64 = new ArrayList<>(otelTraceIds.size());
+        List<String> redisKeys = new ArrayList<>(otelTraceIds.size());
+        // for an unknown otel trace id, create an opik trace id with this span timestamp as we sorted otel
+        // spans by time on previous step, it will be the closest time possible for the actual trace start
+        List<String> freshOpikTraceIds = new ArrayList<>(otelTraceIds.size());
+        otelTraceIds.forEach((otelTraceId, otelTimestampNanos) -> {
             var otelTraceIdBase64 = base64OtelId(otelTraceId);
+            otelTraceIdsBase64.add(otelTraceIdBase64);
+            redisKeys.add(redisKey(workspaceId, projectId, otelTraceIdBase64));
+            freshOpikTraceIds.add(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId.toByteArray(),
+                    Duration.ofNanos(otelTimestampNanos).toMillis()).toString());
+        });
 
-            var otelTraceIdRedisKey = redisKey(workspaceId, projectId, otelTraceIdBase64);
-            var ttl = config.getTtl().toJavaDuration();
+        var lookup = redisson.createBatch(BatchOptions.defaults());
+        redisKeys.forEach(redisKey -> lookup.getBucket(redisKey).getAndExpire(ttl));
 
-            // for an unknown otel trace id, create an opik trace id with this span timestamp as we sorted otel
-            // spans by time on previous step, it will be the closest time possible for the actual trace start
-            var freshOpikTraceId = Mono.fromSupplier(() -> OpenTelemetryMapper
-                    .convertOtelIdToUUIDv7(otelTraceId.toByteArray(), otelTimestamp).toString());
-
-            // A Redis error must not fail the batch: exporters retry a few times and then drop the spans. Fall back
-            // to a fresh id, at the cost of possibly splitting a trace spread across batches. A failed lookup skips
-            // the store, so a mapping that may still exist is never overwritten.
-            var cachedOpikTraceId = redisson.getBucket(otelTraceIdRedisKey).getAndExpire(ttl)
-                    .onErrorResume(RedisException.class,
-                            error -> onRedisError("lookup", otelTraceIdRedisKey, error).then(freshOpikTraceId));
-
-            return cachedOpikTraceId.switchIfEmpty(Mono.defer(() -> freshOpikTraceId.flatMap(opikTraceId -> {
-                log.debug(
-                        "Creating the OTel to Opik trace id mapping in Redis, otelTraceIdRedisKey '{}', opikTraceId '{}'",
-                        otelTraceIdRedisKey, opikTraceId);
-                return redisson.getBucket(otelTraceIdRedisKey)
-                        .set(opikTraceId, ttl)
-                        .onErrorResume(RedisException.class,
-                                error -> onRedisError("store", otelTraceIdRedisKey, error))
-                        .thenReturn(opikTraceId);
-            }))).map(opikTraceId -> Map.entry(otelTraceIdBase64, opikTraceId));
-        }).collectMap(Map.Entry::getKey, entry -> UUID.fromString((String) entry.getValue()));
+        // A Redis error must not fail the batch: exporters retry a few times and then drop the spans. Fall back
+        // to fresh ids, at the cost of possibly splitting a trace spread across batches. A failed lookup skips
+        // the store, so a mapping that may still exist is never overwritten.
+        return lookup.execute()
+                .<Optional<List<?>>>map(result -> Optional.of(result.getResponses()))
+                .onErrorResume(RedisException.class,
+                        error -> onRedisError("lookup", redisKeys.size(), error).thenReturn(Optional.empty()))
+                .flatMap(cached -> {
+                    Map<String, UUID> opikTraceIds = HashMap.newHashMap(redisKeys.size());
+                    var store = redisson.createBatch(BatchOptions.defaults());
+                    int misses = 0;
+                    for (int i = 0; i < redisKeys.size(); i++) {
+                        var cachedOpikTraceId = cached.isPresent() ? (String) cached.get().get(i) : null;
+                        var opikTraceId = cachedOpikTraceId != null ? cachedOpikTraceId : freshOpikTraceIds.get(i);
+                        if (cached.isPresent() && cachedOpikTraceId == null) {
+                            log.debug(
+                                    "Creating the OTel to Opik trace id mapping in Redis, otelTraceIdRedisKey '{}', opikTraceId '{}'",
+                                    redisKeys.get(i), opikTraceId);
+                            store.getBucket(redisKeys.get(i)).set(opikTraceId, ttl);
+                            misses++;
+                        }
+                        opikTraceIds.put(otelTraceIdsBase64.get(i), UUID.fromString(opikTraceId));
+                    }
+                    if (misses == 0) {
+                        return Mono.just(opikTraceIds);
+                    }
+                    int storedKeys = misses;
+                    return store.execute()
+                            .then()
+                            .onErrorResume(RedisException.class, error -> onRedisError("store", storedKeys, error))
+                            .thenReturn(opikTraceIds);
+                });
     }
 
     private Mono<Void> onRedisError(String operation, String redisKey, RedisException error) {
-        log.warn("Redis operation failed, continuing without the mapping, operation '{}', redisKey '{}'",
-                operation, redisKey, error);
+        return onRedisError(operation, "redisKey", redisKey, error);
+    }
+
+    private Mono<Void> onRedisError(String operation, int keys, RedisException error) {
+        return onRedisError(operation, "keys", keys, error);
+    }
+
+    private Mono<Void> onRedisError(String operation, String targetName, Object target, RedisException error) {
+        log.warn("Redis operation failed, continuing without the mapping, operation '{}', {} '{}'",
+                operation, targetName, target, error);
         TRACE_ID_MAPPING_REDIS_ERRORS.add(1, Attributes.of(OPERATION_KEY, operation));
         return Mono.empty();
     }
