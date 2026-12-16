@@ -3873,6 +3873,39 @@ describe("CostCenterTab", () => {
         expect(savesSent()).toBe(0);
       });
 
+      it("keeps Save off for the whole delay after a second preview that comes soon after the first", async () => {
+        vi.useFakeTimers();
+        const settle = () =>
+          act(async () => {
+            for (let i = 0; i < 10; i += 1) await Promise.resolve();
+          });
+        const wait = (ms: number) =>
+          act(async () => {
+            vi.advanceTimersByTime(ms);
+          });
+        try {
+          previewed();
+          renderTab(ADMIN);
+
+          pasteAndPreview(UPLOAD);
+          await settle();
+          expect(screen.getByTestId("batch-preview")).toBeInTheDocument();
+          await wait(500);
+          fireEvent.click(
+            screen.getByRole("button", { name: "Preview changes" }),
+          );
+          await settle();
+          const save = screen.getByRole("button", { name: "Save 2 changes" });
+
+          await wait(500);
+          expect(save).toBeDisabled();
+          await wait(250);
+          expect(save).toBeEnabled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it("previews the text as it is when Preview is clicked", async () => {
         previewed();
         renderTab(ADMIN);
