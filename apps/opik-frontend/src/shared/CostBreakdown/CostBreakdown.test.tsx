@@ -782,4 +782,31 @@ describe("custom rates in the cost breakdown", () => {
     expect(resolveBatch).not.toHaveBeenCalled();
     expect(screen.queryByText("Custom rates")).toBeNull();
   });
+
+  it("doesn't price spans one by one when the row's rates only change token slices", () => {
+    resolve.mockReturnValue({
+      data: {
+        ...OVERRIDE,
+        match: {
+          provider: "openai",
+          name_form: "exact",
+          row: {
+            ...OVERRIDE.match!.row!,
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "reasoning_tokens", rate: "8" },
+            ],
+          },
+        },
+      },
+      isPending: false,
+    });
+    threadOf([span]);
+
+    renderThread(0.0000114);
+    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+
+    expect(resolveBatch).not.toHaveBeenCalled();
+    expect(screen.getByText("Input")).toBeTruthy();
+  });
 });
