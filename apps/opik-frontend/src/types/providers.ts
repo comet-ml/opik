@@ -94,14 +94,18 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_6_ASTRA = "gpt-6-astra",
   GPT_6_ASTRA_HEALTHCARE = "gpt-6-astra-healthcare",
   GPT_6_LUNA = "gpt-6-luna",
+  GPT_6_LUNA_HEALTHCARE = "gpt-6-luna-healthcare",
   GPT_6_SOL = "gpt-6-sol",
   GPT_6_1_SOL = "gpt-6.1-sol",
   GPT_6_1_SOL_HEALTHCARE = "gpt-6.1-sol-healthcare",
   GPT_6_1_TERRA = "gpt-6.1-terra",
+  GPT_6_1_TERRA_HEALTHCARE = "gpt-6.1-terra-healthcare",
   GPT_6_2_ASTRA = "gpt-6.2-astra",
   GPT_6_2_ASTRA_HEALTHCARE = "gpt-6.2-astra-healthcare",
   GPT_6_2_SOL = "gpt-6.2-sol",
   GPT_6_2_SOL_HEALTHCARE = "gpt-6.2-sol-healthcare",
+  GPT_6_3_ASTRA = "gpt-6.3-astra",
+  GPT_6_3_ASTRA_HEALTHCARE = "gpt-6.3-astra-healthcare",
   GPT_IMAGE_1 = "gpt-image-1",
   GPT_IMAGE_1_MINI = "gpt-image-1-mini",
   GPT_IMAGE_1_5 = "gpt-image-1.5",
@@ -125,10 +129,6 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_O3_PRO = "o3-pro",
   GPT_O4_MINI = "o4-mini",
   GPT_O4_MINI_DEEP_RESEARCH = "o4-mini-deep-research",
-  GPT_6_LUNA_HEALTHCARE = "gpt-6-luna-healthcare",
-  GPT_6_1_TERRA_HEALTHCARE = "gpt-6.1-terra-healthcare",
-  GPT_6_3_ASTRA = "gpt-6.3-astra",
-  GPT_6_3_ASTRA_HEALTHCARE = "gpt-6.3-astra-healthcare",
 
   //  <----- anthropic
   CLAUDE_SONNET_3_7 = "claude-3-7-sonnet-20250219",
@@ -392,6 +392,7 @@ export enum PROVIDER_MODEL_TYPE {
   GOOGLE_GEMMA_4_31B_IT_TEE = "google/gemma-4-31b-it:tee",
   GOOGLE_LYRIA_3_CLIP_PREVIEW = "google/lyria-3-clip-preview",
   GOOGLE_LYRIA_3_PRO_PREVIEW = "google/lyria-3-pro-preview",
+  GOOGLE_LYRIA_4 = "google/lyria-4",
   GRYPHE_MYTHOMAX_L2_13B = "gryphe/mythomax-l2-13b",
   IBM_GRANITE_GRANITE_4_0_H_MICRO = "ibm-granite/granite-4.0-h-micro",
   IBM_GRANITE_GRANITE_4_1_8B = "ibm-granite/granite-4.1-8b",
@@ -426,6 +427,7 @@ export enum PROVIDER_MODEL_TYPE {
   INFERENCE_NET_SCHEMATRON_V2_TURBO = "inference-net/schematron-v2-turbo",
   INFLECTION_INFLECTION_3_PI = "inflection/inflection-3-pi",
   INFLECTION_INFLECTION_3_PRODUCTIVITY = "inflection/inflection-3-productivity",
+  JUICE_JUICE_1 = "juice/juice-1",
   KT_MIDM_K_3_0_PRO = "kt/midm-k-3.0-pro",
   KWAIPILOT_KAT_CODER_AIR_V2_5 = "kwaipilot/kat-coder-air-v2.5",
   KWAIPILOT_KAT_CODER_PRO = "kwaipilot/kat-coder-pro",
@@ -870,6 +872,7 @@ export enum PROVIDER_MODEL_TYPE {
   QWEN_QWEN3_8_27B_FREE = "qwen/qwen3.8-27b:free",
   QWEN_QWEN3_8_27B_TEE = "qwen/qwen3.8-27b:tee",
   QWEN_QWEN3_8_FLASH = "qwen/qwen3.8-flash",
+  QWEN_QWEN3_8_FLASH_NEXT = "qwen/qwen3.8-flash-next",
   QWEN_QWEN3_8_MAX = "qwen/qwen3.8-max",
   QWEN_QWEN3_8_MAX_0902 = "qwen/qwen3.8-max-0902",
   QWEN_QWEN3_8_MAX_0902_BATCH = "qwen/qwen3.8-max-0902:batch",
@@ -901,6 +904,7 @@ export enum PROVIDER_MODEL_TYPE {
   SAO10K_L3_3_EURYALE_70B = "sao10k/l3.3-euryale-70b",
   SCALEDOWN_EXTRACT = "scaledown/extract",
   SCALEDOWN_SUMMARIZE = "scaledown/summarize",
+  SCALEDOWN_TOOLCALL_FAST_FREE = "scaledown/toolcall-fast:free",
   SCALEDOWN_TOOLCALL_FREE = "scaledown/toolcall:free",
   STEALTH_CROUTON_ALPHA = "stealth/crouton-alpha",
   STEALTH_OX_ALPHA = "stealth/ox-alpha",
@@ -1137,6 +1141,10 @@ export type PROVIDER_MODELS_TYPE = {
     label: string;
   }[];
 };
+
+export type HIDDEN_PROVIDER_MODELS_TYPE = Partial<
+  Record<PROVIDER_TYPE, PROVIDER_MODEL_TYPE[]>
+>;
 
 /** OpenAI (OPIK-6833): canonical set of pipeline-mode values. Lives in this lower-layer types/
  * module, so the persisted-config type, the form schema's Zod enum, and the runtime normaliser all

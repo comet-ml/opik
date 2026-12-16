@@ -5,6 +5,9 @@ import lombok.NonNull;
 
 /**
  * @param cacheWrite1hInputTokens the part of {@code cacheWriteInputTokens} written with a 1-hour TTL.
+ * @param audioInputTokens       the audio part of {@code inputTokens}, so outside the cache like it.
+ * @param imageInputTokens       the image part of {@code inputTokens}, so outside the cache like it.
+ * @param audioOutputTokens      the audio part of {@code outputTokens}.
  */
 @Builder(toBuilder = true)
 public record BedrockConverseNativeUsage(
@@ -14,7 +17,10 @@ public record BedrockConverseNativeUsage(
         long cacheReadInputTokens,
         long cacheWriteInputTokens,
         long cacheWrite1hInputTokens,
-        long outputTokens) implements NativeUsage {
+        long outputTokens,
+        long audioInputTokens,
+        long imageInputTokens,
+        long audioOutputTokens) implements NativeUsage {
 
     @Override
     public OpenAiLikeUsage toOpenAiLike() {

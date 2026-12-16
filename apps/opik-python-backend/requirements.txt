@@ -6,7 +6,7 @@ docker==7.1.0
 Flask==3.1.3
 gunicorn==27.0.1
 uuid6==2025.0.1
-opik==2.2.125
+opik==2.4.24
 idna==3.15
 itsdangerous==2.2.0
 Jinja2==3.1.6
@@ -30,6 +30,8 @@ schedule==1.2.1
 tiktoken==0.14.0
 redis==6.4.0
 rq==2.6.0
+# Decrypts the Optimization Studio job credential (opik_backend/job_credentials.py).
+cryptography==51.0.1
 opik-optimizer==3.2.0
 # gepa moves with opik-optimizer, in this same commit: 3.2.0 is the first
 # published release whose own metadata declares gepa>=0.1.0, so the floor the

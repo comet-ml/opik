@@ -11,7 +11,6 @@ import {
   resetModelRegistryStoreForTesting,
   setLatestModelFlags,
 } from "@/lib/modelRegistryStore";
-import { addRetiredModelsToSnapshot } from "@/testing/retiredModels";
 
 const CONFIG: LLMOpenRouterConfigsType = {
   maxTokens: 0,
@@ -49,7 +48,6 @@ const openEffortDropdown = () => {
 
 describe("the OpenRouter reasoning effort dropdown", () => {
   beforeEach(() => {
-    addRetiredModelsToSnapshot();
     setLatestModelFlags(
       new Map([
         [
