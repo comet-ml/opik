@@ -1,4 +1,5 @@
 import {
+  appliedRateLookup,
   builtInLookup,
   builtInsOf,
   catalogEntriesOf,
@@ -27,9 +28,11 @@ import {
   replaceOne,
   upsertMany,
 } from "./single";
+import type { CatalogEntry } from "./catalog";
 import type {
   ModelPriceCatalogEntry,
   ModelPriceRates,
+  ModelPriceRow,
   PriceField,
 } from "./types";
 
@@ -149,10 +152,10 @@ const API_ENTRIES = [
 ];
 
 describe("catalogTypeLabel", () => {
-  it("names the four types, and a type a newer backend adds by its own name", () => {
+  it("names the four types in plain words, and a type a newer backend adds by its own name", () => {
     expect(
       ["default", "override", "custom", "alias"].map(catalogTypeLabel),
-    ).toEqual(["Default", "Override", "Custom", "Alias"]);
+    ).toEqual(["Opik", "Your price", "Your model", "Same as another model"]);
     expect(catalogTypeLabel("shared")).toBe("Shared");
   });
 });
@@ -367,6 +370,31 @@ describe("organizationListOf", () => {
       }),
     ).toEqual({ version: 0, rows: [] });
   });
+
+  it("carries the organization's priced fields and whether custom rates are on", () => {
+    const field = {
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+    };
+    expect(
+      organizationListOf({
+        version: 7,
+        entries: API_ENTRIES,
+        fields: [field],
+        built_in_fields: [],
+        custom_rates_enabled: true,
+      }),
+    ).toEqual({
+      version: 7,
+      rows,
+      fields: [field],
+      built_in_fields: [],
+      custom_rates_enabled: true,
+    });
+  });
 });
 
 describe("builtInsOf", () => {
@@ -468,6 +496,16 @@ describe("filtering and sorting the catalog", () => {
     expect(
       filterCatalog(catalog, { filters: [is("type", "Not default")] }),
     ).toHaveLength(3);
+    expect(
+      filterCatalog(catalog, { filters: [is("type", "Your organization's")] }),
+    ).toHaveLength(3);
+    expect(
+      models(
+        filterCatalog(catalog, {
+          filters: [is("type", "Your model")],
+        }),
+      ),
+    ).toEqual(["acme-llama"]);
     expect(sortCatalog(catalog, "desc")[0].model).toBe("GPT-5");
   });
 
@@ -1108,5 +1146,47 @@ describe("matchingNames", () => {
       "openai",
       "anthropic",
     ]);
+  });
+});
+
+describe("appliedRateLookup", () => {
+  const entry = (
+    model: string,
+    provider: string,
+    row?: Partial<ModelPriceRow>,
+  ): CatalogEntry => ({
+    key: `${model}|${provider}`,
+    model,
+    provider,
+    type: row?.kind === "alias" ? "alias" : row ? "custom" : "default",
+    prices: {},
+    ...(row && { row: { model, provider, kind: "fixed", ...row } }),
+  });
+  const SEARCHES = [{ field_key: "web_search_requests", rate: "10" }];
+  const ALIAS = entry("team-llm", "", {
+    kind: "alias",
+    alias_of: { model: "acme-llm", provider: "" },
+  });
+
+  it("finds an alias's rate through the one provider that prices its target, when the span's provider doesn't", () => {
+    const lookup = appliedRateLookup([
+      ALIAS,
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+    ]);
+
+    expect(lookup(ALIAS, "web_search_requests")).toEqual({
+      rate: "10",
+      viaAlias: true,
+    });
+  });
+
+  it("finds none when two providers price the target, as the backend can't pick one", () => {
+    const lookup = appliedRateLookup([
+      ALIAS,
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+      entry("acme-llm", "together", { custom_rates: SEARCHES }),
+    ]);
+
+    expect(lookup(ALIAS, "web_search_requests")).toBeUndefined();
   });
 });

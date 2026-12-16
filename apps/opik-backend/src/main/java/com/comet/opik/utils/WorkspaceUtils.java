@@ -1,6 +1,7 @@
 package com.comet.opik.utils;
 
 import com.comet.opik.api.Project;
+import com.comet.opik.domain.ProjectIdName;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.lang3.StringUtils;
 
@@ -19,6 +20,10 @@ public class WorkspaceUtils {
     }
 
     public static String stripProjectName(Project project) {
+        return project == null ? null : project.name().strip();
+    }
+
+    public static String stripProjectName(ProjectIdName project) {
         return project == null ? null : project.name().strip();
     }
 
