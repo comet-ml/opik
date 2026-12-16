@@ -286,7 +286,20 @@ class PricedFieldChecksTest {
                             rate("video_duration_seconds", "0"), rate("web_search_requests", "0")))),
                     null, true);
 
-            assertThat(errorCodes(result)).containsExactly(Code.RATE_NOT_POSITIVE, Code.RATE_NOT_POSITIVE);
+            var message = "%s must be above 0 for '%s'. Leave the rate out to keep the built-in price";
+            assertThat(result.errors()).containsExactly(
+                    Problem.builder()
+                            .row(0)
+                            .field("custom_rates[0].rate")
+                            .code(Code.RATE_NOT_POSITIVE)
+                            .message(message.formatted("custom_rates[0].rate", "audio_input_tokens"))
+                            .build(),
+                    Problem.builder()
+                            .row(0)
+                            .field("custom_rates[1].rate")
+                            .code(Code.RATE_NOT_POSITIVE)
+                            .message(message.formatted("custom_rates[1].rate", "reasoning_tokens"))
+                            .build());
         }
 
         @Test

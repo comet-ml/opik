@@ -56,6 +56,8 @@ class PricedFieldChecks {
     private static final Set<String> FIELD_READ_ONLY = Set.of("id", "built_in", "created_at", "created_by",
             "last_updated_at", "last_updated_by");
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
+    private static final String KEEP_BUILT_IN_PRICE = "Leave the rate out to keep the built-in price";
+    private static final String NOT_CHARGED = "Leave the rate out if this model doesn't charge for it";
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
 
@@ -103,9 +105,7 @@ class PricedFieldChecks {
             // As with a cache price, 0 can't mean free on a token slice: the calculator bills the slice as text then.
             if (amount.get().signum() == 0
                     && ModelPriceField.splitsTokens(key.get())) {
-                errors.add(problem(index, path + "." + RATE, Code.RATE_NOT_POSITIVE,
-                        "%s.%s must be above 0 for '%s'; leave the rate out to keep the built-in price"
-                                .formatted(path, RATE, key.get())));
+                errors.add(rateNotPositive(index, path + "." + RATE, key.get(), KEEP_BUILT_IN_PRICE));
                 continue;
             }
             Integer first = firstByKey.putIfAbsent(key.get(), i);
@@ -334,10 +334,8 @@ class PricedFieldChecks {
             for (int i = 0; i < sentRates.size(); i++) {
                 String key = keyOf(sentRates.get(i).path(FIELD_KEY).asText(""));
                 if (isZero(rates.get(key)) && !isZero(savedRates.get(key))) {
-                    String path = "%s[%d].%s".formatted(CUSTOM_RATES, i, RATE);
-                    errors.add(problem(index, path, Code.RATE_NOT_POSITIVE,
-                            "%s must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
-                                    .formatted(path, key)));
+                    errors.add(rateNotPositive(index, "%s[%d].%s".formatted(CUSTOM_RATES, i, RATE), key,
+                            NOT_CHARGED));
                 }
             }
         }
@@ -453,6 +451,11 @@ class PricedFieldChecks {
     private boolean isSet(JsonNode node, String property) {
         JsonNode value = node.get(property);
         return value != null && !value.isNull();
+    }
+
+    private Problem rateNotPositive(int index, String path, String key, String advice) {
+        return problem(index, path, Code.RATE_NOT_POSITIVE,
+                "%s must be above 0 for '%s'. %s".formatted(path, key, advice));
     }
 
     private Problem problem(@Nullable Integer row, String field, Code code, String message) {
