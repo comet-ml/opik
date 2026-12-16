@@ -542,7 +542,7 @@ openTelemetry:
   # Description: retries of a trace or span batch insert on a transient ClickHouse error, such as a timeout. 0 to 5
   insertRetries: ${OTEL_INSERT_RETRIES:-3}
   # Default: 100ms
-  # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so a request waits at most about 31s
+  # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
   insertBackoff: ${OTEL_INSERT_BACKOFF:-100ms}
 
 # Authentication configuration. This is not enabled by default for open source installations.
