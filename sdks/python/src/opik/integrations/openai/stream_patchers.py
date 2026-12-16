@@ -69,18 +69,21 @@ async def _AsyncStream__anext__(self: openai.AsyncStream) -> Any:
 
 
 def _Stream_close(self: openai.Stream) -> None:
-    # Closing the tracked generator ends the span with what was read so far.
+    # Closing the tracked generator ends the span with what was read so far. If a
+    # read is in progress elsewhere, it fails on the closed response and ends it.
     try:
-        if "opik_events" in self.__dict__:
-            self.opik_events.close()
+        events = self.__dict__.get("opik_events")
+        if events is not None and not events.gi_running:
+            events.close()
     finally:
         original_stream_close_method(self)
 
 
 async def _AsyncStream_close(self: openai.AsyncStream) -> None:
     try:
-        if "opik_events" in self.__dict__:
-            await self.opik_events.aclose()
+        events = self.__dict__.get("opik_events")
+        if events is not None and not events.ag_running:
+            await events.aclose()
     finally:
         await original_async_stream_close_method(self)
 
