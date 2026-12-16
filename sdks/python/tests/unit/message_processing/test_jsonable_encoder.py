@@ -4,6 +4,7 @@ import decimal
 import importlib
 import uuid
 import warnings
+from collections import defaultdict, namedtuple
 from datetime import date, datetime, timezone
 from threading import Lock
 from typing import Any, Optional
@@ -85,20 +86,83 @@ def test_jsonable_encoder__repeated_objects_in_list():
     assert all("Cyclic reference" not in str(item) for item in encoded)
 
 
-@pytest.mark.parametrize("container_type", [dict, list])
-def test_jsonable_encoder__self_referencing_container__cycle_detected(container_type):
-    container = container_type()
-    if isinstance(container, dict):
-        container["self"] = container
-    else:
-        container.append(container)
+def _self_referencing_dict():
+    data = {}
+    data["self"] = data
+    return data, {"self": f"<Cyclic reference to dict id={id(data)}>"}
 
-    encoded = jsonable_encoder.encode(container)
-    cycle_marker = encoded["self"] if isinstance(encoded, dict) else encoded[0]
 
-    assert cycle_marker.startswith(
-        f"<Cyclic reference to {container_type.__name__}"
-    )
+def _self_referencing_list():
+    data = []
+    data.append(data)
+    return data, [f"<Cyclic reference to list id={id(data)}>"]
+
+
+def _dict_list_cycle():
+    data = {"a": 1}
+    data["items"] = [data]
+    return data, {"a": 1, "items": [f"<Cyclic reference to dict id={id(data)}>"]}
+
+
+def _tuple_list_cycle():
+    inner = []
+    data = (inner,)
+    inner.append(data)
+    return data, [[f"<Cyclic reference to tuple id={id(data)}>"]]
+
+
+def _self_referencing_defaultdict():
+    data = defaultdict(list)
+    data["self"] = data
+    return data, {"self": f"<Cyclic reference to defaultdict id={id(data)}>"}
+
+
+def _namedtuple_list_cycle():
+    namedtuple_type = namedtuple("NamedTupleCycle", ["items"])
+    inner = []
+    data = namedtuple_type(inner)
+    inner.append(data)
+    return data, [[f"<Cyclic reference to NamedTupleCycle id={id(data)}>"]]
+
+
+def _self_referencing_object_array():
+    data = np.empty(1, dtype=object)
+    data[0] = data
+    return data, [f"<Cyclic reference to ndarray id={id(data)}>"]
+
+
+def _shared_list_in_sibling_branches():
+    shared = [1, 2]
+    return {"left": shared, "right": shared}, {"left": [1, 2], "right": [1, 2]}
+
+
+def _shared_dict_in_sibling_branches():
+    shared = {"value": 1}
+    return [shared, shared], [{"value": 1}, {"value": 1}]
+
+
+@pytest.mark.parametrize(
+    "build_input_and_expected",
+    [
+        _self_referencing_dict,
+        _self_referencing_list,
+        _dict_list_cycle,
+        _tuple_list_cycle,
+        _self_referencing_defaultdict,
+        _namedtuple_list_cycle,
+        _self_referencing_object_array,
+        _shared_list_in_sibling_branches,
+        _shared_dict_in_sibling_branches,
+    ],
+)
+def test_jsonable_encoder__container_references__cycle_marker_only_at_repeated_container(
+    build_input_and_expected,
+):
+    data, expected = build_input_and_expected()
+
+    actual = jsonable_encoder.encode(data)
+
+    assert actual == expected
 
 
 @pytest.mark.parametrize(
