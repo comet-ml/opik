@@ -9,8 +9,7 @@ import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.types import LLMProvider
 from opik.decorator import arguments_helpers, base_track_decorator, inspect_helpers
-
-from . import stream_wrappers
+from opik.integrations import _stream_wrappers as stream_wrappers
 
 LOGGER = logging.getLogger(__name__)
 
