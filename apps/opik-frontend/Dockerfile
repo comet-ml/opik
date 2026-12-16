@@ -1,5 +1,5 @@
 # Build stage
-FROM node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f AS builder
+FROM node:26.14.0-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc AS builder
 
 WORKDIR /opt/frontend
 
@@ -27,7 +27,7 @@ RUN npm run build -- --mode $BUILD_MODE \
 # Slim plus only the OpenTelemetry module: the -otel image is built on the full alpine variant, whose other
 # modules we don't use and which bring in brotli and expat CVEs. The module comes from nginx.org, signed with the
 # key slim already trusts, pinned the way nginx's own -otel Dockerfile pins it. curl is for the compose healthcheck.
-FROM nginx:1.30.6-alpine-slim@sha256:e2355aa95529a7999dad94ddcb45a8768abf6fb0b204c93b1a3ffce477d7b893 AS nginx
+FROM nginx:1.30.9-alpine-slim@sha256:42e4bf30f03dc544d9e7d5e3c09bb8eb7dea1e72f6892c9f828474c8d8e2ec84 AS nginx
 ARG OTEL_VERSION=0.1.2
 # curl stays unpinned: Alpine keeps only the latest build in a release's repo, so a pin breaks the next rebuild.
 # hadolint ignore=DL3018

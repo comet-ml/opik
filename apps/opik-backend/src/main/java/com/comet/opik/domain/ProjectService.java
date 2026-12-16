@@ -94,6 +94,9 @@ public interface ProjectService {
 
     List<Project> findByNames(String workspaceId, List<String> names);
 
+    /** The id and name of the projects with these names, without the rest of each project. */
+    List<ProjectIdName> findIdNamesByNames(String workspaceId, List<String> names);
+
     Optional<UUID> findProjectIdByName(String workspaceId, String projectName);
 
     Mono<Optional<UUID>> resolveProjectId(String projectName);
@@ -131,10 +134,14 @@ public interface ProjectService {
     void validateProjectIdExists(UUID projectId, String workspaceId);
 
     static Map<String, Project> groupByName(List<Project> projects) {
+        return groupByName(projects, WorkspaceUtils::stripProjectName);
+    }
+
+    static <T> Map<String, T> groupByName(List<T> projects, Function<T, String> strippedName) {
         // Keyed by the stripped name because callers look up with WorkspaceUtils.getProjectName, which strips, while
         // MySQL's PAD SPACE collation still matches a stored name with trailing spaces.
         return projects.stream().collect(Collectors.toMap(
-                WorkspaceUtils::stripProjectName,
+                strippedName,
                 Function.identity(),
                 BinaryOperatorUtils.last(),
                 () -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)));
@@ -227,7 +234,7 @@ class ProjectServiceImpl implements ProjectService {
                     "project_name", newProject.name(),
                     "workspace_id", workspaceId,
                     "user_name", userName,
-                    "date", Instant.now().toString()));
+                    "date", Instant.now().toString()), userName);
 
             return get(newProject.id(), workspaceId);
         } catch (UnableToExecuteStatementException e) {
@@ -495,6 +502,15 @@ class ProjectServiceImpl implements ProjectService {
                         handle -> handle.attach(ProjectDAO.class)
                                 .findIdsByWorkspaceId(ctx.get(RequestContext.WORKSPACE_ID))))
                 .subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    @Override
+    public List<ProjectIdName> findIdNamesByNames(@NonNull String workspaceId, @NonNull List<String> names) {
+        if (names.isEmpty()) {
+            return List.of();
+        }
+        return template.inTransaction(READ_ONLY,
+                handle -> handle.attach(ProjectDAO.class).findIdNamesByNames(workspaceId, names));
     }
 
     @Override

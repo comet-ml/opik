@@ -28,11 +28,18 @@ vulture	Find dead code
 helm-docs	Regenerate Helm chart README
 actionlint	Lint GitHub Actions workflows
 zizmor	Security-scan GitHub Actions workflows
+report secret check tests	Self-test the CI report secret check
+superseded bot PR closer tests	Self-test the script that closes replaced daily bot PRs
+backend test split tests	Self-test the script that splits the backend tests into CI groups
+artifact secret scan tests	Self-test the workflow artifact secret-scan hook
+artifact secret scan	Require a secret scan before artifact uploads
 hadolint	Lint Dockerfiles
+shellcheck	Lint shell scripts
 semgrep	Enforce the repo's own backend Java rules
 betterleaks	Block hardcoded secrets
 spotless	Format Java code
 swagger resolve	Resolve the backend OpenAPI spec
+oxlint	Lint + autofix and format JS/TS
 eslint	Lint + autofix JS/TS
 typecheck	Whole-project tsc type check
 non-public FE plugins	Block non-public FE plugins
@@ -40,3 +47,4 @@ wrapper smoke tests	Self-test the wrapper scripts
 rebaseline script tests	Self-test the changelog re-baseline script
 run_db_migrations script tests	Self-test the migrations init-container exit code
 startup wait tests	Self-test opik.sh's container startup wait
+CLAUDE.md links	Check each AGENTS.md has its CLAUDE.md symlink

@@ -39,9 +39,9 @@ export function getIsMultiValueFeedbackScore(
 ): value_by_author is FeedbackScoreValueByAuthorMap {
   return Boolean(
     value_by_author &&
-      typeof value_by_author === "object" &&
-      !Array.isArray(value_by_author) &&
-      Object.keys(value_by_author).length > 1,
+    typeof value_by_author === "object" &&
+    !Array.isArray(value_by_author) &&
+    Object.keys(value_by_author).length > 1,
   );
 }
 
@@ -183,6 +183,9 @@ export const setTracesCache = async (
     queryClient.setQueryData(
       queryKey,
       (originalData: UseTracesListResponse) => {
+        // [TRACES_KEY] also prefixes queries with other shapes (e.g. the exists probe)
+        if (!Array.isArray(originalData?.content)) return originalData;
+
         return {
           ...originalData,
           content: originalData.content.map((trace) => {

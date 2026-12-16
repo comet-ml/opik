@@ -51,6 +51,7 @@ export interface ConversationStartOptions {
 export interface ArtifactRequest {
   kind: string;
   context: unknown;
+  preview?: unknown;
 }
 
 // Something Ollie made for the host. `target` names what it is for; the handler registered for `kind` validates both.

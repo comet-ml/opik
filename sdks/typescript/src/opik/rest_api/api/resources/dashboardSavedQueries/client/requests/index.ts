@@ -1,1 +1,1 @@
-export type { GetDashboardSavedQueryRequest } from "./GetDashboardSavedQueryRequest.js";
+export type { GetDashboardQueryRequest } from "./GetDashboardQueryRequest.js";

@@ -64,9 +64,9 @@ def test_insert__integer_fallback__preserves_successful_model_serialization(
     accelerated, number, monkeypatch
 ):
     if accelerated:
-        pytest.importorskip("orjson")
+        pytest.importorskip("meteorjson")
     else:
-        monkeypatch.setattr(json_helpers, "_orjson", None)
+        monkeypatch.setattr(json_helpers, "_meteorjson", None)
     calls = []
 
     class Model(pydantic.BaseModel):
@@ -90,9 +90,9 @@ def test_insert__integer_fallback__preserves_mutable_model_results(
     accelerated, number, monkeypatch
 ):
     if accelerated:
-        pytest.importorskip("orjson")
+        pytest.importorskip("meteorjson")
     else:
-        monkeypatch.setattr(json_helpers, "_orjson", None)
+        monkeypatch.setattr(json_helpers, "_meteorjson", None)
     calls = []
 
     class Choice(enum.Enum):
@@ -121,6 +121,31 @@ def test_insert__integer_fallback__preserves_mutable_model_results(
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("number", [42, 2**64])
+def test_insert__enum_and_direct_model__preserves_each_serialization(number):
+    calls = []
+
+    class Model(pydantic.BaseModel):
+        @pydantic.model_serializer
+        def serialize(self):
+            calls.append(self)
+            return {"serial": len(calls)}
+
+    class Choice(enum.Enum):
+        PAYLOAD = Model()
+
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+    dataset.insert(
+        [{"input": [Choice.PAYLOAD, Choice.PAYLOAD.value, number]}],
+        deduplication=False,
+        num_threads=1,
+    )
+
+    assert capture.items[0]["data"]["input"] == [{"serial": 1}, {"serial": 2}, number]
+    assert len(calls) == 2
+
+
 def test_insert__dataclass_with_string_subclass_key__does_not_rehash():
     class Key(str):
         rehash = False
@@ -143,6 +168,31 @@ def test_insert__dataclass_with_string_subclass_key__does_not_rehash():
     dataset.insert([{"input": value}], deduplication=False, num_threads=1)
 
     assert capture.items[0]["data"]["input"] == {"inner": {"answer": 42}}
+
+
+@pytest.mark.parametrize("number", [42, 2**64])
+def test_insert__tuple_subclass__serializes_nested_model_once(number):
+    pytest.importorskip("meteorjson")
+    calls = []
+
+    class Sequence(tuple):
+        pass
+
+    class Model(pydantic.BaseModel):
+        @pydantic.model_serializer
+        def serialize(self):
+            calls.append(self)
+            return {"serial": len(calls)}
+
+    capture = UploadCapture()
+    dataset = make_dataset(Dataset, Mock(), capture)
+
+    dataset.insert(
+        [{"input": [Sequence((Model(),)), number]}], deduplication=False, num_threads=1
+    )
+
+    assert capture.items[0]["data"]["input"] == [[{"serial": 1}], number]
+    assert len(calls) == 1
 
 
 def test_insert__dataclass_with_tuple_subclass__uses_flexible_conversion():

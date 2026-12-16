@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import {
   BooleanParam,
   JsonParam,
+  NumberParam,
   StringParam,
   useQueryParam,
 } from "use-query-params";
@@ -44,6 +45,14 @@ export const useTraceLogsSidebarControls = () => {
   const [, setTlsSpan] = useQueryParam(`${TLS_QUERY_PREFIX}span`, StringParam, {
     updateType: "replaceIn",
   });
+  const [, setTlsSearch] = useQueryParam(
+    `${TLS_QUERY_PREFIX}search`,
+    StringParam,
+    { updateType: "replaceIn" },
+  );
+  const [, setTlsPage] = useQueryParam(`${TLS_QUERY_PREFIX}page`, NumberParam, {
+    updateType: "replaceIn",
+  });
   const [, setTlsThread] = useQueryParam(
     `${TLS_QUERY_PREFIX}thread`,
     StringParam,
@@ -69,9 +78,19 @@ export const useTraceLogsSidebarControls = () => {
         setTlsScope(undefined);
         setTlsScopeLabel(undefined);
       }
+      // A search or page kept from the last open would hide part of the new trigger's traces.
+      setTlsSearch(undefined);
+      setTlsPage(undefined);
       setOpen(true);
     },
-    [setTlsFilters, setTlsScope, setTlsScopeLabel, setOpen],
+    [
+      setTlsFilters,
+      setTlsScope,
+      setTlsScopeLabel,
+      setTlsSearch,
+      setTlsPage,
+      setOpen,
+    ],
   );
 
   const closeSidebar = useCallback(() => {

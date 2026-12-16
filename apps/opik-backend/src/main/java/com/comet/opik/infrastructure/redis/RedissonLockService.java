@@ -275,11 +275,18 @@ class RedissonLockService implements LockService {
     // --- Slot-based capacity locking ---
 
     @Override
-    public Mono<String> tryAcquireSlot(@NonNull Lock lock, int totalSlots, @NonNull Duration leaseTime) {
+    public Mono<String> tryAcquireSlot(@NonNull Lock lock, int totalSlots, @NonNull Duration leaseTime,
+            @NonNull Duration waitTime) {
         var semaphore = slotSemaphore(lock);
         return semaphore.trySetPermits(totalSlots)
-                .then(Mono.defer(() -> semaphore.tryAcquire(0L, leaseTime.toMillis(), TimeUnit.MILLISECONDS)))
-                .flatMap(permitId -> semaphore.expire(leaseTime).thenReturn(permitId));
+                .then(Mono.defer(() -> semaphore.tryAcquire(waitTime.toMillis(), leaseTime.toMillis(),
+                        TimeUnit.MILLISECONDS)))
+                .flatMap(permitId -> semaphore.expire(leaseTime)
+                        .thenReturn(permitId)
+                        // A failed expire would otherwise leave the acquired permit held until its lease ends.
+                        .onErrorResume(error -> semaphore.tryRelease(permitId)
+                                .onErrorResume(releaseError -> Mono.empty())
+                                .then(Mono.error(error))));
     }
 
     @Override

@@ -4,7 +4,7 @@ The size is the length of the bytes that will be sent, so these tests are about 
 request body as much as about the number: the reference value throughout is the
 generated client's own wire form, re-encoded.
 
-``json_helpers`` picks orjson at import time where a wheel exists, so a test that just
+``json_helpers`` picks meteorjson at import time where a wheel exists, so a test that just
 called the sizer would assert one thing on a laptop and another on a platform without
 one. Every test here forces the mode it means to exercise, so both branches run
 everywhere. The mode is forced on ``json_helpers`` itself because that is the only place
@@ -28,11 +28,11 @@ from opik.rest_api.core import datetime_utils
 from opik.rest_api.core.jsonable_encoder import jsonable_encoder
 
 try:
-    import orjson
+    import meteorjson
 except (
     ImportError
 ):  # no wheel for this platform; only the standard-library branch exists
-    orjson = None
+    meteorjson = None
 
 START_TIME = datetime.datetime(2026, 8, 4, 12, 0, 0)
 
@@ -50,16 +50,16 @@ def stdlib(monkeypatch):
     rather than on the private module; patching only one simulates a platform that
     cannot exist.
     """
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     monkeypatch.setattr(json_helpers, "ACCELERATED", False)
 
 
 @pytest.fixture
 def accelerated(monkeypatch):
-    """Force the orjson branch, skipping where there is none to force."""
-    if orjson is None:
-        pytest.skip("orjson ships no wheel for this platform")
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    """Force the meteorjson branch, skipping where there is none to force."""
+    if meteorjson is None:
+        pytest.skip("meteorjson ships no wheel for this platform")
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
     monkeypatch.setattr(json_helpers, "ACCELERATED", True)
 
 
@@ -69,12 +69,12 @@ def _rest_record(**kwargs: Any):
 
 
 def _compact_bytes(rest_record: Any) -> int:
-    """The generated client's wire form, re-encoded the way orjson writes it.
+    """The generated client's wire form, re-encoded the way meteorjson writes it.
 
     ``jsonable_encoder`` here is the generated client's own, which is what built the
     request body before this changed -- so this is the expected value rather than a
     restatement of the code under test. Compact separators and real UTF-8 are what
-    orjson writes.
+    meteorjson writes.
     """
     encoded = json.dumps(
         jsonable_encoder(rest_record), separators=(",", ":"), ensure_ascii=False
@@ -86,7 +86,7 @@ def _stdlib_bytes(rest_record: Any) -> int:
     """The same wire form, re-encoded the way the standard library writes it.
 
     ``json.dumps`` defaults -- ``", "`` and ``": "`` separators, non-ASCII escaped --
-    which is what ``json_helpers`` produces where there is no orjson wheel.
+    which is what ``json_helpers`` produces where there is no meteorjson wheel.
     """
     return len(json.dumps(jsonable_encoder(rest_record)).encode("utf-8"))
 
@@ -123,7 +123,7 @@ def _full_record():
 def test_payload_size_MB__accelerated__matches_the_generated_request_body(accelerated):
     """The number is the length of the body, and the body is what the client sent before.
 
-    orjson writes compact JSON with real UTF-8, so measuring the bytes this path produces
+    meteorjson writes compact JSON with real UTF-8, so measuring the bytes this path produces
     has to agree exactly with re-encoding the generated client's own wire form the same
     way. That is the parity check in its smallest form: same keys, same values, same
     omissions, therefore same length.
@@ -140,7 +140,7 @@ def test_payload_size_MB__accelerated__matches_the_generated_body_for_multibyte(
 ):
     """The same agreement where the two could most plausibly drift apart.
 
-    orjson writes non-ASCII as itself, so a record of emoji and accents measures its
+    meteorjson writes non-ASCII as itself, so a record of emoji and accents measures its
     UTF-8 length. The standard library would escape each one instead, which is the case
     below rather than a disagreement about what the record contains.
     """
@@ -159,7 +159,7 @@ def test_payload_size_MB__accelerated__matches_the_generated_body_for_multibyte(
 
 
 def test_payload_size_MB__stdlib__measures_the_body_it_will_send(stdlib):
-    """Without orjson the body is the standard library's, so the size is too.
+    """Without meteorjson the body is the standard library's, so the size is too.
 
     The two encoders write the same JSON in different bytes -- ``json.dumps`` separates
     with ``", "`` and escapes non-ASCII -- and this path sends whichever one answered.
@@ -312,7 +312,7 @@ def test_payload_size_MB__arbitrary_object__is_refused_rather_than_degraded(
 
 @pytest.mark.parametrize("mode", MODES)
 def test_payload_size_MB__enum_member__sized_by_its_value(mode, request):
-    """orjson renders an Enum natively, the standard library cannot -- same size either way."""
+    """meteorjson renders an Enum natively, the standard library cannot -- same size either way."""
     request.getfixturevalue(mode)
 
     class Colour(enum.Enum):
@@ -328,10 +328,10 @@ def test_payload_size_MB__enum_member__sized_by_its_value(mode, request):
     assert by_member == by_value
 
 
-def test_payload_size_MB__integer_beyond_orjson_range__sized_by_the_fallback(
+def test_payload_size_MB__integer_beyond_meteorjson_range__sized_by_the_fallback(
     accelerated,
 ):
-    """orjson refuses these outright; ``json_helpers`` re-encodes with the standard
+    """meteorjson refuses these outright; ``json_helpers`` re-encodes with the standard
     library, and the default has to keep working there too."""
     record = _rest_record(
         trace=bulk_item.ExperimentItemBulkTrace(

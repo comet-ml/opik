@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ORGANIZATION_ROLE_TYPE, Workspace } from "./types";
 import WorkspacePreloader from "./WorkspacePreloader";
@@ -16,6 +16,8 @@ const hooks = vi.hoisted(() => ({
   useUser: vi.fn(),
   useAllWorkspaces: vi.fn(),
   useOrganizations: vi.fn(),
+  usePendingWorkspaceInvites: vi.fn(),
+  accept: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -36,6 +38,17 @@ vi.mock("./analytics/reo", () => ({ identifyReoUser: vi.fn() }));
 vi.mock("./useUser", () => ({ default: hooks.useUser }));
 vi.mock("./useAllWorkspaces", () => ({ default: hooks.useAllWorkspaces }));
 vi.mock("./useOrganizations", () => ({ default: hooks.useOrganizations }));
+vi.mock("./api/usePendingWorkspaceInvites", () => ({
+  default: hooks.usePendingWorkspaceInvites,
+  useAcceptWorkspaceInviteMutation: () => ({
+    mutate: hooks.accept,
+    isPending: false,
+  }),
+  useDeclineWorkspaceInviteMutation: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+}));
 
 const workspace = (workspaceName: string, isDefault = false): Workspace => ({
   workspaceId: workspaceName,
@@ -66,6 +79,44 @@ describe("WorkspacePreloader", () => {
     });
     hooks.useOrganizations.mockReturnValue({
       data: [{ id: ORG_ID, role: ORGANIZATION_ROLE_TYPE.admin }],
+    });
+    hooks.usePendingWorkspaceInvites.mockReturnValue({ data: [] });
+  });
+
+  describe("on a workspace the user is not a member of", () => {
+    const invite = {
+      workspaceCode: "code-1",
+      workspaceName: "research",
+      invitedBy: "alice",
+    };
+
+    beforeEach(() => {
+      givenWorkspaces([workspace("team-a", true)]);
+      route.workspaceName = "research";
+      route.pathname = "/research/projects";
+    });
+
+    it("offers to accept a pending invite to it", () => {
+      hooks.usePendingWorkspaceInvites.mockReturnValue({ data: [invite] });
+
+      render(<WorkspacePreloader>app</WorkspacePreloader>);
+
+      expect(
+        screen.queryByText("This is a private project"),
+      ).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText("Accept"));
+      expect(hooks.accept).toHaveBeenCalledWith(invite);
+    });
+
+    it("says the project is private when there is no invite to it", () => {
+      hooks.usePendingWorkspaceInvites.mockReturnValue({
+        data: [{ ...invite, workspaceName: "another" }],
+      });
+
+      render(<WorkspacePreloader>app</WorkspacePreloader>);
+
+      expect(screen.getByText("This is a private project")).toBeInTheDocument();
+      expect(screen.queryByText("Accept")).not.toBeInTheDocument();
     });
   });
 

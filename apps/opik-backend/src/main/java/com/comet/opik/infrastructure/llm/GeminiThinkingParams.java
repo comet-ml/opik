@@ -20,6 +20,8 @@ import java.util.regex.Pattern;
  */
 public record GeminiThinkingParams(Level level, Integer budgetTokens, Boolean includeThoughts) {
 
+    static final String THINKING = "thinking";
+
     public static final GeminiThinkingParams ABSENT = new GeminiThinkingParams(null, null, null);
 
     // Bounded, and required to be a real version token (followed by "." or "-"). The judge path takes
@@ -133,7 +135,7 @@ public record GeminiThinkingParams(Level level, Integer budgetTokens, Boolean in
             return ABSENT;
         }
 
-        var thinking = customParameters.get("thinking");
+        var thinking = customParameters.get(THINKING);
         if (thinking == null || !thinking.isObject()) {
             return ABSENT;
         }
@@ -148,7 +150,7 @@ public record GeminiThinkingParams(Level level, Integer budgetTokens, Boolean in
      * Decodes the playground shape, where custom parameters arrive as a plain {@link Map} off the proxied request.
      */
     public static GeminiThinkingParams from(Map<String, Object> customParameters) {
-        if (customParameters == null || !(customParameters.get("thinking") instanceof Map<?, ?> thinking)) {
+        if (customParameters == null || !(customParameters.get(THINKING) instanceof Map<?, ?> thinking)) {
             return ABSENT;
         }
 

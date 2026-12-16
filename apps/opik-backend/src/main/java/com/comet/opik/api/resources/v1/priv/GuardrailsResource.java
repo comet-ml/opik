@@ -10,6 +10,7 @@ import com.comet.opik.domain.GuardrailsService;
 import com.comet.opik.domain.GuardrailsValidationService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -59,6 +60,7 @@ public class GuardrailsResource {
                 workspaceId);
 
         guardrailsService.addTraceGuardrails(batch.guardrails())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .retryWhen(RetryUtils.handleConnectionError())
                 .block();
@@ -76,7 +78,7 @@ public class GuardrailsResource {
             @ApiResponse(responseCode = "400", description = "Bad Request: invalid settings for a check, or checks that need more than 64 questions (each PII class and each topic list is one question)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Missing or unknown credentials", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "Guardrail checks are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization, or the decision service could not run the checks; no verdict is given, retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content: blank text, text over the decision service's limit, or a validations list outside 1 to 32 entries", content = @Content(schema = @Schema(implementation = com.comet.opik.api.error.ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Too many requests", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))})
     @RateLimited
@@ -87,6 +89,7 @@ public class GuardrailsResource {
         String workspaceId = requestContext.get().getWorkspaceId();
         log.info("Validating guardrails, '{}' checks on workspaceId '{}'", request.validations().size(), workspaceId);
         var response = guardrailsValidationService.validate(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Validated guardrails, passed '{}' on workspaceId '{}'", response.validationPassed(), workspaceId);

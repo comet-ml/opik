@@ -26,7 +26,7 @@ from opik.evaluation.metrics.heuristics.distribution_metrics import (
 from opik.evaluation.metrics.heuristics.meteor import METEOR
 from opik.evaluation.metrics.heuristics.gleu import GLEU
 from opik.evaluation.metrics.heuristics.bertscore import BERTScore
-from opik.evaluation.metrics.heuristics.chrf import ChrF
+from opik.evaluation.metrics.heuristics.chrf import ChrF, _effective_char_order
 from opik.evaluation.metrics.heuristics.spearman import SpearmanRanking
 from opik.evaluation.metrics.heuristics.vader_sentiment import VADERSentiment
 from opik.evaluation.metrics.heuristics.readability import Readability
@@ -431,6 +431,30 @@ def test_bleu__non_positive_n_grams__raises_value_error(metric_cls, n_grams):
         metric_cls(n_grams=n_grams, track=False)
 
 
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, CorpusBLEU])
+@pytest.mark.parametrize("smoothing_method", ["method999", "methodX", "mETHOD1"])
+def test_bleu__invalid_smoothing_method__raises_value_error(
+    metric_cls, smoothing_method
+):
+    # An unknown smoothing method used to fall through to `method0` silently,
+    # producing a plausible-looking but wrong BLEU score. The error must name
+    # the rejected value and list NLTK's available methods.
+    nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
+    valid_methods = ", ".join(
+        sorted(
+            method
+            for method in dir(nltk_bleu_score.SmoothingFunction())
+            if method.startswith("method") and method[6:].isdigit()
+        )
+    )
+    with pytest.raises(ValueError) as exc_info:
+        metric_cls(smoothing_method=smoothing_method, track=False)
+    assert str(exc_info.value) == (
+        f"Invalid smoothing_method {smoothing_method!r}. "
+        f"Must be one of NLTK's SmoothingFunction methods: {valid_methods}."
+    )
+
+
 @pytest.mark.parametrize(
     "candidate,reference,method",
     [
@@ -578,6 +602,34 @@ def test_js_divergence_requires_non_empty():
         metric.score(output="non empty", reference="   ")
 
 
+@pytest.mark.parametrize("bad_output", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_js_divergence__non_string_output__raises_metric_error(bad_output):
+    metric = JSDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=bad_output, reference="non empty")
+
+
+@pytest.mark.parametrize("bad_reference", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_js_divergence__non_string_reference__raises_metric_error(bad_reference):
+    metric = JSDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="non empty", reference=bad_reference)
+
+
+@pytest.mark.parametrize("bad_output", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_kl_divergence__non_string_output__raises_metric_error(bad_output):
+    metric = KLDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=bad_output, reference="non empty")
+
+
+@pytest.mark.parametrize("bad_reference", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_kl_divergence__non_string_reference__raises_metric_error(bad_reference):
+    metric = KLDivergence(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="non empty", reference=bad_reference)
+
+
 def test_js_distance_matches_metadata():
     metric = JSDistance(track=False)
     result = metric.score(output="token token", reference="token other")
@@ -622,6 +674,40 @@ def test_kl_divergence__zero_smoothing_and_shared_support__computes_exact_value(
     # p = {cat: 2/3, dog: 1/3}, q = {cat: 1/3, dog: 2/3}
     expected = (2 / 3) * math.log(2) + (1 / 3) * math.log(0.5)
     assert result.value == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "output,reference",
+    [
+        ("cat dog cat dog", "cat dog"),
+        ("cat dog", "cat dog cat dog"),
+    ],
+)
+def test_kl_divergence__normalize_false_same_distribution__returns_zero(
+    output, reference
+):
+    metric = KLDivergence(normalize=False, smoothing=0.0, track=False)
+
+    result = metric.score(output=output, reference=reference)
+
+    assert result.value == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("direction", ["pq", "qp", "avg"])
+@pytest.mark.parametrize("smoothing", [0.0, 1e-12])
+def test_kl_divergence__normalize_false__matches_normalized_counts(
+    direction, smoothing
+):
+    normalized = KLDivergence(direction=direction, smoothing=smoothing, track=False)
+    raw_counts = KLDivergence(
+        direction=direction, normalize=False, smoothing=smoothing, track=False
+    )
+
+    expected = normalized.score(output="cat cat dog", reference="cat dog dog")
+    result = raw_counts.score(output="cat cat dog", reference="cat dog dog")
+
+    assert expected.value == pytest.approx((1 / 3) * math.log(2))
+    assert result.value == pytest.approx(expected.value)
 
 
 def test_meteor_metric_with_custom_fn():
@@ -768,13 +854,15 @@ def test_bertscore_rejects_empty_candidate():
         metric.score(output="   ", reference="ref")
 
 
-def test_chrf_metric_uses_custom_fn():
+@pytest.mark.parametrize("word_order", [0, 2])
+def test_chrf_metric_uses_custom_fn(word_order):
+    # A custom chrf_fn takes priority over both backends, including chrF++.
     def chrf_fn(candidate, references):
         assert candidate == "hello world"
         assert references == ["hello world"]
         return 0.72
 
-    metric = ChrF(chrf_fn=chrf_fn, track=False)
+    metric = ChrF(chrf_fn=chrf_fn, word_order=word_order, track=False)
     result = metric.score(output="hello world", reference="hello world")
 
     assert result.value == pytest.approx(0.72)
@@ -822,6 +910,12 @@ def test_chrf_metric__non_numeric_beta__raises_value_error(beta):
         ChrF(beta=beta, track=False)
 
 
+@pytest.mark.parametrize("beta", [math.nan, math.inf, -math.inf])
+def test_chrf_metric__non_finite_beta__raises_value_error(beta):
+    with pytest.raises(ValueError, match="beta must be finite"):
+        ChrF(beta=beta, track=False)
+
+
 @pytest.mark.parametrize("char_order", ["6", 6.0, None, True])
 def test_chrf_metric__non_integer_char_order__raises_value_error(char_order):
     with pytest.raises(ValueError, match="char_order must be an integer"):
@@ -838,6 +932,108 @@ def test_chrf_metric__non_positive_char_order__raises_value_error(char_order):
 
 
 @pytest.mark.parametrize(
+    "output,reference,word_order,ignore_whitespace,expected",
+    [
+        # word_order used to be stored and never read: ChrF(word_order=2)
+        # returned the plain chrF score, so the documented chrF++ setup
+        # silently scored as chrF (0.7425 for the Paris pair). The expected
+        # values are sacrebleu 2.6.0 chrF++ scores
+        # (CHRF(word_order=..., whitespace=not ignore_whitespace)
+        # .sentence_score(output, [reference]).score / 100), including pairs
+        # where sacrebleu's word tokenisation differs from splitting on every
+        # punctuation character (apostrophes, hyphens, repeated punctuation).
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            1,
+            True,
+            0.7589,
+        ),
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            2,
+            True,
+            0.7057,
+        ),
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            2,
+            False,
+            0.7174,
+        ),
+        (
+            "I don't know what's going on.",
+            "I don't know what is going on.",
+            2,
+            True,
+            0.7925,
+        ),
+        (
+            "well-known state-of-the-art model",
+            "well known state of the art model",
+            2,
+            True,
+            0.4919,
+        ),
+        (
+            "He said (quietly) hello!!",
+            "He said quietly: hello!",
+            2,
+            True,
+            0.5531,
+        ),
+        (
+            "The U.S. economy grew 3.5% in 2024.",
+            "The U.S. economy grew by 3.5% in 2024.",
+            2,
+            True,
+            0.8552,
+        ),
+        # One side has fewer words than word_order.
+        ("cat", "cat sat", 2, True, 0.4674),
+    ],
+)
+def test_chrf_metric__word_order__matches_sacrebleu_chrf_plus_plus(
+    output, reference, word_order, ignore_whitespace, expected
+):
+    result = ChrF(
+        word_order=word_order, ignore_whitespace=ignore_whitespace, track=False
+    ).score(output=output, reference=reference)
+
+    assert result.value == pytest.approx(expected, abs=1e-4)
+
+
+def test_chrf_metric__word_order_multiple_references__takes_best_match():
+    # Multiple references on the chrF++ path score against each reference and
+    # keep the best, matching sacrebleu (0.9123 for this pair of references).
+    result = ChrF(track=False, word_order=2).score(
+        output="The cat sat on the mat.",
+        reference=["A cat was sitting on a mat.", "The cat sat on the mat!"],
+    )
+
+    assert result.value == pytest.approx(0.9123, abs=1e-4)
+
+
+def test_chrf_metric__word_order_no_overlap__score_is_zero():
+    result = ChrF(track=False, word_order=2).score(output="aaa", reference="bbb")
+
+    assert result.value == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("word_order", ["2", 2.0, None, True])
+def test_chrf_metric__non_integer_word_order__raises_value_error(word_order):
+    with pytest.raises(ValueError, match="word_order must be an integer"):
+        ChrF(word_order=word_order, track=False)
+
+
+def test_chrf_metric__negative_word_order__raises_value_error():
+    with pytest.raises(ValueError, match="word_order must be at least 0"):
+        ChrF(word_order=-1, track=False)
+
+
+@pytest.mark.parametrize(
     "kwargs",
     [
         {"beta": 2.0},
@@ -848,6 +1044,8 @@ def test_chrf_metric__non_positive_char_order__raises_value_error(char_order):
         {"char_order": 6},
         {"char_order": np.int64(6)},
         {"char_order": np.int32(6)},
+        {"word_order": 2},
+        {"word_order": np.int64(2)},
     ],
 )
 def test_chrf_metric__valid_arguments__still_accepted(kwargs):
@@ -968,6 +1166,117 @@ def test_chrf_metric__multiple_references__scores_against_best_match():
     # reference alone (the pre-fix bug returned a middling value here).
     single = metric.score(output="hello world", reference="hello world").value
     assert match_second == pytest.approx(single)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a", "hello", "a b", "  a  "],
+)
+@pytest.mark.parametrize("ignore_whitespace", [True, False])
+@pytest.mark.parametrize("word_order", [0, 2])
+def test_chrf_metric__identical_strings__score_is_one(
+    text, ignore_whitespace, word_order
+):
+    # Orders longer than the text have no n-grams. They used to be averaged in as
+    # zeros, so identical short strings scored well below 1.0 (e.g. "a" -> 0.1667).
+    # The same applies to word orders on the chrF++ path.
+    pytest.importorskip("nltk")
+
+    result = ChrF(
+        ignore_whitespace=ignore_whitespace, word_order=word_order, track=False
+    ).score(output=text, reference=text)
+
+    assert result.value == pytest.approx(1.0)
+
+
+def test_chrf_metric__identical_short_strings_with_custom_char_order__score_is_one():
+    pytest.importorskip("nltk")
+
+    for char_order in (1, 2, 3, 10):
+        result = ChrF(char_order=char_order, track=False).score(
+            output="hello", reference="hello"
+        )
+        assert result.value == pytest.approx(1.0)
+
+
+def test_chrf_metric__only_one_side_is_short__orders_clamped_to_shorter_side():
+    # The shorter side ("h") only has unigrams, so only order 1 applies:
+    # F = (1 + beta^2) * P * R / (beta^2 * P + R) with beta = 2.
+    pytest.importorskip("nltk")
+    metric = ChrF(track=False)
+
+    # hypothesis "hello": P = 1/5, R = 1/1
+    assert metric.score(output="hello", reference="h").value == pytest.approx(
+        5 * 0.2 * 1.0 / (4 * 0.2 + 1.0)
+    )
+    # hypothesis "h": P = 1/1, R = 1/5
+    assert metric.score(output="h", reference="hello").value == pytest.approx(
+        5 * 1.0 * 0.2 / (4 * 1.0 + 0.2)
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate,reference,char_order,ignore_whitespace,expected",
+    [
+        ("hello world", "hello world", 6, True, 6),
+        ("hello", "hello world", 6, True, 5),
+        ("hello world", "abc", 6, True, 3),
+        ("a b", "a b", 6, True, 2),
+        ("a b", "a b", 6, False, 3),
+        ("hello", "hello", 2, True, 2),
+        ("", "hello", 6, True, 1),
+        ("   ", "hello", 6, True, 1),
+    ],
+)
+def test_chrf_effective_char_order__clamped_to_shorter_side(
+    candidate, reference, char_order, ignore_whitespace, expected
+):
+    assert (
+        _effective_char_order(
+            candidate,
+            reference,
+            char_order=char_order,
+            ignore_whitespace=ignore_whitespace,
+        )
+        == expected
+    )
+
+
+def test_chrf_metric__short_strings_partial_overlap__scored_on_available_orders():
+    # "abc" vs "abd": orders 1..3 apply. Order 1: 2/3 both ways -> F = 2/3.
+    # Order 2: 1/2 both ways -> F = 1/2. Order 3: no match -> epsilon (~0).
+    pytest.importorskip("nltk")
+
+    result = ChrF(track=False).score(output="abc", reference="abd")
+
+    assert result.value == pytest.approx((2 / 3 + 1 / 2 + 0.0) / 3)
+
+
+def test_chrf_metric__normal_length_strings__scores_unchanged():
+    # Strings with at least char_order non-whitespace characters keep the
+    # historical scores, pinned here from the pre-fix behaviour.
+    pytest.importorskip("nltk")
+    metric = ChrF(track=False)
+
+    assert metric.score(
+        output="The quick brown fox", reference="The quick brown fox jumps"
+    ).value == pytest.approx(0.7692151129457631)
+    assert metric.score(output="the cat", reference="the dog").value == pytest.approx(
+        0.19166666666666674
+    )
+    assert metric.score(
+        output="the quick brown fox", reference="the quick brown fox"
+    ).value == pytest.approx(1.0)
+
+
+def test_chrf_metric__multiple_references__each_clamped_independently():
+    pytest.importorskip("nltk")
+
+    result = ChrF(track=False).score(
+        output="hello", reference=["a much longer reference", "hello"]
+    )
+
+    assert result.value == pytest.approx(1.0)
 
 
 def test_spearman_ranking_metric():
@@ -1538,6 +1847,102 @@ def test_rouge_score_using_custom_tokenizer(
     )
 
 
+@pytest.mark.parametrize("rouge_type", ["rouge1", "rouge2", "rougeL", "rougeLsum"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ذهب الولد إلى المدرسة صباحا مع أخيه",  # Arabic
+        "مُحَمَّدٌ رَسُولُ اللَّهِ",  # Arabic with diacritics (harakat)
+        "Кошка сидит на ковре у окна",  # Russian
+        "Η γάτα κάθεται στο χαλί",  # Greek
+        "बिल्ली चटाई पर बैठी है",  # Hindi, with vowel signs
+        "我 喜欢 学习 中文",  # Chinese, pre-segmented
+    ],
+)
+def test_rouge_score_non_latin_identical_texts_score_one(text, rouge_type):
+    metric = rouge.ROUGE(rouge_type=rouge_type, track=False)
+    result = metric.score(output=text, reference=text)
+    assert result.value == pytest.approx(1.0)
+
+
+def test_rouge_score_non_latin_partial_overlap():
+    # Arabic: 2 of 3 candidate words appear in the 4-word reference.
+    # Precision = 2/3, Recall = 2/4, F1 = 2 * (2/3 * 1/2) / (2/3 + 1/2) = 0.5714
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    result = metric.score(output="ذهب الولد مسرعا", reference="ذهب الولد إلى المدرسة")
+    assert result.value == pytest.approx(4 / 7)
+
+
+def test_rouge_score_diacritics_stay_inside_words():
+    # Combining marks must not split a word into separate letters, otherwise
+    # unrelated words that share letters would look like partial matches.
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    result = metric.score(output="مُحَمَّدٌ", reference="مَحْمُودٌ")
+    assert result.value == 0.0
+
+
+def test_rouge_score_accented_latin_words_are_kept_whole():
+    metric = rouge.ROUGE(rouge_type="rouge1", track=False)
+    assert metric.score(output="Le café", reference="Le caf").value == pytest.approx(
+        0.5
+    )
+
+
+@pytest.mark.parametrize("use_stemmer", [False, True])
+def test_rouge_default_tokenizer_matches_rouge_score_for_ascii_text(use_stemmer):
+    from rouge_score import tokenizers
+
+    texts = [
+        "The quick brown fox jumps over the lazy dog.",
+        "John is an accomplished artist.\n He is part of a music band",
+        "It's 3:45pm -- the user_id=42 (v2.0) e-mail's [OK]!",
+        "The brown dogs jumps on the log quickly",
+        "running runs ran runner's RUNNING",
+        "  \t\n ",
+    ]
+    expected = tokenizers.DefaultTokenizer(use_stemmer=use_stemmer)
+    actual = rouge._UnicodeTokenizer(use_stemmer=use_stemmer)
+    for text in texts:
+        assert actual.tokenize(text) == expected.tokenize(text), text
+
+
+@pytest.mark.parametrize("rouge_type", ["rouge1", "rouge2", "rougeL", "rougeLsum"])
+def test_rouge_score_nfc_and_nfd_spellings_match(rouge_type):
+    # The same word spelled with a precomposed character (NFC) and with a base
+    # letter plus a combining mark (NFD) must tokenize identically, otherwise
+    # canonically equivalent text scores below 1.0.
+    import unicodedata
+
+    text = "Le café est très bon"
+    nfc = unicodedata.normalize("NFC", text)
+    nfd = unicodedata.normalize("NFD", text)
+    assert nfc != nfd  # guard: the two forms really do differ byte-for-byte
+
+    metric = rouge.ROUGE(rouge_type=rouge_type, track=False)
+    assert metric.score(output=nfd, reference=nfc).value == pytest.approx(1.0)
+
+
+def test_rouge_tokenizer_drops_leading_combining_mark():
+    # A combining mark with no preceding base character must not create a token
+    # that can never match a correctly ordered word.
+    tokenizer = rouge._UnicodeTokenizer()
+    assert tokenizer.tokenize("\u0301abc") == ["abc"]
+
+
+def test_rouge2_is_zero_for_identical_unsegmented_cjk():
+    # Documented limitation: without word segmentation an unsegmented CJK run is a
+    # single token, so there are no bigrams and rouge2 is 0.0 even for identical
+    # text, while rouge1 is still 1.0. Users should pass a word-segmenting
+    # tokenizer for such languages.
+    text = "我喜欢学习中文"
+    assert rouge.ROUGE(rouge_type="rouge1", track=False).score(
+        output=text, reference=text
+    ).value == pytest.approx(1.0)
+    assert rouge.ROUGE(rouge_type="rouge2", track=False).score(
+        output=text, reference=text
+    ).value == pytest.approx(0.0)
+
+
 def test_tone_empty_lexicons_disable_the_defaults():
     text = "This is terrible and useless."
 
@@ -1906,3 +2311,24 @@ def test_vader_lexicon__interrupted_download_can_be_retried(monkeypatch):
     _vader_lexicon._download_lexicon_once()
     assert calls == ["vader_lexicon", "vader_lexicon"]
     assert _vader_lexicon._download_attempted is True
+
+
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, GLEU, METEOR])
+@pytest.mark.parametrize("value", [None, 5, 3.5, {"text": "hello"}, ["token"]])
+def test_heuristic_metrics__non_string_output__raises_metric_computation_error(
+    metric_cls, value
+):
+    # These metrics called .strip() before any type check, so a non-string
+    # output from an agent/tool step surfaced as a bare AttributeError.
+    metric = metric_cls(track=False)
+    with pytest.raises(MetricComputationError, match="string 'output'"):
+        metric.score(output=value, reference="a b")
+
+
+@pytest.mark.parametrize("metric_cls", [SentenceBLEU, GLEU, METEOR])
+def test_heuristic_metrics__non_string_reference_item__raises_metric_computation_error(
+    metric_cls,
+):
+    metric = metric_cls(track=False)
+    with pytest.raises(MetricComputationError, match="string 'reference'"):
+        metric.score(output="a b", reference=["good", 5])

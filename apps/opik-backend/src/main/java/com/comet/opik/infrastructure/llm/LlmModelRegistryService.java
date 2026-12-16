@@ -103,8 +103,8 @@ public class LlmModelRegistryService {
     @Builder(toBuilder = true)
     @JsonIgnoreProperties(ignoreUnknown = true)
     record ModelEntry(String id, String qualifiedName, String label, Boolean structuredOutput, Boolean reasoning,
-            List<String> supportedParameters, List<String> reasoningEfforts, String profile, ModelParams params,
-            Boolean awaitingSync) {
+            List<String> supportedParameters, List<String> reasoningEfforts, List<String> regions, String profile,
+            ModelParams params, Boolean awaitingSync) {
 
         LlmModelDefinition toDefinition(ModelParams resolvedParams) {
             return LlmModelDefinition.builder()
@@ -115,6 +115,7 @@ public class LlmModelRegistryService {
                     .reasoning(BooleanUtils.isTrue(reasoning))
                     .supportedParameters(supportedParameters)
                     .reasoningEfforts(reasoningEfforts)
+                    .regions(regions)
                     .params(resolvedParams)
                     .build();
         }
@@ -643,6 +644,7 @@ public class LlmModelRegistryService {
                 .supportedParameters(
                         ObjectUtils.getIfNull(override.supportedParameters(), existing.supportedParameters()))
                 .reasoningEfforts(ObjectUtils.getIfNull(override.reasoningEfforts(), existing.reasoningEfforts()))
+                .regions(ObjectUtils.getIfNull(override.regions(), existing.regions()))
                 .profile(ObjectUtils.getIfNull(override.profile(), existing.profile()))
                 .params(ModelParams.overlay(existing.params(), override.params()))
                 .build();

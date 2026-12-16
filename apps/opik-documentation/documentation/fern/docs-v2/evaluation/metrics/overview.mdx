@@ -30,6 +30,7 @@ Heuristic metrics are ideal when you need reproducible checks such as exact matc
 | Equals | Checks if the output exactly matches an expected string | [Equals](/evaluation/metrics/heuristic_metrics#equals) |
 | GLEU | Estimates grammatical fluency for candidate sentences | [GLEU](/evaluation/metrics/heuristic_metrics#gleu) |
 | IsJson | Validates that the output can be parsed as JSON | [IsJson](/evaluation/metrics/heuristic_metrics#isjson) |
+| JsonSchemaMatch | Validates the output against a JSON Schema without an LLM call | [JsonSchemaMatch](/evaluation/metrics/heuristic_metrics#jsonschemamatch) |
 | JSDivergence | Jensen–Shannon similarity between token distributions | [JSDivergence](/evaluation/metrics/heuristic_metrics#jsdivergence) |
 | JSDistance | Raw Jensen–Shannon divergence | [JSDistance](/evaluation/metrics/heuristic_metrics#jsdistance) |
 | KLDivergence | Kullback–Leibler divergence with smoothing | [KLDivergence](/evaluation/metrics/heuristic_metrics#kldivergence) |
@@ -85,7 +86,7 @@ Heuristic metrics are ideal when you need reproducible checks such as exact matc
 
 ## Customizing LLM as a Judge metrics
 
-By default, Opik uses GPT-5-nano from OpenAI as the LLM to evaluate the output of other LLMs. However, you can easily switch to another LLM provider by specifying a different `model` parameter.
+By default, Opik uses `gpt-6-luna` from OpenAI as the LLM to evaluate the output of other LLMs. However, you can easily switch to another LLM provider by specifying a different `model` parameter.
 
 <CodeBlocks>
 ```python title="Python" language="python" wordWrap

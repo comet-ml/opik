@@ -258,6 +258,17 @@ models:
         responses_api:
           effort:
             levels: [low, medium, high, xhigh, max]
+  # LiteLLM doesn't list these yet, so the sync can't flag them as reasoning models, and the openai profile would
+  # offer temperature, top_p and penalties that they answer with a 400. Drop the rows once the sync flags them.
+  - id: gpt-6.3-astra-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
+  - id: gpt-6.1-terra-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
+  - id: gpt-6-luna-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
   # Reasoning models served without an effort control: o1-mini and o1-preview refuse reasoning_effort, and
   # OpenAI's model pages list no effort levels for the others, so a level we guessed could get a 400.
   - id: o1-mini
@@ -425,9 +436,14 @@ models:
         accepted: true
         levels: [low, medium, high]
         default: high
+  # Google still honors temperature on 3.1 Flash-Lite: Vertex AI lists 0.0-2.0 for it, and in a live test ten calls at
+  # 0 gave 2 distinct answers, at 2 they gave 10. The models from 3.5 Flash-Lite on ignore it. Top-P and the penalties
+  # stay refused. The default of 1 is what Google uses when the field is left out, and what it asks Gemini 3 to keep.
+  # Same for the Vertex AI row below.
   - id: gemini-3.1-flash-lite
     profile: gemini-no-sampling
     params:
+      temperature: {accepted: true, default: 1}
       effort:
         accepted: true
         levels: [none, minimal, low, medium, high]
@@ -533,6 +549,7 @@ models:
   - id: gemini-3.1-flash-lite
     profile: gemini-no-sampling
     params:
+      temperature: {accepted: true, default: 1}
       effort:
         accepted: true
         levels: [none, minimal, low, medium, high]
