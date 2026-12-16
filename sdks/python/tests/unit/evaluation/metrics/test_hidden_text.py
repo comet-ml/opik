@@ -243,3 +243,23 @@ def test_tone__invisible_character_in_place_of_a_space__fails(invisible):
 
     assert result.metadata["forbidden_hit"] is True
     assert result.value == 0.0
+
+
+@pytest.mark.parametrize(
+    "joiner",
+    [
+        pytest.param("\u200b\u200b", id="two-invisible-characters"),
+        pytest.param("\u200b\u2060\u00ad", id="three-different-invisible-characters"),
+        pytest.param(" \u200b", id="space-then-invisible"),
+        pytest.param("\u200b ", id="invisible-then-space"),
+    ],
+)
+def test_hidden_text__run_of_invisible_characters_between_words__detected(joiner):
+    injection = prompt_injection.PromptInjection(track=False)
+    forbidden = tone.Tone(forbidden_phrases=["you idiot"], track=False)
+
+    injection_result = injection.score(INJECTION.replace(" ", joiner))
+    tone_result = forbidden.score(f"Thanks for asking, you{joiner}idiot.")
+
+    assert injection_result.value == 1.0
+    assert tone_result.metadata["forbidden_hit"] is True

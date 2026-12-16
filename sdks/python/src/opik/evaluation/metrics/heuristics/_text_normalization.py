@@ -2,6 +2,7 @@
 
 import bisect
 import unicodedata
+from typing import List
 
 
 def keep_case(text: str) -> str:
@@ -85,7 +86,8 @@ def reveal_hidden_text(text: str, separator: str = "") -> str:
     An invisible character can also stand in for a space ("ignore\\u200bprevious
     instructions"), and removing it then glues the words together. Callers
     that match phrases check a second version with ``separator=" "``, where
-    each invisible character becomes a space instead.
+    each run of invisible characters becomes one space instead (none next to
+    whitespace).
 
     Only meant for the text a check matches against; the scored text is left
     as it was. A non-string is returned unchanged, so callers keep raising
@@ -93,13 +95,27 @@ def reveal_hidden_text(text: str, separator: str = "") -> str:
     """
     if not isinstance(text, str) or text.isascii():
         return text
-    revealed = []
+    revealed: List[str] = []
+    after_invisible = False
     for character in text:
         code_point = ord(character)
         if _TAG_ASCII_FIRST <= code_point <= _TAG_ASCII_LAST:
-            revealed.append(chr(code_point - _TAG_OFFSET))
+            visible = chr(code_point - _TAG_OFFSET)
         elif _is_invisible(character):
-            revealed.append(separator)
+            after_invisible = True
+            continue
         else:
-            revealed.append(character)
+            visible = character
+        # A run of invisible characters becomes one separator, and none next to
+        # whitespace, so "you\u200b\u200bidiot" and "you \u200bidiot" both read
+        # "you idiot".
+        if (
+            after_invisible
+            and revealed
+            and not visible.isspace()
+            and not revealed[-1].isspace()
+        ):
+            revealed.append(separator)
+        after_invisible = False
+        revealed.append(visible)
     return "".join(revealed)
