@@ -63,11 +63,48 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 # semicolon ("I'm vegan, can you plan my dinners?").
 _CLAUSE_BOUNDARY = re.compile(r"[,;]\s+")
 
-# "May" is a month as well as a request word, so it only marks a request at the
-# start of a clause and right before "I" or "we" ("May I ...", "..., may we ...").
-# Mid-clause ("When may I visit?") the "?" already marks the request.
+# "May" is a month as well as a request word, so it only marks a request right
+# before "I" or "we" ("May I ...", "So may we ..."), and not after a number or a
+# date word ("3 May I fly ...", "In May I moved ...").
 _AMBIGUOUS_REQUEST_KEYWORDS = {"may"}
 _FIRST_PERSON = {"i", "we"}
+_DATE_LEAD_WORDS = {
+    "in",
+    "since",
+    "last",
+    "next",
+    "this",
+    "by",
+    "until",
+    "till",
+    "from",
+    "during",
+    "early",
+    "late",
+    "mid",
+    "of",
+    "on",
+}
+
+# A clause before a request is kept only when it says something about the user
+# ("I'm vegan, ...", "My budget is 50 dollars, ..."), so an open-ended lead-in
+# ("If possible, ...", "When you get a chance, ...") is not kept as a fact.
+_USER_WORDS = {
+    "i",
+    "im",
+    "ive",
+    "id",
+    "me",
+    "my",
+    "mine",
+    "myself",
+    "we",
+    "weve",
+    "us",
+    "our",
+    "ours",
+    "ourselves",
+}
 
 # Words that open a question, used only for clauses of a sentence with a "?",
 # so that a relative clause ("..., which is cold.") is not a question.
@@ -91,10 +128,9 @@ _QUESTION_OPENERS = {
     "will",
 }
 
-# In a turn that makes a request, a sentence or a kept lead-in made only of these
-# words is not a fact to retain: greetings and thanks ("Hello there.", "Thank you
-# so much.") and lead-ins before a request ("Also, ...", "Sorry, ...", "Quick
-# question, ...").
+# In a turn that makes a request, a sentence made only of these words is not a
+# fact to retain: greetings and thanks ("Hello there.", "Thank you so much.") and
+# lead-ins written as their own sentence ("Also.", "Quick question.").
 _FILLER_WORDS = {
     "hello",
     "thanks",
@@ -241,8 +277,7 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         """Return the facts stated in a user turn: each sentence loses the part
         from where a request starts, so a question in one sentence or clause no
         longer discards the facts stated next to it. In a turn that made a
-        request, a greeting or a lead-in left on its own ("Hello there.",
-        "Also,") is dropped too."""
+        request, a greeting-only sentence ("Hello there.") is dropped too."""
         statements = []
         made_request = False
         for sentence in _SENTENCE_BOUNDARY.split(text):
@@ -257,9 +292,10 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         return " ".join(statements)
 
     def _drop_request_clauses(self, sentence: str) -> Tuple[str, bool]:
-        """Return the clauses before the one that opens a request, the whole
-        sentence if it has no request, or nothing if it is a request throughout
-        ("Italian food, please."), and whether the sentence made a request."""
+        """Return the clauses about the user before the one that opens a
+        request, the whole sentence if it has no request, or nothing if it is a
+        request throughout ("Italian food, please."), and whether the sentence
+        made a request."""
         if not sentence.strip():
             return "", False
         is_question = "?" in sentence
@@ -267,7 +303,7 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         for index, clause in enumerate(clauses):
             if self._opens_request(clause, is_question):
                 statement = ", ".join(
-                    kept for kept in clauses[:index] if not self._is_filler(kept)
+                    kept for kept in clauses[:index] if self._mentions_user(kept)
                 )
                 if self._is_user_request(statement):
                     return "", True
@@ -285,6 +321,9 @@ class KnowledgeRetentionMetric(ConversationThreadMetric):
         ):
             return True
         return tokens[0] in _FIRST_PERSON and _is_request_word(tokens, 1)
+
+    def _mentions_user(self, clause: str) -> bool:
+        return any(token in _USER_WORDS for token in self._normalizer(clause).split())
 
     def _is_filler(self, statement: str) -> bool:
         terms = self._extract_terms([statement])
@@ -304,4 +343,7 @@ def _is_request_word(tokens: List[str], index: int) -> bool:
         return False
     if token not in _AMBIGUOUS_REQUEST_KEYWORDS:
         return True
-    return index == 0 and len(tokens) > 1 and tokens[1] in _FIRST_PERSON
+    if index + 1 >= len(tokens) or tokens[index + 1] not in _FIRST_PERSON:
+        return False
+    previous = tokens[index - 1] if index > 0 else ""
+    return previous not in _DATE_LEAD_WORDS and not previous.isdigit()
