@@ -19,7 +19,11 @@ import {
 } from "../api/shouldRunIntegrationTests";
 
 const shouldRunApiTests = shouldRunIntegrationTests();
+const SDK_ROOT = path.resolve(__dirname, "../../..");
 const ECHO_APP = path.join(__dirname, "echo_app.ts");
+// The SDK's own tsx, installed by npm ci. `npx tsx` would fetch it from the registry on every run, and
+// that download used to eat the registration budget on a slow day.
+const TSX = path.join(SDK_ROOT, "node_modules", ".bin", "tsx");
 const PROJECT_NAME = `ts-runner-e2e-${Date.now()}`;
 
 const JOB_COMPLETION_TIMEOUT = 30_000;
@@ -31,18 +35,33 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Thrown by a poll function to stop polling: the outcome is known and it is not the one waited for. */
+class GiveUp extends Error {}
+
+/**
+ * Polls until fn returns a value. A null is "not yet"; any other error is "not yet" too (a request to a
+ * backend still warming up), remembered for the timeout message; a GiveUp ends the poll at once.
+ */
 async function poll<T>(
   fn: () => Promise<T | null>,
   timeoutMs: number,
+  what: string,
   intervalMs = 500
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
   while (Date.now() < deadline) {
-    const result = await fn().catch(() => null);
-    if (result !== null) return result;
+    try {
+      const result = await fn();
+      if (result !== null) return result;
+    } catch (error) {
+      if (error instanceof GiveUp) throw error;
+      lastError = error;
+    }
     await sleep(intervalMs);
   }
-  throw new Error(`Polling timed out after ${timeoutMs}ms`);
+  const last = lastError instanceof Error ? `; last error: ${lastError.message}` : "";
+  throw new Error(`${what}: timed out after ${timeoutMs}ms${last}`);
 }
 
 describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
@@ -50,6 +69,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
   let projectId: string;
   let runnerId: string;
   let runnerProcess: ChildProcess;
+  let runnerExit: string | null = null;
   let outputLines: string[] = [];
 
   beforeAll(async () => {
@@ -114,10 +134,17 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
 
     // Spawn echo_app.ts with tsx
     outputLines = [];
-    runnerProcess = spawn("npx", ["tsx", ECHO_APP], {
+    runnerExit = null;
+    runnerProcess = spawn(TSX, [ECHO_APP], {
       env,
-      cwd: path.resolve(__dirname, "../../.."),
+      cwd: SDK_ROOT,
       stdio: ["pipe", "pipe", "pipe"],
+    });
+    runnerProcess.on("error", (error) => {
+      runnerExit = `failed to start: ${error.message}`;
+    });
+    runnerProcess.on("exit", (code, signal) => {
+      runnerExit = `exited with code ${code}, signal ${signal}`;
     });
 
     runnerProcess.stdout?.on("data", (chunk: Buffer) => {
@@ -130,8 +157,13 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
       outputLines.push(...lines);
     });
 
-    // Wait for both agents to be registered
+    // Wait for both agents to be registered: the process has to start (tsx, the SDK) and register first,
+    // so the wait is the startup allowance plus the registration one. A process that died is reported at
+    // once, with what it printed.
     await poll(async () => {
+      if (runnerExit) {
+        throw new GiveUp(`runner ${runnerExit}\nrunner output:\n${outputLines.join("\n")}`);
+      }
       const runnersPage = await client.api.runners.listRunners({
         projectId,
         size: 50,
@@ -151,8 +183,10 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
         return true;
       }
       return null;
-    }, AGENT_REGISTRATION_TIMEOUT);
-  }, RUNNER_STARTUP_TIMEOUT + AGENT_REGISTRATION_TIMEOUT + 5_000);
+    }, RUNNER_STARTUP_TIMEOUT + AGENT_REGISTRATION_TIMEOUT, "agent registration").catch((error) => {
+      throw new Error(`${(error as Error).message}\nrunner output:\n${outputLines.join("\n")}`);
+    });
+  }, RUNNER_STARTUP_TIMEOUT + AGENT_REGISTRATION_TIMEOUT + 10_000);
 
   afterAll(async () => {
     if (runnerProcess) {
@@ -197,7 +231,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           for (const job of page.content) {
             if (job.inputs && JSON.stringify(job.inputs).includes(message)) {
               if (job.status === "failed") {
-                throw new Error(`Job failed: ${JSON.stringify(job.error ?? job)}`);
+                throw new GiveUp(`Job failed: ${JSON.stringify(job.error ?? job)}`);
               }
               if (job.status === "completed") {
                 return job;
@@ -206,7 +240,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           }
         }
         return null;
-      }, JOB_COMPLETION_TIMEOUT);
+      }, JOB_COMPLETION_TIMEOUT, "job completion");
 
       expect(completedJob).toBeDefined();
       expect(completedJob.result).toBeDefined();
@@ -230,7 +264,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           }
         }
         return null;
-      }, TRACE_PROPAGATION_TIMEOUT);
+      }, TRACE_PROPAGATION_TIMEOUT, "trace propagation");
 
       expect(trace).toBeDefined();
       expect(JSON.stringify(trace.output)).toContain(`echo: ${message}`);
@@ -276,7 +310,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           for (const job of page.content) {
             if (job.inputs && JSON.stringify(job.inputs).includes(message)) {
               if (job.status === "failed") {
-                throw new Error(`Job failed: ${JSON.stringify(job.error ?? job)}`);
+                throw new GiveUp(`Job failed: ${JSON.stringify(job.error ?? job)}`);
               }
               if (job.status === "completed") {
                 return job;
@@ -285,7 +319,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           }
         }
         return null;
-      }, JOB_COMPLETION_TIMEOUT);
+      }, JOB_COMPLETION_TIMEOUT, "job completion");
 
       expect(completedJob).toBeDefined();
       expect(completedJob.result).toBeDefined();
@@ -309,7 +343,7 @@ describe.skipIf(!shouldRunApiTests)("Runner Integration Tests", () => {
           }
         }
         return null;
-      }, TRACE_PROPAGATION_TIMEOUT);
+      }, TRACE_PROPAGATION_TIMEOUT, "trace propagation");
 
       expect(trace).toBeDefined();
       expect(JSON.stringify(trace.output)).toContain(customGreeting);
