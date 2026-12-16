@@ -141,7 +141,7 @@ public class ClickHouseSchemaSnapshot {
         } catch (ConditionTimeoutException exception) {
             close(channel);
             throw new IllegalStateException(
-                    "Another run held the ClickHouse server lock for longer than '%s', file '%s'"
+                    "Another run held the ClickHouse server lock too long, wait '%s', file '%s'"
                             .formatted(LOCK_WAIT, lockFile),
                     exception);
         } catch (UncheckedIOException exception) {
