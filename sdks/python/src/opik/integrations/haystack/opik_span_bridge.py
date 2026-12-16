@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Mapping, Sequence, Union
+from typing import Any, Dict, Mapping, Union
 
 from haystack import dataclasses as haystack_dataclasses
 from haystack import tracing
@@ -83,7 +83,10 @@ class OpikSpanBridge(tracing.Span):
             value: The input tag value to process.
         """
         if isinstance(value, Mapping) and _is_chat_messages(value.get("messages")):
-            messages = _convert_messages_to_openai_format(value["messages"])
+            messages = [
+                converters.convert_message_to_openai_format(message)
+                for message in value["messages"]
+            ]
             self._span_or_trace_data.update(input={"input": messages})
         else:
             self._span_or_trace_data.update(input={"input": value})
@@ -95,10 +98,16 @@ class OpikSpanBridge(tracing.Span):
         Args:
             value: The output tag value to process.
         """
-        if isinstance(value, Mapping) and "replies" in value:
-            replies = value["replies"]
+        # Components return their replies as a list. Any other "replies" value is
+        # from a tool result (an Agent tags those too), so that mapping is logged
+        # whole rather than reduced to its "replies" key.
+        replies = value.get("replies") if isinstance(value, Mapping) else None
+        if isinstance(replies, (list, tuple)):
             if _is_chat_messages(replies):
-                replies = _convert_messages_to_openai_format(replies)
+                replies = [
+                    converters.convert_message_to_openai_format(message)
+                    for message in replies
+                ]
             self._span_or_trace_data.update(output={"replies": replies})
         else:
             self._span_or_trace_data.update(output={"output": value})
@@ -249,27 +258,3 @@ def _is_chat_messages(value: Any) -> bool:
     return isinstance(value, (list, tuple)) and all(
         isinstance(item, haystack_dataclasses.ChatMessage) for item in value
     )
-
-
-def _convert_messages_to_openai_format(
-    messages: Sequence[haystack_dataclasses.ChatMessage],
-) -> List[Union[Dict[str, Any], haystack_dataclasses.ChatMessage]]:
-    return [_convert_message_to_openai_format(message) for message in messages]
-
-
-def _convert_message_to_openai_format(
-    message: haystack_dataclasses.ChatMessage,
-) -> Union[Dict[str, Any], haystack_dataclasses.ChatMessage]:
-    try:
-        return converters.convert_message_to_openai_format(message)
-    except Exception:
-        # The OpenAI format cannot express every message (an image returned by a
-        # tool, for example). Haystack sets content tags in the middle of the
-        # user's run, so raising here would fail the run itself: the message is
-        # logged as it is instead.
-        LOGGER.debug(
-            "Failed to convert a Haystack message to the OpenAI format, "
-            "logging it unconverted",
-            exc_info=True,
-        )
-        return message

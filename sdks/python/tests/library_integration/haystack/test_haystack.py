@@ -363,6 +363,7 @@ def _expected_span(name, input=None, output=None, spans=None):
         ("call_1", {"a": 1, "b": 2}, 3),
         ("call_1", {"query": "opik"}, "3 replies were found"),
         ("call_1", {"messages": ["first", "second"]}, 2),
+        ("call_1", {"query": "opik"}, {"replies": 3, "total": 10}),
         # Ollama and Gemini can return a tool call without an id
         (None, {"query": "opik"}, "found"),
     ],
@@ -370,6 +371,7 @@ def _expected_span(name, input=None, output=None, spans=None):
         "result_is_not_a_dict",
         "result_text_mentions_replies",
         "argument_named_messages",
+        "result_has_a_replies_key",
         "tool_call_without_id",
     ],
 )
@@ -515,7 +517,7 @@ def test_haystack__message_openai_format_cannot_express__logged_unconverted(
                 input={
                     "input": [
                         user_message.to_openai_dict_format(),
-                        opik.jsonable_encoder.encode(image_message),
+                        image_message.to_dict(),
                     ]
                 },
                 output={"output": {"count": 2}},
