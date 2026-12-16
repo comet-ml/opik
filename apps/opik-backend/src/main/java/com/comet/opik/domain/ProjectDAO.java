@@ -17,6 +17,7 @@ import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.jdbi.v3.sqlobject.statement.UseRowMapper;
 import org.jdbi.v3.stringtemplate4.UseStringTemplateEngine;
 
 import java.time.Instant;
@@ -101,6 +102,11 @@ interface ProjectDAO {
 
     @SqlQuery("SELECT * FROM projects WHERE workspace_id = :workspaceId AND name IN (<names>)")
     List<Project> findByNames(@Bind("workspaceId") String workspaceId, @BindList("names") Collection<String> names);
+
+    @SqlQuery("SELECT id, name FROM projects WHERE workspace_id = :workspaceId AND name IN (<names>)")
+    @UseRowMapper(ProjectIdNameRowMapper.class)
+    List<ProjectIdName> findIdNamesByNames(@Bind("workspaceId") String workspaceId,
+            @BindList("names") Collection<String> names);
 
     @SqlBatch("UPDATE projects SET last_updated_trace_at = :lastUpdatedAt " +
             "WHERE workspace_id = :workspace_id" +

@@ -295,7 +295,7 @@ pip install bert-score
 
 `ChrF` computes the character n-gram F-score (`chrF` / `chrF++`). Adjust `beta`, `char_order`, and `word_order` to switch between the two variants.
 
-`beta` must be a number and `char_order` an integer of at least 1 (booleans are not accepted for either). Invalid values raise `ValueError` when the metric is created.
+`beta` must be a number, `char_order` an integer of at least 1, and `word_order` an integer of at least 0 (booleans are not accepted for any of them). Invalid values raise `ValueError` when the metric is created.
 
 ```python wordWrap
 from opik.evaluation.metrics import ChrF
@@ -308,7 +308,7 @@ score = metric.score(
 print(score.value, score.reason)
 ```
 
-This metric relies on NLTK:
+With `word_order=0` (plain chrF) this metric relies on NLTK; chrF++ (`word_order > 0`) is computed by Opik itself and does not need it:
 
 ```bash wordWrap
 pip install nltk

@@ -77,6 +77,37 @@ def test_knowledge_retention__request_sentence_on_its_own_line__dropped():
         "I\u2019ll need a summary of my savings account.",
         "We'll want the Netgear order cancelled.",
         "Hi there. I need a refund for my order.",
+        "Hello there. I need a refund for my order.",
+        "Thanks! Please continue.",
+        "May I see my itinerary.",
+        "Thanks, may I ask for the menu.",
+        "What is my warranty status, and when does it expire?",
+        "Can you, as my nutritionist, plan my dinners?",
+        "Italian food, please.",
+        "I'm vegan, right?",
+        "Honestly I need a refund, can you help?",
+        "Also, can you add bread?",
+        "Sorry, can you repeat that?",
+        "Actually, can you change it to Friday?",
+        "Quick question, what is my balance?",
+        "One more thing, can you add bread?",
+        "Great, please send it.",
+        "Honestly, can you help?",
+        "Thank you so much. Can you plan my dinners?",
+        "Hello again. I need a refund.",
+        "Hello everyone. Can you help?",
+        "If possible, can you add bread?",
+        "When you get a chance, please send it.",
+        "Just wondering, what is my balance?",
+        "In that case, can you cancel it?",
+        "Following up, can you send the invoice?",
+        "Real quick, can you check my order?",
+        "Perfect, can you book it?",
+        "As a vegan, can you plan dinners?",
+        "So may I have the menu.",
+        "And may we get the bill.",
+        "Now may I ask for a refund.",
+        "Then may we proceed with the booking.",
     ],
 )
 def test_knowledge_retention__request_only_turn__still_has_no_facts(request_turn):
@@ -109,7 +140,13 @@ def test_knowledge_retention__statement_and_request_on_separate_lines__statement
 
 
 @pytest.mark.parametrize(
-    "filler_turn", ["Ok. Can you add bread?", "Yes. Please continue."]
+    "filler_turn",
+    [
+        "Ok. Can you add bread?",
+        "Yes. Please continue.",
+        "Hello there. I need a refund for my order.",
+        "Sorry, can you repeat that?",
+    ],
 )
 def test_knowledge_retention__turns_without_fact_words__do_not_use_up_the_window(
     filler_turn,
@@ -126,3 +163,61 @@ def test_knowledge_retention__turns_without_fact_words__do_not_use_up_the_window
 
     assert result.value == 0.0
     assert {"allergic", "peanuts"} <= set(result.metadata["reference_terms"])
+
+
+@pytest.mark.parametrize(
+    "user_turn, expected_facts",
+    [
+        ("My flight to Lisbon is on 3 May.", {"flight", "lisbon"}),
+        ("May 3 is my birthday.", {"birthday"}),
+        ("In May I moved to Berlin.", {"moved", "berlin"}),
+        ("Since May we have been vegan.", {"since", "been", "vegan"}),
+        ("Last May we moved to Lisbon.", {"last", "moved", "lisbon"}),
+        ("On 3 May I fly to Lisbon.", {"lisbon"}),
+        ("On 3rd May I fly to Lisbon.", {"lisbon"}),
+        ("After May we moved to Lisbon.", {"after", "moved", "lisbon"}),
+        ("For my trip to Lisbon, can you suggest hotels?", {"trip", "lisbon"}),
+        ("Peanuts make me sick, can you avoid them?", {"peanuts", "make", "sick"}),
+        ("I'm vegan, may I have a menu?", {"vegan"}),
+        ("I'm vegan, can you plan my dinners?", {"vegan"}),
+        ("Also, my daughter is vegan, can you plan dinners?", {"daughter", "vegan"}),
+        ("My budget is 50 dollars, what can I get?", {"budget", "dollars"}),
+        ("I live in Berlin; please book a hotel nearby.", {"live", "berlin"}),
+        ("I moved to Berlin, which is cold.", {"moved", "berlin", "cold"}),
+        (
+            "Good morning! My laptop is a ThinkPad. Can you fix it?",
+            {"laptop", "thinkpad"},
+        ),
+        ("Thanks! My flight is to Lisbon.", {"thanks", "flight", "lisbon"}),
+    ],
+)
+def test_knowledge_retention__facts_next_to_requests__kept(user_turn, expected_facts):
+    metric = KnowledgeRetentionMetric(track=False)
+
+    result = metric.score(
+        [
+            {"role": "user", "content": user_turn},
+            {"role": "assistant", "content": "Sure, I can help with that."},
+        ]
+    )
+
+    assert set(result.metadata["reference_terms"]) == expected_facts
+
+
+def test_knowledge_retention__lead_in_before_a_request__not_a_fact():
+    metric = KnowledgeRetentionMetric(track=False)
+
+    result = metric.score(
+        [
+            {"role": "user", "content": "I am allergic to peanuts."},
+            {"role": "assistant", "content": "Noted."},
+            {"role": "user", "content": "Also, can you suggest a dessert?"},
+            {
+                "role": "assistant",
+                "content": "Here is a dessert without peanuts, since you are allergic.",
+            },
+        ]
+    )
+
+    assert result.value == 1.0
+    assert set(result.metadata["reference_terms"]) == {"allergic", "peanuts"}

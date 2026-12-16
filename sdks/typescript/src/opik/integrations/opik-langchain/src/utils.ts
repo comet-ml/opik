@@ -1,6 +1,11 @@
 import { Serialized } from "@langchain/core/load/serializable";
 import { Generation, ChatGeneration, LLMResult } from "@langchain/core/outputs";
-import { AIMessage, BaseMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  ToolMessage,
+  UsageMetadata,
+} from "@langchain/core/messages";
 import { ChainValues } from "@langchain/core/utils/types";
 import {
   ContentContainer,
@@ -127,6 +132,104 @@ type TokenUsage = {
   totalTokens?: number;
 };
 
+const numberOrUndefined = (value: unknown): number | undefined =>
+  typeof value === "number" ? value : undefined;
+
+// @langchain/anthropic leaves the cache out of input_tokens before 1.2.2 for
+// streamed calls and before 1.3.12 for the others, unlike LangChain's other
+// chat models. Some versions also double the cache counts of streamed calls in
+// usage_metadata. Anthropic's own usage, kept on the message in
+// response_metadata, has one copy of the cache counts, so they are read from
+// there. Its input_tokens never includes the cache, so for calls that aren't
+// streamed it shows whether LangChain's count does. A streamed message keeps
+// that usage without input_tokens, so there only an input count smaller than
+// the cache gives an older version away; any other count is taken to include
+// the cache.
+const withAnthropicCache = (
+  usage: UsageMetadata,
+  message: AIMessage,
+): { usage: UsageMetadata; cacheCreation?: Record<string, number> } => {
+  const anthropicUsage = message.response_metadata?.usage;
+  if (
+    !isObject(anthropicUsage) ||
+    !("cache_read_input_tokens" in anthropicUsage)
+  ) {
+    return { usage };
+  }
+  const cacheRead = numberOrUndefined(anthropicUsage.cache_read_input_tokens);
+  const cacheCreation = numberOrUndefined(
+    anthropicUsage.cache_creation_input_tokens,
+  );
+  const cache = (cacheRead ?? 0) + (cacheCreation ?? 0);
+  const cacheLeftOut =
+    typeof anthropicUsage.input_tokens === "number"
+      ? anthropicUsage.input_tokens === usage.input_tokens
+      : usage.input_tokens < cache;
+  const writes = isObject(anthropicUsage.cache_creation)
+    ? cleanObject({
+        "cache_creation.ephemeral_5m_input_tokens": numberOrUndefined(
+          anthropicUsage.cache_creation.ephemeral_5m_input_tokens,
+        ),
+        "cache_creation.ephemeral_1h_input_tokens": numberOrUndefined(
+          anthropicUsage.cache_creation.ephemeral_1h_input_tokens,
+        ),
+      })
+    : {};
+  return {
+    usage: {
+      ...usage,
+      input_tokens: cacheLeftOut
+        ? usage.input_tokens + cache
+        : usage.input_tokens,
+      total_tokens: cacheLeftOut
+        ? usage.total_tokens + cache
+        : usage.total_tokens,
+      input_token_details: {
+        ...usage.input_token_details,
+        ...cleanObject({
+          cache_read: cacheRead,
+          cache_creation: cacheCreation,
+        }),
+      },
+    },
+    cacheCreation: writes as Record<string, number>,
+  };
+};
+
+// Opik prices cached tokens and shows token details from original_usage.*.
+// They go in LiteLLM's OpenAI-style shape, which Opik reads for every
+// provider.
+const originalUsageFromUsageMetadata = (
+  usage: UsageMetadata,
+  extra: Record<string, number> = {},
+): Record<string, number> => {
+  const details = cleanObject({
+    "prompt_tokens_details.cached_tokens":
+      usage.input_token_details?.cache_read,
+    "prompt_tokens_details.audio_tokens": usage.input_token_details?.audio,
+    cache_read_input_tokens: usage.input_token_details?.cache_read,
+    cache_creation_input_tokens: usage.input_token_details?.cache_creation,
+    "completion_tokens_details.reasoning_tokens":
+      usage.output_token_details?.reasoning,
+    "completion_tokens_details.audio_tokens": usage.output_token_details?.audio,
+    ...extra,
+  });
+  if (Object.keys(details).length === 0) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(
+      cleanObject({
+        prompt_tokens: usage.input_tokens,
+        completion_tokens: usage.output_tokens,
+        total_tokens: usage.total_tokens,
+        ...details,
+      }),
+    ).map(([key, value]) => [`original_usage.${key}`, value]),
+  ) as Record<string, number>;
+};
+
 // Every LangChain chat model puts the call's usage on the returned AIMessage.
 // llmOutput is provider-specific: Anthropic has no tokenUsage there, and the
 // OpenAI streaming and Responses paths, Gemini streaming and others use
@@ -136,14 +239,17 @@ export const usageFromLLMResult = (
   llmOutput?: LLMResult["llmOutput"],
 ): Record<string, number> => {
   // With n > 1 every choice carries the usage of the whole call, so take one.
-  const usageMetadata = generations
+  const message = generations
     .flat()
     .map(
       (generation) =>
-        ((generation as ChatGeneration).message as AIMessage | undefined)
-          ?.usage_metadata,
+        (generation as ChatGeneration).message as AIMessage | undefined,
     )
-    .find((usage) => usage !== undefined);
+    .find((message) => message?.usage_metadata !== undefined);
+  const anthropic =
+    message?.usage_metadata &&
+    withAnthropicCache(message.usage_metadata, message);
+  const usageMetadata = anthropic?.usage;
 
   const tokenUsage: TokenUsage = usageMetadata
     ? {
@@ -153,11 +259,16 @@ export const usageFromLLMResult = (
       }
     : llmOutput?.tokenUsage || llmOutput?.estimatedTokenUsage || {};
 
-  return cleanObject({
-    prompt_tokens: tokenUsage.promptTokens,
-    completion_tokens: tokenUsage.completionTokens,
-    total_tokens: tokenUsage.totalTokens,
-  }) as Record<string, number>;
+  return {
+    ...cleanObject({
+      prompt_tokens: tokenUsage.promptTokens,
+      completion_tokens: tokenUsage.completionTokens,
+      total_tokens: tokenUsage.totalTokens,
+    }),
+    ...(anthropic
+      ? originalUsageFromUsageMetadata(anthropic.usage, anthropic.cacheCreation)
+      : {}),
+  } as Record<string, number>;
 };
 
 export const outputFromToolOutput = (output: unknown | ToolMessage) =>
