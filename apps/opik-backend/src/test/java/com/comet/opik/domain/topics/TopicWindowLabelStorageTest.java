@@ -959,7 +959,7 @@ class TopicWindowLabelStorageTest {
     private TopicRunStore store(TopicsConfig config, TraceTopicsDAO traceTopicsDAO) {
         return new TopicRunStore(config, template, traceTopicsDAO, mock(ProjectService.class), ID_GENERATOR,
                 TopicsMetricsReader.metrics(InMemoryMetricReader.create()),
-                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)),
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
                 mock(WorkspaceNameService.class));
     }
 

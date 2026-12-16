@@ -131,7 +131,7 @@ class TopicsRunServiceFaultsTest {
         // The retry tests count attempts, not their spacing: backoffs from 1 ms, the config's floor.
         config.getRun().setInsertBackoff(Duration.milliseconds(1));
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
-                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)),
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
                 mock(WorkspaceNameService.class));
         var reader = new TopicWindowReader(config, windowDAO);
         var llm = new TopicsLlm(config, client, metrics);

@@ -4,24 +4,29 @@ import com.comet.opik.domain.topics.TopicProject.RunMode;
 import com.comet.opik.domain.topics.TopicProject.RunStatus;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.bi.UsageReportService;
-import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
-import reactor.core.publisher.Mono;
+import lombok.extern.slf4j.Slf4j;
+import reactor.core.scheduler.Schedulers;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+
+import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 
 /**
  * The Topics runs' product analytics events: ids, counts and codes only, never a topic's name or definition, which
  * come from trace text. No user starts a run, so the identity is the installation's: join to users' events on the
- * project. Sent on a bounded-elastic thread, as that identity is read from MySQL once.
+ * project. Fire and forget, on a bounded-elastic thread: a run never waits for its event or fails with it.
  */
+@Slf4j
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 class TopicsAnalytics {
@@ -31,49 +36,57 @@ class TopicsAnalytics {
 
     private final @NonNull AnalyticsService analyticsService;
     private final @NonNull UsageReportService usageReportService;
+    private final @NonNull TransactionTemplate template;
 
     /** A discovery run written {@code queued}, once per attempt: a retry sends it again. Other modes send nothing. */
-    Mono<Void> buildQueued(@NonNull PlannedRun run, @NonNull UUID runId, boolean byHand) {
+    void buildQueued(@NonNull PlannedRun run, @NonNull UUID runId, boolean byHand) {
         if (run.mode() != RunMode.DISCOVERY) {
-            return Mono.empty();
+            return;
         }
-        return send(BUILD_QUEUED, Map.of(
+        inBackground(runId, () -> send(BUILD_QUEUED, Map.of(
                 "workspace_id", run.workspaceId(),
                 "project_id", run.projectId().toString(),
                 "run_id", runId.toString(),
                 "window_traces", String.valueOf(run.windowTraces()),
-                "by_hand", String.valueOf(byHand)));
+                "by_hand", String.valueOf(byHand))));
     }
 
     /** A saved discovery run or nightly update, with what it saved. A count its stats do not carry is left out. */
-    Mono<Void> runSaved(@NonNull TopicsRunMessage message, @NonNull TopicRunOutcome outcome,
-            @NonNull Duration duration) {
-        var stats = outcome.stats();
-        var properties = runProperties(message.workspaceId(), message.projectId(), message.runId(), message.mode(),
-                outcome.status());
-        properties.put("window_traces", String.valueOf(message.windowTraces()));
-        properties.put("duration_ms", String.valueOf(duration.toMillis()));
-        putNumber(properties, stats, "topics");
-        putNumber(properties, stats, "other_share");
-        putNumber(properties, stats, "born");
-        if (stats.get("retired") instanceof JsonNode retired && retired.isObject()) {
-            int count = 0;
-            for (var reason : retired) {
-                count += reason.asInt();
+    void runSaved(@NonNull TopicsRunMessage message, @NonNull TopicRunOutcome outcome, @NonNull Duration duration) {
+        inBackground(message.runId(), () -> {
+            var stats = outcome.stats();
+            var properties = runProperties(message.workspaceId(), message.projectId(), message.runId(),
+                    message.mode(), outcome.status());
+            properties.put("window_traces", String.valueOf(message.windowTraces()));
+            properties.put("duration_ms", String.valueOf(duration.toMillis()));
+            putNumber(properties, stats, "topics");
+            putNumber(properties, stats, "other_share");
+            putNumber(properties, stats, "born");
+            if (stats.get("retired") instanceof JsonNode retired && retired.isObject()) {
+                int count = 0;
+                for (var reason : retired) {
+                    count += reason.asInt();
+                }
+                properties.put("retired", String.valueOf(count));
             }
-            properties.put("retired", String.valueOf(count));
-        }
-        return send(RUN_FINISHED, properties);
+            send(RUN_FINISHED, properties);
+        });
     }
 
     /**
-     * A discovery run or nightly update that ended failed, whoever ended it, from its row; a labelling pass sends
-     * nothing. No duration for a run no pod claimed.
+     * A discovery run or nightly update that ended failed, whoever ended it, from its committed row; a labelling pass
+     * sends nothing. No event when another run took the row since.
      */
-    Mono<Void> runFailed(@NonNull TopicProject project) {
-        if (project.runMode() == RunMode.LABELS) {
-            return Mono.empty();
-        }
+    void runFailed(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull UUID runId) {
+        inBackground(runId, () -> template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
+                .findProjects(workspaceId, Set.of(projectId))).stream()
+                .filter(project -> runId.equals(project.runId()) && project.runStatus() == RunStatus.FAILED
+                        && project.runMode() != RunMode.LABELS)
+                .forEach(project -> send(RUN_FINISHED, failedProperties(project))));
+    }
+
+    /** No duration for a run no pod claimed. */
+    private static Map<String, String> failedProperties(TopicProject project) {
         var properties = runProperties(project.workspaceId(), project.projectId(), project.runId(), project.runMode(),
                 project.runStatus());
         properties.put("error_code", project.runErrorCode().getValue());
@@ -84,7 +97,7 @@ class TopicsAnalytics {
             properties.put("duration_ms", String.valueOf(Duration.between(project.runStartedAt(),
                     project.runFinishedAt()).toMillis()));
         }
-        return send(RUN_FINISHED, properties);
+        return properties;
     }
 
     private static Map<String, String> runProperties(String workspaceId, UUID projectId, UUID runId, RunMode mode,
@@ -104,8 +117,17 @@ class TopicsAnalytics {
         }
     }
 
-    private Mono<Void> send(String event, Map<String, String> properties) {
-        return Offload.blocking(() -> analyticsService.trackEvent(event, properties,
-                usageReportService.getAnonymousId().orElse("unknown"))).onErrorComplete();
+    private void send(String event, Map<String, String> properties) {
+        analyticsService.trackEvent(event, properties, usageReportService.getAnonymousId().orElse("unknown"));
+    }
+
+    private static void inBackground(UUID runId, Runnable task) {
+        Schedulers.boundedElastic().schedule(() -> {
+            try {
+                task.run();
+            } catch (Exception exception) {
+                log.warn("Topics analytics event not sent, run '{}'", runId, exception);
+            }
+        });
     }
 }

@@ -19,6 +19,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
+import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -63,7 +64,8 @@ class TopicsRunSubscriberTest {
         config.getRuns().setAbandonGrace(TestConfigUtils.duration("500ms"));
         subscriber = new TopicsRunSubscriber(config, mock(RedissonReactiveClient.class), store, runService,
                 labelService, planner, publisher,
-                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)));
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class),
+                        mock(TransactionTemplate.class)));
         when(store.claim(any(), any())).thenReturn(Mono.just(true));
         when(store.resolveWorkspace(workspaceId)).thenReturn(Mono.just(workspace));
         when(store.heartbeat(any())).thenReturn(Mono.just(true));

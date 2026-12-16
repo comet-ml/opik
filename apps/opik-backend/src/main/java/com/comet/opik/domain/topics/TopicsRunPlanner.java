@@ -279,7 +279,7 @@ public class TopicsRunPlanner {
                 .flatMap(runId -> publisher.publish(run.message(runId))
                         .thenReturn(runId)
                         .onErrorResume(error -> onPublishError.apply(runId, error)))
-                .flatMap(runId -> analytics.buildQueued(run, runId, byHand).thenReturn(runId));
+                .doOnNext(runId -> analytics.buildQueued(run, runId, byHand));
     }
 
     private Mono<List<TopicProjectKey>> labelsDue(List<String> workspaceIds, Instant now) {

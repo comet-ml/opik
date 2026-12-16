@@ -14,6 +14,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuple2;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
@@ -196,8 +197,8 @@ public class TopicsRunSubscriber extends BaseRedisSubscriber<TopicsRunMessage> {
         return run
                 .filter(outcome -> outcome.status() == TopicProject.RunStatus.SAVED)
                 .elapsed()
-                .flatMap(timed -> analytics.runSaved(message, timed.getT2(), Duration.ofMillis(timed.getT1()))
-                        .thenReturn(timed.getT2()))
+                .doOnNext(timed -> analytics.runSaved(message, timed.getT2(), Duration.ofMillis(timed.getT1())))
+                .map(Tuple2::getT2)
                 // A run saved after its project was deleted is discarded: nothing is left to label. When the check
                 // fails, the labelling run is queued, and the planner cancels it if the project is gone.
                 .filterWhen(outcome -> store.projectExists(message.projectId()).onErrorReturn(true))

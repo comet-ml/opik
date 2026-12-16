@@ -201,19 +201,8 @@ class TopicRunStore {
         return Mono.fromRunnable(
                 () -> metrics.run(workspace(workspaceId), TopicProject.RunStatus.FAILED, code.getValue()))
                 .subscribeOn(Schedulers.boundedElastic())
-                .then(reportFailed(workspaceId, projectId, runId));
-    }
-
-    /** Sends the failed run's analytics event, from its committed row. Never errors: the run has ended already. */
-    private Mono<Void> reportFailed(String workspaceId, UUID projectId, UUID runId) {
-        return jdbi(() -> template.inTransaction(READ_ONLY, handle -> handle.attach(TopicProjectDAO.class)
-                .findProjects(workspaceId, Set.of(projectId))))
-                .flatMapIterable(projects -> projects)
-                .filter(project -> runId.equals(project.runId())
-                        && project.runStatus() == TopicProject.RunStatus.FAILED)
-                .flatMap(analytics::runFailed)
                 .then()
-                .onErrorComplete();
+                .doOnSuccess(ignored -> analytics.runFailed(workspaceId, projectId, runId));
     }
 
     /** The workspace with its name, on boundedElastic: the name may be an HTTP call. */
@@ -272,9 +261,11 @@ class TopicRunStore {
                 metrics.run(workspace, TopicProject.RunStatus.FAILED, code.getValue());
             }
             return updated == 1;
-        }).flatMap(marked -> marked
-                ? reportFailed(workspace.id(), projectId, runId).thenReturn(true)
-                : Mono.just(false));
+        }).doOnNext(marked -> {
+            if (marked) {
+                analytics.runFailed(workspace.id(), projectId, runId);
+            }
+        });
     }
 
     /** Whether the project's attempt is the run, saved. */

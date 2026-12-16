@@ -176,7 +176,7 @@ class TopicsRunServiceTest {
         metricReader = InMemoryMetricReader.create();
         metrics = metrics(metricReader);
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
-                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class)),
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
                 mock(WorkspaceNameService.class));
         service = serviceWith(FIXTURE_ALGORITHM);
         workspaceId = idGenerator.generateId().toString();
