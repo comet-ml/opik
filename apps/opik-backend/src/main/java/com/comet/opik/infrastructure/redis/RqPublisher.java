@@ -88,40 +88,41 @@ class RqPublisher implements QueueProducer {
         log.info("Enqueueing RQ job '{}' to queue '{}' with function '{}'", jobId, queueName, job.func());
 
         RqQueueConfig queueConfig = config.getQueues().getQueueOrDefault(queueName);
-        Duration jobTimeToLive = queueConfig.getJobTTl();
+        Duration jobTimeToLive = queueConfig.jobTTl();
 
-        // RQ honours result_ttl and failure_ttl from the job hash on every path, registry cleanup of an orphaned
-        // job included, and the timeout drives that orphan detection.
+        // RQ honours result_ttl and failure_ttl from the job hash on every path, registry cleanup included; timeout is
+        // the longest run RQ allows.
         var message = QueueMessage.builder()
                 .id(jobId)
                 .origin(queueName)
-                .timeoutInSec(queueConfig.getJobTimeout().toSeconds())
-                .resultTtlInSec(queueConfig.getResultTtl().toSeconds())
-                .failureTtlInSec(queueConfig.getFailureTtl().toSeconds())
+                .timeoutInSec(queueConfig.jobTimeout().toSeconds())
+                .resultTtlInSec(queueConfig.resultTtl().toSeconds())
+                .failureTtlInSec(queueConfig.failureTtl().toSeconds())
                 .build();
 
         // Get RQ queue list key used by Python RQ: 'rq:queue:' + queueName
         var rqQueueKey = RQ_QUEUE.formatted(queueName);
-        RQueueReactive<String> rqQueue = redisClient.getQueue(rqQueueKey, StringCodec.INSTANCE);
 
         // Build RQ job HASH fields
         return Mono.fromCallable(() -> RqJobUtils.buildJobHash(message, job))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(jobFields -> {
 
-                    // The hash and its expiry go in one transaction, so no job hash is ever left without a TTL.
+                    // The hash, its expiry and the queue push go in one transaction: no job hash is ever left without
+                    // a TTL, or in Redis with nothing in the queue pointing to it.
                     RBatchReactive batch = redisClient.createBatch(BatchOptions.defaults()
                             .executionMode(BatchOptions.ExecutionMode.IN_MEMORY_ATOMIC));
                     RMapReactive<String, Object> jobMap = batch.getMap(jobKey, StringCodec.INSTANCE);
                     jobMap.putAll(jobFields);
                     jobMap.expire(jobTimeToLive.toJavaDuration());
+                    RQueueReactive<String> rqQueue = batch.getQueue(rqQueueKey, StringCodec.INSTANCE);
+                    rqQueue.offer(jobId);
 
                     return batch.execute()
-                            .then(rqQueue.offer(jobId)
-                                    .doOnSuccess(ignored -> log.info("RQ job '{}' enqueued into '{}' (RQ list)", jobId,
-                                            rqQueueKey))
-                                    .doOnError(error -> log.error("Failed to enqueue RQ job '{}' into '{}'", jobId,
-                                            rqQueueKey, error)))
+                            .doOnSuccess(ignored -> log.info("RQ job '{}' enqueued into '{}' (RQ list)", jobId,
+                                    rqQueueKey))
+                            .doOnError(error -> log.error("Failed to enqueue RQ job '{}' into '{}'", jobId,
+                                    rqQueueKey, error))
                             .thenReturn(jobId);
                 });
     }

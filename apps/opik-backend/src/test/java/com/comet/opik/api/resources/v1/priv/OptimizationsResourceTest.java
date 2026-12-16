@@ -27,6 +27,7 @@ import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.OptimizationStudioJobTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -39,11 +40,10 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.OptimizationStudioJobMessage;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
-import com.comet.opik.infrastructure.OptimizerJobCredentialConfig;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
-import com.comet.opik.infrastructure.queues.Queue;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
@@ -68,9 +68,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.redisson.Redisson;
-import org.redisson.api.RQueueReactive;
 import org.redisson.api.RedissonReactiveClient;
-import org.redisson.client.codec.StringCodec;
 import org.redisson.config.Config;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
@@ -81,14 +79,9 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.SecureRandom;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -97,6 +90,7 @@ import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -133,7 +127,7 @@ class OptimizationsResourceTest {
     private static final String TEST_WORKSPACE_NAME = "workspace" + RandomStringUtils.secure().nextAlphanumeric(36);
     private static final String USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(36);
     private static final TimeBasedEpochGenerator ID_GENERATOR = Generators.timeBasedEpochGenerator();
-    private static final byte[] JOB_CREDENTIAL_KEY = randomJobCredentialKey();
+    private static final byte[] JOB_CREDENTIAL_KEY = OptimizationStudioJobTestUtils.randomJobCredentialKey();
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL_CONTAINER = MySQLContainerUtils.newMySQLContainer();
@@ -214,24 +208,6 @@ class OptimizationsResourceTest {
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE_NAME, WORKSPACE_ID);
-    }
-
-    private static byte[] randomJobCredentialKey() {
-        byte[] key = new byte[OptimizerJobCredentialConfig.KEY_BYTES];
-        new SecureRandom().nextBytes(key);
-        return key;
-    }
-
-    /** Decrypts the job credential the way opik-python-backend's {@code job_credentials} does. */
-    private static String decryptJobCredential(String token, UUID optimizationId, String workspaceId)
-            throws GeneralSecurityException {
-        assertThat(token).startsWith("v1:");
-        byte[] payload = Base64.getDecoder().decode(token.substring("v1:".length()));
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(JOB_CREDENTIAL_KEY, "AES"),
-                new GCMParameterSpec(128, payload, 0, 12));
-        cipher.updateAAD((optimizationId + ":" + workspaceId).getBytes(StandardCharsets.UTF_8));
-        return new String(cipher.doFinal(payload, 12, payload.length - 12), StandardCharsets.UTF_8);
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
@@ -2905,46 +2881,31 @@ class OptimizationsResourceTest {
                     .studioConfig(studioConfig)
                     .build();
 
-            String queueKey = "rq:queue:" + Queue.OPTIMIZER_CLOUD.toString();
-            RQueueReactive<String> queue = redisClient.getQueue(queueKey, StringCodec.INSTANCE);
-            Integer initialSize = queue.size().block();
-            assertThat(initialSize).isNotNull();
-
             // Create Studio optimization with custom opikApiKey header
-            var customOpikApiKey = "test-opik-api-key-" + UUID.randomUUID();
+            var customOpikApiKey = "test-opik-api-key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME, customOpikApiKey);
 
-            // Wait for async job enqueueing to complete (max 2 seconds)
-            await().atMost(2, java.util.concurrent.TimeUnit.SECONDS)
-                    .pollInterval(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(queue.size().block()).isGreaterThan(initialSize));
-
-            // Verify a job was enqueued for our optimization
-            // The optimization ID is inside the job's payload data
-            var allJobIds = queue.readAll().block();
-            assertThat(allJobIds).isNotEmpty();
-
-            // Find the job containing our optimization ID in its data
-            Map<String, Object> jobHash = allJobIds.stream()
-                    .map(jobId -> redisClient.<String, Object>getMap("rq:job:" + jobId, StringCodec.INSTANCE)
-                            .readAllMap().block())
-                    .filter(hash -> hash != null && ((String) hash.get("data")).contains(id.toString()))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError("No RQ job payload found for optimization id: " + id));
+            var jobHash = awaitJobHash(id);
+            var studioResponse = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
             // The key is in no field of the job hash, only its ciphertext, which decrypts for this job alone.
             assertThat(jobHash.values()).allSatisfy(value -> assertThat(value.toString())
                     .doesNotContain(customOpikApiKey));
-            var jobMessage = JsonUtils.getJsonNodeFromString((String) jobHash.get("data")).get(2).get(0);
-            assertThat(jobMessage.has("opik_api_key")).isFalse();
-            assertThat(jobMessage.get("workspace_name").asText()).isEqualTo(TEST_WORKSPACE_NAME);
-            String token = jobMessage.get("opik_api_key_enc").asText();
+            assertThat((String) jobHash.get("data")).doesNotContain("\"opik_api_key\"");
+            var actualJobMessage = OptimizationStudioJobTestUtils.jobMessage(jobHash);
+            assertThat(actualJobMessage)
+                    .usingRecursiveComparison()
+                    .ignoringFields("opikApiKeyEnc")
+                    .isEqualTo(expectedJobMessage(id, studioConfig, studioResponse.projectName()));
+            String token = actualJobMessage.opikApiKeyEnc();
             assertThat(decryptJobCredential(token, id, WORKSPACE_ID)).isEqualTo(customOpikApiKey);
-            assertThatThrownBy(() -> decryptJobCredential(token, UUID.randomUUID(), WORKSPACE_ID))
-                    .isInstanceOf(AEADBadTagException.class);
+            var otherOptimizationId = TestIdGeneratorFactory.create().generateId();
+            assertThatThrownBy(() -> decryptJobCredential(token, otherOptimizationId, WORKSPACE_ID))
+                    .isExactlyInstanceOf(AEADBadTagException.class);
+            assertThatThrownBy(() -> decryptJobCredential(token, id, UUID.randomUUID().toString()))
+                    .isExactlyInstanceOf(AEADBadTagException.class);
 
             // Verify opikApiKey is NOT returned when retrieving the optimization
-            var studioResponse = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
             assertThat(studioResponse.studioConfig()).isNotNull();
             assertThat(studioResponse.studioConfig().opikApiKey()).isNull();
 
@@ -2958,7 +2919,7 @@ class OptimizationsResourceTest {
         void createStudioOptimization__thenJobIncludesProjectName() throws GeneralSecurityException {
             Mockito.reset(defaultEventBus);
 
-            String projectName = "studio-project-" + UUID.randomUUID();
+            String projectName = "studio-project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var projectId = projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE_NAME);
 
             var studioConfig = createStudioConfig();
@@ -2968,54 +2929,49 @@ class OptimizationsResourceTest {
                     .studioConfig(studioConfig)
                     .build();
 
-            String queueKey = "rq:queue:" + Queue.OPTIMIZER_CLOUD.toString();
-            RQueueReactive<String> queue = redisClient.getQueue(queueKey, StringCodec.INSTANCE);
-            Integer initialSize = queue.size().block();
-            assertThat(initialSize).isNotNull();
-
-            String customOpikApiKey = "test-opik-api-key-" + UUID.randomUUID();
+            String customOpikApiKey = "test-opik-api-key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
             var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME, customOpikApiKey);
 
             // Ensure project_id was indeed resolved to a matching projectName on the optimization.
             var stored = optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, 200);
 
-            await().atMost(2, TimeUnit.SECONDS)
-                    .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(queue.size().block()).isGreaterThan(initialSize));
-
-            var allJobIds = queue.readAll().block();
-            assertThat(allJobIds).isNotEmpty();
-
-            // RQ data format: [function, null, [args...], {kwargs}] — args[0] is our message.
-            var actualJobMessage = allJobIds.stream()
-                    .map(jobId -> (String) redisClient.getMap("rq:job:" + jobId, StringCodec.INSTANCE)
-                            .get("data").block())
-                    .filter(data -> data != null && data.contains(id.toString()))
-                    .map(data -> JsonUtils.treeToValue(
-                            JsonUtils.getJsonNodeFromString(data).get(2).get(0),
-                            OptimizationStudioJobMessage.class))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError(
-                            "No RQ job payload found for optimization id: " + id));
+            var actualJobMessage = OptimizationStudioJobTestUtils.jobMessage(awaitJobHash(id));
 
             // studioConfig.opikApiKey is @JsonIgnore, so it is not present in the wire format;
             // the key reaches the Python worker only as the top-level opikApiKeyEnc, a random-IV ciphertext.
-            var expected = OptimizationStudioJobMessage.builder()
-                    .optimizationId(id)
+            assertThat(actualJobMessage)
+                    .usingRecursiveComparison()
+                    .ignoringFields("opikApiKeyEnc")
+                    .isEqualTo(expectedJobMessage(id, studioConfig, projectName));
+            assertThat(decryptJobCredential(actualJobMessage.opikApiKeyEnc(), id, WORKSPACE_ID))
+                    .isEqualTo(customOpikApiKey);
+
+            assertThat(stored.projectId()).isEqualTo(projectId);
+        }
+
+        private Map<String, Object> awaitJobHash(UUID optimizationId) {
+            return await().atMost(5, TimeUnit.SECONDS)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
+                    .until(() -> OptimizationStudioJobTestUtils.findJobHash(redisClient, optimizationId),
+                            Optional::isPresent)
+                    .orElseThrow();
+        }
+
+        private OptimizationStudioJobMessage expectedJobMessage(UUID optimizationId,
+                OptimizationStudioConfig studioConfig, String projectName) {
+            return OptimizationStudioJobMessage.builder()
+                    .optimizationId(optimizationId)
                     .workspaceId(WORKSPACE_ID)
                     .workspaceName(TEST_WORKSPACE_NAME)
                     .config(studioConfig.toBuilder().opikApiKey(null).build())
                     .projectName(projectName)
                     .build();
+        }
 
-            assertThat(actualJobMessage)
-                    .usingRecursiveComparison()
-                    .ignoringFields("opikApiKeyEnc")
-                    .isEqualTo(expected);
-            assertThat(decryptJobCredential(actualJobMessage.opikApiKeyEnc(), id, WORKSPACE_ID))
-                    .isEqualTo(customOpikApiKey);
-
-            assertThat(stored.projectId()).isEqualTo(projectId);
+        private String decryptJobCredential(String token, UUID optimizationId, String workspaceId)
+                throws GeneralSecurityException {
+            return OptimizationStudioJobTestUtils.decryptJobCredential(JOB_CREDENTIAL_KEY, token, optimizationId,
+                    workspaceId);
         }
 
         @Test

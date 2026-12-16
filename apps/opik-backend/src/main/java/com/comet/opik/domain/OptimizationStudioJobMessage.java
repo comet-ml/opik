@@ -28,4 +28,21 @@ public record OptimizationStudioJobMessage(
         @NonNull OptimizationStudioConfig config,
         String opikApiKeyEnc,
         String projectName) {
+
+    @Override
+    public String toString() {
+        return """
+                OptimizationStudioJobMessage{optimizationId=%s, workspaceId='%s', workspaceName='%s', \
+                opikApiKeyEnc='*******', projectName='%s'}""".formatted(optimizationId, workspaceId, workspaceName,
+                projectName);
+    }
+
+    /** Hand-declared so that Lombok's toString, which would print the config and the credential, isn't. */
+    public static class OptimizationStudioJobMessageBuilder {
+        @Override
+        public String toString() {
+            return "OptimizationStudioJobMessageBuilder{optimizationId=%s, workspaceId='%s'}".formatted(optimizationId,
+                    workspaceId);
+        }
+    }
 }

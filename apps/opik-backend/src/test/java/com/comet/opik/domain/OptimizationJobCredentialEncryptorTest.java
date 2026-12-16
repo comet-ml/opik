@@ -1,5 +1,6 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.resources.utils.OptimizationStudioJobTestUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.OptimizerJobCredentialConfig;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -7,58 +8,43 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OptimizationJobCredentialEncryptorTest {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
+    // The fixture opik-python-backend's tests/unit/test_job_credentials.py decrypts: a change to the token layout or
+    // the associated data on either side fails one of the two suites.
+    private static final String FIXTURE_TOKEN = "v1:oKGio6SlpqeoqaqrgHEEWTC5Z5IDFe7+bB+5T89/PLgUMXXgp4pBWK3uow==";
+    private static final UUID FIXTURE_OPTIMIZATION_ID = UUID.fromString("0193b5c2-7f1e-7a3b-9c4d-5e6f7a8b9c0d");
+    private static final String FIXTURE_WORKSPACE_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+    private static final String FIXTURE_API_KEY = "fixture-api-key";
 
-    private final byte[] key = randomKey();
-    private final OptimizationJobCredentialEncryptor encryptor = newEncryptor(Base64.getEncoder().encodeToString(key));
-
-    private final String opikApiKey = RandomStringUtils.secure().nextAlphanumeric(32);
-    private final UUID optimizationId = UUID.randomUUID();
+    private final String opikApiKey = "api-key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+    private final UUID optimizationId = TestIdGeneratorFactory.create().generateId();
     private final String workspaceId = UUID.randomUUID().toString();
 
-    /**
-     * Pins the layout opik-python-backend's {@code job_credentials} reads: {@code v1:} + base64 of a 12-byte IV, then
-     * the ciphertext and a 16-byte tag, with {@code <optimization id>:<workspace id>} as associated data.
-     */
     @Test
-    void encryptsInTheLayoutThePythonWorkerReads() throws Exception {
-        String token = encryptor.encrypt(opikApiKey, optimizationId, workspaceId);
+    void encryptsTheTokenThePythonWorkerDecrypts() {
+        byte[] fixtureKey = new byte[OptimizerJobCredentialConfig.KEY_BYTES];
+        IntStream.range(0, fixtureKey.length).forEach(i -> fixtureKey[i] = (byte) i);
+        var encryptor = newEncryptor(Base64.getEncoder().encodeToString(fixtureKey), new FixedIvRandom());
 
-        assertThat(token).startsWith("v1:");
-        byte[] payload = Base64.getDecoder().decode(token.substring("v1:".length()));
-        assertThat(payload).hasSize(12 + opikApiKey.length() + 16);
-        assertThat(decrypt(payload, optimizationId + ":" + workspaceId)).isEqualTo(opikApiKey);
-        assertThat(token).doesNotContain(opikApiKey);
-    }
-
-    @Test
-    void doesNotDecryptForAnotherJob() {
-        byte[] payload = Base64.getDecoder()
-                .decode(encryptor.encrypt(opikApiKey, optimizationId, workspaceId).substring("v1:".length()));
-
-        assertThatThrownBy(() -> decrypt(payload, UUID.randomUUID() + ":" + workspaceId))
-                .isInstanceOf(AEADBadTagException.class);
-        assertThatThrownBy(() -> decrypt(payload, optimizationId + ":" + UUID.randomUUID()))
-                .isInstanceOf(AEADBadTagException.class);
+        assertThat(encryptor.encrypt(FIXTURE_API_KEY, FIXTURE_OPTIMIZATION_ID, FIXTURE_WORKSPACE_ID))
+                .isEqualTo(FIXTURE_TOKEN);
     }
 
     @Test
     void usesAFreshIvPerValue() {
+        var encryptor = newEncryptor(
+                Base64.getEncoder().encodeToString(OptimizationStudioJobTestUtils.randomJobCredentialKey()),
+                new SecureRandom());
+
         assertThat(encryptor.encrypt(opikApiKey, optimizationId, workspaceId))
                 .isNotEqualTo(encryptor.encrypt(opikApiKey, optimizationId, workspaceId));
     }
@@ -66,32 +52,25 @@ class OptimizationJobCredentialEncryptorTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "   "})
     void refusesToEncryptWithoutAKey(String configuredKey) {
-        var unconfigured = newEncryptor(configuredKey);
+        var unconfigured = newEncryptor(configuredKey, new SecureRandom());
 
         assertThat(unconfigured.isConfigured()).isFalse();
         assertThatThrownBy(() -> unconfigured.encrypt(opikApiKey, optimizationId, workspaceId))
-                .isInstanceOf(IllegalStateException.class)
+                .isExactlyInstanceOf(IllegalStateException.class)
                 .hasMessageNotContaining(opikApiKey);
     }
 
-    private String decrypt(byte[] payload, String associatedData) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, payload, 0, 12));
-        cipher.updateAAD(associatedData.getBytes(StandardCharsets.UTF_8));
-        return new String(cipher.doFinal(payload, 12, payload.length - 12), StandardCharsets.UTF_8);
-    }
-
-    private static byte[] randomKey() {
-        byte[] bytes = new byte[OptimizerJobCredentialConfig.KEY_BYTES];
-        RANDOM.nextBytes(bytes);
-        return bytes;
-    }
-
-    private static OptimizationJobCredentialEncryptor newEncryptor(String configuredKey) {
-        var credentialConfig = new OptimizerJobCredentialConfig();
-        credentialConfig.setKey(configuredKey);
+    private OptimizationJobCredentialEncryptor newEncryptor(String configuredKey, SecureRandom random) {
         var config = new OpikConfiguration();
-        config.setOptimizerJobCredential(credentialConfig);
-        return new OptimizationJobCredentialEncryptor(config);
+        config.setOptimizerJobCredential(OptimizerJobCredentialConfig.builder().key(configuredKey).build());
+        return new OptimizationJobCredentialEncryptor(config, random);
+    }
+
+    /** Yields the fixture's IV, the bytes 0xA0..0xAB. */
+    private static class FixedIvRandom extends SecureRandom {
+        @Override
+        public void nextBytes(byte[] bytes) {
+            IntStream.range(0, bytes.length).forEach(i -> bytes[i] = (byte) (0xA0 + i));
+        }
     }
 }

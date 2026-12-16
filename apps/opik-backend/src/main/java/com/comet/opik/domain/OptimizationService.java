@@ -622,7 +622,14 @@ class OptimizationServiceImpl implements OptimizationService {
                 markOptimizationFailedToStart(optimization.id(), workspaceId);
                 return;
             }
-            opikApiKeyEnc = jobCredentialEncryptor.encrypt(opikApiKey, optimization.id(), workspaceId);
+            try {
+                opikApiKeyEnc = jobCredentialEncryptor.encrypt(opikApiKey, optimization.id(), workspaceId);
+            } catch (RuntimeException exception) {
+                log.error("Failed to encrypt the Studio optimization job credential, marking as ERROR for id: '{}'",
+                        optimization.id(), exception);
+                markOptimizationFailedToStart(optimization.id(), workspaceId);
+                return;
+            }
         }
 
         log.info("Enqueuing Optimization Studio job for id: '{}', workspace: '{}' (name: '{}')",
@@ -635,7 +642,7 @@ class OptimizationServiceImpl implements OptimizationService {
                 .optimizationId(optimization.id())
                 .workspaceId(workspaceId)
                 .workspaceName(workspaceName)
-                .config(optimization.studioConfig())
+                .config(optimization.studioConfig().toBuilder().opikApiKey(null).build())
                 .opikApiKeyEnc(opikApiKeyEnc)
                 .projectName(projectName)
                 .build();
@@ -674,8 +681,8 @@ class OptimizationServiceImpl implements OptimizationService {
     }
 
     /**
-     * The job could not be queued (Redis unreachable, the workspace name never resolved, or no key to encrypt
-     * the job credential), so the worker will never run and the run would otherwise sit INITIALIZED until the
+     * The job could not be queued (Redis unreachable, the workspace name never resolved, or the job credential
+     * could not be encrypted), so the worker will never run and the run would otherwise sit INITIALIZED until the
      * reaper collects it.
      * Mark it ERROR now with a human-readable reason — modeled on {@link #markStalledOptimizationAsError}:
      * record the reason in the run's logs first (so the UI surfaces it even though the worker produced

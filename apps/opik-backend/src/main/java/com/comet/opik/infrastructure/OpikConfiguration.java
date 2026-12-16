@@ -97,7 +97,8 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     @ToString.Exclude
-    private OptimizerJobCredentialConfig optimizerJobCredential = new OptimizerJobCredentialConfig();
+    private OptimizerJobCredentialConfig optimizerJobCredential = OptimizerJobCredentialConfig.builder().key("")
+            .build();
 
     @Valid @NotNull @JsonProperty
     private LlmProviderClientConfig llmProviderClient = new LlmProviderClientConfig();

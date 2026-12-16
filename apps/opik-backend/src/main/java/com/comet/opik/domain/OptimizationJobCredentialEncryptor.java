@@ -1,15 +1,16 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
-import com.comet.opik.infrastructure.OptimizerJobCredentialConfig;
+import com.google.common.base.Preconditions;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 
-import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -22,43 +23,40 @@ import java.util.UUID;
  * {@code job_credentials} to decrypt: AES-256-GCM, {@code v1:} + base64(IV || ciphertext || tag), with the job's
  * optimization and workspace ids as associated data, so a value only decrypts for the job it was written for.
  */
+@Slf4j
 @Singleton
-public class OptimizationJobCredentialEncryptor {
+@EagerSingleton
+class OptimizationJobCredentialEncryptor {
 
-    static final String VERSION_PREFIX = "v1:";
-    private static final String ALGORITHM = "AES/GCM/NoPadding";
-    private static final int IV_BYTES = 12;
-    private static final int TAG_BITS = 128;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String VERSION_PREFIX = "v1:";
 
     private final SecretKey key;
+    private final SecureRandom secureRandom;
 
     @Inject
-    public OptimizationJobCredentialEncryptor(@NonNull OpikConfiguration config) {
-        OptimizerJobCredentialConfig credentialConfig = config.getOptimizerJobCredential();
+    OptimizationJobCredentialEncryptor(@NonNull OpikConfiguration config, @NonNull SecureRandom secureRandom) {
+        var credentialConfig = config.getOptimizerJobCredential();
         this.key = credentialConfig.isConfigured()
-                ? new SecretKeySpec(Base64.getDecoder().decode(credentialConfig.getKey().strip()), "AES")
+                ? EncryptionUtils.aesKey(Base64.getDecoder().decode(credentialConfig.key().strip()))
                 : null;
+        this.secureRandom = secureRandom;
+        if (key == null && config.getAuthentication().isEnabled()) {
+            log.warn("optimizerJobCredential.key (OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY) is not set: "
+                    + "Optimization Studio runs started with an API key will fail to start");
+        }
     }
 
-    public boolean isConfigured() {
+    boolean isConfigured() {
         return key != null;
     }
 
-    public String encrypt(@NonNull String opikApiKey, @NonNull UUID optimizationId, @NonNull String workspaceId) {
-        if (!isConfigured()) {
-            throw new IllegalStateException("The optimizer job credential key is not configured");
-        }
+    String encrypt(@NonNull String opikApiKey, @NonNull UUID optimizationId, @NonNull String workspaceId) {
+        Preconditions.checkArgument(StringUtils.isNotBlank(opikApiKey), "opikApiKey must not be blank");
+        Preconditions.checkArgument(StringUtils.isNotBlank(workspaceId), "workspaceId must not be blank");
+        Preconditions.checkState(isConfigured(), "The optimizer job credential key is not configured");
         try {
-            byte[] iv = new byte[IV_BYTES];
-            SECURE_RANDOM.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance(ALGORITHM);
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-            cipher.updateAAD(associatedData(optimizationId, workspaceId));
-            byte[] sealed = cipher.doFinal(opikApiKey.getBytes(StandardCharsets.UTF_8));
-            byte[] payload = new byte[iv.length + sealed.length];
-            System.arraycopy(iv, 0, payload, 0, iv.length);
-            System.arraycopy(sealed, 0, payload, iv.length, sealed.length);
+            byte[] payload = EncryptionUtils.sealGcm(key, opikApiKey.getBytes(StandardCharsets.UTF_8),
+                    associatedData(optimizationId, workspaceId), secureRandom);
             return VERSION_PREFIX + Base64.getEncoder().encodeToString(payload);
         } catch (GeneralSecurityException exception) {
             // The cause carries no key material; the message stays generic on purpose.
@@ -66,7 +64,7 @@ public class OptimizationJobCredentialEncryptor {
         }
     }
 
-    static byte[] associatedData(UUID optimizationId, String workspaceId) {
-        return (optimizationId + ":" + workspaceId).getBytes(StandardCharsets.UTF_8);
+    private byte[] associatedData(UUID optimizationId, String workspaceId) {
+        return "%s:%s".formatted(optimizationId, workspaceId).getBytes(StandardCharsets.UTF_8);
     }
 }

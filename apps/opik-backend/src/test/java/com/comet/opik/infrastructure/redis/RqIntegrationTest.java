@@ -7,7 +7,9 @@ import com.comet.opik.infrastructure.QueuesConfig;
 import com.comet.opik.infrastructure.queues.Job;
 import com.comet.opik.infrastructure.queues.JobStatus;
 import com.comet.opik.infrastructure.queues.Queue;
+import com.comet.opik.infrastructure.queues.RqQueueConfig;
 import com.redis.testcontainers.RedisContainer;
+import io.dropwizard.util.Duration;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.AfterAll;
@@ -15,6 +17,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 import org.redisson.Redisson;
 import org.redisson.api.RMapReactive;
@@ -27,6 +32,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /**
  * Integration test for RQ publisher.
@@ -40,6 +49,7 @@ class RqIntegrationTest {
 
     private RqPublisher publisher;
     private RedissonReactiveClient redisClient;
+    private QueuesConfig queuesConfig;
 
     @BeforeAll
     void setUp() {
@@ -56,12 +66,12 @@ class RqIntegrationTest {
 
         // Configure OpikConfiguration
         OpikConfiguration opikConfig = new OpikConfiguration();
-        QueuesConfig queuesConfig = new QueuesConfig();
+        queuesConfig = new QueuesConfig();
         queuesConfig.setEnabled(true);
-        queuesConfig.setDefaultJobTtl(io.dropwizard.util.Duration.hours(1));
-        queuesConfig.setDefaultResultTtl(io.dropwizard.util.Duration.minutes(7));
-        queuesConfig.setDefaultFailureTtl(io.dropwizard.util.Duration.hours(3));
-        queuesConfig.setDefaultJobTimeout(io.dropwizard.util.Duration.minutes(95));
+        queuesConfig.setDefaultJobTtl(Duration.hours(1));
+        queuesConfig.setDefaultResultTtl(Duration.minutes(7));
+        queuesConfig.setDefaultFailureTtl(Duration.hours(3));
+        queuesConfig.setDefaultJobTimeout(Duration.minutes(95));
 
         opikConfig.setQueues(queuesConfig);
 
@@ -80,6 +90,7 @@ class RqIntegrationTest {
     @BeforeEach
     void clearDatabase() {
         redisClient.getKeys().flushdb().block();
+        queuesConfig.setQueues(Map.of());
     }
 
     @Test
@@ -112,8 +123,29 @@ class RqIntegrationTest {
         Assertions.assertThat(queueSize).isEqualTo(messages);
     }
 
-    @Test
-    void testRedisDataFormat() {
+    Stream<Arguments> queueConfigs() {
+        return Stream.of(
+                arguments(named("no entry for the queue: the defaults", Map.of()),
+                        Duration.hours(1), "5700", "420", "10800"),
+                arguments(named("an entry with only jobTTl: the defaults for the rest", Map.of(
+                        Queue.OPTIMIZER_CLOUD.toString(), RqQueueConfig.builder().jobTTl(Duration.hours(2)).build())),
+                        Duration.hours(2), "5700", "420", "10800"),
+                arguments(named("an entry that sets every field", Map.of(
+                        Queue.OPTIMIZER_CLOUD.toString(), RqQueueConfig.builder()
+                                .jobTTl(Duration.hours(5))
+                                .resultTtl(Duration.minutes(2))
+                                .failureTtl(Duration.hours(4))
+                                .jobTimeout(Duration.minutes(200))
+                                .build())),
+                        Duration.hours(5), "12000", "120", "14400"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("queueConfigs")
+    void testRedisDataFormat(Map<String, RqQueueConfig> queues, Duration expectedJobTtl, String expectedTimeout,
+            String expectedResultTtl, String expectedFailureTtl) {
+        queuesConfig.setQueues(queues);
+
         // Send a test message
         String testMessage = RandomStringUtils.secure().nextAlphabetic(10);
         int waitSeconds = 5;
@@ -149,12 +181,14 @@ class RqIntegrationTest {
         Assertions.assertThat(Instant.parse(jobHash.get("created_at").toString())).isBetween(startedAt, now);
         Assertions.assertThat(Instant.parse(jobHash.get("enqueued_at").toString())).isBetween(startedAt, now);
         Assertions.assertThat((String) jobHash.get("description")).isEqualTo(Queue.OPTIMIZER_CLOUD.getFunctionName());
-        Assertions.assertThat((String) jobHash.get("timeout")).isEqualTo("5700");
-        Assertions.assertThat((String) jobHash.get("result_ttl")).isEqualTo("420");
-        Assertions.assertThat((String) jobHash.get("failure_ttl")).isEqualTo("10800");
+        Assertions.assertThat((String) jobHash.get("timeout")).isEqualTo(expectedTimeout);
+        Assertions.assertThat((String) jobHash.get("result_ttl")).isEqualTo(expectedResultTtl);
+        Assertions.assertThat((String) jobHash.get("failure_ttl")).isEqualTo(expectedFailureTtl);
 
-        // Written in the same transaction as the hash: never a job hash without a TTL.
+        // Written in the same transaction as the hash and the queue push: never a job hash without a TTL.
         Long remainingMillis = map.remainTimeToLive().block();
-        Assertions.assertThat(remainingMillis).isBetween(3_590_000L, 3_600_000L);
+        Assertions.assertThat(remainingMillis)
+                .isBetween(expectedJobTtl.toMilliseconds() - 10_000L, expectedJobTtl.toMilliseconds());
+        Assertions.assertThat(publisher.getQueueSize(Queue.OPTIMIZER_CLOUD.toString()).block()).isEqualTo(1);
     }
 }

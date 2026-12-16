@@ -8,7 +8,7 @@ import java.util.Base64;
 
 public class Base64KeyValidator implements ConstraintValidator<Base64Key, String> {
 
-    private int bytes;
+    private volatile int bytes;
 
     @Override
     public void initialize(Base64Key constraintAnnotation) {

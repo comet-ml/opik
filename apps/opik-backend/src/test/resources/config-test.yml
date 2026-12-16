@@ -689,6 +689,8 @@ optimizerJobCredential:
   # Description: Key that encrypts the user's Opik API key in Optimization Studio jobs: the base64 of 32 random bytes,
   # given to opik-python-backend under the same variable and to no other service. Needed only with authentication:
   # without it, an optimization that carries an API key fails to start. Never reuse OPIK_ENCRYPTION_KEY.
+  # Rotate in this order: give opik-python-backend the new key, keeping the old one as
+  # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: ""
 
 # Configuration for Online Scoring
@@ -1597,10 +1599,12 @@ queues:
   # Description: Default time RQ keeps a finished job (its result_ttl)
   defaultResultTtl: 10 minutes
   # Default: 1 day
-  # Description: Default time RQ keeps a failed job, an orphaned one included (its failure_ttl)
+  # Description: Default time RQ keeps a failed job, an orphaned one included (its failure_ttl). RQ can mark a job
+  # failed while it still runs, so keep it at least the job timeout. For jobs opik-backend writes, it replaces
+  # opik-python-backend's RQ_WORKER_TTL_FAILURE, which applies only to jobs without a failure_ttl.
   defaultFailureTtl: 1 day
   # Default: 6 hours
-  # Description: Default job timeout: how long a job may run before RQ treats it as orphaned
+  # Description: Default job timeout: the longest run RQ allows a job
   defaultJobTimeout: 6 hours
   # Per-queue specific configurations
   queues:
@@ -1610,10 +1614,11 @@ queues:
       jobTTl: 1 day
       # Time RQ keeps a finished optimizer job
       resultTtl: 10 minutes
-      # Time RQ keeps a failed optimizer job, an orphaned one included
+      # Time RQ keeps a failed optimizer job, an orphaned one included. At least jobTimeout: RQ can mark a
+      # running job failed, so a shorter value expires its hash mid-run.
       failureTtl: 1 day
       # Optimization run timeout (OPTSTUDIO_EXECUTION_TIMEOUT in opik-python-backend, 6 hours) plus a margin.
-      # Keep it above that timeout, or RQ stops or orphans runs that are still within it.
+      # The longest run RQ allows: keep it above that timeout.
       jobTimeout: 390 minutes
 
 # Webhook configuration
