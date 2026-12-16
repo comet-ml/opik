@@ -1,5 +1,5 @@
 import { parsePriceUpload } from "./csvUpload";
-import { readUploadedRates } from "./uploadRates";
+import { readUploadedRates, readUploadedUnits } from "./uploadRates";
 import type { ModelPriceFieldDef } from "./types";
 
 const WEB_SEARCH: ModelPriceFieldDef = {
@@ -40,19 +40,24 @@ describe("readUploadedRates", () => {
         { field_key: "web_search_requests", rate: "10", per: 1000 },
         { field_key: "image_count", rate: "0.04" },
       ],
+      units: [],
       errors: [],
     });
     expect(
-      readUploadedRates([{ field_key: "web_search_requests", rate: "10.0" }]),
+      readUploadedRates([
+        { field_key: "web_search_requests", rate: "10.0", unit: "Requests" },
+      ]),
     ).toEqual({
       rates: [{ field_key: "web_search_requests", rate: "10" }],
+      units: [{ field_key: "web_search_requests", unit: "request" }],
       errors: [],
     });
     expect(readUploadedRates({ platform_fee: 1e-7 })).toEqual({
       rates: [{ field_key: "platform_fee", rate: "0.0000001" }],
+      units: [],
       errors: [],
     });
-    expect(readUploadedRates("")).toEqual({ rates: [], errors: [] });
+    expect(readUploadedRates("")).toEqual({ rates: [], units: [], errors: [] });
   });
 
   it("refuses a rate that isn't a number above 0, or a bad quoted-per", () => {
@@ -65,6 +70,290 @@ describe("readUploadedRates", () => {
     ]);
     expect(readUploadedRates(5).errors).toEqual([
       'custom_rates must be an object of rates, like { "web_search_requests": 0.01 }',
+    ]);
+  });
+});
+
+describe("readUploadedUnits", () => {
+  it("reads a cell or an object of units, in any case and in the plural", () => {
+    expect(
+      readUploadedUnits("clip_seconds=Seconds; tts_chars = CHARACTER ;"),
+    ).toEqual({
+      units: [
+        { field_key: "clip_seconds", unit: "second" },
+        { field_key: "tts_chars", unit: "character" },
+      ],
+      errors: [],
+    });
+    expect(readUploadedUnits({ frames_out: "frames" }).units).toEqual([
+      { field_key: "frames_out", unit: "frame" },
+    ]);
+    expect(readUploadedUnits(undefined)).toEqual({ units: [], errors: [] });
+  });
+
+  it("refuses a unit Opik doesn't know, a part without a unit, and a key given two units", () => {
+    expect(
+      readUploadedUnits("a=secs; b; =second; c=second; c=minute").errors,
+    ).toEqual([
+      "a: 'secs' isn't a unit Opik knows. Use second, millisecond, minute, character, image, frame, request, token or unit",
+      '"b" isn\'t a unit, like clip_seconds=second',
+      "a unit has no usage key",
+      '"c" has more than one unit',
+    ]);
+    expect(readUploadedUnits({ a: 3 }).errors).toEqual([
+      "a: '3' isn't a unit Opik knows. Use second, millisecond, minute, character, image, frame, request, token or unit",
+    ]);
+    expect(readUploadedUnits(["second"]).errors).toEqual([
+      'custom_rate_units must be an object of units, like { "clip_seconds": "second" }',
+    ]);
+  });
+});
+
+describe("units in an upload", () => {
+  const UNITS_HEADER =
+    "model,provider,type,input_price_per_1m,custom_rates,custom_rate_units";
+  const VIDEO: ModelPriceFieldDef = {
+    field_key: "video_duration_seconds",
+    label: "Video seconds",
+    category: "video",
+    unit: "second",
+    rate_per: 1,
+    built_in: true,
+  };
+
+  it("counts a new field in the unit the file gives it, with the category that unit has", () => {
+    const upload = parsePriceUpload(
+      [
+        UNITS_HEADER,
+        "a,x,Custom,1,crqa_batch_secs=0.5/60,crqa_batch_secs=Seconds",
+        'b,x,Custom,1,"crqa_batch_secs=1/60; clip_count=2",',
+      ].join("\n"),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.newFields).toEqual([
+      {
+        field_key: "crqa_batch_secs",
+        label: "Crqa batch secs",
+        category: "other",
+        unit: "second",
+        rate_per: 60,
+      },
+      {
+        field_key: "clip_count",
+        label: "Clip count",
+        category: "other",
+        unit: "unit",
+        rate_per: 1,
+      },
+    ]);
+  });
+
+  it("reads a new field's unit from its key when the file gives none", () => {
+    const upload = parsePriceUpload(
+      [
+        UNITS_HEADER,
+        'a,x,Custom,1,"image_count=0.04; web_fetch_requests=1/1000; video_frames=2",video_frames=frame',
+      ].join("\n"),
+      FIELDS,
+    );
+
+    expect(
+      upload.newFields?.map((field) => [
+        field.field_key,
+        field.unit,
+        field.category,
+      ]),
+    ).toEqual([
+      ["image_count", "image", "image"],
+      ["web_fetch_requests", "request", "request"],
+      ["video_frames", "frame", "video"],
+    ]);
+  });
+
+  it("takes a unit given on any row for a new key, and refuses two different ones", () => {
+    const agreed = parsePriceUpload(
+      [
+        UNITS_HEADER,
+        "a,x,Custom,1,crqa_clip=0.5,",
+        "b,x,Custom,1,crqa_clip=0.4,crqa_clip=second",
+        "c,x,Custom,1,crqa_clip=0.3,crqa_clip=seconds",
+      ].join("\n"),
+      FIELDS,
+    );
+    expect(agreed.errors).toEqual([]);
+    expect(agreed.newFields?.map((field) => field.unit)).toEqual(["second"]);
+
+    expect(
+      parsePriceUpload(
+        [
+          UNITS_HEADER,
+          "a,x,Custom,1,crqa_clip=0.5,crqa_clip=second",
+          "b,x,Custom,1,crqa_clip=0.4,crqa_clip=minute",
+        ].join("\n"),
+        FIELDS,
+      ).errors,
+    ).toEqual([
+      "Line 3 (b): crqa_clip has the unit minute, but Line 2 (a) gives it second. Use one unit for a new field.",
+    ]);
+  });
+
+  it("refuses a unit Opik doesn't know, a unit for a key with no rate, and a new unit for a saved field", () => {
+    const upload = parsePriceUpload(
+      [
+        UNITS_HEADER,
+        "a,x,Custom,1,crqa_clip=0.5,crqa_clip=secs",
+        "b,x,Custom,1,crqa_clip=0.5,other_key=second",
+        'c,x,Custom,1,"web_search_requests=10/1000; VIDEO_DURATION_SECONDS=0.1","web_search_requests=second; video_duration_seconds=minute"',
+        'd,x,Custom,1,"web_search_requests=10/1000; video_duration_seconds=0.1","web_search_requests=requests; video_duration_seconds=second"',
+        "e,x,Custom,1,,crqa_clip=second",
+      ].join("\n"),
+      [...FIELDS, VIDEO],
+    );
+
+    expect(upload.errors).toEqual([
+      "Line 2 (a): crqa_clip: 'secs' isn't a unit Opik knows. Use second, millisecond, minute, character, image, frame, request, token or unit.",
+      "Line 3 (b): other_key has a unit but no rate.",
+      "Line 4 (c): web_search_requests is quoted per request, so a file can't change its unit.",
+      "Line 4 (c): video_duration_seconds is quoted per second, so a file can't change its unit.",
+      "Line 6 (e): crqa_clip has a unit but no rate.",
+    ]);
+  });
+
+  it("refuses units on a row the file leaves its rates out of, and on an alias", () => {
+    const upload = parsePriceUpload(
+      [
+        "model,provider,priced_like,input_price_per_1m,custom_rate_units",
+        "a,x,,1,web_search_requests=request",
+        "b,x,gpt-4o,,web_search_requests=request",
+      ].join("\n"),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([
+      "Line 2 (a): web_search_requests has a unit but no rate.",
+      "Line 3 (b): an alias bills like the model it's priced like, so it can't have custom rates.",
+    ]);
+  });
+
+  it("says once how many new fields a file adds past the limit", () => {
+    const own = Array.from({ length: 8 }, (_, i): ModelPriceFieldDef => ({
+      ...WEB_SEARCH,
+      field_key: `own_${i}`,
+      label: `Own ${i}`,
+    }));
+    const cellOf = (prefix: string) =>
+      Array.from({ length: 14 }, (_, i) => `${prefix}_${i}=1`).join("; ");
+
+    expect(
+      parsePriceUpload(
+        [
+          CSV_HEADER,
+          `a,x,Custom,1,"${cellOf("a")}"`,
+          `b,x,Custom,1,"${cellOf("b")}"`,
+          `c,x,Custom,1,"${cellOf("c")}"`,
+          "d,x,Custom,1,d_0=1",
+        ].join("\n"),
+        [AUDIO, ...own],
+      ).errors,
+    ).toEqual([
+      "This file adds 43 new custom fields, but your organization has 8 and the most is 50.",
+    ]);
+    expect(
+      parsePriceUpload(
+        [
+          CSV_HEADER,
+          `a,x,Custom,1,"${cellOf("a")}"`,
+          `b,x,Custom,1,"${cellOf("b")}"`,
+          `c,x,Custom,1,"${cellOf("c")}"`,
+        ].join("\n"),
+        [AUDIO, ...own],
+      ).errors,
+    ).toEqual([]);
+  });
+
+  it("reads the unit next to each rate in Export as JSON", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify([
+        {
+          model: "acme",
+          input_price_per_1m: "1",
+          custom_rates: [
+            {
+              field_key: "crqa_clip",
+              rate: "0.5",
+              rate_per: 60,
+              unit: "second",
+            },
+            {
+              field_key: "web_search_requests",
+              rate: "10",
+              rate_per: 1000,
+              unit: "image",
+            },
+          ],
+        },
+      ]),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([
+      "Row 1 (acme): web_search_requests is quoted per request, so a file can't change its unit.",
+    ]);
+    expect(upload.newFields).toEqual([
+      expect.objectContaining({
+        field_key: "crqa_clip",
+        unit: "second",
+        rate_per: 60,
+      }),
+    ]);
+  });
+
+  it("reads custom_rate_units in LiteLLM's format", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "clip-model": {
+          litellm_provider: "acme",
+          custom_rates: { crqa_clip: 0.0083 },
+          custom_rate_units: { crqa_clip: "seconds" },
+        },
+        "bad-unit": {
+          custom_rates: { crqa_tts: 0.00001 },
+          custom_rate_units: { crqa_tts: "chars" },
+        },
+        "no-rates": {
+          input_cost_per_token: 0.000001,
+          custom_rate_units: { crqa_tts: "character" },
+        },
+      }),
+      FIELDS,
+    );
+
+    expect(upload.errors).toEqual([
+      "bad-unit: crqa_tts: 'chars' isn't a unit Opik knows. Use second, millisecond, minute, character, image, frame, request, token or unit.",
+      "no-rates: crqa_tts has a unit but no rate.",
+    ]);
+    expect(upload.newFields).toEqual([
+      expect.objectContaining({
+        field_key: "crqa_clip",
+        unit: "second",
+        rate_per: 1,
+      }),
+    ]);
+    expect(upload.rows[0].custom_rates).toEqual([
+      { field_key: "crqa_clip", rate: "0.0083" },
+    ]);
+  });
+
+  it("leaves units out, with the rates, while custom rates are off", () => {
+    const upload = parsePriceUpload(
+      [UNITS_HEADER, "a,x,Custom,1,,crqa_clip=second"].join("\n"),
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.notes).toEqual([
+      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
     ]);
   });
 });

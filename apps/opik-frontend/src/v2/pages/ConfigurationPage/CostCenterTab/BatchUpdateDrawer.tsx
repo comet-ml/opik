@@ -37,6 +37,7 @@ import {
   summarizeBatch,
   toEditableField,
   CUSTOM_RATES_KEY,
+  CUSTOM_RATE_UNITS_KEY,
   upsertMany,
   warningsOfUpload,
 } from "@/lib/model-prices";
@@ -462,7 +463,11 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                     <FormatKeys
                       keys={
                         customRatesEnabled
-                          ? [...JSON_KEYS, CUSTOM_RATES_KEY]
+                          ? [
+                              ...JSON_KEYS,
+                              CUSTOM_RATES_KEY,
+                              CUSTOM_RATE_UNITS_KEY,
+                            ]
                           : JSON_KEYS
                       }
                     />
@@ -472,7 +477,11 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                     <FormatKeys
                       keys={
                         customRatesEnabled
-                          ? [...CSV_COLUMNS, CUSTOM_RATES_KEY]
+                          ? [
+                              ...CSV_COLUMNS,
+                              CUSTOM_RATES_KEY,
+                              CUSTOM_RATE_UNITS_KEY,
+                            ]
                           : CSV_COLUMNS
                       }
                     />
@@ -503,7 +512,10 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                         is in dollars per the number after the slash (
                         <code>rate_per</code> in Export&apos;s JSON), or per the
                         unit its field is quoted in. A key with no field yet
-                        adds one.
+                        adds one, counted in the unit{" "}
+                        <code>custom_rate_units</code> gives it, like{" "}
+                        <code>clip_seconds=second</code>, or else in one read
+                        from its name.
                       </li>
                     )}
                   </ul>

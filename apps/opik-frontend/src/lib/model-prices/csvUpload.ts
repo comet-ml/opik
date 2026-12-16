@@ -15,9 +15,12 @@ import { SPANS_OWN_PROVIDER_SUFFIX } from "./describe";
 import { LiteLlmUpload, parseLiteLlmUpload } from "./litellm";
 import {
   CUSTOM_RATES_KEY,
+  CUSTOM_RATE_UNITS_KEY,
   RatedUpload,
   SKIPPED_RATES_NOTE,
+  describeUnitWithoutRate,
   readUploadedRates,
+  readUploadedUnits,
   resolveUploadedRates,
   withoutExponent,
 } from "./uploadRates";
@@ -83,6 +86,8 @@ export const PRICE_FILE_COLUMNS = [
 // Only an export with custom rates on writes it. With them off, the upload reads it just to say the rates aren't
 // imported, as the backend refuses rates then.
 const CUSTOM_RATES_COLUMN = CUSTOM_RATES_KEY;
+const CUSTOM_RATE_UNITS_COLUMN = CUSTOM_RATE_UNITS_KEY;
+const CUSTOM_RATES_COLUMNS = [CUSTOM_RATES_COLUMN, CUSTOM_RATE_UNITS_COLUMN];
 
 const MAX_TYPO_DISTANCE = 2;
 
@@ -128,7 +133,7 @@ const describeUnknownColumns = (
     names.filter(
       (name) =>
         name &&
-        name !== CUSTOM_RATES_COLUMN &&
+        !CUSTOM_RATES_COLUMNS.includes(name) &&
         !PRICE_FILE_COLUMNS.includes(name),
     ),
   ).map((name) => ({ name, column: closestColumn(name) }));
@@ -234,13 +239,15 @@ export const parsePriceCsv = (
       columns.map((name, i) => [name, unescapeCsvFormula(values[i] ?? "")]),
     ),
   );
+  const cellOf = (index: number, column: string) =>
+    column in records[index] ? records[index][column] : undefined;
   const upload = parseRecords(
     records,
     (index) => `Line ${lines[index].line}`,
-    (index) =>
-      CUSTOM_RATES_COLUMN in records[index]
-        ? records[index][CUSTOM_RATES_COLUMN]
-        : undefined,
+    (index) => ({
+      rates: cellOf(index, CUSTOM_RATES_COLUMN),
+      units: cellOf(index, CUSTOM_RATE_UNITS_COLUMN),
+    }),
     fields,
   );
   return {
@@ -253,12 +260,17 @@ export const parsePriceCsv = (
   };
 };
 
-// ratesOf gives a row's rates as the file has them, or undefined when the file leaves them out, which keeps the saved
-// ones. Rates are read only when fields are given, that is with custom rates on.
+type FileRates = { rates: unknown; units: unknown };
+
+const hasText = (value: unknown) =>
+  value !== undefined && value !== null && String(value).trim() !== "";
+
+// ratesOf gives a row's rates and units as the file has them, or undefined when the file leaves them out, which keeps
+// the saved ones. Rates are read only when fields are given, that is with custom rates on.
 const parseRecords = (
   records: Record<string, string>[],
   lineOf: (index: number) => string,
-  ratesOf: (index: number) => unknown,
+  ratesOf: (index: number) => FileRates,
   fields?: ModelPriceFieldDef[],
 ): LiteLlmUpload => {
   const rows: ModelPriceRow[] = [];
@@ -279,19 +291,28 @@ const parseRecords = (
     const provider = emptyIfLabel(cell(record, "provider"), ANY_PROVIDER_LABEL);
     const note = cell(record, "note") || cleared(record, "note");
     const pricedLike = cell(record, "priced_like");
+    const fileRates = ratesOf(index);
     if (pricedLike) {
-      const fileRates = ratesOf(index);
       const aliasRates =
-        fields && fileRates !== undefined
-          ? readUploadedRates(fileRates)
+        fields && fileRates.rates !== undefined
+          ? readUploadedRates(fileRates.rates)
           : undefined;
-      if (aliasRates?.rates.length || aliasRates?.errors.length) {
+      if (
+        aliasRates?.rates.length ||
+        aliasRates?.errors.length ||
+        (fields && hasText(fileRates.units))
+      ) {
         errors.push(
           `${lineOf(index)} (${model}): an alias bills like the model it's priced like, so it can't have custom rates.`,
         );
         return;
       }
-      if (!fields && cell(record, CUSTOM_RATES_COLUMN)) skippedRates = true;
+      if (
+        !fields &&
+        CUSTOM_RATES_COLUMNS.some((column) => cell(record, column))
+      ) {
+        skippedRates = true;
+      }
       rows.push({
         model,
         provider,
@@ -307,15 +328,28 @@ const parseRecords = (
     let priced = false;
     let invalid = false;
     let hasRates = false;
-    const fileRates = ratesOf(index);
-    if (fields && fileRates !== undefined) {
-      const read = readUploadedRates(fileRates);
-      read.errors.forEach((error) => errors.push(`${where}: ${error}.`));
-      invalid = read.errors.length > 0;
-      hasRates = read.rates.length > 0;
-      rated.push({ row, where, rates: read.rates });
-    } else if (cell(record, CUSTOM_RATES_COLUMN)) {
-      hasRates = true;
+    if (fields && (fileRates.rates !== undefined || hasText(fileRates.units))) {
+      const read = readUploadedRates(fileRates.rates);
+      const units = readUploadedUnits(fileRates.units);
+      const readErrors = [...read.errors, ...units.errors];
+      readErrors.forEach((error) => errors.push(`${where}: ${error}.`));
+      invalid = readErrors.length > 0;
+      if (fileRates.rates === undefined) {
+        units.units.forEach((unit) =>
+          errors.push(describeUnitWithoutRate(where, unit.field_key)),
+        );
+        invalid ||= units.units.length > 0;
+      } else {
+        hasRates = read.rates.length > 0;
+        rated.push({
+          row,
+          where,
+          rates: read.rates,
+          units: [...read.units, ...units.units],
+        });
+      }
+    } else if (CUSTOM_RATES_COLUMNS.some((column) => cell(record, column))) {
+      hasRates = cell(record, CUSTOM_RATES_COLUMN) !== "";
       skippedRates = true;
     }
     PRICE_FIELDS.forEach((field) => {
@@ -397,13 +431,15 @@ const parseExportedJson = (
       ]),
     ),
   );
+  const valueOf = (index: number, name: string) =>
+    Object.entries(objects[index]).find(([key]) => key.trim() === name)?.[1];
   const upload = parseRecords(
     records,
     (index) => `Row ${index + 1}`,
-    (index) =>
-      Object.entries(objects[index]).find(
-        ([name]) => name.trim() === CUSTOM_RATES_COLUMN,
-      )?.[1],
+    (index) => ({
+      rates: valueOf(index, CUSTOM_RATES_COLUMN),
+      units: valueOf(index, CUSTOM_RATE_UNITS_COLUMN),
+    }),
     fields,
   );
   return {

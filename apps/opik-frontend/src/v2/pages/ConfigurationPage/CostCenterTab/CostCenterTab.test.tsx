@@ -5863,8 +5863,22 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByText("File format"));
       expect(screen.getByTestId("batch-update-format")).toHaveTextContent(
-        'Custom rates are keyed by usage key. In a LiteLLM file they\'re per one unit, like its token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request. In a CSV, a cell like web_search_requests=10/1000; image_count=0.04 is in dollars per the number after the slash (rate_per in Export\'s JSON), or per the unit its field is quoted in.',
+        'Custom rates are keyed by usage key. In a LiteLLM file they\'re per one unit, like its token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request. In a CSV, a cell like web_search_requests=10/1000; image_count=0.04 is in dollars per the number after the slash (rate_per in Export\'s JSON), or per the unit its field is quoted in. A key with no field yet adds one, counted in the unit custom_rate_units gives it, like clip_seconds=second, or else in one read from its name.',
       );
+      expect(
+        Array.from(
+          screen
+            .getByTestId("batch-update-format")
+            .querySelectorAll("p > code"),
+        )
+          .map((key) => key.textContent)
+          .filter((key) => key?.startsWith("custom_")),
+      ).toEqual([
+        "custom_rates",
+        "custom_rate_units",
+        "custom_rates",
+        "custom_rate_units",
+      ]);
       fireEvent.change(screen.getByRole("textbox"), {
         target: {
           value: JSON.stringify({
@@ -5909,6 +5923,31 @@ describe("CostCenterTab", () => {
         { field_key: "platform_fee", rate: "0.5" },
         { field_key: "web_search_requests", rate: "12" },
       ]);
+    });
+
+    it("adds a field from a CSV in the unit its custom_rate_units cell gives", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        created: [request.rows.at(-1)],
+        fields_created: [request.fields.at(-1)],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: [
+            "model,provider,input_price_per_1m,custom_rates,custom_rate_units",
+            "clip-model,acme,1,crqa_batch_secs=0.5/60,crqa_batch_secs=seconds",
+          ].join("\n"),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(await screen.findByTestId("batch-preview")).toHaveTextContent(
+        "Added field Crqa batch secs (crqa_batch_secs), quoted per 60 seconds",
+      );
     });
 
     it("lists the fields a batch update removes", async () => {

@@ -267,9 +267,11 @@ export const fieldCategoryOf = (
   );
 };
 
-export const newFieldOf = (key: string): ModelPriceFieldDef => {
+export const newFieldOf = (
+  key: string,
+  unit: PricedFieldUnit = unitOfKey(key),
+): ModelPriceFieldDef => {
   const fieldKey = canonicalFieldKey(key);
-  const unit = unitOfKey(fieldKey);
   return {
     field_key: fieldKey,
     label: labelOfKey(fieldKey),

@@ -9,9 +9,12 @@ import { canonicalPrice, isDecimal, shiftDecimalLeft } from "./rows";
 import { MAX_DECIMALS } from "./validation";
 import {
   CUSTOM_RATES_KEY,
+  CUSTOM_RATE_UNITS_KEY,
   RatedUpload,
   SKIPPED_RATES_NOTE,
+  describeUnitWithoutRate,
   readUploadedRates,
+  readUploadedUnits,
   resolveUploadedRates,
 } from "./uploadRates";
 
@@ -287,15 +290,31 @@ export const parseLiteLlmUpload = (
       row.note = entry.note.trim();
     }
     // A model left without custom_rates keeps its saved rates.
-    if (entry[CUSTOM_RATES_KEY] !== undefined) {
+    const fileUnits = entry[CUSTOM_RATE_UNITS_KEY];
+    if (entry[CUSTOM_RATES_KEY] !== undefined || fileUnits !== undefined) {
       const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
+      const units = readUploadedUnits(fileUnits);
+      const readErrors = [...read.errors, ...units.errors];
       if (!fields) {
-        skippedRates ||= read.rates.length > 0 || read.errors.length > 0;
-      } else if (read.errors.length) {
-        read.errors.forEach((error) => errors.push(`${model}: ${error}.`));
+        skippedRates ||=
+          read.rates.length > 0 ||
+          units.units.length > 0 ||
+          readErrors.length > 0;
+      } else if (readErrors.length) {
+        readErrors.forEach((error) => errors.push(`${model}: ${error}.`));
         return;
+      } else if (entry[CUSTOM_RATES_KEY] === undefined) {
+        units.units.forEach((unit) =>
+          errors.push(describeUnitWithoutRate(model, unit.field_key)),
+        );
+        if (units.units.length) return;
       } else {
-        rated.push({ row, where: model, rates: read.rates });
+        rated.push({
+          row,
+          where: model,
+          rates: read.rates,
+          units: [...read.units, ...units.units],
+        });
         priced ||= read.rates.length > 0;
       }
     }
