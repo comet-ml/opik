@@ -1,7 +1,6 @@
 import type {
   BuiltInPrice,
   CatalogType,
-  PricedFieldUnit,
   ModelPriceCatalog,
   ModelPriceCatalogEntry,
   ModelPriceList,
@@ -9,6 +8,7 @@ import type {
   ModelPriceRow,
   ModelPriceRowRef,
   PriceField,
+  PricedFieldUnit,
 } from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
@@ -190,6 +190,7 @@ export const catalogEntriesOf = (
   const catalog = entries.map((entry): CatalogEntry => {
     const row = entry.row ?? undefined;
     const identity = identityOf(entry);
+    const billedPer = billedPerOf(entry);
     return {
       // Keyed by model and provider, not by row, so a default that gets
       // overridden keeps its table row (and focus) instead of remounting.
@@ -203,7 +204,7 @@ export const catalogEntriesOf = (
       prices: pricesOf(entry.prices),
       ...(entry.alias_prices && { aliasPrices: pricesOf(entry.alias_prices) }),
       ...(entry.priced_by && { pricedBy: entry.priced_by }),
-      ...(billedPerOf(entry) && { billedPer: billedPerOf(entry) }),
+      ...(billedPer && { billedPer }),
       lastUpdatedAt: row?.last_updated_at ?? row?.created_at ?? undefined,
     };
   });

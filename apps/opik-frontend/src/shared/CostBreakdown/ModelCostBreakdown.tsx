@@ -54,8 +54,8 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     costVersion,
     { enabled: Boolean(group.model) },
   );
-  // A rate billed outside the token cost charges each span for its own usage, so the spans are priced one by one only
-  // when the row has one.
+  // A custom rate charges each span for its own usage, and a token slice's rate takes each span's own slice out of its
+  // tokens, so the spans are priced one by one only when the row has one.
   const needsSpanPrices = [today, billed].some(
     (resolution) => resolution && hasUnitRates(resolution),
   );

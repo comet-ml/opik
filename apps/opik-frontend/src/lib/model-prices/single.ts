@@ -327,6 +327,7 @@ export const blockingWarnings = (
   );
 
 const OUT_OF_RANGE = /^(\S+) per 1M tokens is far from the built-in ([^:\s]+)/;
+const PER_TOKEN_HINT = "Prices in the file are per token.";
 const FAR_FROM_SAVED_RATE =
   /^The (\S+) rate changed from (\S+) to (\S+), (over 3 times|under a third of) the saved rate\.?$/;
 
@@ -349,7 +350,6 @@ export const describeFarFromSavedRate = (
     field.unit,
   )}, ${distance} the saved rate.`;
 };
-const PER_TOKEN_HINT = "Prices in the file are per token.";
 
 const priceFieldOf = (field?: string | null): PriceField | undefined =>
   PRICE_FIELDS.find((name) => name === field);
