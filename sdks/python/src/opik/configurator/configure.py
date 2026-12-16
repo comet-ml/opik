@@ -94,9 +94,11 @@ class OpikConfigurator:
         # MCP server), not configuring this SDK. The answers reach it through
         # `assistant_setup`.
         self.connection_only = connection_only
-        # Asked with a self-hosted Comet's base URL, which is then the first question:
-        # an MCP client signs in to some of them without a key.
+        # Only with `connection_only` and `self_hosted_comet`. Called with the base
+        # URL, which is then the first question: an MCP client signs in to some
+        # Comet platforms without a key.
         self._needs_api_key = needs_api_key
+        self._url_already_asked = False
         self._saved = False
 
         # Handle URL
@@ -179,6 +181,7 @@ class OpikConfigurator:
         """
         if self._needs_api_key is not None:
             self._ask_for_url()
+            self._url_already_asked = True
             if not self._needs_api_key(self.base_url):
                 self.workspace = config.OPIK_WORKSPACE_DEFAULT_NAME
                 return
@@ -385,7 +388,7 @@ class OpikConfigurator:
             if (
                 extracted_base_url is None
                 and self.self_hosted_comet
-                and self._needs_api_key is None
+                and not self._url_already_asked
             ):
                 self._ask_for_url()
 
@@ -405,6 +408,8 @@ class OpikConfigurator:
                     f"  That API key is not valid on {current_iteration_url}. "
                     "Please try again."
                 )
+                # The address may be the wrong one of the two.
+                self._url_already_asked = False
                 retries -= 1
         raise ConfigurationError("API key is incorrect.")
 

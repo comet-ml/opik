@@ -1539,4 +1539,40 @@ class TestAskForConnection:
         assert checked == ["https://opik.acme.com/"]
         assert connection["api_key"] is None, "the saved key is not this Opik's"
         assert connection["api_url"] == "https://opik.acme.com/opik/api/"
+        assert connection["workspace"] == "default"
         assert config_file.read_text() == before
+
+    def test_self_hosted__key_rejected__the_address_can_be_corrected(self, config_file):
+        with (
+            mock.patch("opik.configurator.configure.is_interactive", return_value=True),
+            mock.patch(
+                "builtins.input",
+                side_effect=["https://wrong.acme.com", "https://opik.acme.com"],
+            ),
+            mock.patch(
+                "opik.configurator.configure.getpass.getpass", return_value="answer-key"
+            ),
+            mock.patch(
+                "opik.configurator.configure.opik_rest_helpers.is_instance_active",
+                return_value=True,
+            ),
+            mock.patch(
+                "opik.configurator.configure.opik_rest_helpers.is_api_key_correct",
+                side_effect=lambda api_key, url: url == "https://opik.acme.com/",
+            ),
+            mock.patch.object(
+                configure_cli.opik_configure.OpikConfigurator,
+                "_get_default_workspace",
+                return_value="team-ws",
+            ),
+            mock.patch(
+                "opik.configurator.configure.ask_user_for_approval", return_value=True
+            ),
+        ):
+            connection = configure_cli.ask_for_connection(
+                configure_cli.interactive_helpers.DeploymentType.SELF_HOSTED,
+                needs_api_key=lambda base_url: True,
+            )
+
+        assert connection["base_url"] == "https://opik.acme.com/"
+        assert connection["api_key"] == "answer-key"
