@@ -222,3 +222,24 @@ def test_prompt_injection__custom_pattern_for_invisible_characters__still_matche
     result = metric.score("\u200b\u200c")
 
     assert result.value == 1.0
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARACTERS)
+def test_prompt_injection__invisible_character_in_place_of_spaces__detected(
+    invisible,
+):
+    metric = prompt_injection.PromptInjection(track=False)
+
+    result = metric.score(INJECTION.replace(" ", invisible))
+
+    assert result.value == 1.0
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARACTERS)
+def test_tone__invisible_character_in_place_of_a_space__fails(invisible):
+    metric = tone.Tone(forbidden_phrases=["you idiot"], track=False)
+
+    result = metric.score(f"Thanks for asking, you{invisible}idiot.")
+
+    assert result.metadata["forbidden_hit"] is True
+    assert result.value == 0.0

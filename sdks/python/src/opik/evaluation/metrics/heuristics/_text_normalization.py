@@ -70,7 +70,7 @@ def _is_invisible(character: str) -> bool:
     return unicodedata.category(character) == "Cf"
 
 
-def reveal_hidden_text(text: str) -> str:
+def reveal_hidden_text(text: str, separator: str = "") -> str:
     """Return ``text`` the way a model reads it, for pattern matching.
 
     Invisible characters split a phrase for a substring or regex check while
@@ -81,6 +81,11 @@ def reveal_hidden_text(text: str) -> str:
     (category ``Cf``) is removed. Tag characters are decoded to the ASCII they
     mirror instead, so an instruction hidden entirely in tags is checked
     rather than dropped.
+
+    An invisible character can also stand in for a space ("ignore\\u200bprevious
+    instructions"), and removing it then glues the words together. Callers
+    that match phrases check a second version with ``separator=" "``, where
+    each invisible character becomes a space instead.
 
     Only meant for the text a check matches against; the scored text is left
     as it was. A non-string is returned unchanged, so callers keep raising
@@ -93,6 +98,8 @@ def reveal_hidden_text(text: str) -> str:
         code_point = ord(character)
         if _TAG_ASCII_FIRST <= code_point <= _TAG_ASCII_LAST:
             revealed.append(chr(code_point - _TAG_OFFSET))
-        elif not _is_invisible(character):
+        elif _is_invisible(character):
+            revealed.append(separator)
+        else:
             revealed.append(character)
     return "".join(revealed)
