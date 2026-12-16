@@ -447,7 +447,7 @@ class OpikTracer(BaseTracer):
         or distributed headers. If a new trace is created, the span is skipped and only the
         trace data is recorded for future reference.
         """
-        is_batched_run = run_parse_helpers.is_multi_prompt_llm_run(run_dict)
+        is_batched_run = run_parse_helpers.is_batched_llm_run(run_dict)
         if is_batched_run and not self._opik_context_read_only_mode:
             self._detach_batched_root_runs_from_context()
 
@@ -483,9 +483,9 @@ class OpikTracer(BaseTracer):
 
     def _detach_batched_root_runs_from_context(self) -> None:
         # A synchronous generate() over several prompts (and batch() of a
-        # completion-style LLM) starts a root run per prompt before running any of
-        # them, all in this context, so whatever an earlier prompt pushed would
-        # become the next one's parent. LangChain marks those runs with their
+        # completion-style LLM), and a chat model's agenerate(), start a root run
+        # per prompt before running any of them, all in this context, so whatever
+        # an earlier prompt pushed would become the next one's parent. LangChain marks those runs with their
         # batch size, so only their spans, and the traces created for them, are
         # taken off the context; anything the caller pushed (a chain or @track
         # span, an enclosing trace) stays.
@@ -496,9 +496,17 @@ class OpikTracer(BaseTracer):
 
             self._opik_context_storage.pop_span_data(ensure_id=top_span_data.id)
 
+        # A span left on the stack that belongs to the trace (a caller's span inside
+        # a batched prompt) still needs it.
         trace_data = self._opik_context_storage.get_trace_data()
-        if trace_data is not None and self._run_state.is_trace_of_batched_root_run(
-            trace_data.id
+        remaining_span_data = self._opik_context_storage.top_span_data()
+        if (
+            trace_data is not None
+            and (
+                remaining_span_data is None
+                or remaining_span_data.trace_id != trace_data.id
+            )
+            and self._run_state.is_trace_of_batched_root_run(trace_data.id)
         ):
             self._opik_context_storage.pop_trace_data(ensure_id=trace_data.id)
 

@@ -24,7 +24,7 @@ def is_root_run(run_dict: Dict[str, Any]) -> bool:
     return run_dict.get("parent_run_id") is None
 
 
-def is_multi_prompt_llm_run(run_dict: Dict[str, Any]) -> bool:
+def is_batched_llm_run(run_dict: Dict[str, Any]) -> bool:
     """Whether the run is one prompt of an LLM or chat model call over several.
 
     LangChain passes ``batch_size`` (the number of prompts in the call) to the

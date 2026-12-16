@@ -86,15 +86,33 @@ def test_opik_tracer__several_prompts_in_one_call__each_prompt_logs_its_own_trac
         assert_equal(expected, actual)
 
 
+def _chat_generate(tracer: OpikTracer, messages: List[List[BaseMessage]]) -> None:
+    fake_chat_models.FakeListChatModel(responses=["a", "b"]).generate(
+        messages, callbacks=[tracer]
+    )
+
+
+def _chat_agenerate(tracer: OpikTracer, messages: List[List[BaseMessage]]) -> None:
+    # Unlike a completion LLM's agenerate(), a chat model's runs the start
+    # callbacks of all prompts one after another in the caller's context.
+    asyncio.run(
+        fake_chat_models.FakeListChatModel(responses=["a", "b"]).agenerate(
+            messages, callbacks=[tracer]
+        )
+    )
+
+
+@pytest.mark.parametrize("call", [_chat_generate, _chat_agenerate])
 def test_opik_tracer__several_chat_prompts_in_one_call__each_prompt_logs_its_own_trace(
-    fake_backend,
+    fake_backend, call
 ):
     tracer = OpikTracer()
 
-    fake_chat_models.FakeListChatModel(responses=["a", "b"]).generate(
-        [[HumanMessage("p1")], [HumanMessage("p2")]], callbacks=[tracer]
-    )
+    call(tracer, [[HumanMessage("p1")], [HumanMessage("p2")]])
     tracer.flush()
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
 
     def chat_input(content: str) -> Dict[str, Any]:
         # The serialized shape depends on the langchain-core version (an `example`
@@ -303,3 +321,39 @@ def test_opik_tracer__single_prompt_model_starts_root_run__nested_calls_stay_in_
 
     assert len(fake_backend.trace_trees) == 1
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_opik_tracer__batch_inside_batched_prompt__enclosing_trace_stays_current(
+    fake_backend,
+):
+    # A batched prompt calls tracked code that runs a batch of its own. Detaching
+    # the inner batch must keep the trace the tracked span belongs to.
+    tracer = OpikTracer()
+    trace_ids_seen = []
+
+    @opik.track
+    def inner(prompt: str) -> str:
+        if prompt == "p1":
+            trace_id_before = opik_context.get_current_trace_data().id
+            fake.FakeListLLM(responses=["x", "y"]).generate(
+                ["n1", "n2"], callbacks=[tracer]
+            )
+            trace_ids_seen.append(
+                (trace_id_before, opik_context.get_current_trace_data().id)
+            )
+            opik_context.update_current_trace(metadata={"k": "v"})
+        return prompt
+
+    class _TrackingLLM(fake.FakeListLLM):
+        def _call(self, prompt: str, *args: Any, **kwargs: Any) -> str:
+            inner(prompt)
+            return super()._call(prompt, *args, **kwargs)
+
+    _TrackingLLM(responses=["a", "b"]).generate(["p1", "p2"], callbacks=[tracer])
+    tracer.flush()
+    opik.flush_tracker()
+
+    [(trace_id_before, trace_id_after)] = trace_ids_seen
+    assert trace_id_after == trace_id_before
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
