@@ -108,7 +108,7 @@ class OpenTelemetryServiceUnitTest {
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
         // the mapping may still exist in Redis; overwriting it would split every later batch of the trace
-        verify(bucket, never()).set(expectedOpikTraceId(startMillis), TTL);
+        verify(bucket, never()).setIfAbsent(expectedOpikTraceId(startMillis), TTL);
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
     }
 
@@ -116,14 +116,48 @@ class OpenTelemetryServiceUnitTest {
     void storesTheBatchWhenTheRedisStoreFails() {
         when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
         var startMillis = System.currentTimeMillis() - 1_000;
-        when(bucket.set(expectedOpikTraceId(startMillis), TTL))
-                .thenReturn(Mono.<Void>error(new RedisConnectionException("stale pool")));
+        when(bucket.setIfAbsent(expectedOpikTraceId(startMillis), TTL))
+                .thenReturn(Mono.error(new RedisConnectionException("stale pool")));
 
         var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
 
         // the lookup succeeded and found nothing, so the store is attempted and its failure swallowed
-        verify(bucket).set(expectedOpikTraceId(startMillis), TTL);
+        verify(bucket).setIfAbsent(expectedOpikTraceId(startMillis), TTL);
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
+    }
+
+    @Test
+    void storesTheMappingWhenNoneExists() {
+        when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
+        var startMillis = System.currentTimeMillis() - 1_000;
+        when(bucket.setIfAbsent(expectedOpikTraceId(startMillis), TTL)).thenReturn(Mono.just(true));
+
+        var traceId = assertBatchStoredWithAFreshTraceId(startMillis);
+
+        assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
+    }
+
+    @Test
+    void takesTheStoredIdWhenAConcurrentBatchStoredItFirst() {
+        // Another batch of the same new trace missed the lookup too and stored its own id first, from its own
+        // earliest span. This batch must take that id, or the trace splits and these spans have no trace row.
+        var startMillis = System.currentTimeMillis() - 1_000;
+        var winner = expectedOpikTraceIdAsUuid(startMillis - 10);
+        when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty(), Mono.just(winner.toString()));
+        when(bucket.setIfAbsent(expectedOpikTraceId(startMillis), TTL)).thenReturn(Mono.just(false));
+
+        StepVerifier.create(parseAndStore(startMillis))
+                .expectNext(2L)
+                .verifyComplete();
+
+        var traceCaptor = ArgumentCaptor.forClass(Trace.class);
+        verify(traceService).create(traceCaptor.capture());
+        assertThat(traceCaptor.getValue().id()).isEqualTo(winner);
+        var batchCaptor = ArgumentCaptor.forClass(SpanBatch.class);
+        verify(spanService).create(batchCaptor.capture());
+        assertThat(batchCaptor.getValue().spans())
+                .hasSize(2)
+                .allSatisfy(span -> assertThat(span.traceId()).isEqualTo(winner));
     }
 
     @Test
@@ -139,7 +173,7 @@ class OpenTelemetryServiceUnitTest {
     @Test
     void skipsResourceAttributeCopiesBeyondTheJsonDocumentLimit() {
         when(bucket.getAndExpire(TTL)).thenReturn(Mono.empty());
-        when(bucket.set(any(String.class), any(Duration.class))).thenReturn(Mono.empty());
+        when(bucket.setIfAbsent(any(String.class), any(Duration.class))).thenReturn(Mono.just(true));
         var startNanos = (System.currentTimeMillis() - 1_000) * 1_000_000L;
         var smallService = RandomStringUtils.randomAlphanumeric(10);
         var largeService = RandomStringUtils.randomAlphanumeric(10);
