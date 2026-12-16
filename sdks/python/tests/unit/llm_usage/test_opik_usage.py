@@ -260,6 +260,17 @@ def test_opik_usage__to_backend_compatible_full_usage_dict__unknown_source__tota
     }
 
 
+def test_opik_usage__provider_boolean_field__excluded_from_backend_usage():
+    usage = OpikUsage.from_unknown_usage_dict(
+        {"prompt_tokens": 200, "cache_hit": True}
+    )
+
+    assert usage.to_backend_compatible_full_usage_dict() == {
+        "prompt_tokens": 200,
+        "original_usage.prompt_tokens": 200,
+    }
+
+
 def test_opik_usage__from_unknown_usage_dict__string_tokens__coerced_to_int():
     usage_data = {
         "prompt_tokens": "200",
