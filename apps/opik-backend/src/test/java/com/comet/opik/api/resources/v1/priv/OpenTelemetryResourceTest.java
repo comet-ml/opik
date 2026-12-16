@@ -3218,6 +3218,24 @@ class OpenTelemetryResourceTest {
             }
         }
 
+        @Test
+        @DisplayName("a batch answered with a conflict stores none of its spans")
+        void conflictingBatchStoresNoSpans() {
+            var workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var otelSpans = rootAndChild();
+            var firstProject = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+            var conflictingProject = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+
+            sendProtobufTraces(otelSpans, firstProject, workspaceName, okApikey, HttpStatus.SC_OK, null);
+            sendProtobufTraces(otelSpans, conflictingProject, workspaceName, okApikey, HttpStatus.SC_CONFLICT, null);
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceIdOf(otelSpans.getFirst()),
+                    conflictingProject, workspaceName, okApikey);
+            assertThat(actualSpans.content()).isEmpty();
+            assertTraceStoredInProject(otelSpans, firstProject, workspaceName);
+        }
+
         private Response sendTraceToTwoProjects(List<Span> otelSpans, String workspaceName, String accept,
                 Entity<?> secondPayload) {
             sendProtobufTraces(otelSpans, "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)),

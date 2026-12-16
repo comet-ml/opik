@@ -413,6 +413,12 @@ openTelemetry:
   # Default: 3h
   # Description: how long it takes to expire non-used keys
   ttl: 3h
+  # Default: 3
+  # Description: retries of a trace or span batch insert on a transient ClickHouse error, such as a timeout
+  insertRetries: 3
+  # Default: 100ms
+  # Description: wait before the first insert retry, doubled on each retry after it
+  insertBackoff: 10ms
 
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
