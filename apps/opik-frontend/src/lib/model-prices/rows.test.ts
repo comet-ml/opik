@@ -1,4 +1,4 @@
-import { changedFields, isPriceEdited, isSetAside } from "./rows";
+import { changedFields, isPriceEdited, isSetAside, multipliedBy } from "./rows";
 import type { ModelPriceRow } from "./types";
 
 const alias = (model: string, provider: string): ModelPriceRow => ({
@@ -52,5 +52,15 @@ describe("isSetAside", () => {
       }),
     ).toBe(false);
     expect(isSetAside(alias("gpt-4o-mini", "openai"))).toBe(false);
+  });
+});
+
+describe("multipliedBy", () => {
+  it("multiplies exactly, where float math would drift", () => {
+    expect(0.07 * 3).not.toBe(0.21);
+    expect(multipliedBy("0.07", 3)).toBe("0.21");
+    expect(multipliedBy("0.1", 3)).toBe("0.3");
+    expect(multipliedBy("0.0000000000125", 1_000_000)).toBe("0.0000125");
+    expect(multipliedBy("12", 1000)).toBe("12000");
   });
 });

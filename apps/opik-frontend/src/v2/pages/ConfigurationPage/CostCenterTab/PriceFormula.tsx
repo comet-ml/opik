@@ -8,6 +8,7 @@ import {
   PriceField,
   canonicalPrice,
   isDecimal,
+  tokenSliceOf,
 } from "@/lib/model-prices";
 import { formatExactPrice, formatPrice } from "@/shared/CostBreakdown/format";
 import ExpandableHint from "./ExpandableHint";
@@ -21,14 +22,6 @@ const TERM_LABELS: Record<
   output_price: { sub: "out", tokens: "output tokens", excluded: [] },
   cache_read_price: { sub: "cr", tokens: "cache read tokens", excluded: [] },
   cache_write_price: { sub: "cw", tokens: "cache write tokens", excluded: [] },
-};
-
-// A rate on one of these slices bills its tokens apart, so the backend takes them out of the text tokens they're
-// part of.
-const SLICES: Record<string, { field: PriceField; name: string }> = {
-  audio_input_tokens: { field: "input_price", name: "audio" },
-  audio_output_tokens: { field: "output_price", name: "audio" },
-  reasoning_tokens: { field: "output_price", name: "reasoning" },
 };
 
 const Variable: React.FC<{ letter: string; sub: string }> = ({
@@ -59,7 +52,7 @@ const SOURCES: Record<string, string> = {
 
 const rateBillingOf = (field: ModelPriceFieldDef) => {
   if (!field.built_in) return "added on top of the token cost";
-  return SLICES[field.field_key]
+  return tokenSliceOf(field.field_key)
     ? "instead of Opik's built-in price, counted where the provider reports them on their own"
     : "instead of Opik's built-in price";
 };
@@ -87,7 +80,7 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
   const terms = PRICE_FIELDS.map((field) => {
     const { sub, tokens, excluded } = TERM_LABELS[field];
     const slicedOut = rateTerms.flatMap(({ field: rated, rate }) => {
-      const slice = SLICES[rated.field_key];
+      const slice = tokenSliceOf(rated.field_key);
       return slice?.field === field && Number(rate) > 0 ? [slice.name] : [];
     });
     const notCounted = [...excluded, ...slicedOut];

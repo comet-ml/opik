@@ -281,6 +281,26 @@ describe("custom rates in an upload", () => {
     ]);
   });
 
+  it("refuses a LiteLLM rate that can't fit once quoted before converting it", () => {
+    expect(
+      parsePriceUpload(
+        JSON.stringify({
+          "gpt-5": {
+            input_cost_per_token: 0.000001,
+            custom_rates: {
+              audio_input_tokens: "0.00000000000000000001",
+              web_search_requests: 2000000,
+            },
+          },
+        }),
+        FIELDS,
+      ).errors,
+    ).toEqual([
+      "gpt-5: audio_input_tokens: At most 10 decimals.",
+      "gpt-5: web_search_requests: At most 1,000,000.",
+    ]);
+  });
+
   it("leaves rates out, as before, while custom rates are off", () => {
     const json = parsePriceUpload(
       JSON.stringify({

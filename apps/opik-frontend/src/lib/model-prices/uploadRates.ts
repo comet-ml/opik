@@ -1,6 +1,7 @@
 import type { ModelPriceFieldDef, ModelPriceRow } from "./types";
 import { canonicalPrice, multipliedBy } from "./rows";
 import {
+  MAX_RATE_DECIMALS,
   MAX_RATE_PER,
   MAX_RATES_PER_ROW,
   canonicalFieldKey,
@@ -59,9 +60,13 @@ const textOf = (value: unknown) =>
       ? withoutExponent(value.trim())
       : undefined;
 
-// A tiny rate per one token can have more decimals than a rate may, and a large one per second can exceed the most it
-// may be, so a rate per one unit is held to those only once it's quoted per its field's unit.
-const LIMITS_CHECKED_ONCE_QUOTED = ["too_many_decimals", "price_too_high"];
+// A tiny rate per one token can have more decimals than a rate may, and fit once quoted per 1M tokens. Quoting takes off
+// at most as many decimals as MAX_RATE_PER has zeros, so a rate with more than that can never fit.
+const MAX_PER_UNIT_DECIMALS =
+  MAX_RATE_DECIMALS + String(MAX_RATE_PER).length - 1;
+
+const decimalsOf = (rate: string) =>
+  (canonicalPrice(rate).split(".")[1] ?? "").length;
 
 const checkRate = (
   key: string,
@@ -77,11 +82,11 @@ const checkRate = (
   const text = textOf(rate);
   const isQuotedLater = isPerUnit && per === undefined;
   const problem = validateRate(text);
-  if (
-    (problem &&
-      !(isQuotedLater && LIMITS_CHECKED_ONCE_QUOTED.includes(problem.code))) ||
-    text === undefined
-  ) {
+  const mayFitOnceQuoted =
+    isQuotedLater &&
+    problem?.code === "too_many_decimals" &&
+    decimalsOf(text ?? "") <= MAX_PER_UNIT_DECIMALS;
+  if ((problem && !mayFitOnceQuoted) || text === undefined) {
     errors.push(
       `${key}: ${problem?.message ?? "Type a plain number, like 0.01"}`,
     );
@@ -167,7 +172,7 @@ const describePer = (per: number, field: ModelPriceFieldDef) =>
 
 const describeQuotedRate = (rate: string) => {
   const [integer, fraction] = rate.split(".");
-  return `$${Number(integer).toLocaleString("en-US")}${
+  return `$${integer.replace(/\B(?=(\d{3})+$)/g, ",")}${
     fraction ? `.${fraction}` : ""
   }`;
 };
