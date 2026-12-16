@@ -412,8 +412,7 @@ export const priceTypeOf = (
 
 export const describePriceType = (tag: PriceTypeTag) => {
   if (tag.kind === "none") return "No price";
-  if (tag.kind === "alias") return `Same as ${tag.target}`;
-  return catalogTypeLabel(tag.type);
+  return catalogTypeLabel(tag.kind === "alias" ? "alias" : tag.type);
 };
 
 const HINT_LABELS: Record<UsageHint, string> = {

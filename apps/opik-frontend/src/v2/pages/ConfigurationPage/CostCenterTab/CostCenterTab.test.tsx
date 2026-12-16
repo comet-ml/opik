@@ -418,9 +418,7 @@ describe("CostCenterTab", () => {
       openRow("acme-llama-70b");
 
       expect(priceInput("Input")).toHaveAttribute("readonly");
-      expect(
-        screen.queryByRole("radio", { name: /^Your (price|model)$/ }),
-      ).toBeNull();
+      expect(screen.queryByRole("radio", { name: "Set prices" })).toBeNull();
       expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
 
@@ -633,16 +631,13 @@ describe("CostCenterTab", () => {
       );
       renderTab(ADMIN);
 
-      expect(rowOf("gpt-4o-mini-2024-07-18")).toHaveTextContent(
-        "Your row gpt-4o-mini",
-      );
+      expect(rowOf("gpt-4o-mini-2024-07-18")).toHaveTextContent("Custom");
       expect(rowOf("gpt-4o-mini-2024-07-18")).not.toHaveTextContent("Opik");
 
       openRow("gpt-4o-mini-2024-07-18");
       expect(
-        within(screen.getByRole("dialog")).getAllByText("Your row gpt-4o-mini")
-          .length,
-      ).toBeGreaterThan(0);
+        within(screen.getByRole("dialog")).getByTestId("model-price-priced-by"),
+      ).toHaveTextContent("Priced by your row gpt-4o-mini (openai)");
     });
 
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
@@ -663,7 +658,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       const row = rowOf("openai/gpt-4o-mini");
-      expect(within(row).getByText("Your price")).toBeVisible();
+      expect(within(row).getByText("Custom")).toBeVisible();
       expect(within(row).getByText("$0.150")).toBeVisible();
       expect(within(row).getByText("$0.500")).toBeVisible();
     });
@@ -721,16 +716,16 @@ describe("CostCenterTab", () => {
           (cell) => cell.textContent,
         );
       expect(shown("gpt-4o")).toEqual(
-        expect.arrayContaining(["Your price", "$2.50", "$8.00"]),
+        expect.arrayContaining(["Custom", "$2.50", "$8.00"]),
       );
       expect(shown("gpt-4o-mini")).toEqual(
-        expect.arrayContaining(["gpt-4o", "$2.50", "$8.00"]),
+        expect.arrayContaining(["Custom", "$2.50", "$8.00"]),
       );
       expect(shown("o9-preview")).toEqual(
         expect.arrayContaining(["Opik", "$30.00", "$120.00"]),
       );
       expect(shown("acme-llama-70b")).toEqual(
-        expect.arrayContaining(["Your model", "$0.600"]),
+        expect.arrayContaining(["Custom", "$0.600"]),
       );
     });
 
@@ -744,24 +739,20 @@ describe("CostCenterTab", () => {
         "claude-sonnet-4-5",
         "gpt-4o-mini",
       ]);
-      expect(within(rowOf("gpt-4o")).getByText("Your price")).toBeVisible();
+      expect(within(rowOf("gpt-4o")).getByText("Custom")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$2.00")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$10.00")).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getAllByText("$0.600"),
       ).toHaveLength(2);
       expect(within(rowOf("gpt-4o-mini")).getByText("Opik")).toBeVisible();
-      expect(
-        within(rowOf("acme-llama-70b")).getByText("Your model"),
-      ).toBeVisible();
+      expect(within(rowOf("acme-llama-70b")).getByText("Custom")).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getByText("Any provider"),
       ).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$3.00")).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$15.00")).toBeVisible();
-      expect(
-        within(rowOf("team-model")).getByText("claude-sonnet-4-5"),
-      ).toBeVisible();
+      expect(within(rowOf("team-model")).getByText("Custom")).toBeVisible();
     });
 
     it("shows the columns saved in this browser", () => {
@@ -890,15 +881,15 @@ describe("CostCenterTab", () => {
           field: "type",
           type: "string",
           operator: "=",
-          value: "custom",
+          value: "default",
         },
       ]);
       renderTab(ADMIN);
 
-      expect(shownModels()).toEqual(["acme-llama-70b"]);
+      expect(shownModels()).toEqual(["claude-sonnet-4-5", "gpt-4o-mini"]);
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your model");
+      ).toHaveTextContent("Opik");
     });
 
     it("starts on Not default when the organization has its own prices", async () => {
@@ -914,7 +905,7 @@ describe("CostCenterTab", () => {
       );
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your organization's");
+      ).toHaveTextContent("Custom");
     });
 
     it("keeps the type filter cleared once the user clears it", async () => {
@@ -970,11 +961,20 @@ describe("CostCenterTab", () => {
         screen.getByRole("button", { name: /^Price from/ }),
         new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
       );
-      fireEvent.click(
-        await screen.findByRole("menuitem", { name: "Your price" }),
-      );
+      expect(
+        (await screen.findAllByRole("menuitem")).map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(["Opik", "Custom"]);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Custom" }));
 
-      await waitFor(() => expect(shownModels()).toEqual(["gpt-4o"]));
+      await waitFor(() =>
+        expect(shownModels()).toEqual([
+          "acme-llama-70b",
+          "gpt-4o",
+          "team-model",
+        ]),
+      );
     });
 
     it("finds models with no provider through the Any provider option", () => {
@@ -1562,7 +1562,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
-      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Your price");
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Custom");
       expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
 
       fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
@@ -1595,7 +1595,7 @@ describe("CostCenterTab", () => {
       openRow("gpt-4o");
       const drawer = screen.getByRole("dialog");
       expect(within(drawer).getAllByText("Opik").length).toBeGreaterThan(0);
-      expect(within(drawer).queryByText("Your price")).toBeNull();
+      expect(within(drawer).queryByText("Custom")).toBeNull();
       expect(
         within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
       ).toBeNull();
@@ -1680,38 +1680,31 @@ describe("CostCenterTab", () => {
 
       openRow("acme-llama-70b");
       expect(
-        screen.queryByRole("radio", { name: "Same as another model" }),
+        screen.queryByRole("radio", { name: "Copy from existing model" }),
       ).toBeNull();
 
       unmount();
       renderTab(ADMIN);
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
 
+      expect(screen.getByRole("radio", { name: "Set prices" })).toBeChecked();
       expect(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      ).toBeChecked();
-      expect(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       ).toBeInTheDocument();
     });
 
-    it("titles a new model by what is being added", () => {
+    it("titles a new model the same whichever way it is priced", () => {
       renderTab(ADMIN);
       const title = () =>
         screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      expect(title()).toBe("New custom model");
+      expect(title()).toBe("New model");
 
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      expect(title()).toBe("New model priced like another");
-
-      fireEvent.click(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      );
-      expect(title()).toBe("New custom model");
+      expect(title()).toBe("New model");
     });
 
     it("names the provider, with its logo when the app has one", () => {
@@ -1733,7 +1726,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       const alias = screen.getByRole("radio", {
-        name: "Same as another model",
+        name: "Copy from existing model",
       });
       act(() => alias.focus());
       fireEvent.click(alias);
@@ -2037,7 +2030,7 @@ describe("CostCenterTab", () => {
       fireEvent.keyDown(provider, { key: "Escape" });
 
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       fireEvent.focus(screen.getByLabelText("On provider"));
       expect(
@@ -2076,22 +2069,19 @@ describe("CostCenterTab", () => {
 
     it("treats a new model with a built-in price as an override of it", async () => {
       renderTab(ADMIN);
-      const title = () =>
-        screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.focus(screen.getByLabelText("Provider"));
       fireEvent.click(await screen.findByRole("option", { name: "openai" }));
       typeModelName("gpt-4o-mini");
 
-      expect(title()).toBe("New override");
       expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent(
         "= 0.00000015 / tok (built-in)",
       );
 
       typeModelName("acme-finetune-v3");
-      expect(title()).toBe("New custom model");
+      expect(screen.getByText(/Empty = no price/)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent("= no price");
     });
 
@@ -2117,15 +2107,13 @@ describe("CostCenterTab", () => {
         ],
       );
       renderTab(ADMIN);
-      const title = () =>
-        screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.focus(screen.getByLabelText("Provider"));
       fireEvent.click(await screen.findByRole("option", { name: "openai" }));
       typeModelName("gpt-4o-mini");
 
-      expect(title()).toBe("New override");
+      expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent(
         "= 0.00000015 / tok (built-in)",
       );
@@ -2194,7 +2182,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
@@ -2211,7 +2199,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
@@ -2230,7 +2218,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       const pricedLike = screen.getByLabelText("Priced like");
       fireEvent.focus(pricedLike);
@@ -2258,7 +2246,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       const modelName = screen.getByLabelText("Model name");
       fireEvent.focus(modelName);
@@ -2282,14 +2270,12 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "gpt-4o" },
       });
-      fireEvent.click(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      );
+      fireEvent.click(screen.getByRole("radio", { name: "Set prices" }));
 
       const modelName = screen.getByLabelText("Model name");
       expect(modelName).toHaveValue("gpt-4o");
@@ -2307,7 +2293,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "team-gpt" },

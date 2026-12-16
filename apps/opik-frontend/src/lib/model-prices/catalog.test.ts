@@ -12,7 +12,6 @@ import {
   matchingNames,
   organizationListOf,
   priceFromTypeOf,
-  pricedByLabelOf,
   providersOf,
   soleProviderOf,
   sortCatalog,
@@ -154,10 +153,10 @@ const API_ENTRIES = [
 ];
 
 describe("catalogTypeLabel", () => {
-  it("names the four types in plain words, and a type a newer backend adds by its own name", () => {
+  it("names a built-in price Opik and anything the organization saved Custom, and a type a newer backend adds by its own name", () => {
     expect(
       ["default", "override", "custom", "alias"].map(catalogTypeLabel),
-    ).toEqual(["Opik", "Your price", "Your model", "Same as another model"]);
+    ).toEqual(["Opik", "Custom", "Custom", "Custom"]);
     expect(catalogTypeLabel("shared")).toBe("Shared");
   });
 });
@@ -568,7 +567,6 @@ describe("filtering and sorting the catalog", () => {
 
     expect(priced[1].pricedByType).toBe("override");
     expect(priceFromTypeOf(priced[1])).toBe("override");
-    expect(pricedByLabelOf(priced[1].pricedBy!)).toBe("Your row gpt-4o-mini");
     expect(
       models(filterCatalog(priced, { filters: [is("type", "Your price")] })),
     ).toEqual(["gpt-4o-mini", "gpt-4o-mini-2024-07-18"]);

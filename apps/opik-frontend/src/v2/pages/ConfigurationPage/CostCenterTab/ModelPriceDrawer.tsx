@@ -2,9 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import uniqBy from "lodash/uniqBy";
 import {
   Calendar,
+  Copy,
   Info,
-  Link2,
   Lock,
+  Pencil,
   Pin,
   PinOff,
   Plus,
@@ -36,7 +37,6 @@ import {
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
-  catalogTypeLabel,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
@@ -105,7 +105,6 @@ import {
 import { FieldEdit } from "./FieldEditPopover";
 import UsageHint from "./UsageHint";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
-import { TYPE_ICON } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
@@ -141,6 +140,8 @@ const MODEL_EMPTY_MESSAGE = "Not in the list. Will be saved as a custom model.";
 const ALIAS_TARGET_EMPTY_MESSAGE =
   "Not in the list. Saving checks that this model has a price.";
 const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
+const SET_PRICES_LABEL = "Set prices";
+const COPY_FROM_MODEL_LABEL = "Copy from existing model";
 const MAX_MODEL_SUGGESTIONS = 50;
 
 const PROVIDER_LABEL_ID = "model-price-provider";
@@ -276,16 +277,6 @@ const DISCARD_MESSAGES = {
   note: "The note you changed here isn't saved yet.",
   pricesAndNote: "The prices and note you changed here aren't saved yet.",
   other: "Your changes here aren't saved yet.",
-};
-
-// Literal classes, so Tailwind finds them: the picked kind takes its tag's colours from the table.
-const TYPE_TOGGLE_ON: Partial<Record<CatalogType, string>> = {
-  override:
-    "data-[state=on]:bg-[var(--tag-yellow-bg)] data-[state=on]:text-[var(--tag-yellow-text)] hover:data-[state=on]:bg-[var(--tag-yellow-bg)] active:data-[state=on]:bg-[var(--tag-yellow-bg)]",
-  custom:
-    "data-[state=on]:bg-[var(--tag-green-bg)] data-[state=on]:text-[var(--tag-green-text)] hover:data-[state=on]:bg-[var(--tag-green-bg)] active:data-[state=on]:bg-[var(--tag-green-bg)]",
-  alias:
-    "data-[state=on]:bg-[var(--tag-blue-bg)] data-[state=on]:text-[var(--tag-blue-text)] hover:data-[state=on]:bg-[var(--tag-blue-bg)] active:data-[state=on]:bg-[var(--tag-blue-bg)]",
 };
 
 type Draft = {
@@ -519,11 +510,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (kind === "fixed" ? findBuiltIn(builtIns, model, provider) : undefined),
     [entry, builtIns, model, provider, kind],
   );
-  // What the table will call the model once it's saved with its own prices.
-  const ownType: CatalogType = findBuiltIn(builtIns, model, provider)
-    ? "override"
-    : "custom";
-  const OwnTypeIcon = TYPE_ICON[ownType];
   const type = entry
     ? typeOf(loaded.row, identityBuiltIn)
     : builtIn
@@ -1125,13 +1111,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
-  const title = entry
-    ? entry.model
-    : kind === "alias"
-      ? "New model priced like another"
-      : type === "override"
-        ? "New override"
-        : "New custom model";
+  const title = entry ? entry.model : "New model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
   const hasRates = customRatesEnabled && kind === "fixed";
   const linePrices = Object.fromEntries(
@@ -1202,7 +1182,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               pricedBy,
               pricedByType: entry?.pricedByType,
             })}
-            label={priceFromLabelOf({ type, row: loaded.row, pricedBy })}
+            label={priceFromLabelOf({ type, pricedBy })}
             tooltip={typeDescriptionOf({
               type,
               pricedBy,
@@ -1223,8 +1203,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        <span>{`Price from ${priceFromLabelOf({ type, row: loaded.row, pricedBy })}`}</span>
-        , <span>{providerLabel}</span>
+        <span>{`Price from ${priceFromLabelOf({ type, pricedBy })}`}</span>,{" "}
+        <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (
@@ -1353,21 +1333,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             variant="secondary"
             className="!-mb-2 !mt-3 w-fit"
           >
-            <ToggleGroupItem
-              value="fixed"
-              size="xs"
-              className={cn("gap-1", TYPE_TOGGLE_ON[ownType])}
-            >
-              <OwnTypeIcon className="size-3.5" />
-              {catalogTypeLabel(ownType)}
+            <ToggleGroupItem value="fixed" size="xs" className="gap-1">
+              <Pencil className="size-3.5" />
+              {SET_PRICES_LABEL}
             </ToggleGroupItem>
-            <ToggleGroupItem
-              value="alias"
-              size="xs"
-              className={cn("gap-1", TYPE_TOGGLE_ON.alias)}
-            >
-              <Link2 className="size-3.5" />
-              {catalogTypeLabel("alias")}
+            <ToggleGroupItem value="alias" size="xs" className="gap-1">
+              <Copy className="size-3.5" />
+              {COPY_FROM_MODEL_LABEL}
               <ExplainerIcon
                 {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_a_model_alias]}
               />

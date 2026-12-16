@@ -70,23 +70,15 @@ describe("typeDescriptionOf", () => {
 });
 
 describe("priceFromLabelOf", () => {
-  it("names the row that prices a default, an alias's target, or the type", () => {
+  it("calls a default one of the organization's rows prices, and anything the organization saved, Custom", () => {
     expect(
       priceFromLabelOf({
         type: "default",
         pricedBy: { model: "gpt-4o-mini", provider: "openai" },
       }),
-    ).toBe("Your row gpt-4o-mini");
-    expect(
-      priceFromLabelOf({
-        type: "alias",
-        row: {
-          model: "ours",
-          kind: "alias",
-          alias_of: { model: "gpt-4o-mini" },
-        },
-      }),
-    ).toBe("gpt-4o-mini");
+    ).toBe("Custom");
+    expect(priceFromLabelOf({ type: "alias" })).toBe("Custom");
+    expect(priceFromLabelOf({ type: "override" })).toBe("Custom");
     expect(priceFromLabelOf({ type: "default" })).toBe("Opik");
   });
 });

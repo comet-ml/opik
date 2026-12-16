@@ -87,7 +87,7 @@ describe("SpanCostBreakdown", () => {
 
     expect(screen.getByText("$0.0000114")).toBeTruthy();
     expect(screen.getByText("This span ran at today's prices.")).toBeTruthy();
-    expect(screen.getByText("Your price")).toBeTruthy();
+    expect(screen.getByText("Custom")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
     expect(screen.getByText("$0.0000006")).toBeTruthy();
     expect(screen.queryByText(/may not add up/)).toBeNull();
@@ -589,7 +589,7 @@ describe("custom rates in the cost breakdown", () => {
       />,
     );
 
-    expect(screen.getByText("Your price")).toBeTruthy();
+    expect(screen.getByText("Custom")).toBeTruthy();
     expect(screen.getByText("Video seconds")).toBeTruthy();
     expect(screen.getByText("8 seconds")).toBeTruthy();
     expect(screen.getByText("$0.1 / second")).toBeTruthy();

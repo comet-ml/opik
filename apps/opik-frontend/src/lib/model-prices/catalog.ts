@@ -39,11 +39,13 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
 export const isCatalogType = (type: string): type is CatalogType =>
   Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
 
+export const CUSTOM_LABEL = "Custom";
+
 export const PRICE_FROM_LABELS: Record<CatalogType, string> = {
   default: "Opik",
-  override: "Your price",
-  custom: "Your model",
-  alias: "Same as another model",
+  override: CUSTOM_LABEL,
+  custom: CUSTOM_LABEL,
+  alias: CUSTOM_LABEL,
 };
 
 // The catalog comes from the backend, which can be newer than this page, so a
@@ -54,7 +56,7 @@ export const catalogTypeLabel = (type: string): string =>
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Your organization's";
+export const NOT_DEFAULT_LABEL = CUSTOM_LABEL;
 
 export interface CatalogEntry {
   key: string;
@@ -295,9 +297,6 @@ export const ANY_PROVIDER_LABEL = "Any provider";
 export const describePricedBy = ({ model, provider }: ModelPriceRowRef) =>
   `Priced by your row ${model} (${provider || ANY_PROVIDER_LABEL})`;
 
-export const pricedByLabelOf = ({ model }: ModelPriceRowRef) =>
-  `Your row ${model}`;
-
 // A default one of the organization's rows prices is listed, and filtered, as that row's type.
 export const priceFromTypeOf = (
   entry: Pick<CatalogEntry, "type" | "pricedBy" | "pricedByType">,
@@ -328,14 +327,15 @@ export interface CatalogFilter {
 // Filters saved in a link or a browser can name a type by any label it has had, and the names the page shows now.
 const TYPE_BY_LABEL: Record<string, string> = {
   default: "default",
+  opik: "default",
   override: "override",
+  "your price": "override",
   custom: "custom",
+  "your model": "custom",
   alias: "alias",
+  "same as another model": "alias",
   "not default": NOT_DEFAULT_TYPE,
-  [NOT_DEFAULT_LABEL.toLowerCase()]: NOT_DEFAULT_TYPE,
-  ...Object.fromEntries(
-    CATALOG_TYPES.map((type) => [PRICE_FROM_LABELS[type].toLowerCase(), type]),
-  ),
+  "your organization's": NOT_DEFAULT_TYPE,
 };
 
 const PRICE_FILTER_FIELDS: Record<string, PriceField> = {
