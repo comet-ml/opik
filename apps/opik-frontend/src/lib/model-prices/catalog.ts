@@ -1,6 +1,7 @@
 import type {
   BuiltInPrice,
   CatalogType,
+  PricedFieldUnit,
   ModelPriceCatalog,
   ModelPriceCatalogEntry,
   ModelPriceList,
@@ -68,6 +69,8 @@ export interface CatalogEntry {
   pricedBy?: ModelPriceRowRef;
   // The type of the row that prices this default, which the page shows it as.
   pricedByType?: CatalogType;
+  // Set for a model Opik bills per second of video or per character, never by its tokens.
+  billedPer?: PricedFieldUnit;
   shadowsBuiltIn?: boolean;
   lastUpdatedAt?: string;
 }
@@ -156,6 +159,28 @@ const builtInPriceOf = (
       }
     : undefined;
 
+// The modes the backend bills with its per-second and per-character calculators, once the price file gives such a
+// price. The catalog doesn't send that price, but a built-in price of one of these with no token price has it.
+const BILLED_PER_MODE: Record<string, PricedFieldUnit> = {
+  video_generation: "second",
+  audio_speech: "character",
+};
+
+const billedPerOf = (
+  entry: ModelPriceCatalogEntry,
+): PricedFieldUnit | undefined => {
+  const unit =
+    entry.mode &&
+    Object.prototype.hasOwnProperty.call(BILLED_PER_MODE, entry.mode)
+      ? BILLED_PER_MODE[entry.mode]
+      : undefined;
+  const builtIn = entry.built_in;
+  if (!unit || !builtIn) return undefined;
+  return PRICE_FIELDS.some((field) => Number(builtIn[field]) > 0)
+    ? undefined
+    : unit;
+};
+
 export const builtInsOf = (entries: CatalogEntry[]): BuiltInPrice[] =>
   entries.flatMap((entry) => (entry.builtIn ? [entry.builtIn] : []));
 
@@ -178,6 +203,7 @@ export const catalogEntriesOf = (
       prices: pricesOf(entry.prices),
       ...(entry.alias_prices && { aliasPrices: pricesOf(entry.alias_prices) }),
       ...(entry.priced_by && { pricedBy: entry.priced_by }),
+      ...(billedPerOf(entry) && { billedPer: billedPerOf(entry) }),
       lastUpdatedAt: row?.last_updated_at ?? row?.created_at ?? undefined,
     };
   });

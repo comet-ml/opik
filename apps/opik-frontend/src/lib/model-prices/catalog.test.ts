@@ -312,6 +312,29 @@ describe("catalogEntriesOf", () => {
     ).not.toHaveProperty("pricedBy");
   });
 
+  it("marks a model Opik bills per second or per character, not one with token prices", () => {
+    const entryOf = (model: string, mode: string, input: string) =>
+      apiEntry({
+        model,
+        provider: "openai",
+        type: "default",
+        mode,
+        built_in: rates({ input_price: input, output_price: input }),
+        prices: rates({ input_price: input, output_price: input }),
+      });
+    const [video, speech, tokenSpeech, chat] = catalogEntriesOf([
+      entryOf("sora-2", "video_generation", "0"),
+      entryOf("tts-1", "audio_speech", "0"),
+      entryOf("gpt-4o-mini-tts", "audio_speech", "0.6"),
+      entryOf("free-chat", "chat", "0"),
+    ]);
+
+    expect(video.billedPer).toBe("second");
+    expect(speech.billedPer).toBe("character");
+    expect(tokenSpeech).not.toHaveProperty("billedPer");
+    expect(chat).not.toHaveProperty("billedPer");
+  });
+
   it("gives an alias its own key next to a model of the same name", () => {
     const keys = catalogEntriesOf([
       defaultOf("gpt-5", "openai"),

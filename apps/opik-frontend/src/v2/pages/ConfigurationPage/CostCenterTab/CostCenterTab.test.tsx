@@ -4648,13 +4648,63 @@ describe("CostCenterTab", () => {
         );
         renderTab(ADMIN);
 
-        expect(fieldCellOf("gpt-4o")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("gpt-4o")).toHaveTextContent(/^\$10$/);
         expect(fieldCellOf("gpt-4o").querySelector("svg")).toBeNull();
-        expect(fieldCellOf("gpt-4o-2024-08-06")).toHaveTextContent("$10.00");
-        expect(fieldCellOf("our-gpt")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("gpt-4o-2024-08-06")).toHaveTextContent(/^\$10$/);
+        expect(fieldCellOf("our-gpt")).toHaveTextContent(/^\$10$/);
         expect(fieldCellOf("our-gpt").querySelector("svg")).not.toBeNull();
         expect(fieldCellOf("acme-llama-70b")).toHaveTextContent("-");
         expect(fieldCellOf("claude-sonnet-4-5")).toHaveTextContent("-");
+      });
+
+      it("shows a model billed per second with no token price, and its field rate in full", () => {
+        const video = {
+          field_key: "video_duration_seconds",
+          label: "Video seconds",
+          category: "video" as const,
+          unit: "second" as const,
+          rate_per: 1,
+          built_in: true,
+        };
+        const sora = {
+          id: "row-9",
+          model: "sora-2",
+          provider: "openai",
+          kind: "fixed" as const,
+          custom_rates: [
+            { field_key: "video_duration_seconds", rate: "0.0083333333" },
+          ],
+        };
+        const soraBuiltIn = { input_price: "0", output_price: "0" };
+        catalogState.current = {
+          ...catalogOf(3, [
+            ...CATALOG.entries.slice(0, 3),
+            {
+              ...overrideEntry(sora, soraBuiltIn, soraBuiltIn),
+              mode: "video_generation",
+            },
+          ]),
+          fields: [WEB_SEARCH],
+          built_in_fields: [video],
+          custom_rates_enabled: true,
+        };
+        window.localStorage.setItem(
+          "cost-center:selected-columns",
+          JSON.stringify([
+            "input_price",
+            "output_price",
+            "field:video_duration_seconds",
+          ]),
+        );
+        renderTab(ADMIN);
+
+        const cells = Array.from(rowOf("sora-2").querySelectorAll("td")).map(
+          (cell) => cell.textContent,
+        );
+        expect(cells).toContain("$0.0083333333");
+        expect(cells).not.toContain("$0.000");
+        expect(cells.filter((cell) => cell === "-")).toHaveLength(2);
+        expect(rowOf("gpt-4o")).toHaveTextContent("$2.00");
       });
 
       it("places a field column after Cache write in a column order saved before it", () => {

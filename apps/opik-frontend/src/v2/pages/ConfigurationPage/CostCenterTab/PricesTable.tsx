@@ -40,7 +40,11 @@ import {
   describeRatePer,
   priceFromTypeOf,
 } from "@/lib/model-prices";
-import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
+import {
+  PRICE_UNIT_SUFFIX,
+  formatExactPrice,
+  formatPrice,
+} from "@/shared/CostBreakdown/format";
 import { priceFromLabelOf, typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
@@ -86,6 +90,21 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
     );
   }
 
+  if (entry.billedPer) {
+    return (
+      <CellWrapper
+        metadata={context.column.columnDef.meta}
+        tableMetadata={context.table.options.meta}
+      >
+        <TooltipWrapper
+          content={`Priced per ${entry.billedPer}, not per token`}
+        >
+          <span className="truncate text-muted-slate">{NO_VALUE}</span>
+        </TooltipWrapper>
+      </CellWrapper>
+    );
+  }
+
   const text = formatPrice(entry.prices[field]) ?? NO_VALUE;
   return (
     <CellWrapper
@@ -109,7 +128,7 @@ const RateCell = (context: CellContext<CatalogEntry, unknown>) => {
     {}) as Partial<RateColumnMeta>;
   const entry = context.row.original;
   const applied = fieldKey ? rateOf?.(entry, fieldKey) : undefined;
-  const text = formatPrice(applied?.rate) ?? NO_VALUE;
+  const text = applied ? formatExactPrice(applied.rate) : NO_VALUE;
 
   return (
     <CellWrapper
