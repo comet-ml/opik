@@ -41,6 +41,7 @@ const SpanPrices: React.FC<SpanPricesProps> = ({
       title={title}
       resolution={resolution}
       lines={breakdown.lines}
+      units={breakdown.units}
       today={breakdown.today}
       spans={{
         total: 1,

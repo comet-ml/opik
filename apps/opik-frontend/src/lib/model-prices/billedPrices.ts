@@ -86,17 +86,23 @@ export const priceBilledSpan = (
   };
 };
 
+export interface GroupSpanResolutions {
+  today?: (ModelPriceResolution | undefined)[];
+  billed?: (ModelPriceResolution | undefined)[];
+}
+
 export const priceBilledGroup = (
   group: ModelCostGroup,
   today: ModelPriceResolution,
   billed?: ModelPriceResolution,
+  spanResolutions: GroupSpanResolutions = {},
 ): BilledGroupPrices => {
-  const current = priceGroup(group, today);
+  const current = priceGroup(group, today, spanResolutions.today);
   const version = sharedCostVersionOf(group.spans);
   if (!billed || version === undefined) {
     return { resolution: today, breakdown: current, check: "today" };
   }
-  const charged = priceGroup(group, billed);
+  const charged = priceGroup(group, billed, spanResolutions.billed);
   const check = checkOf(
     version,
     billed,

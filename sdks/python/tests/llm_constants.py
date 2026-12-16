@@ -97,6 +97,13 @@ LITELLM_BEDROCK_CLAUDE_SONNET = f"bedrock/{BEDROCK_CLAUDE_SONNET}"
 MISTRAL_SMALL = "mistral-small-latest"
 
 # ---------------------------------------------------------------------------
+# Ollama
+# ---------------------------------------------------------------------------
+# A small local model. The integration tests fake the server, but this is
+# still the id the client is called with and the value asserted on the span.
+OLLAMA_LLAMA = "llama3.2"
+
+# ---------------------------------------------------------------------------
 # Together AI
 # ---------------------------------------------------------------------------
 # The integration tests mock the transport and never reach Together, but this

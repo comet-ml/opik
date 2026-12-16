@@ -1149,6 +1149,78 @@ describe("CostCenterTab", () => {
     });
   });
 
+  describe("a row only custom rates price, while they are off", () => {
+    it("can't be saved without a token price, so the rates the server leaves out aren't deleted", () => {
+      catalogState.current = catalogOf(3, [
+        GPT_4O_ENTRY,
+        customEntry({
+          id: "row-9",
+          model: "acme-transcribe",
+          provider: "",
+          kind: "fixed",
+        }),
+      ]);
+      renderTab(ADMIN);
+
+      openRow("acme-transcribe");
+      expect(
+        screen.getByText(/they're this model's only saved prices/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Edited" },
+      });
+
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("saves once it has a token price, and leaves the rates to the server", async () => {
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      catalogState.current = catalogOf(3, [
+        {
+          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
+          row: {
+            id: "row-5",
+            model: "gpt-4o",
+            provider: "openai",
+            kind: "fixed",
+          },
+        },
+        ACME_ENTRY,
+      ]);
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(screen.getByText(/Add a token price to save it/)).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Save changes" }),
+      ).toBeDisabled();
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
+
+      expect(screen.queryByText(/Add a token price to save it/)).toBeNull();
+      expect(
+        screen.getByText(/Saving keeps this model's custom rates/),
+      ).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+      expect(sentRows()).toContainEqual({
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+      });
+    });
+  });
+
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);
@@ -1344,6 +1416,34 @@ describe("CostCenterTab", () => {
         await screen.findByText(/use Opik's built-in price for this model/),
       ).toBeVisible();
       expect(screen.queryByText(/won't have a price/)).toBeNull();
+    });
+
+    it("lists a row that only carries custom rates, while they are off, as the default its spans pay", () => {
+      const ratesOnly = {
+        id: "row-5",
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed" as const,
+      };
+      catalogState.current = catalogOf(3, [
+        {
+          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
+          row: ratesOnly,
+        },
+        ...CATALOG.entries.slice(1, 3),
+      ]);
+      renderTab(ADMIN);
+
+      expect(within(rowOf("gpt-4o")).getByText("Default")).toBeVisible();
+      expect(rowAction("gpt-4o", /^(Delete|Restore)/)).toBeNull();
+
+      openRow("gpt-4o");
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getAllByText("Default").length).toBeGreaterThan(0);
+      expect(within(drawer).queryByText("Override")).toBeNull();
+      expect(
+        within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
+      ).toBeNull();
     });
 
     it("offers no row action for built-in prices or to read-only users", () => {
