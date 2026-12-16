@@ -3124,17 +3124,24 @@ public class SpanDAO {
     }
 
     static boolean repricesSpan(@NonNull SpanUpdate spanUpdate) {
-        return spanUpdate.totalEstimatedCost() == null
-                && (spanUpdate.usage() != null || spanUpdate.model() != null || spanUpdate.provider() != null);
+        return spanUpdate.totalEstimatedCost() == null && changesPricingInputs(spanUpdate);
+    }
+
+    // Blank as the writes read it: they keep the stored model or provider when the update's is blank.
+    private static boolean changesPricingInputs(SpanUpdate spanUpdate) {
+        return spanUpdate.usage() != null || StringUtils.isNotBlank(spanUpdate.model())
+                || StringUtils.isNotBlank(spanUpdate.provider());
     }
 
     private static SpanUpdate withStoredPricingInputs(SpanUpdate spanUpdate, Span storedSpan) {
-        if (spanUpdate.model() == null && spanUpdate.usage() == null && spanUpdate.provider() == null) {
+        if (!changesPricingInputs(spanUpdate)) {
             return spanUpdate;
         }
         return spanUpdate.toBuilder()
-                .model(spanUpdate.model() != null ? spanUpdate.model() : storedSpan.model())
-                .provider(spanUpdate.provider() != null ? spanUpdate.provider() : storedSpan.provider())
+                .model(StringUtils.isNotBlank(spanUpdate.model()) ? spanUpdate.model() : storedSpan.model())
+                .provider(StringUtils.isNotBlank(spanUpdate.provider())
+                        ? spanUpdate.provider()
+                        : storedSpan.provider())
                 .usage(spanUpdate.usage() != null ? spanUpdate.usage() : storedSpan.usage())
                 .build();
     }

@@ -535,4 +535,20 @@ class SpanOrganizationPricesTest {
             assertThat(response.getStatus()).isEqualTo(404);
         }
     }
+
+    @Test
+    void usageUpdateWithABlankModelAndProviderPricesTheStoredOnes() {
+        var trace = createTrace();
+        var updatedAlone = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        var updatedInABatch = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(updatedAlone, updatedInABatch), API_KEY, WORKSPACE_NAME);
+        var update = updateOn(trace).model(" ").provider("").usage(ONE_MILLION_EACH).build();
+
+        spanResourceClient.updateSpan(updatedAlone.id(), update, API_KEY, WORKSPACE_NAME);
+        batchUpdate(Set.of(updatedInABatch.id()), update);
+
+        // The blank model and provider aren't written, so both spans are still priced by the organization's row
+        assertCost(updatedAlone.id(), "11");
+        assertCost(updatedInABatch.id(), "11");
+    }
 }
