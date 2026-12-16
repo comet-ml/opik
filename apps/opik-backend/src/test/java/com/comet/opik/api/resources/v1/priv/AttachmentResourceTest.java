@@ -5,6 +5,7 @@ import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanSearchStreamRequest;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.AttachmentInfo;
@@ -278,6 +279,36 @@ class AttachmentResourceTest {
         var actualPage = spanResourceClient.getByTraceIdAndProject(span.traceId(), span.projectName(),
                 workspaceName, apiKey);
         SpanAssertions.assertSpan(actualPage.content(), List.of(span), USER);
+    }
+
+    @Test
+    @DisplayName("Span search reinjects attachments by default and returns references with strip_attachments")
+    void spanSearchHonorsStripAttachments() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var span = factory.manufacturePojo(Span.class).toBuilder()
+                .input(imagePayload())
+                .output(JsonUtils.readTree("{}"))
+                .metadata(JsonUtils.readTree("{}"))
+                .feedbackScores(null)
+                .build();
+        spanResourceClient.createSpan(span, apiKey, workspaceName);
+        var request = SpanSearchStreamRequest.builder()
+                .projectName(span.projectName())
+                .truncate(false)
+                .build();
+
+        Awaitility.await().pollInterval(500, TimeUnit.MILLISECONDS).untilAsserted(() -> {
+            var actual = spanResourceClient.getStreamAndAssertContent(apiKey, workspaceName, request);
+            SpanAssertions.assertSpan(actual, List.of(span), USER);
+        });
+        var stripped = spanResourceClient.getById(span.id(), workspaceName, apiKey, true);
+        assertThat(stripped.input()).isNotEqualTo(span.input());
+        var actualStripped = spanResourceClient.getStreamAndAssertContent(apiKey, workspaceName,
+                request.toBuilder().stripAttachments(true).build());
+        SpanAssertions.assertSpan(actualStripped, List.of(span.toBuilder().input(stripped.input()).build()), USER);
     }
 
     @Test

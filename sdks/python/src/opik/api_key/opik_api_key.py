@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 from ..logging_messages import (
     PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES,
     PARSE_API_KEY_EMPTY_KEY,
+    PARSE_API_KEY_MALFORMED_ATTRIBUTES,
     PARSE_API_KEY_TOO_MANY_PARTS,
 )
 from .base64_helper import decode_base64
@@ -83,8 +84,15 @@ def parse_api_key(raw_key: str) -> Optional[OpikApiKey]:
     elif size == 2:
         attr_string = parts[1]
         if len(attr_string) > 0:
-            data = decode_base64(attr_string)
-            attributes = json.loads(data)
+            try:
+                attributes = json.loads(decode_base64(attr_string))
+            except ValueError:
+                # Bad base64, non-UTF-8 or invalid JSON: malformed key.
+                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                return None
+            if not isinstance(attributes, dict):
+                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
+                return None
         else:
             # edge case - delimiter found but no encoded JSON afterward
             LOGGER.warning(PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES)

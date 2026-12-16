@@ -1,4 +1,4 @@
-import { changedFields, isSetAside } from "./rows";
+import { changedFields, isPriceEdited, isSetAside, multipliedBy } from "./rows";
 import type { ModelPriceRow } from "./types";
 
 const alias = (model: string, provider: string): ModelPriceRow => ({
@@ -25,6 +25,16 @@ describe("changedFields", () => {
   });
 });
 
+describe("isPriceEdited", () => {
+  it("compares prices as numbers written out, not as typed", () => {
+    expect(isPriceEdited("1.50", "1.5")).toBe(false);
+    expect(isPriceEdited(" 2 ", "2.0")).toBe(false);
+    expect(isPriceEdited("1.5", "1.6")).toBe(true);
+    expect(isPriceEdited(undefined, "")).toBe(false);
+    expect(isPriceEdited(undefined, "0")).toBe(true);
+  });
+});
+
 describe("isSetAside", () => {
   it("is a fixed row that shows no token price and no custom rate", () => {
     const fixed: ModelPriceRow = {
@@ -42,5 +52,15 @@ describe("isSetAside", () => {
       }),
     ).toBe(false);
     expect(isSetAside(alias("gpt-4o-mini", "openai"))).toBe(false);
+  });
+});
+
+describe("multipliedBy", () => {
+  it("multiplies exactly, where float math would drift", () => {
+    expect(0.07 * 3).not.toBe(0.21);
+    expect(multipliedBy("0.07", 3)).toBe("0.21");
+    expect(multipliedBy("0.1", 3)).toBe("0.3");
+    expect(multipliedBy("0.0000000000125", 1_000_000)).toBe("0.0000125");
+    expect(multipliedBy("12", 1000)).toBe("12000");
   });
 });

@@ -9,6 +9,7 @@ import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUs
 import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.api.sorting.SpanSortingFactory;
+import com.comet.opik.domain.cost.BatchPricer;
 import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CostVersion;
@@ -2179,18 +2180,20 @@ public class SpanDAO {
             // deferContextual, so this already runs on subscription and again on a resubscription.
             String nowForBatch = Instant.now().toString();
 
+            // Resolved here, not in the mapper: pricing belongs to this DAO, and the prices were loaded once for
+            // the whole batch before the rows are mapped. The pricer resolves each of the batch's models once.
+            var pricer = CostService.batchPricer(priceLayers);
+            boolean nonNullable = spanColumnsNonNullable();
+            int truncationSize = configuration.getResponseFormatting().getTruncationSize();
             return jsonBulkInsert.insert(
                     SPANS_TABLE,
                     getLogComment("batch_insert_spans", workspaceId, userName, spans.size()),
                     spans,
                     span -> {
-                        // Resolved here, not in the mapper: pricing belongs to this DAO, and the prices were
-                        // loaded once for the whole batch before the rows are mapped.
-                        var cost = costOf(span, priceLayers);
+                        var cost = costOf(span, pricer);
 
                         return SpanJsonRowMapper.toJsonRow(span, userName, workspaceId, nowForBatch, cost.cost(),
-                                cost.version(), spanColumnsNonNullable(),
-                                configuration.getResponseFormatting().getTruncationSize());
+                                cost.version(), nonNullable, truncationSize);
                     });
         });
     }
@@ -3049,6 +3052,10 @@ public class SpanDAO {
 
     // A cost the client sent always wins, even 0, and gets a blank version.
     private SpanCost costOf(Span span, PriceLayers priceLayers) {
+        return costOf(span, CostService.batchPricer(priceLayers));
+    }
+
+    private SpanCost costOf(Span span, BatchPricer pricer) {
         if (span.totalEstimatedCost() != null) {
             return new SpanCost(span.totalEstimatedCost(), "");
         }
@@ -3058,8 +3065,8 @@ public class SpanDAO {
                 : Optional.ofNullable(span.metadata())
                         .map(metadata -> metadata.get("model"))
                         .map(JsonNode::asText).orElse("");
-        var priced = CostService.price(model, span.provider(), span.usage(), span.metadata(), priceLayers);
-        return new SpanCost(priced.cost(), CostVersion.of(priced, priceLayers, span.usage()));
+        var priced = pricer.price(model, span.provider(), span.usage(), span.metadata());
+        return new SpanCost(priced.cost(), CostVersion.of(priced, pricer.layers(), span.usage()));
     }
 
     // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is

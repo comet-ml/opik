@@ -150,9 +150,11 @@ class SpanCostCalculator {
                 uncached(usage.audioPromptTokens(), usage.cachedAudioTokens()), uncachedTokens);
         long imagePromptTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(),
                 uncached(usage.imagePromptTokens(), usage.cachedImageTokens()), uncachedTokens - audioPromptTokens);
-        // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
+        // A reported text count is used as sent, capped at what cache, audio and image leave, and never negative.
+        long remainingPromptTokens = uncachedTokens - audioPromptTokens - imagePromptTokens;
         long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                .orElse(uncachedTokens - audioPromptTokens - imagePromptTokens));
+                .map(reported -> Math.min(reported, remainingPromptTokens))
+                .orElse(remainingPromptTokens));
         long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
                 ? usage.audioCompletionTokens()
                 : 0;

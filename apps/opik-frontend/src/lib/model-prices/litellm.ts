@@ -1,7 +1,19 @@
-import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceFieldDef,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal } from "./rows";
+import { canonicalPrice, isDecimal, shiftDecimalLeft } from "./rows";
 import { MAX_DECIMALS } from "./validation";
+import {
+  CUSTOM_RATES_KEY,
+  RatedUpload,
+  SKIPPED_RATES_NOTE,
+  readUploadedRates,
+  resolveUploadedRates,
+} from "./uploadRates";
 
 export const LITELLM_KEYS: Record<PriceField, string> = {
   input_price: "input_cost_per_token",
@@ -14,20 +26,12 @@ export const LITELLM_KEYS: Record<PriceField, string> = {
 export const perTokenToPerMillion = (perToken: number, decimals = 12): string =>
   canonicalPrice(Number((perToken * 1e6).toPrecision(12)).toFixed(decimals));
 
-const shiftLeft = (digits: string, places: number) => {
-  const [integer, fraction = ""] = digits.split(".");
-  const padded = integer.padStart(places + 1, "0");
-  const head = padded.slice(0, padded.length - places);
-  const tail = padded.slice(padded.length - places) + fraction;
-  return canonicalPrice(`${head}.${tail}`);
-};
-
 export const perMillionToPerToken = (perMillion?: string | null): string => {
   const canonical = canonicalPrice(perMillion);
   if (!canonical || !isDecimal(canonical) || canonical.startsWith("-")) {
     return "";
   }
-  return shiftLeft(canonical, 6);
+  return shiftDecimalLeft(canonical, 6);
 };
 
 // No model bills less than a tenth of a cent per 1M tokens, while a per-token
@@ -169,6 +173,8 @@ export interface LiteLlmUpload {
   rows: ModelPriceRow[];
   errors: string[];
   notes?: string[];
+  // Fields the file's custom rates need that the organization doesn't have yet, saved with the rows.
+  newFields?: ModelPriceFieldDef[];
 }
 
 const describeZeroCachePrices = (count: number) =>
@@ -214,7 +220,10 @@ const entriesOf = (json: string): [string, unknown][] => {
   return entries;
 };
 
-export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
+export const parseLiteLlmUpload = (
+  text: string,
+  fields?: ModelPriceFieldDef[],
+): LiteLlmUpload => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -234,7 +243,9 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
   }
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
+  const rated: RatedUpload[] = [];
   let zeroCachePrices = 0;
+  let skippedRates = false;
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
@@ -275,15 +286,38 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
     if (typeof entry.note === "string" && entry.note.trim()) {
       row.note = entry.note.trim();
     }
+    // A model left without custom_rates keeps its saved rates.
+    if (entry[CUSTOM_RATES_KEY] !== undefined) {
+      const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
+      if (!fields) {
+        skippedRates ||= read.rates.length > 0 || read.errors.length > 0;
+      } else if (read.errors.length) {
+        read.errors.forEach((error) => errors.push(`${model}: ${error}.`));
+        return;
+      } else {
+        rated.push({ row, where: model, rates: read.rates });
+        priced ||= read.rates.length > 0;
+      }
+    }
     if (priced) {
       rows.push(row);
     } else {
       errors.push(`${model}: no price fields found.`);
     }
   });
+  const resolved = fields
+    ? resolveUploadedRates(
+        rated.filter(({ row }) => rows.includes(row)),
+        fields,
+      )
+    : undefined;
   return {
     rows,
-    errors,
-    notes: zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : [],
+    errors: [...errors, ...(resolved?.errors ?? [])],
+    notes: [
+      ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
+      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
+    ],
+    newFields: resolved?.newFields ?? [],
   };
 };

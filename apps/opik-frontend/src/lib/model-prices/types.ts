@@ -126,6 +126,10 @@ export interface ModelPriceRowRef {
 export interface ModelPriceCatalog {
   version: number;
   entries: ModelPriceCatalogEntry[];
+  // As on ModelPriceList: absent when custom rates are off for the organization.
+  fields?: ModelPriceFieldDef[] | null;
+  built_in_fields?: ModelPriceFieldDef[] | null;
+  custom_rates_enabled?: boolean;
 }
 
 export interface ModelPriceReplace {

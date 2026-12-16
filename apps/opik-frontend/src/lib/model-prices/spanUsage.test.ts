@@ -637,6 +637,26 @@ describe("readSpanUsage", () => {
     },
   );
 
+  it("flags the image tokens gpt-image-1 reports under its own details keys", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "input_tokens",
+          500,
+          "output_tokens",
+          4160,
+          "input_tokens_details.text_tokens",
+          50,
+          "input_tokens_details.image_tokens",
+          450,
+          "output_tokens_details.image_tokens",
+          4160,
+        ),
+        "openai",
+      ).hints,
+    ).toEqual(["image"]);
+  });
+
   it("flags only the modalities Bedrock has rates for", () => {
     expect(
       readSpanUsage(

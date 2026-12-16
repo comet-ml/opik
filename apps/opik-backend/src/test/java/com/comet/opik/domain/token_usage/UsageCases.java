@@ -195,6 +195,12 @@ public final class UsageCases {
                                 200),
                         openAi("responses").promptTokens(1500).cachedTokens(1000).completionTokens(300)
                                 .reasoningTokens(200).totalTokens(1800).build()),
+                new UsageCase("Images API (gpt-image-1), image tokens under its own details keys", "openai",
+                        usage("input_tokens", 500, "output_tokens", 4160, "total_tokens", 4660,
+                                "input_tokens_details.text_tokens", 50, "input_tokens_details.image_tokens", 450,
+                                "output_tokens_details.image_tokens", 4160),
+                        openAi("responses").promptTokens(500).imagePromptTokens(450).completionTokens(4160)
+                                .imageCompletionTokens(4160).totalTokens(4660).textPromptTokens(50L).build()),
                 new UsageCase("OpenAI Agents SDK, request count ignored", "openai",
                         usage("requests", 2, "input_tokens", 1500, "output_tokens", 300, "total_tokens", 1800,
                                 "input_tokens_details.cached_tokens", 500, "output_tokens_details.reasoning_tokens", 0),

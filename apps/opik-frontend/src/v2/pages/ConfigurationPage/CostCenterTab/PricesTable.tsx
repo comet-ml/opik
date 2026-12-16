@@ -15,7 +15,6 @@ import DataTableNoMatchingData from "@/shared/DataTableNoData/DataTableNoMatchin
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
 import CellTooltipWrapper from "@/shared/DataTableCells/CellTooltipWrapper";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import ColoredTag from "@/shared/ColoredTag/ColoredTag";
 import { getCellTagSize, TAG_SIZE_MAP } from "@/constants/shared";
 import TextCell from "@/shared/DataTableCells/TextCell";
 import TimeCell from "@/shared/DataTableCells/TimeCell";
@@ -24,24 +23,24 @@ import {
   generatePinColumDef,
 } from "@/shared/DataTable/utils";
 import PriceRowActionsCell, { PriceRowActions } from "./PriceRowActionsCell";
+import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
+import PriceFromHeader from "./PriceFromHeader";
 import { convertColumnDataToColumn } from "@/lib/table";
 import { cn } from "@/lib/utils";
 import { COLUMN_PIN_ID, COLUMN_TYPE, ColumnData } from "@/types/shared";
 import {
   ANY_PROVIDER_LABEL,
-  catalogTypeLabel,
+  AppliedRate,
   CatalogEntry,
+  ModelPriceFieldDef,
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
   describeAliasTarget,
+  describeRatePer,
 } from "@/lib/model-prices";
-import {
-  PRICE_UNIT_SUFFIX,
-  formatPrice,
-  typeTagVariantOf,
-} from "@/shared/CostBreakdown/format";
-import { typeDescriptionOf } from "./format";
+import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
+import { priceFromLabelOf, typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
 const ICON_COLUMN_SIZE = 32;
@@ -53,9 +52,9 @@ const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
       metadata={context.column.columnDef.meta}
       tableMetadata={context.table.options.meta}
     >
-      <ColoredTag
-        label={catalogTypeLabel(entry.type)}
-        variant={typeTagVariantOf(entry.type)}
+      <PriceFromTag
+        type={entry.type}
+        label={priceFromLabelOf(entry)}
         tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
       />
@@ -99,6 +98,41 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
   );
 };
 
+type RateColumnMeta = {
+  fieldKey: string;
+  rateOf: (entry: CatalogEntry, fieldKey: string) => AppliedRate | undefined;
+};
+
+const RateCell = (context: CellContext<CatalogEntry, unknown>) => {
+  const { fieldKey, rateOf } = (context.column.columnDef.meta?.custom ??
+    {}) as Partial<RateColumnMeta>;
+  const entry = context.row.original;
+  const applied = fieldKey ? rateOf?.(entry, fieldKey) : undefined;
+  const text = formatPrice(applied?.rate) ?? NO_VALUE;
+
+  return (
+    <CellWrapper
+      metadata={context.column.columnDef.meta}
+      tableMetadata={context.table.options.meta}
+    >
+      {applied?.viaAlias && entry.row ? (
+        <TooltipWrapper
+          content={`Priced like ${describeAliasTarget(entry.row)}`}
+        >
+          <span className="flex min-w-0 items-center gap-1 text-muted-slate">
+            <Link2 className="size-3 shrink-0" />
+            <span className="truncate">{text}</span>
+          </span>
+        </TooltipWrapper>
+      ) : (
+        <CellTooltipWrapper content={text}>
+          <span className="truncate">{text}</span>
+        </CellTooltipWrapper>
+      )}
+    </CellWrapper>
+  );
+};
+
 const NoteCell = (context: CellContext<CatalogEntry, unknown>) => {
   const note = context.getValue<string | undefined>();
   return (
@@ -132,11 +166,12 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   },
   {
     id: "type",
-    label: "Type",
+    label: "Price from",
+    header: PriceFromHeader as never,
     type: COLUMN_TYPE.category,
-    accessorFn: (entry) => catalogTypeLabel(entry.type),
+    accessorFn: (entry) => priceFromLabelOf(entry),
     cell: TypeCell as never,
-    size: 100,
+    size: 170,
   },
   ...PRICE_FIELDS.map((field) => ({
     id: field,
@@ -163,6 +198,44 @@ export const PRICE_COLUMNS: ColumnData<CatalogEntry>[] = [
   },
 ];
 
+export const fieldColumnId = (fieldKey: string) => `field:${fieldKey}`;
+
+export const withFieldColumns = (
+  fields: ModelPriceFieldDef[],
+  rateOf: RateColumnMeta["rateOf"],
+): ColumnData<CatalogEntry>[] => {
+  const fieldColumns = fields.map((field): ColumnData<CatalogEntry> => ({
+    id: fieldColumnId(field.field_key),
+    label: `${field.label} /${describeRatePer(field.rate_per, field.unit)}`,
+    type: COLUMN_TYPE.cost,
+    accessorFn: (entry) => rateOf(entry, field.field_key)?.rate,
+    cell: RateCell as never,
+    customMeta: { fieldKey: field.field_key, rateOf },
+    size: 160,
+  }));
+  const at = PRICE_COLUMNS.findIndex(({ id }) => id === "cache_write_price");
+  return [
+    ...PRICE_COLUMNS.slice(0, at + 1),
+    ...fieldColumns,
+    ...PRICE_COLUMNS.slice(at + 1),
+  ];
+};
+
+// A saved order predates the fields added since, which would otherwise land after Last updated and Note.
+export const withFieldColumnsOrder = (
+  order: string[],
+  columns: ColumnData<CatalogEntry>[],
+) => {
+  const missing = columns
+    .map(({ id }) => id)
+    .filter((id) => id.startsWith("field:") && !order.includes(id));
+  if (!missing.length) return order;
+  const at = order.indexOf("cache_write_price") + 1;
+  return at > 0
+    ? [...order.slice(0, at), ...missing, ...order.slice(at)]
+    : [...order, ...missing];
+};
+
 export const DEFAULT_SELECTED_COLUMNS = [
   "provider",
   "type",
@@ -180,6 +253,7 @@ const COLUMN_PINNING: ColumnPinningState = {
 
 type PricesTableProps = {
   entries: CatalogEntry[];
+  priceColumns: ColumnData<CatalogEntry>[];
   selectedColumns: string[];
   columnsOrder: string[];
   columnsWidth: ColumnSizingState;
@@ -193,10 +267,12 @@ type PricesTableProps = {
   onClearFilters: () => void;
   canEdit: boolean;
   onRemove: (entry: CatalogEntry) => void;
+  customRatesEnabled: boolean;
 };
 
 const PricesTable: React.FC<PricesTableProps> = ({
   entries,
+  priceColumns,
   selectedColumns,
   columnsOrder,
   columnsWidth,
@@ -210,6 +286,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
   onClearFilters,
   canEdit,
   onRemove,
+  customRatesEnabled,
 }) => {
   const columns = useMemo<ColumnDef<CatalogEntry>[]>(
     () => [
@@ -219,7 +296,7 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
-      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(PRICE_COLUMNS, {
+      ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(priceColumns, {
         selectedColumns,
         columnsOrder,
       }),
@@ -228,14 +305,24 @@ const PricesTable: React.FC<PricesTableProps> = ({
             {
               ...generateActionsColumDef<CatalogEntry>({
                 cell: PriceRowActionsCell as never,
-                customMeta: { onRemove } satisfies PriceRowActions,
+                customMeta: {
+                  onRemove,
+                  customRatesEnabled,
+                } satisfies PriceRowActions,
               }),
               size: ICON_COLUMN_SIZE,
             },
           ]
         : []),
     ],
-    [selectedColumns, columnsOrder, canEdit, onRemove],
+    [
+      priceColumns,
+      selectedColumns,
+      columnsOrder,
+      canEdit,
+      onRemove,
+      customRatesEnabled,
+    ],
   );
 
   const rowPinning = useMemo<RowPinningState>(

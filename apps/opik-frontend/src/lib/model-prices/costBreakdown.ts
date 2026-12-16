@@ -266,11 +266,28 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
   return Array.from(byKey.values());
 };
 
-export const hasCustomRates = (
+// A rate on one of these replaces that slice's rate inside the token cost: the backend takes the slice's tokens out of
+// the text tokens they're part of, and sends no unit line for it.
+const TOKEN_SLICES: Record<string, { field: PriceField; name: string }> = {
+  audio_input_tokens: { field: "input_price", name: "audio" },
+  audio_output_tokens: { field: "output_price", name: "audio" },
+  reasoning_tokens: { field: "output_price", name: "reasoning" },
+};
+
+export const tokenSliceOf = (fieldKey: string) =>
+  Object.prototype.hasOwnProperty.call(TOKEN_SLICES, fieldKey)
+    ? TOKEN_SLICES[fieldKey]
+    : undefined;
+
+export const hasUnitRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
   Boolean(resolution.unit_lines?.length) ||
-  Boolean(pricingRowOf(resolution)?.custom_rates?.length);
+  Boolean(
+    pricingRowOf(resolution)?.custom_rates?.some(
+      (rate) => !tokenSliceOf(rate.field_key),
+    ),
+  );
 
 const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
