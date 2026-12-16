@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from opik.evaluation.metrics import JudgeHumanAgreement
@@ -70,6 +71,30 @@ def test_score__judge_contradicts_unanimous_humans__negative_score():
     assert result.value == pytest.approx(-1.0)
 
 
+def test_score__judge_closer_than_humans_to_each_other__above_one():
+    # Pooled labels: 4 p and 8 f. R = 2/3, 1/3, 1/3; C = 1/2, 0, 0; D = 1/4, 0, 0.
+    # Weights 1/6, 1/3, 1/3. HCA = (1/6 * 5/12 + 2 * 1/9) / (1/36 + 2 * 1/9) = 11/9.
+    result = _metric().score(
+        judge_labels=["p", "f", "f"],
+        human_labels=[["p", "p", "p", "f"], ["f"] * 4, ["f"] * 4],
+    )
+    assert result.value == pytest.approx(11 / 9)
+
+
+def test_score__numpy_arrays__same_result_as_lists():
+    judge = ["pass", "fail"] * 3
+    humans = [["pass", "pass"], ["fail", "fail"]] * 3
+    expected = _metric().score(judge_labels=judge, human_labels=humans).value
+    as_arrays = _metric().score(
+        judge_labels=np.array(judge), human_labels=np.array(humans)
+    )
+    as_item_arrays = _metric().score(
+        judge_labels=judge, human_labels=[np.array(h) for h in humans]
+    )
+    assert as_arrays.value == pytest.approx(expected)
+    assert as_item_arrays.value == pytest.approx(expected)
+
+
 def test_score__judge_matches_unanimous_humans__can_replace_one():
     humans = [["pass", "pass", "pass"]] * 60 + [["fail", "fail", "fail"]] * 60
     judge = ["pass"] * 60 + ["fail"] * 60
@@ -87,6 +112,13 @@ def test_score__fewer_items_than_min_items__no_replacement_decision():
     assert result.metadata["can_replace_a_human"] is None
     assert result.metadata["difference_lower_bound"] is None
     assert result.metadata["n_items"] == 2
+
+
+@pytest.mark.parametrize("min_items,decided", [(12, True), (13, False)])
+def test_score__exactly_min_items__replacement_decided(min_items, decided):
+    judge, humans = _spread_dataset()
+    result = _metric(min_items=min_items).score(judge_labels=judge, human_labels=humans)
+    assert (result.metadata["can_replace_a_human"] is not None) is decided
 
 
 def _spread_dataset():
@@ -112,7 +144,7 @@ def test_score__margin_either_side_of_lower_bound__decides_replacement(
     assert result.metadata["can_replace_a_human"] is expected
 
 
-def test_score__higher_confidence_level__lower_bound_not_higher():
+def test_score__higher_confidence_level__lower_bound_lower():
     judge, humans = _spread_dataset()
     bounds = [
         _metric(min_items=2, confidence_level=level)
@@ -120,7 +152,7 @@ def test_score__higher_confidence_level__lower_bound_not_higher():
         .metadata["difference_lower_bound"]
         for level in (0.8, 0.99)
     ]
-    assert bounds[1] <= bounds[0]
+    assert bounds[1] < bounds[0]
 
 
 def test_score__same_labels__same_result():
@@ -159,9 +191,16 @@ def test_init__invalid_argument__raises_value_error(kwargs, message):
         (["pass", "pass", "fail"], ["pass", "pass", "fail"], "one list of human"),
         (["a", "b"], [1, 2], "one list of human"),
         ("ab", [["a", "a"], ["b", "b"]], "not strings"),
+        (5, [["a", "a"]], "not strings"),
         (["a"], [["a", "a"]], "random reference"),
         (["a", "b"], [["a", "a"], ["a", "a"]], "random reference"),
         (["a", "b"], [["a", "b"], ["b", "a"]], "random reference"),
+        # Exactly zero weight on every item, though rounding leaves R - C near 1e-16.
+        (
+            ["a", "a", "c", "c"],
+            [["a", "c", "a"], ["b", "a", "a"], ["c", "b", "c"], ["c", "c", "a"]],
+            "random reference",
+        ),
     ],
 )
 def test_score__invalid_input__raises_with_reason(judge, humans, message):
@@ -176,3 +215,11 @@ def test_score__invalid_input__raises_with_reason(judge, humans, message):
 def test_score__ordinal_scale_with_non_numeric_labels__raises(judge, humans):
     with pytest.raises(MetricComputationError, match="numeric labels"):
         _metric(scale="ordinal").score(judge_labels=judge, human_labels=humans)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_score__ordinal_scale_with_non_finite_rating__raises(bad):
+    with pytest.raises(MetricComputationError, match="finite ratings"):
+        _metric(scale="ordinal").score(
+            judge_labels=[1, bad, 3], human_labels=[[1, 1], [2, 2], [3, 3]]
+        )

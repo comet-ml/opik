@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import numbers
 import random
 from collections import Counter
@@ -10,6 +11,9 @@ from typing import Any, Hashable, List, Literal, Optional, Sequence
 from opik.evaluation.metrics.base_metric import BaseMetric
 from opik.evaluation.metrics.score_result import ScoreResult
 from opik.exceptions import MetricComputationError
+
+# Differences in R_i - C_i smaller than this are rounding, not human agreement.
+_WEIGHT_TOLERANCE = 1e-12
 
 _SHAPE_HINT = (
     "human_labels must hold one list of human labels per item, for example "
@@ -30,19 +34,19 @@ class JudgeHumanAgreement(BaseMetric):
     ``CorpusBLEU``, rather than using it per item in ``evaluate``. A single item
     never has human agreement above the random reference, so it always raises.
 
-    The score is the human-centered agreement (HCA, Eq. 8 in He et al.). For each
+    The score is the Human-Ceiling Agreement (HCA, Eq. 8 in He et al.). For each
     item ``i`` it uses three average distances: ``D_i`` between the judge and each
     human, ``C_i`` between distinct humans, and ``R_i`` between each human and a
     random scorer that draws labels from the overall frequency of the human labels
     across all items. Each item is weighted by ``w_i = max(0, R_i - C_i)``, so
     items where humans agree no better than the random scorer drop out and items
-    with strong consensus count more::
+    with strong consensus count more. Differences below ``1e-12`` count as zero, so
+    floating-point rounding cannot create a weight::
 
         HCA = sum(w_i * (R_i - D_i)) / sum(w_i * (R_i - C_i))
 
     ``1.0`` means the judge is as close to the humans as they are to each other.
-    ``0.0`` means it is only as close as the random scorer above, which draws
-    labels from the overall human label frequencies. The score is
+    ``0.0`` means it is only as close as the random scorer above. The score is
     not bounded to ``[0, 1]``: it is negative when the judge is further from the
     humans than the random scorer, and above ``1.0`` when it is closer to them than
     they are to each other.
@@ -161,7 +165,12 @@ class JudgeHumanAgreement(BaseMetric):
                 sum(p * sum(distance(c, h) for h in humans) / n for c, p in frequencies)
             )
 
-        weights = [max(0.0, r - c) for r, c in zip(random_distances, human_distances)]
+        weights = [
+            r - c if r - c > _WEIGHT_TOLERANCE else 0.0
+            for r, c in zip(random_distances, human_distances)
+        ]
+        # Wherever w_i is positive it equals R_i - C_i, so this is the
+        # denominator of Eq. 8, sum(w_i * (R_i - C_i)).
         denominator = sum(w * w for w in weights)
         if denominator <= 0.0:
             raise MetricComputationError(
@@ -193,7 +202,7 @@ class JudgeHumanAgreement(BaseMetric):
             reason=(
                 f"Mean distance to the humans: judge {judge_distance:.3f}, other "
                 f"humans {human_distance:.3f}, random scorer {random_distance:.3f}; "
-                f"human-centered agreement {hca:.3f}."
+                f"Human-Ceiling Agreement {hca:.3f}."
             ),
             metadata={
                 "judge_distance": judge_distance,
@@ -218,12 +227,10 @@ class JudgeHumanAgreement(BaseMetric):
             raise MetricComputationError(
                 "judge_labels and human_labels are both required."
             )
-        if isinstance(judge_labels, (str, bytes)) or isinstance(
-            human_labels, (str, bytes)
-        ):
+        if not _is_label_list(judge_labels) or not _is_label_list(human_labels):
             raise MetricComputationError(
-                "judge_labels and human_labels must be lists, not strings. "
-                + _SHAPE_HINT
+                "judge_labels and human_labels must be lists or arrays, not strings "
+                "or single values. " + _SHAPE_HINT
             )
         for labels in human_labels:
             if labels is None:
@@ -231,7 +238,7 @@ class JudgeHumanAgreement(BaseMetric):
                     "Every item needs at least two human labels to measure human "
                     "agreement."
                 )
-            if isinstance(labels, (str, bytes)) or not isinstance(labels, Sequence):
+            if not _is_label_list(labels):
                 raise MetricComputationError(_SHAPE_HINT)
         if len(judge_labels) != len(human_labels):
             raise MetricComputationError(
@@ -249,6 +256,11 @@ class JudgeHumanAgreement(BaseMetric):
                 raise MetricComputationError(
                     'scale="ordinal" needs numeric labels, such as ratings from 1 to 5.'
                 )
+            if not all(math.isfinite(float(label)) for label in labels):  # type: ignore[arg-type]
+                raise MetricComputationError(
+                    'scale="ordinal" needs finite ratings; NaN or infinite values '
+                    "usually mean a missing rating."
+                )
 
 
 def _nominal_distance(a: Hashable, b: Hashable) -> float:
@@ -257,6 +269,15 @@ def _nominal_distance(a: Hashable, b: Hashable) -> float:
 
 def _ordinal_distance(a: Any, b: Any) -> float:
     return float(abs(a - b))
+
+
+def _is_label_list(value: Any) -> bool:
+    """A list, tuple or array of labels: indexable with a length, not a string."""
+    return (
+        not isinstance(value, (str, bytes))
+        and hasattr(value, "__len__")
+        and hasattr(value, "__getitem__")
+    )
 
 
 def _is_number(value: Any) -> bool:
