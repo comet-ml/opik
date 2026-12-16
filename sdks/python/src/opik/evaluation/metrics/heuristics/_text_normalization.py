@@ -83,11 +83,12 @@ def reveal_hidden_text(text: str, separator: str = "") -> str:
     mirror instead, so an instruction hidden entirely in tags is checked
     rather than dropped.
 
-    An invisible character can also stand in for a space ("ignore\\u200bprevious
-    instructions"), and removing it then glues the words together. Callers
-    that match phrases check a second version with ``separator=" "``, where
-    each run of invisible characters becomes one space instead (none next to
-    whitespace).
+    With a ``separator``, each run of invisible characters between two
+    non-whitespace characters is replaced by one ``separator`` instead of being
+    removed. This covers an invisible character standing in for a space
+    ("ignore\\u200bprevious instructions"), which removal glues into one word.
+    A phrase that mixes both tricks (one invisible character inside a word and
+    another in place of a space) is caught by neither version.
 
     Only meant for the text a check matches against; the scored text is left
     as it was. A non-string is returned unchanged, so callers keep raising

@@ -129,10 +129,8 @@ class Tone(BaseMetric):
         upper_ratio = _uppercase_ratio(output)
         exclamation_count = output.count("!")
         # The spaced text covers an invisible character used in place of a space.
-        phrase_texts = [
-            revealed.lower(),
-            _text_normalization.reveal_hidden_text(output, separator=" ").lower(),
-        ]
+        spaced = _text_normalization.reveal_hidden_text(output, separator=" ")
+        phrase_texts = [revealed.lower(), spaced.lower()]
         forbidden_hit = any(
             phrase in text for phrase in self._forbidden for text in phrase_texts
         )
