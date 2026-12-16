@@ -240,6 +240,32 @@ class ModelPriceMergerTest {
     }
 
     @Test
+    void rateOnAFieldSavedOnABilledTokenKeyPricesNothing() {
+        var imageTokens = pricedField("image.output_tokens", PricedFieldUnit.TOKEN);
+        var webSearches = pricedField("web_search_requests", PricedFieldUnit.REQUEST);
+        var imageRate = CustomRate.builder().fieldKey(imageTokens.fieldKey()).rate(randomPerMillion()).build();
+        var webSearchRate = CustomRate.builder().fieldKey(webSearches.fieldKey()).rate(randomPerMillion()).build();
+        var row = fixedRow().customRates(List.of(imageRate, webSearchRate)).build();
+        var layers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(10), 1, List.of(row),
+                List.of(imageTokens, webSearches));
+
+        ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row, layers);
+
+        // Opik bills image tokens itself, so a field saved on them before that would bill them twice
+        assertThat(merged.unitRates()).containsExactly(webSearches.unitRate(webSearchRate));
+    }
+
+    private static ModelPriceField pricedField(String fieldKey, PricedFieldUnit unit) {
+        return ModelPriceField.builder()
+                .fieldKey(fieldKey)
+                .label(RandomStringUtils.secure().nextAlphanumeric(10))
+                .category(PricedFieldCategory.OTHER)
+                .unit(unit)
+                .ratePer(1)
+                .build();
+    }
+
+    @Test
     void customAudioRateIsFlatAboveAPromptTier() {
         var tier = ModelPrice.PromptTier.builder()
                 .threshold(200_000)
