@@ -74,6 +74,7 @@ class OpikConfigurator:
         announce: Optional[Announce] = None,
         report_configured: Optional[ReportConfigured] = None,
         connection_only: bool = False,
+        needs_api_key: Optional[Callable[[str], bool]] = None,
     ):
         self.api_key = api_key
         self.workspace = workspace
@@ -93,6 +94,9 @@ class OpikConfigurator:
         # MCP server), not configuring this SDK. The answers reach it through
         # `assistant_setup`.
         self.connection_only = connection_only
+        # Asked with a self-hosted Comet's base URL, which is then the first question:
+        # an MCP client signs in to some of them without a key.
+        self._needs_api_key = needs_api_key
         self._saved = False
 
         # Handle URL
@@ -173,6 +177,12 @@ class OpikConfigurator:
         Configure the non-local Opik instance by handling API key and workspace settings.
         Non-local means both cloud and onprem.
         """
+        if self._needs_api_key is not None:
+            self._ask_for_url()
+            if not self._needs_api_key(self.base_url):
+                self.workspace = config.OPIK_WORKSPACE_DEFAULT_NAME
+                return
+
         # Handle API key: get or prompt for one if needed
         update_config_with_api_key = self._set_api_key()
 
@@ -372,7 +382,11 @@ class OpikConfigurator:
             user_input_api_key = getpass.getpass("  Opik API key: ")
 
             extracted_base_url = _extract_base_url_from_api_key(user_input_api_key)
-            if extracted_base_url is None and self.self_hosted_comet:
+            if (
+                extracted_base_url is None
+                and self.self_hosted_comet
+                and self._needs_api_key is None
+            ):
                 self._ask_for_url()
 
             current_iteration_url = extracted_base_url or self.base_url

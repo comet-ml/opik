@@ -157,12 +157,9 @@ def _flag_params(
     # Checked now, so a script or an agent sees it in the exit status.
     if api_key is None and (
         local_server
-        or mcp_detection.detect_hosted_mcp_server(
-            base_url=base_url,
-            api_url=api_url,
-            check_tls_certificate=opik_config.OpikConfig().check_tls_certificate,
+        or not _runs_hosted_mcp_server(
+            base_url, opik_config.OpikConfig().check_tls_certificate
         )
-        is None
     ):
         needs_local_server = (
             "--local-server asks for a local MCP server"
@@ -175,6 +172,16 @@ def _flag_params(
             "not set."
         )
     return _named_opik(api_url, api_key=api_key, workspace=workspace)
+
+
+def _runs_hosted_mcp_server(base_url: str, check_tls_certificate: bool) -> bool:
+    """Whether the Comet platform at ``base_url`` runs one, so no API key is needed."""
+    hosted_mcp_url = mcp_detection.detect_hosted_mcp_server(
+        base_url=base_url,
+        api_url=urllib.parse.urljoin(base_url, "opik/api/"),
+        check_tls_certificate=check_tls_certificate,
+    )
+    return hosted_mcp_url is not None
 
 
 #: The variables that take precedence over ~/.opik.config for which Opik to use.
@@ -504,8 +511,16 @@ def run_configure(
                 params = _opik_cloud_params()
             else:
                 stage = "credentials"
+                check_tls_certificate = saved is None or saved.check_tls_certificate
+
+                def needs_api_key(base_url: str) -> bool:
+                    return local_server or not _runs_hosted_mcp_server(
+                        base_url, check_tls_certificate
+                    )
+
                 params = cast(
-                    McpSetupParams, configure_cli.ask_for_connection(deployment)
+                    McpSetupParams,
+                    configure_cli.ask_for_connection(deployment, needs_api_key),
                 )
                 # A gap before the client picker, which the questions do not leave.
                 click.echo()
