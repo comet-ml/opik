@@ -2974,11 +2974,12 @@ topics:
     #  Description: A known-Other prototype within this cosine of a topic prototype is dropped, so it cannot pull the
     #  topic's traces into Other. Depends on the embedding model's cosine spread
     otherGate: ${TOPICS_ALGORITHM_OTHER_GATE:-0.95}
-    #  Default: 0.96
-    #  Description: Two topics whose centres (the normalised mean of their members' vectors) have at least this cosine
-    #  are one theme split in two: a first build and every night fold the smaller into the larger. Above 1 never merges.
-    #  Depends on the embedding model's cosine spread
-    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-0.96}
+    #  Default: 2.0 (off)
+    #  Description: A discovery run and every nightly update fold the smaller of two topics into the larger when their
+    #  centres (the normalised mean of their members' vectors) have at least this cosine. Above 1
+    #  (at most 2) never merges. The value to switch it on with, such as 0.96, depends on the embedding model's cosine
+    #  spread
+    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-2.0}
     #  Default: 10
     #  Description: Most topics in a project's list. At most 100
     maxTopics: ${TOPICS_ALGORITHM_MAX_TOPICS:-10}
