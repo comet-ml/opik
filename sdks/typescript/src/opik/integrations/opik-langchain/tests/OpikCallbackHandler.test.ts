@@ -412,6 +412,65 @@ describe("OpikCallbackHandler", () => {
         })
       );
     });
+
+    it("should log the cache of a ChatAnthropic call on the span", async () => {
+      const mockTrace = createMockTrace();
+      const mockSpan = createMockSpan();
+      (mockTrace.span as ReturnType<typeof vi.fn>).mockReturnValue(mockSpan);
+      (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+        mockTrace
+      );
+
+      const runId = "run-cache";
+      await handler.handleChatModelStart(
+        llm,
+        [[new HumanMessage("Hi")]],
+        runId
+      );
+
+      // Anthropic's own usage has the new input only; the message count has it
+      // all.
+      const generations: ChatGeneration[][] = [
+        [
+          {
+            text: "Hello",
+            message: new AIMessage({
+              content: "Hello",
+              usage_metadata: {
+                input_tokens: 3050,
+                output_tokens: 5,
+                total_tokens: 3055,
+                input_token_details: { cache_read: 3000, cache_creation: 0 },
+              },
+              response_metadata: {
+                usage: {
+                  input_tokens: 50,
+                  cache_read_input_tokens: 3000,
+                  cache_creation_input_tokens: 0,
+                },
+              },
+            }),
+          },
+        ],
+      ];
+      await handler.handleLLMEnd({ generations }, runId);
+
+      expect(mockSpan.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          usage: {
+            prompt_tokens: 3050,
+            completion_tokens: 5,
+            total_tokens: 3055,
+            "original_usage.prompt_tokens": 3050,
+            "original_usage.completion_tokens": 5,
+            "original_usage.total_tokens": 3055,
+            "original_usage.prompt_tokens_details.cached_tokens": 3000,
+            "original_usage.cache_read_input_tokens": 3000,
+            "original_usage.cache_creation_input_tokens": 0,
+          },
+        })
+      );
+    });
   });
 
   describe("concurrent root runs", () => {

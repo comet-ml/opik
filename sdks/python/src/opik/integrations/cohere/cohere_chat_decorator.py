@@ -9,9 +9,10 @@ import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _stream_wrappers as stream_wrappers
 from opik.types import LLMProvider
 
-from . import chat_stream_aggregator, stream_wrappers
+from . import chat_stream_aggregator
 
 LOGGER = logging.getLogger(__name__)
 

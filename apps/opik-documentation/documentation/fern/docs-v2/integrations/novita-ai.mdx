@@ -42,10 +42,10 @@ opik.configure(
 
 ### Configuring LiteLLM
 
-Install the required packages:
+Install the required packages. Opik's `evaluation` extra brings LiteLLM in at the versions Opik supports:
 
 ```bash wordWrap
-pip install opik litellm
+pip install "opik[evaluation]"
 ```
 
 Create a LiteLLM configuration file (e.g., `litellm_config.yaml`):

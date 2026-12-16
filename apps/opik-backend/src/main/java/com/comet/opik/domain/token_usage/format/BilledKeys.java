@@ -25,6 +25,7 @@ public class BilledKeys {
                     "reasoning.output_tokens", "completion_tokens_details.audio_tokens",
                     "completion_tokens_details.reasoning_tokens", "completion_tokens_details.text_tokens",
                     "input_tokens_details.audio_tokens", "input_tokens_details.cached_tokens",
+                    "input_tokens_details.image_tokens", "output_tokens_details.image_tokens",
                     "input_tokens_details.text_tokens", "output_tokens_details.audio_tokens",
                     "output_tokens_details.reasoning_tokens", "output_tokens_details.text_tokens",
                     "prompt_tokens_details.audio_tokens", "prompt_tokens_details.cache_creation_tokens",

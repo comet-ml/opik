@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -77,7 +78,8 @@ class ModelPriceMerger {
     /**
      * {@link #merge(ModelPrice, CustomModelPrice)} plus the row's custom rates. On a model priced per second or per
      * character the token rates still don't apply, but the custom rates do. A rate on a built-in key replaces that
-     * built-in rate; a rate for a field the organization no longer has prices nothing.
+     * built-in rate; a rate for a field the organization no longer has, or for a field on a key Opik already bills as
+     * tokens, prices nothing.
      */
     ModelPrice merge(@NonNull ModelPrice base, @NonNull CustomModelPrice row, @NonNull PriceLayers layers) {
         ModelPrice price = base.isPricedPerUnit() ? base : merge(base, row);
@@ -101,7 +103,8 @@ class ModelPriceMerger {
                 continue;
             }
             ModelPriceField field = layers.field(rate.fieldKey());
-            if (field != null) {
+            // A field saved before Opik billed its key as tokens would bill them twice, so its rate prices nothing.
+            if (field != null && !BilledUsageKeys.isBilled(field.fieldKey())) {
                 unitRates.add(field.unitRate(rate));
             }
         }

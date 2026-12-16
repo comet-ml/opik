@@ -40,9 +40,9 @@ done
 
 # Balanced split: weigh each integration class, sort by weight desc,
 # then greedy-assign each to the smallest group.
-# The weight is the median of the class's run times in TIMES_DIR, in seconds. A class with no time
-# there (a new class, or no earlier run to read) is weighed by its line count, at the median
-# seconds per line of the classes that have one.
+# The weight is the mean of the class's run times in TIMES_DIR, in seconds: a class is faster or slower with the
+# runner its job gets, and a mean of many runs evens that out. A class with no time there (a new class, or no
+# earlier run to read) is weighed by its line count, at the median seconds per line of the classes that have one.
 declare -a group_size group_list
 for ((i=1; i<=NUM_GROUPS; i++)); do
   group_size[i]=0
@@ -75,7 +75,7 @@ for path in glob.glob(f"{times_dir}/**/*.tsv", recursive=True) if times_dir else
 classes = {}
 for path, name in zip(files, pairs[1::2]):
     with open(path, "rb") as source:
-        classes[path] = (source.read().count(b"\n"), statistics.median(samples[name]) if name in samples else None)
+        classes[path] = (source.read().count(b"\n"), statistics.mean(samples[name]) if name in samples else None)
 rates = [seconds / max(lines, 1) for lines, seconds in classes.values() if seconds is not None]
 rate = statistics.median(rates) if rates else 1
 print(f"Run times found for {len(rates)} of {len(files)} integration classes", file=sys.stderr)
