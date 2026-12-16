@@ -15,4 +15,16 @@ describe("PrettyLLMMessageThinkingBlock", () => {
 
     expect(screen.getByText(THOUGHT)).toBeVisible();
   });
+
+  it("toggles from a focusable button that reports whether it is open", () => {
+    render(<PrettyLLMMessageThinkingBlock text={THOUGHT} />);
+    const toggle = screen.getByRole("button", { name: "Thinking" });
+
+    toggle.focus();
+
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
 });
