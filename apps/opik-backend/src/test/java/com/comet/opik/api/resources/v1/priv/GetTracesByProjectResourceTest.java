@@ -65,6 +65,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.Lists;
 import com.redis.testcontainers.RedisContainer;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -95,6 +96,7 @@ import uk.co.jemos.podam.api.PodamUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -121,6 +123,7 @@ import static com.comet.opik.api.filter.TraceField.CUSTOM;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.traces.TraceAssertions.IGNORED_FIELDS_TRACES;
+import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -231,6 +234,51 @@ class GetTracesByProjectResourceTest {
         private final TraceTestAssertion traceTestAssertion = new TraceTestAssertion(traceResourceClient, USER);
         private final TraceStreamTestAssertion traceStreamTestAssertion = new TraceStreamTestAssertion(
                 traceResourceClient, USER);
+
+        Stream<Arguments> filterValueIsDecodedOnce() {
+            return Stream.of("a+b", "a b", "50%25", "50%", "100%")
+                    .flatMap(value -> Stream.of(
+                            Arguments.of(value, TraceField.NAME, null),
+                            Arguments.of(value, TraceField.TAGS, null),
+                            Arguments.of(value, TraceField.METADATA, "version"),
+                            Arguments.of(value, TraceField.CUSTOM, "input.version")));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a filter value with a plus, a space or a percent only matches the traces that have this value")
+        void filterValueIsDecodedOnce(String value, TraceField field, String key) {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var tracesByValue = Stream.of("a+b", "a b", "50%25", "50%", "100%")
+                    .collect(Collectors.toMap(Function.identity(), text -> createTrace().toBuilder()
+                            .projectName(projectName)
+                            .name(text)
+                            .tags(Set.of(text))
+                            .input(JsonUtils.valueToTree(Map.of("version", text)))
+                            .metadata(JsonUtils.valueToTree(Map.of("version", text)))
+                            .build()));
+            traceResourceClient.batchCreateTraces(List.copyOf(tracesByValue.values()), apiKey, workspaceName);
+
+            var filter = TraceFilter.builder().field(field).operator(Operator.EQUAL).key(key).value(value).build();
+
+            // The URI is built by hand to send a space as a plus, as the frontend does: queryParam would turn it into %2B
+            var filters = URLEncoder.encode(JsonUtils.writeValueAsString(List.of(filter)), StandardCharsets.UTF_8);
+            var uri = URI.create("%s?project_name=%s&filters=%s".formatted(URL_TEMPLATE.formatted(baseURI), projectName,
+                    filters));
+            try (var response = client.getClient().target(uri)
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+                assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                var actualTraces = response.readEntity(Trace.TracePage.class).content();
+                TraceAssertions.assertTraces(actualTraces, List.of(tracesByValue.get(value)), USER);
+            }
+        }
 
         private Stream<Arguments> getFilterTestArguments() {
             return Stream.of(
