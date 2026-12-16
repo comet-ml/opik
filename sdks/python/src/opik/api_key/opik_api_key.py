@@ -88,9 +88,7 @@ def parse_api_key(raw_key: str) -> Optional[OpikApiKey]:
                 attributes = json.loads(decode_base64(attr_string))
             except ValueError:
                 # Bad base64, non-UTF-8 or invalid JSON: malformed key.
-                LOGGER.warning(
-                    PARSE_API_KEY_MALFORMED_ATTRIBUTES, exc_info=True
-                )
+                LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
                 return None
             if not isinstance(attributes, dict):
                 LOGGER.warning(PARSE_API_KEY_MALFORMED_ATTRIBUTES)
