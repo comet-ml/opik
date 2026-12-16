@@ -113,6 +113,21 @@ def _parse_job_message(args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Dict[st
     raise JobMessageParseError("No job message found in args or kwargs")
 
 
+def _log_credential_failure(job_message: Dict[str, Any]) -> None:
+    # The run's log stream lives in Redis and needs no API key, so the UI shows why at once.
+    try:
+        log_collector = create_optimization_log_collector(
+            workspace_id=job_message["workspace_id"],
+            optimization_id=job_message["optimization_id"],
+        )
+        try:
+            log_collector.emit({"message": "[System] The job credential could not be read."})
+        finally:
+            log_collector.close()
+    except Exception as emit_error:
+        logger.warning(f"Error emitting failure log line: {emit_error}")
+
+
 def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
     """Process an optimizer job from the Java backend.
 
@@ -165,6 +180,7 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
                 "Cannot read the job credential for optimization %s",
                 job_message.get("optimization_id"),
             )
+            _log_credential_failure(job_message)
             raise
         context = OptimizationJobContext.from_job_message(
             job_message, opik_api_key=opik_api_key
@@ -192,9 +208,9 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
         # Mark subprocess as Optimization Studio execution (SDK display behavior).
         env_vars["OPIK_OPTIMIZATION_STUDIO"] = "true"
 
-        # Always set, empty without a key: the subprocess inherits the worker's environment, and only the
-        # job's own credential may reach it.
-        env_vars["OPIK_API_KEY"] = context.opik_api_key or ""
+        # The executor drops the worker's own OPIK_API_KEY: only the job's credential reaches the subprocess.
+        if context.opik_api_key:
+            env_vars["OPIK_API_KEY"] = context.opik_api_key
 
         # Pass workspace name for SDK initialization
         env_vars["OPIK_WORKSPACE"] = context.workspace_name

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from opik_backend import job_credentials
 from opik_backend.executor_isolated import IsolatedSubprocessExecutor
 from opik_backend.job_credentials import (
     ENCRYPTED_FIELD,
@@ -18,6 +19,7 @@ from opik_backend.job_credentials import (
     associated_data,
     decrypt,
     resolve_opik_api_key,
+    take_keys_from_environment,
     without_credentials,
 )
 
@@ -56,6 +58,7 @@ def _message(**extra):
 def _no_keys(monkeypatch):
     monkeypatch.delenv(KEY_ENV, raising=False)
     monkeypatch.delenv(PREVIOUS_KEY_ENV, raising=False)
+    monkeypatch.setattr(job_credentials, "_taken_keys", None)
 
 
 class TestDecrypt:
@@ -155,16 +158,37 @@ class TestResolveOpikApiKey:
         assert ENCRYPTED_FIELD in message
 
 
-class TestSubprocessEnvironment:
-    def test_key_envs_are_not_inherited(self, monkeypatch):
+class TestKeysTakenFromEnvironment:
+    def test_keys_leave_the_environment_and_still_decrypt(self, monkeypatch):
         monkeypatch.setenv(KEY_ENV, _new_key())
-        monkeypatch.setenv(PREVIOUS_KEY_ENV, _new_key())
+        monkeypatch.setenv(PREVIOUS_KEY_ENV, JAVA_FIXTURE_KEY)
 
-        env = IsolatedSubprocessExecutor(timeout_secs=1)._prepare_environment({"OPIK_API_KEY": API_KEY})
+        take_keys_from_environment()
 
-        assert KEY_ENV not in env
-        assert PREVIOUS_KEY_ENV not in env
-        assert env["OPIK_API_KEY"] == API_KEY
+        assert KEY_ENV not in os.environ
+        assert PREVIOUS_KEY_ENV not in os.environ
+        assert decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID)) == API_KEY
+
+    def test_create_app_takes_the_keys_first(self, monkeypatch):
+        from opik_backend import create_app
+
+        monkeypatch.setenv(KEY_ENV, JAVA_FIXTURE_KEY)
+        monkeypatch.setenv("RQ_WORKER_ENABLED", "false")
+
+        create_app(should_init_executor=False)
+
+        assert KEY_ENV not in os.environ
+        assert decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID)) == API_KEY
+
+
+class TestSubprocessEnvironment:
+    def test_worker_api_key_is_not_inherited(self, monkeypatch):
+        monkeypatch.setenv("OPIK_API_KEY", "worker-key")
+
+        executor = IsolatedSubprocessExecutor(timeout_secs=1)
+
+        assert "OPIK_API_KEY" not in executor._prepare_environment({})
+        assert executor._prepare_environment({"OPIK_API_KEY": API_KEY})["OPIK_API_KEY"] == API_KEY
 
 
 class TestProcessOptimizerJob:
@@ -200,18 +224,23 @@ class TestProcessOptimizerJob:
 
         call = self._run(_message())
 
+        assert "OPIK_API_KEY" not in call["env_vars"]
         env = IsolatedSubprocessExecutor(timeout_secs=1)._prepare_environment(call["env_vars"])
-        assert env["OPIK_API_KEY"] == ""
+        assert "OPIK_API_KEY" not in env
 
     def test_undecryptable_job_fails_without_running(self, monkeypatch, caplog):
         from opik_backend.jobs import optimizer
 
         monkeypatch.setenv(KEY_ENV, _new_key())
-        with patch.object(optimizer, "IsolatedSubprocessExecutor") as executor_cls, caplog.at_level(
-            logging.DEBUG
-        ):
+        with patch.object(optimizer, "IsolatedSubprocessExecutor") as executor_cls, patch.object(
+            optimizer, "create_optimization_log_collector"
+        ) as create_collector, caplog.at_level(logging.DEBUG):
             with pytest.raises(JobCredentialError):
                 optimizer.process_optimizer_job(_message(**{ENCRYPTED_FIELD: JAVA_FIXTURE_TOKEN}))
 
         executor_cls.assert_not_called()
+        create_collector.assert_called_once_with(workspace_id=WORKSPACE_ID, optimization_id=OPTIMIZATION_ID)
+        collector = create_collector.return_value
+        collector.emit.assert_called_once_with({"message": "[System] The job credential could not be read."})
+        collector.close.assert_called_once()
         assert JAVA_FIXTURE_TOKEN not in caplog.text

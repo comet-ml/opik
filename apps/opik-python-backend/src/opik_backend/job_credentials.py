@@ -20,7 +20,6 @@ LEGACY_FIELD = "opik_api_key"
 
 KEY_ENV = "OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY"
 PREVIOUS_KEY_ENV = "OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY"
-# Only the parent worker decrypts: subprocesses never inherit these.
 KEY_ENVS = (KEY_ENV, PREVIOUS_KEY_ENV)
 
 _VERSION_PREFIX = "v1:"
@@ -29,8 +28,18 @@ _IV_BYTES = 12
 _TAG_BYTES = 16
 
 
+# Set by take_keys_from_environment; until then the keys are read from the environment.
+_taken_keys: Optional[Dict[str, str]] = None
+
+
 class JobCredentialError(Exception):
     """The job credential can't be decrypted. Messages never include key material or payloads."""
+
+
+def take_keys_from_environment() -> None:
+    """Move the keys from os.environ into this process, so no subprocess or fork started later inherits them."""
+    global _taken_keys
+    _taken_keys = {name: os.environ.pop(name, "") for name in KEY_ENVS}
 
 
 def associated_data(optimization_id: Any, workspace_id: Any) -> bytes:
@@ -38,7 +47,7 @@ def associated_data(optimization_id: Any, workspace_id: Any) -> bytes:
 
 
 def _load_key(env_name: str) -> Optional[bytes]:
-    raw = os.getenv(env_name, "").strip()
+    raw = (os.getenv(env_name, "") if _taken_keys is None else _taken_keys[env_name]).strip()
     if not raw:
         return None
     try:
