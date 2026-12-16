@@ -112,10 +112,11 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .promptTokens(promptTokens)
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWriteTokens)
-                .audioPromptTokens(keys.first("prompt_details.audio", "audio.input_tokens"))
+                .audioPromptTokens(keys.first("prompt_details.audio", "audio.input_tokens", "audio_input_tokens"))
                 .completionTokens(keys.get("completion"))
                 .reasoningTokens(keys.get("completion_details.reasoning"))
-                .audioCompletionTokens(keys.first("completion_details.audio", "audio.output_tokens"))
+                .audioCompletionTokens(keys.first("completion_details.audio", "audio.output_tokens",
+                        "audio_output_tokens"))
                 .totalTokens(keys.get("total"))
                 .build();
     }

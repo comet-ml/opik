@@ -313,6 +313,24 @@ class UsageFormatsTest {
         }
 
         @Test
+        void openInferenceReadsTheFlatAudioKeysWhenTheDetailsAreMissing() {
+            var nativeUsage = normalize("openai", usage("prompt", 100, "completion", 50, "audio_input_tokens", 20,
+                    "audio_output_tokens", 10));
+
+            assertThat(nativeUsage).isEqualTo(expected("openinference").promptTokens(100).audioPromptTokens(20)
+                    .completionTokens(50).audioCompletionTokens(10).build());
+        }
+
+        @Test
+        void openInferencePrefersTheDetailsOverTheFlatAudioKeys() {
+            var nativeUsage = normalize("openai", usage("prompt", 100, "completion", 50, "prompt_details.audio", 20,
+                    "audio_input_tokens", 30, "completion_details.audio", 10, "audio_output_tokens", 15));
+
+            assertThat(nativeUsage).isEqualTo(expected("openinference").promptTokens(100).audioPromptTokens(20)
+                    .completionTokens(50).audioCompletionTokens(10).build());
+        }
+
+        @Test
         void responsesWithAudio() {
             var nativeUsage = normalize("openai", usage("input_tokens", 100, "output_tokens", 50,
                     "input_tokens_details.audio_tokens", 20, "output_tokens_details.audio_tokens", 10));
