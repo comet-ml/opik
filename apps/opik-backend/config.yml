@@ -2809,12 +2809,16 @@ inference:
     decideMargin: ${OPIK_INFERENCE_REALTIME_DECIDE_MARGIN:-1s}
 
 # ai-labels: AI-generated labels (e.g. a trace summary) for every ended trace in opted-in workspaces, computed by
-# opik-inference. Off by default and on only in Comet-hosted deployments; opt-in is the ai_label_workspaces table.
+# opik-inference. Off by default and on only in Comet-hosted deployments, for the workspaces in enabledWorkspaces.
 # Requires databaseAnalyticsDataModel.traceColumnsNonNullable (the cut-over traces table).
 aiLabels:
   #  Default: false
   #  Description: Runs the ai-labels job. Server-side only, never exposed to the UI.
   enabled: ${AI_LABELS_ENABLED:-false}
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included. Set in
+  #  Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
+  enabledWorkspaces: "${AI_LABELS_ENABLED_WORKSPACES:-}"
   #  Default: unset (the tasks bundled under ai-labels/tasks/)
   #  Description: Directory of task YAML to load instead of the bundled tasks
   tasksDir: ${AI_LABELS_TASKS_DIR:-}
@@ -3299,8 +3303,7 @@ topics:
   #  Description: Comma-separated workspace ids topics run for, each as id or id:stage. Stages, in order: vectors,
   #  build, arrival, nightly, ui; a workspace at a stage runs that stage and every earlier one, and an id without a
   #  stage runs every stage. An unknown stage or an id listed with two stages stops the backend at startup. A listed
-  #  workspace runs only while it is also enabled in the ai_label_workspaces table. Set in Helm, so a change needs a
-  #  deploy
+  #  workspace runs only while aiLabels.enabledWorkspaces covers it too. Set in Helm, so a change needs a deploy
   enabledWorkspaces: ${TOPICS_ENABLED_WORKSPACES:-""}
   #  Topic on arrival: after the vectors of one workspace read are written, every live trace of a project with a
   #  saved topic list gets the topic of its nearest saved prototype (trace_topics, source arrival, no run_id). The

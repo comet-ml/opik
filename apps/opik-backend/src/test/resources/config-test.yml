@@ -1133,6 +1133,10 @@ inference:
 
 aiLabels:
   # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included. Set in
+  #  Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
+  enabledWorkspaces: ""
   #  Default: 8589934592 (8 GiB)
   #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
   #  granule, so this must cover the largest granule's input column

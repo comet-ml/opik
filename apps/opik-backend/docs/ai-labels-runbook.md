@@ -24,7 +24,9 @@ have.
 
 ## Opting workspaces in and out
 
-Opt-in is the `ai_label_workspaces` table in the state database (MySQL). There is no API.
+Opt-in is `AI_LABELS_ENABLED_WORKSPACES`: comma-separated workspace ids, or `*` for every workspace with a project, those
+created later included. Empty, the default, labels nothing. It is a Helm value, so a change is a deploy. There is no API.
+The `ai_label_workspaces` table in MySQL is no longer read.
 
 Before enabling a workspace, check how much it will backfill: its traces in the horizon (7 days by default). Traces
 created before a task's `applies_from` are never labeled.
@@ -44,18 +46,8 @@ backfill works backward from now, and when the pool can't keep up the oldest tra
 default) bounds how much waits in opik-inference, and is shared out evenly between the workspaces that have traces to
 label.
 
-```sql
--- MySQL: enable (or re-enable) a workspace
-INSERT INTO ai_label_workspaces (workspace_id, enabled, added_by)
-VALUES ('<workspace_id>', TRUE, '<your name>')
-ON DUPLICATE KEY UPDATE enabled = TRUE, added_by = '<your name>';
-
--- MySQL: disable a workspace. Immediate: the next sweep drops it. Jobs in flight still load, and labels stay.
-UPDATE ai_label_workspaces SET enabled = FALSE WHERE workspace_id = '<workspace_id>';
-
--- MySQL: list the enabled workspaces
-SELECT workspace_id, added_at, added_by FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY added_at;
-```
+To disable a workspace, take it off the list. The sweep drops it once the new pods run. Jobs in flight still load, and
+labels stay. To stop one workspace out of `*`, replace `*` with the ids to keep.
 
 ## Reading summaries
 
@@ -257,16 +249,13 @@ row as it is.
 
 ### Reading a project by hand
 
+First check the config: a workspace outside `AI_LABELS_ENABLED_WORKSPACES`, or not in `TOPICS_ENABLED_WORKSPACES` with no
+stage or as `<id>:ui`, is `disabled`.
+
 The queries only read, so a read-only database user can run them for any workspace. Run the MySQL ones first: the ClickHouse query
 takes their output.
 
 ```sql
--- MySQL: 1 when the workspace is enabled in ai-labels. The workspace must also be in TOPICS_ENABLED_WORKSPACES, with no
--- stage or as `<id>:ui`. Not in the list, at an earlier stage, or 0 here, means `disabled`
-SELECT COUNT(*) > 0 AS eligible
-FROM ai_label_workspaces
-WHERE workspace_id = '<workspace_id>' AND enabled = TRUE;
-
 -- MySQL: the discovery run and the last saved run (`last_run_at` is `last_success_at`). No row, or no
 -- `list_run_id`, means no live topic: `collecting`
 SELECT first_built_at, last_success_at, list_run_id
@@ -558,9 +547,8 @@ without a code change, list every workspace at `:vectors` in `TOPICS_ENABLED_WOR
 `cancel_reason = 'workspace_disabled'`, and a run by hand answers `409`. The job still runs the sweep.
 
 To stop discovery runs for one workspace, list it at `:vectors`, or remove it from `TOPICS_ENABLED_WORKSPACES`, which
-also stops its topic vectors (a deploy). Without a deploy,
-disable it in `ai_label_workspaces`, which also stops its ai-labels summaries (see "Opting workspaces in and out").
-Either one also stops its topic vectors. The next plan cancels its runs in flight with `cancel_reason =
+also stops its topic vectors (a deploy). Taking it off `AI_LABELS_ENABLED_WORKSPACES` stops its ai-labels summaries too
+(see "Opting workspaces in and out"). The next plan cancels its runs in flight with `cancel_reason =
 'workspace_disabled'`.
 
 ### Retries

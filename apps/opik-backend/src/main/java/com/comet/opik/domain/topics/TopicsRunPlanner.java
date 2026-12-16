@@ -209,8 +209,8 @@ public class TopicsRunPlanner {
     }
 
     /**
-     * {@code then} once the workspace reaches {@code stage}, checked on a bounded-elastic thread (a config and MySQL
-     * read); a {@link ConflictException} otherwise.
+     * {@code then} once the workspace reaches {@code stage}, checked on a bounded-elastic thread; a
+     * {@link ConflictException} otherwise.
      */
     private <T> Mono<T> optedIn(String workspaceId, TopicsStage stage, Supplier<Mono<T>> then) {
         return Mono.fromCallable(() -> workspaceService.reaches(workspaceId, stage))
@@ -220,7 +220,7 @@ public class TopicsRunPlanner {
 
     private static ConflictException notOptedIn(String workspaceId, TopicsStage stage) {
         return new ConflictException(("Workspace is not opted in to topics runs: it needs to be in "
-                + "topics.enabledWorkspaces at the stage or later, and enabled in ai_label_workspaces, workspace "
+                + "topics.enabledWorkspaces at the stage or later, and in aiLabels.enabledWorkspaces, workspace "
                 + "'%s', stage '%s'").formatted(workspaceId, stage.configName()));
     }
 
