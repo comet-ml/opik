@@ -77,9 +77,7 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
               <React.Fragment key={row.fieldKey}>
                 <span className={LABEL}>{row.label}</span>
                 <span className="text-right">{formatTokens(row.amount)}</span>
-                <span className="text-right">
-                  {formatPrice(row.rate) ?? "$0"}
-                </span>
+                <span className="text-right">{formatExactPrice(row.rate)}</span>
                 <span className="text-right">{formatExactCost(row.cost)}</span>
               </React.Fragment>
             ),

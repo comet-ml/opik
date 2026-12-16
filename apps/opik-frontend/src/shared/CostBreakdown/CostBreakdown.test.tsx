@@ -8,6 +8,7 @@ import {
   CUSTOM_RATES,
   audioSliceLines,
   searchLine,
+  sliceLine,
   videoLine,
 } from "@/lib/model-prices/customRates.fixture";
 import { TooltipProvider } from "@/ui/tooltip";
@@ -864,13 +865,30 @@ describe("the organization's own audio and reasoning rates on the card", () => {
 
     expect(shownRows()).toEqual([
       ["Input", "1,500", "$2.50", "$0.00375"],
-      ["Audio input tokens", "500", "$40.00", "$0.02"],
+      ["Audio input tokens", "500", "$40", "$0.02"],
       ["Output", "500", "$10.00", "$0.005"],
-      ["Audio output tokens", "200", "$80.00", "$0.016"],
-      ["Reasoning tokens", "300", "$30.00", "$0.009"],
+      ["Audio output tokens", "200", "$80", "$0.016"],
+      ["Reasoning tokens", "300", "$30", "$0.009"],
     ]);
     expect(screen.queryByText("Custom rates")).toBeNull();
     expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
+  it("shows a slice's rate as the row saved it, so its cost can be checked by hand", () => {
+    resolve.mockReturnValue({
+      data: audioPriced([
+        sliceLine("audio_input_tokens", "Audio input tokens", 1.23456, 500),
+      ]),
+      isPending: false,
+    });
+    renderWithTooltips(<SpanCostBreakdown span={audioSpan} />);
+
+    expect(shownRows()).toContainEqual([
+      "Audio input tokens",
+      "500",
+      "$1.23456",
+      "$0.00061728",
+    ]);
   });
 
   it("keeps today's lines and note when the backend sends no slice lines", () => {
