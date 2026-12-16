@@ -45,8 +45,8 @@ public class BiEventListener {
     @Subscribe
     public void onTracesCreated(TracesCreated event) {
         // Runs on every trace event: once nothing is left to report, skip the demo-project read from MySQL.
-        boolean usageReportPending = config.getUsageReport().isEnabled() && !usageReportService.isFirstTraceReport();
-        if (!usageReportPending && !config.getAnalytics().isEnabled()) {
+        if (!config.getAnalytics().isEnabled()
+                && (!config.getUsageReport().isEnabled() || usageReportService.isFirstTraceReport())) {
             return;
         }
 

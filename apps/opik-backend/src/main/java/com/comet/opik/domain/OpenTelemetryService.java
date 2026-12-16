@@ -28,8 +28,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.redisson.api.BatchOptions;
 import org.redisson.api.RedissonReactiveClient;
 import org.redisson.client.RedisException;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Duration;
@@ -96,32 +98,32 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull String fallbackProjectName) {
 
         // OTLP allows an export with no spans. Return before any project is created.
-        if (!OpenTelemetryRequestMapper.carriesSpans(traceRequest)) {
+        if (!OpenTelemetrySpansMapper.carriesSpans(traceRequest)) {
             log.info("Received an OpenTelemetry batch with no spans; nothing to store");
             return Mono.just(0L);
         }
 
-        var request = OpenTelemetryRequestMapper.parse(traceRequest, jacksonConfig.getMaxDocumentLength());
-        var parsedSpans = request.spans();
+        var parsed = OpenTelemetrySpansMapper.parse(traceRequest, jacksonConfig.getMaxDocumentLength());
+        var parsedSpans = parsed.spans();
         var invalidOpikIdSpanCount = parsedSpans.stream().filter(span -> span.opikIds().invalid()).count();
 
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
-            if (request.skippedSpans() > 0) {
+            if (parsed.skippedSpans() > 0) {
                 log.warn("Ignored '{}' on {} in workspaceId '{}' because the value is longer than {} characters: {}",
-                        GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, spans(request.skippedSpans()), workspaceId,
-                        Project.NAME_MAX_LENGTH, describeSkippedProjectNames(request.skippedProjectNames()));
+                        GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, spans(parsed.skippedSpans()), workspaceId,
+                        Project.NAME_MAX_LENGTH, describeSkippedProjectNames(parsed.skippedProjectNames()));
             }
-            if (request.skippedResourceMetadataSpans() > 0) {
+            if (parsed.skippedResourceMetadataSpans() > 0) {
                 log.warn(
                         "Stored spans without their resource attributes, the copies exceed the JSON document limit, maxDocumentLength '{}', spans '{}', workspaceId '{}'",
-                        jacksonConfig.getMaxDocumentLength(), request.skippedResourceMetadataSpans(), workspaceId);
+                        jacksonConfig.getMaxDocumentLength(), parsed.skippedResourceMetadataSpans(), workspaceId);
             }
-            if (request.skippedEnvironmentSpans() > 0) {
+            if (parsed.skippedEnvironmentSpans() > 0) {
                 log.warn(
                         "Ignored environment attributes longer than the limit, maxLength '{}', spans '{}', workspaceId '{}'",
-                        OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH, request.skippedEnvironmentSpans(), workspaceId);
+                        OpenTelemetryMapper.ENVIRONMENT_MAX_LENGTH, parsed.skippedEnvironmentSpans(), workspaceId);
             }
             if (invalidOpikIdSpanCount > 0) {
                 log.warn(
@@ -132,12 +134,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
             // One MySQL read for every project name the request can resolve to; only a name it misses goes through
             // getOrCreate, which creates the project.
-            var candidateNames = OpenTelemetryRequestMapper.projectNameCandidates(parsedSpans, fallbackProjectName);
+            var candidateNames = OpenTelemetrySpansMapper.projectNameCandidates(parsedSpans, fallbackProjectName);
             return findKnownProjects(workspaceId, candidateNames)
                     .flatMap(knownProjects -> spansByProject(parsedSpans, fallbackProjectName, knownProjects,
                             workspaceId))
                     .flatMap(spansByProjectId -> storeByProject(spansByProjectId, fallbackProjectName,
-                            request.integrationName(), workspaceId));
+                            parsed.integrationName(), workspaceId));
         });
     }
 
@@ -152,7 +154,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             String workspaceId) {
         return otelTracesInHeaderProject(parsedSpans, fallbackProjectName, knownProjects, workspaceId)
                 .flatMap(inHeaderProject -> Offload
-                        .cpu(() -> OpenTelemetryRequestMapper.spansByProjectName(parsedSpans, inHeaderProject,
+                        .cpu(() -> OpenTelemetrySpansMapper.spansByProjectName(parsedSpans, inHeaderProject,
                                 fallbackProjectName, workspaceId)))
                 .flatMapMany(spansByProjectName -> Flux.fromIterable(spansByProjectName.entrySet()))
                 .flatMap(entry -> resolveProject(entry.getKey(), knownProjects)
@@ -192,7 +194,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private Mono<Set<ByteString>> otelTracesInHeaderProject(List<ParsedOtelSpan> parsedSpans,
             String fallbackProjectName, Map<String, ProjectIdName> knownProjects, String workspaceId) {
         var headerProject = WorkspaceUtils.getProjectName(fallbackProjectName);
-        var otelTraceIds = OpenTelemetryRequestMapper.otelTraceIdsNamingAnotherProject(parsedSpans, headerProject);
+        var otelTraceIds = OpenTelemetrySpansMapper.otelTraceIdsNamingAnotherProject(parsedSpans, headerProject);
         if (otelTraceIds.isEmpty()) {
             return Mono.just(Set.of());
         }
@@ -211,7 +213,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // The Redis reply resumes on a redisson-netty thread: walk the request's spans on the CPU pool.
         return otelTracesMappedInRedis(otelTraceIds, projectId, workspaceId)
                 .flatMap(inProject -> Offload.cpu(
-                        () -> OpenTelemetryRequestMapper.otelTraceIdsByOpikTrace(parsedSpans, otelTraceIds, inProject))
+                        () -> OpenTelemetrySpansMapper.otelTraceIdsByOpikTrace(parsedSpans, otelTraceIds, inProject))
                         .flatMap(otelTraceIdsByOpikTrace -> withOtelTracesFoundByOpikTraceId(inProject,
                                 otelTraceIdsByOpikTrace, projectId)));
     }
@@ -221,7 +223,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         Map<String, ByteString> otelTraceIdByKey = otelTraceIds.stream()
                 .collect(Collectors.toMap(
                         otelTraceId -> redisKey(workspaceId, projectId,
-                                OpenTelemetryRequestMapper.base64OtelId(otelTraceId)),
+                                OpenTelemetrySpansMapper.base64OtelId(otelTraceId)),
                         Function.identity()));
         return redisson.getBuckets().get(otelTraceIdByKey.keySet().toArray(String[]::new))
                 .defaultIfEmpty(Map.of())
@@ -284,7 +286,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
             var links = OpenTelemetrySpanLinker.of(otelSpans);
 
-            var otelTracesAndMinTimestamp = OpenTelemetryRequestMapper.minStartTimeByOtelTrace(otelSpans);
+            var otelTracesAndMinTimestamp = OpenTelemetrySpansMapper.minStartTimeByOtelTrace(otelSpans);
 
             // get or create a mapping of otel trace id -> opik trace id. Every OTel trace keeps one, including one
             // whose spans all join an existing Opik trace: span ids derive from the mapped trace id, so the mapping
@@ -303,9 +305,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
             Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
-        var opikSpans = OpenTelemetryRequestMapper.withoutDoubleCountedUsage(links.link(
-                OpenTelemetryRequestMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(), integrationName)));
-        var rootSpans = OpenTelemetryRequestMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
+        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(
+                OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(), integrationName)));
+        var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
 
         Mono<Long> createSpans = Mono.defer(() -> {
             log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", project.name(),
@@ -336,7 +338,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 .flatMap(storedProjectIds -> {
                     var rootsByStored = rootSpans.stream()
                             .collect(Collectors.partitioningBy(span -> storedProjectIds.containsKey(span.traceId())));
-                    var newTraces = rootsByStored.get(false).stream().map(OpenTelemetryRequestMapper::toTrace).toList();
+                    var newTraces = rootsByStored.get(false).stream().map(OpenTelemetrySpansMapper::toTrace).toList();
 
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
@@ -353,7 +355,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     // retry repeats. A trace in another project stays an IdentifierMismatchException.
                     Mono<Void> createOnStoredTraces = Flux.fromIterable(rootsByStored.get(true))
                             .flatMap(rootSpan -> traceService
-                                    .create(OpenTelemetryRequestMapper.toTrace(rootSpan), project)
+                                    .create(OpenTelemetrySpansMapper.toTrace(rootSpan), project)
                                     .onErrorResume(EntityAlreadyExistsException.class, _ -> {
                                         log.info(
                                                 "Trace already exists, storing its spans, projectName '{}', traceId '{}'",
@@ -362,11 +364,17 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                     }))
                             .then();
 
-                    // A stored trace in another project fails the request before any write. New traces can't
-                    // conflict, so their batch and the spans are written concurrently: a span row does not need its
-                    // trace row, and each batch retries its own transient failures.
-                    return createOnStoredTraces.then(Mono.zip(createNewTraces.thenReturn(Boolean.TRUE), createSpans,
-                            (__, spans) -> spans));
+                    // A stored trace in another project fails the request before any write. The new traces' batch
+                    // and the spans are written concurrently: a span row does not need its trace row, and each batch
+                    // retries its own transient failures. A new trace whose spans start in the same millisecond in two
+                    // projects of the request gets the same id in both, and both rows are written: last write wins.
+                    // Errors are delayed so a failed span write never cancels the trace write, whose row would still
+                    // land without its TracesCreated event.
+                    // When both writes fail, the composite error is unwrapped so the client still gets the first
+                    // write's own error and status, such as the 400 of an id outside the ingestion window.
+                    return createOnStoredTraces.then(Mono.zipDelayError(createNewTraces.thenReturn(Boolean.TRUE),
+                            createSpans).map(Tuple2::getT2))
+                            .onErrorMap(Exceptions::isMultiple, error -> Exceptions.unwrapMultiple(error).getFirst());
                 });
     }
 
@@ -385,7 +393,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // spans by time on previous step, it will be the closest time possible for the actual trace start
         List<String> freshOpikTraceIds = new ArrayList<>(otelTraceIds.size());
         otelTraceIds.forEach((otelTraceId, otelTimestampNanos) -> {
-            var otelTraceIdBase64 = OpenTelemetryRequestMapper.base64OtelId(otelTraceId);
+            var otelTraceIdBase64 = OpenTelemetrySpansMapper.base64OtelId(otelTraceId);
             otelTraceIdsBase64.add(otelTraceIdBase64);
             redisKeys.add(redisKey(workspaceId, projectId, otelTraceIdBase64));
             freshOpikTraceIds.add(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId.toByteArray(),

@@ -32,7 +32,7 @@ import java.util.stream.Stream;
  */
 @Slf4j
 @UtilityClass
-class OpenTelemetryRequestMapper {
+class OpenTelemetrySpansMapper {
 
     /** OTLP allows an export with no spans. */
     static boolean carriesSpans(ExportTraceServiceRequest traceRequest) {
@@ -47,7 +47,7 @@ class OpenTelemetryRequestMapper {
      * {@code maxResourceMetadataBytes}, the limit of a whole JSON document; past it, the spans are stored without
      * them.
      */
-    static ParsedOtelRequest parse(ExportTraceServiceRequest traceRequest, long maxResourceMetadataBytes) {
+    static ParsedOtelSpans parse(ExportTraceServiceRequest traceRequest, long maxResourceMetadataBytes) {
         var integrationName = traceRequest.getResourceSpansList().stream()
                 .flatMap(resourceSpans -> resourceSpans.getScopeSpansList().stream())
                 .map(scopeSpans -> scopeSpans.getScope().getName())
@@ -109,7 +109,7 @@ class OpenTelemetryRequestMapper {
                 }
             }
         }
-        return ParsedOtelRequest.builder()
+        return ParsedOtelSpans.builder()
                 .spans(parsedSpans)
                 .integrationName(integrationName)
                 .skippedSpans(skippedSpans)

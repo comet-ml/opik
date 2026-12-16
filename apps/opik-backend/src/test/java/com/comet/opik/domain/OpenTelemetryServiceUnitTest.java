@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -165,6 +166,24 @@ class OpenTelemetryServiceUnitTest {
 
         assertThat(traceAttempts).hasValue(2);
         assertThat(spanAttempts).hasValue(2);
+    }
+
+    @Test
+    void completesTheTraceWriteWhenTheSpanWriteFails() {
+        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
+        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
+        var traceWriteCompleted = new AtomicBoolean();
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+                .thenAnswer(invocation -> Mono.delay(Duration.ofMillis(100))
+                        .thenReturn((long) invocation.<TraceBatch>getArgument(0).traces().size())
+                        .doOnSuccess(__ -> traceWriteCompleted.set(true)));
+        when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
+                .thenReturn(Mono.error(new IllegalStateException("span write failed")));
+
+        StepVerifier.create(parseAndStore(System.currentTimeMillis() - 1_000))
+                .verifyError(IllegalStateException.class);
+
+        assertThat(traceWriteCompleted).isTrue();
     }
 
     @Test

@@ -7,12 +7,12 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * An OTLP export request parsed once, with what parsing dropped so the service can log it.
+ * The spans of one OTLP export, parsed once, with what parsing dropped so the service can log it.
  *
  * @param integrationName the first valid instrumentation scope name, or null
  */
 @Builder(toBuilder = true)
-record ParsedOtelRequest(
+record ParsedOtelSpans(
         @NonNull List<ParsedOtelSpan> spans,
         String integrationName,
         long skippedSpans,
