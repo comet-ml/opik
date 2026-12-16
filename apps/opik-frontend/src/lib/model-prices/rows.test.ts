@@ -1,4 +1,4 @@
-import { changedFields } from "./rows";
+import { changedFields, isSetAside } from "./rows";
 import type { ModelPriceRow } from "./types";
 
 const alias = (model: string, provider: string): ModelPriceRow => ({
@@ -22,5 +22,25 @@ describe("changedFields", () => {
     expect(
       changedFields(alias("gpt-4o", "openai"), alias(" gpt-4o ", "openai ")),
     ).toEqual({});
+  });
+});
+
+describe("isSetAside", () => {
+  it("is a fixed row that shows no token price and no custom rate", () => {
+    const fixed: ModelPriceRow = {
+      model: "gpt-4o",
+      provider: "openai",
+      kind: "fixed",
+    };
+
+    expect(isSetAside(fixed)).toBe(true);
+    expect(isSetAside({ ...fixed, input_price: "0" })).toBe(false);
+    expect(
+      isSetAside({
+        ...fixed,
+        custom_rates: [{ field_key: "web_search_requests", rate: "10" }],
+      }),
+    ).toBe(false);
+    expect(isSetAside(alias("gpt-4o-mini", "openai"))).toBe(false);
   });
 });

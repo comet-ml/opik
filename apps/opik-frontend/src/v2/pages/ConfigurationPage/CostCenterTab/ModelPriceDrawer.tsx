@@ -56,6 +56,7 @@ import {
   inheritedPrice,
   isInformational,
   isSameSavedRow,
+  isSetAside,
   matchingNames,
   overrideFields,
   priceKeyOf,
@@ -234,7 +235,7 @@ const typeOf = (
 ): CatalogType => {
   if (loadedRow?.kind === "alias") return "alias";
   if (!builtIn) return "custom";
-  return loadedRow ? "override" : "default";
+  return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
 };
 
 const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
@@ -474,10 +475,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
+  const draftRow = rowToSaveOf(false);
+  const isRatesOnlyRow = Boolean(loaded.row && isSetAside(loaded.row));
+  const hasTokenPrice = PRICE_FIELDS.some((field) => draftRow?.[field]);
+  // The server keeps the saved custom rates a save leaves out, so such a row can be saved once it has a token price.
+  // Without one it would be sent with no price at all, and removed with its rates.
+  const isUnsavableRatesOnlyRow = isRatesOnlyRow && !hasTokenPrice;
   const isUnchanged =
     !isNew &&
-    ((Boolean(pricedBy) && !isDirty) ||
-      isSameSavedRow(rowToSaveOf(false), loaded.row));
+    (isUnsavableRatesOnlyRow ||
+      (Boolean(pricedBy) && !isDirty) ||
+      isSameSavedRow(draftRow, loaded.row));
 
   const save = async (remove: boolean) => {
     setSaveFailure(undefined);
@@ -1120,6 +1128,16 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               {notes.map((savedNote, i) => (
                 <p key={i}>{savedNote.message}</p>
               ))}
+            </AlertDescription>
+          </Alert>
+        )}
+        {canEdit && isRatesOnlyRow && (
+          <Alert variant="callout" size="sm">
+            <Info />
+            <AlertDescription size="sm">
+              {hasTokenPrice
+                ? "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."
+                : "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."}
             </AlertDescription>
           </Alert>
         )}

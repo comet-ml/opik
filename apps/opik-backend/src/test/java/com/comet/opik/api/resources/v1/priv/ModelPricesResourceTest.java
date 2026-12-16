@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.modelprice.CustomModelPriceAliasOf;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceChange;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryEntry;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
@@ -654,6 +655,7 @@ class ModelPricesResourceTest {
                         .nameForm("exact")
                         .row(listedAlias(alias, "azure", "gpt-5-mini", "azure"))
                         .targetRow(listedFixed("gpt-5-mini", "azure", "1", "10"))
+                        .type(CustomModelPriceCatalogType.ALIAS)
                         .build())
                 .lines(List.of(
                         line("input", "1", CostSource.ORGANIZATION),
