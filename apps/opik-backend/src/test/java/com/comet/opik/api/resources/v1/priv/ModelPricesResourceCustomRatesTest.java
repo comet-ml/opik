@@ -283,6 +283,17 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void usageKeyInAnotherLetterCaseIsBilledAndExplained() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+
+        var resolution = resolve(model, Map.of("prompt_tokens", 1_000_000, "Web_Search_Requests", 2_500));
+
+        assertThat(resolution.cost()).isEqualTo("26");
+        assertThat(resolution.unitLines()).containsExactly(webSearchesLine(2_500, "25"));
+    }
+
+    @Test
     void listReadBackAndSentUnchangedSavesNothing() {
         String model = randomModel();
         replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));

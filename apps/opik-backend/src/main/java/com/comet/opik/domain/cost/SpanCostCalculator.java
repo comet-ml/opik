@@ -5,6 +5,7 @@ import com.comet.opik.domain.token_usage.model.BedrockConverseNativeUsage;
 import com.comet.opik.domain.token_usage.model.GeminiNativeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiLikeUsage;
 import com.comet.opik.domain.token_usage.model.OpenAiNativeUsage;
+import com.comet.opik.domain.token_usage.model.OriginalUsage;
 import com.comet.opik.domain.token_usage.model.SpanUsage;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -14,6 +15,7 @@ import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
 
@@ -301,10 +303,22 @@ class SpanCostCalculator {
                 : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
+    // A key in another letter case counts too, as the priced fields refuse two keys that differ only by case. Several
+    // case variants aren't summed: the original keys are sorted, so the first one is picked the same way every time.
     private static long originalCount(SpanUsage usage, String name) {
-        return Optional.ofNullable(usage.original().keys().get(name))
-                .or(() -> Optional.ofNullable(usage.original().outerKeys().get(name)))
+        OriginalUsage original = usage.original();
+        return Optional.ofNullable(original.keys().get(name))
+                .or(() -> Optional.ofNullable(original.outerKeys().get(name)))
+                .or(() -> countIgnoringCase(original.keys(), name))
+                .or(() -> countIgnoringCase(original.outerKeys(), name))
                 .orElse(0);
+    }
+
+    private static Optional<Integer> countIgnoringCase(Map<String, Integer> keys, String name) {
+        return keys.entrySet().stream()
+                .filter(entry -> entry.getKey().equalsIgnoreCase(name))
+                .map(Map.Entry::getValue)
+                .findFirst();
     }
 
     // Claude bills 1-hour cache writes at their own rate, never below a 5-minute write.
