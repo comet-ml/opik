@@ -290,9 +290,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
     private Mono<Set<ByteString>> otelTracesInProject(List<ParsedOtelSpan> parsedSpans, Set<ByteString> otelTraceIds,
             UUID projectId, String workspaceId) {
+        // The Redis reply resumes on a redisson-netty thread: walk the request's spans on the CPU pool.
         return otelTracesMappedInRedis(otelTraceIds, projectId, workspaceId)
-                .flatMap(inProject -> withOtelTracesFoundByOpikTraceId(parsedSpans, otelTraceIds, inProject,
-                        projectId));
+                .flatMap(inProject -> Offload.cpu(() -> otelTraceIdsByOpikTrace(parsedSpans, otelTraceIds, inProject))
+                        .flatMap(otelTraceIdsByOpikTrace -> withOtelTracesFoundByOpikTraceId(inProject,
+                                otelTraceIdsByOpikTrace, projectId)));
     }
 
     private Mono<Set<ByteString>> otelTracesMappedInRedis(Set<ByteString> otelTraceIds, UUID projectId,
@@ -309,9 +311,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         .collect(Collectors.toCollection(HashSet::new)));
     }
 
-    /** Adds the OTel traces Redis missed whose spans name, with {@code opik.trace_id}, a trace stored in the project. */
-    private Mono<Set<ByteString>> withOtelTracesFoundByOpikTraceId(List<ParsedOtelSpan> parsedSpans,
-            Set<ByteString> otelTraceIds, Set<ByteString> inProject, UUID projectId) {
+    /** The OTel traces Redis missed, by the Opik trace their spans name with {@code opik.trace_id}. */
+    private static Map<UUID, Set<ByteString>> otelTraceIdsByOpikTrace(List<ParsedOtelSpan> parsedSpans,
+            Set<ByteString> otelTraceIds, Set<ByteString> inProject) {
         Map<UUID, Set<ByteString>> otelTraceIdsByOpikTrace = new HashMap<>();
         for (var span : parsedSpans) {
             var otelTraceId = span.span().getTraceId();
@@ -320,6 +322,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 otelTraceIdsByOpikTrace.computeIfAbsent(opikTraceId, _ -> new HashSet<>()).add(otelTraceId);
             }
         }
+        return otelTraceIdsByOpikTrace;
+    }
+
+    /** Adds the OTel traces whose named Opik trace is stored in the project. */
+    private Mono<Set<ByteString>> withOtelTracesFoundByOpikTraceId(Set<ByteString> inProject,
+            Map<UUID, Set<ByteString>> otelTraceIdsByOpikTrace, UUID projectId) {
         if (otelTraceIdsByOpikTrace.isEmpty()) {
             return Mono.just(inProject);
         }
