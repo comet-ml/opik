@@ -14,10 +14,12 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.cost.BuiltInPricedField;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Entity;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
@@ -37,9 +41,11 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_EACH;
@@ -58,6 +64,7 @@ class SpanOrganizationPricesTest {
     private static final String CUSTOM_PROVIDER = "ollama:local";
     // A real model, so the built-in price has a cache read rate the free row has to override.
     private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
+    private static final String WEB_SEARCHES = "web_search_requests";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -80,7 +87,9 @@ class SpanOrganizationPricesTest {
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
-                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true")))
+                        .customConfigs(List.of(
+                                new CustomConfig("serviceToggles.modelPricesEnabled", "true"),
+                                new CustomConfig("serviceToggles.customRatesEnabled", "true")))
                         .build());
     }
 
@@ -91,21 +100,31 @@ class SpanOrganizationPricesTest {
     private final String selfHostedModel = "meta-llama/" + randomModelName();
     private final String cachedModel = randomModelName();
     private final String anyProviderAlias = randomModelName();
+    private final String audioModel = randomModelName();
 
+    private String pricesUrl;
+    private ClientSupport client;
+    private List<ObjectNode> savedRows;
     private SpanResourceClient spanResourceClient;
 
     @BeforeAll
     void beforeAll(ClientSupport client) {
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
+        this.client = client;
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
 
-        var pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
+        this.pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
         long expectedVersion;
         try (var response = client.target(pricesUrl).request().get()) {
             expectedVersion = response.readEntity(CustomModelPriceList.class).version();
         }
-        var rows = List.of(
+        var audioRow = fixedPrice(audioModel, "openai", "2.50", "10.00");
+        var audioRates = audioRow.putArray("custom_rates");
+        audioRates.addObject().put("field_key", BuiltInPricedField.AUDIO_INPUT_TOKENS).put("rate", "40");
+        audioRates.addObject().put("field_key", BuiltInPricedField.AUDIO_OUTPUT_TOKENS).put("rate", "80");
+        audioRates.addObject().put("field_key", BuiltInPricedField.REASONING_TOKENS).put("rate", "30");
+        savedRows = List.of(
                 fixedPrice(pricedModel, "openai", "1.00", "10.00"),
                 fixedPrice(customProviderModel, CUSTOM_PROVIDER, "0.50", "1.50"),
                 fixedPrice(selfHostedModel, "openai", "0.10", "0.20"),
@@ -119,11 +138,39 @@ class SpanOrganizationPricesTest {
                         .put("model", anyProviderAlias)
                         .put("provider", "")
                         .put("kind", "alias")
-                        .set("alias_of", JsonUtils.createObjectNode().put("model", "gpt-4o")));
-        try (var response = client.target(pricesUrl).request()
-                .put(Entity.json(Map.of("rows", rows, "expected_version", expectedVersion)))) {
+                        .set("alias_of", JsonUtils.createObjectNode().put("model", "gpt-4o")),
+                audioRow);
+        savePrices(savedRows, expectedVersion);
+    }
+
+    private void savePrices(List<ObjectNode> rows, Long expectedVersion) {
+        var body = new HashMap<String, Object>();
+        body.put("rows", rows);
+        body.put("fields", List.of(webSearchesField()));
+        if (expectedVersion != null) {
+            body.put("expected_version", expectedVersion);
+        }
+        try (var response = client.target(pricesUrl).request().put(Entity.json(body))) {
             assertThat(response.getStatus()).isEqualTo(200);
         }
+    }
+
+    private void savePricesWith(ObjectNode... rows) {
+        savePrices(Stream.concat(savedRows.stream(), Stream.of(rows)).toList(), null);
+    }
+
+    private static ObjectNode webSearchesField() {
+        return JsonUtils.createObjectNode()
+                .put("field_key", WEB_SEARCHES)
+                .put("label", "Web searches")
+                .put("category", "request")
+                .put("unit", "request")
+                .put("rate_per", 1000);
+    }
+
+    private static ObjectNode withWebSearchRate(ObjectNode row, String rate) {
+        row.putArray("custom_rates").addObject().put("field_key", WEB_SEARCHES).put("rate", rate);
+        return row;
     }
 
     private Span span(String model, String provider, Map<String, Integer> usage) {
@@ -338,5 +385,28 @@ class SpanOrganizationPricesTest {
 
         // gpt-4o's built-in 2.50 input and 10.00 output per 1M, under openai, the only provider filing that name
         assertCost(span.id(), "12.5");
+    }
+
+    // 1,500 text input tokens at $2.50, 500 audio input at $40, 500 text output at $10, 200 audio output at $80 and 300
+    // reasoning at $30, per 1M
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void audioAndReasoningTokensBillAtTheRowsRatesWhicheverKeysCarryThem(String description,
+            Map<String, Integer> usage) {
+        var span = span(audioModel, "openai", usage);
+
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+
+        assertCost(span.id(), "0.05375");
+    }
+
+    static Stream<Arguments> audioAndReasoningTokensBillAtTheRowsRatesWhicheverKeysCarryThem() {
+        return Stream.of(
+                Arguments.of("the provider's detail keys", Map.of("prompt_tokens", 2000, "completion_tokens", 1000,
+                        "prompt_tokens_details.audio_tokens", 500, "completion_tokens_details.audio_tokens", 200,
+                        "completion_tokens_details.reasoning_tokens", 300)),
+                Arguments.of("the built-in rates' own keys", Map.of("prompt_tokens", 2000, "completion_tokens", 1000,
+                        BuiltInPricedField.AUDIO_INPUT_TOKENS, 500, BuiltInPricedField.AUDIO_OUTPUT_TOKENS, 200,
+                        BuiltInPricedField.REASONING_TOKENS, 300)));
     }
 }
