@@ -1,7 +1,9 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanBatchUpdate;
 import com.comet.opik.api.SpanUpdate;
+import com.comet.opik.api.Trace;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -13,6 +15,7 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.cost.BuiltInPricedField;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -44,6 +47,7 @@ import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -106,6 +110,7 @@ class SpanOrganizationPricesTest {
     private ClientSupport client;
     private List<ObjectNode> savedRows;
     private SpanResourceClient spanResourceClient;
+    private TraceResourceClient traceResourceClient;
 
     @BeforeAll
     void beforeAll(ClientSupport client) {
@@ -113,6 +118,7 @@ class SpanOrganizationPricesTest {
         ClientSupportUtils.config(client);
         this.client = client;
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
+        this.traceResourceClient = new TraceResourceClient(client, baseURI);
 
         this.pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
         long expectedVersion;
@@ -195,6 +201,33 @@ class SpanOrganizationPricesTest {
                 .parentSpanId(span.parentSpanId())
                 .usage(usage)
                 .build();
+    }
+
+    private Trace createTrace() {
+        var trace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                .projectName("project-" + RandomStringUtils.secure().nextAlphanumeric(16))
+                .projectId(null)
+                .feedbackScores(null)
+                .build();
+        var traceId = traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+        return trace.toBuilder().id(traceId).build();
+    }
+
+    private Span spanOn(Trace trace, String model, Map<String, Integer> usage) {
+        return span(model, "openai", usage).toBuilder()
+                .projectName(trace.projectName())
+                .traceId(trace.id())
+                .parentSpanId(null)
+                .build();
+    }
+
+    private SpanUpdate.SpanUpdateBuilder updateOn(Trace trace) {
+        return SpanUpdate.builder().projectName(trace.projectName()).traceId(trace.id());
+    }
+
+    private void batchUpdate(Set<UUID> ids, SpanUpdate update) {
+        spanResourceClient.batchUpdateSpans(SpanBatchUpdate.builder().ids(ids).update(update).build(), API_KEY,
+                WORKSPACE_NAME);
     }
 
     private BigDecimal costOf(UUID spanId) {
@@ -408,5 +441,98 @@ class SpanOrganizationPricesTest {
                 Arguments.of("the built-in rates' own keys", Map.of("prompt_tokens", 2000, "completion_tokens", 1000,
                         BuiltInPricedField.AUDIO_INPUT_TOKENS, 500, BuiltInPricedField.AUDIO_OUTPUT_TOKENS, 200,
                         BuiltInPricedField.REASONING_TOKENS, 300)));
+    }
+
+    @Test
+    void batchUsageUpdatePricesEachSpanWithItsOwnModelAndTheTraceTotalFollows() {
+        var trace = createTrace();
+        var organizationPriced = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        var builtInPriced = spanOn(trace, "gpt-4o", ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(organizationPriced, builtInPriced), API_KEY, WORKSPACE_NAME);
+
+        batchUpdate(Set.of(organizationPriced.id(), builtInPriced.id()),
+                updateOn(trace).usage(ONE_MILLION_EACH).build());
+
+        // 1M × $1 + 1M × $10 on the organization's row, 1M × $2.50 + 1M × $10 on gpt-4o's built-in price
+        assertCost(organizationPriced.id(), "11");
+        assertCost(builtInPriced.id(), "12.5");
+        assertThat(traceResourceClient.getById(trace.id(), WORKSPACE_NAME, API_KEY).totalEstimatedCost())
+                .isEqualByComparingTo("23.5");
+    }
+
+    @Test
+    void batchUsageUpdateAddsTheChargeOfACustomRate() {
+        var model = randomModelName();
+        savePricesWith(withWebSearchRate(fixedPrice(model, "openai", "2.50", "10.00"), "10"));
+        var trace = createTrace();
+        var span = spanOn(trace, model, Map.of("prompt_tokens", 1000, "completion_tokens", 100, "total_tokens", 1100));
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+        assertCost(span.id(), "0.0035");
+
+        batchUpdate(Set.of(span.id()), updateOn(trace).usage(Map.of("prompt_tokens", 1000, "completion_tokens", 100,
+                "total_tokens", 1100, WEB_SEARCHES, 5)).build());
+
+        // 5 searches at $10 per 1,000 on top of the tokens
+        assertCost(span.id(), "0.0535");
+    }
+
+    @Test
+    void batchModelUpdatePricesTheStoredUsageWithTheNewModel() {
+        var trace = createTrace();
+        var span = spanOn(trace, "gpt-4o", ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+        assertCost(span.id(), "3.5");
+
+        batchUpdate(Set.of(span.id()), updateOn(trace).model(pricedModel).build());
+
+        assertCost(span.id(), "2.00");
+    }
+
+    @Test
+    void batchUsageUpdateKeepsACostTheClientSent() {
+        var trace = createTrace();
+        var sentCost = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT).toBuilder()
+                .totalEstimatedCost(new BigDecimal("0.5"))
+                .build();
+        var priced = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(sentCost, priced), API_KEY, WORKSPACE_NAME);
+
+        batchUpdate(Set.of(sentCost.id(), priced.id()), updateOn(trace).usage(ONE_MILLION_EACH).build());
+
+        assertCost(sentCost.id(), "0.5");
+        assertCost(priced.id(), "11");
+    }
+
+    @Test
+    void batchUpdateOfTagsOnlyLeavesTheStoredCosts() {
+        var model = randomModelName();
+        savePricesWith(fixedPrice(model, "openai", "1.00", "10.00"));
+        var trace = createTrace();
+        var tagged = spanOn(trace, model, ONE_MILLION_IN_100K_OUT);
+        var repriced = spanOn(trace, model, ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(tagged, repriced), API_KEY, WORKSPACE_NAME);
+        savePricesWith(fixedPrice(model, "openai", "2.00", "20.00"));
+
+        batchUpdate(Set.of(tagged.id()), updateOn(trace).tags(Set.of("reviewed")).build());
+        batchUpdate(Set.of(repriced.id()), updateOn(trace).usage(ONE_MILLION_IN_100K_OUT).build());
+
+        // Priced at the row's first rates when created; only a usage update reprices at the new ones.
+        assertCost(tagged.id(), "2.00");
+        assertCost(repriced.id(), "4.00");
+    }
+
+    @Test
+    void batchUsageUpdateCreatesNoSpanThatDoesNotExist() {
+        var trace = createTrace();
+        var existing = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        var missing = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT);
+        spanResourceClient.batchCreateSpans(List.of(existing), API_KEY, WORKSPACE_NAME);
+
+        batchUpdate(Set.of(existing.id(), missing.id()), updateOn(trace).usage(ONE_MILLION_EACH).build());
+
+        assertCost(existing.id(), "11");
+        try (var response = spanResourceClient.callGetSpanIdApi(missing.id(), WORKSPACE_NAME, API_KEY)) {
+            assertThat(response.getStatus()).isEqualTo(404);
+        }
     }
 }
