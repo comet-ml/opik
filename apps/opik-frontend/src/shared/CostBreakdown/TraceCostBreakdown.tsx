@@ -41,7 +41,12 @@ const TraceCostBreakdown: React.FC<TraceCostBreakdownProps> = ({
       />
       {unpricedSpans.length > 0 && (
         <div className="border-t px-4 py-3" data-testid="trace-cost-unpriced">
-          <NoPriceNote spans={unpricedSpans} scope="trace" />
+          {/* The card's footer already links to the Cost center. */}
+          <NoPriceNote
+            spans={unpricedSpans}
+            scope="trace"
+            showsCostCenterLink={false}
+          />
         </div>
       )}
     </>

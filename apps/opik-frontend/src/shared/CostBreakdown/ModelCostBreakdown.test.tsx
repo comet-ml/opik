@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SPANS_REST_ENDPOINT, TRACES_REST_ENDPOINT } from "@/api/api";
-import { groupSpanCosts, priceGroup } from "@/lib/model-prices";
+import { groupSpanCosts, priceBilledGroup } from "@/lib/model-prices";
 import { readSpanUsage } from "@/lib/model-prices/spanUsage";
 import { TooltipProvider } from "@/ui/tooltip";
 import ThreadCostBreakdown from "./ThreadCostBreakdown";
@@ -32,7 +32,7 @@ vi.mock("@/lib/model-prices", async (importOriginal) => {
   return {
     ...actual,
     groupSpanCosts: vi.fn(actual.groupSpanCosts),
-    priceGroup: vi.fn(actual.priceGroup),
+    priceBilledGroup: vi.fn(actual.priceBilledGroup),
   };
 });
 
@@ -111,7 +111,7 @@ describe("ModelCostBreakdown work on a thread", () => {
     get.mockReset();
     post.mockReset();
     vi.mocked(groupSpanCosts).mockClear();
-    vi.mocked(priceGroup).mockClear();
+    vi.mocked(priceBilledGroup).mockClear();
     vi.mocked(readSpanUsage).mockClear();
   });
 
@@ -160,12 +160,12 @@ describe("ModelCostBreakdown work on a thread", () => {
 
     fireEvent.click(await screen.findByText("gpt-4.1-mini"));
     expect(
-      await screen.findByText("Prices used when these spans ran"),
+      await screen.findByText("These spans ran at today's prices."),
     ).toBeTruthy();
     rerender();
     rerender();
 
     expect(readSpanUsage).toHaveBeenCalledTimes(TRACE_IDS.length);
-    expect(priceGroup).toHaveBeenCalledTimes(1);
+    expect(priceBilledGroup).toHaveBeenCalledTimes(1);
   });
 });

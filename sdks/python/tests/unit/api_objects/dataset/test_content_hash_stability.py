@@ -6,7 +6,7 @@ and hashing them itself (`__internal_api__sync_hashes__`). So the items a pass c
 against were hashed by the same interpreter, in the same process, with whichever encoder
 that process has -- there is no stored digest for a changed encoding to stop matching.
 
-That is what lets `json_helpers` accelerate the digest where orjson is installed. What it
+That is what lets `json_helpers` accelerate the digest where meteorjson is installed. What it
 does not license is the digest drifting *within* one encoder, so the golden digests below
 are still pinned, and still pinned to the standard library: it is the encoder every
 platform has, the one the SDK has always used, and the only one whose bytes can be
@@ -27,9 +27,9 @@ import pytest
 from opik import json_helpers
 
 try:
-    import orjson
+    import meteorjson
 except ImportError:  # no wheel for this platform
-    orjson = None
+    meteorjson = None
 from opik.api_objects import streaming_upload
 from opik.api_objects.dataset import dataset_item
 from opik.api_objects.dataset.dataset import Dataset
@@ -54,10 +54,10 @@ ITEM_SHAPES = [
 def stdlib_encoder(monkeypatch):
     """Force `json_helpers` down the standard-library path.
 
-    Without this a golden digest would assert one thing on a machine with orjson and
+    Without this a golden digest would assert one thing on a machine with meteorjson and
     another without, which is the opposite of a pinned value.
     """
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
 
 
 def _legacy_digest(content: dict) -> str:
@@ -171,7 +171,7 @@ def test_content_hash__unserializable_value__still_raises():
 # two pieces of code agree, and both would move together if the encoding changed. These
 # are the standard library's bytes -- the encoder every platform has, and the one this SDK
 # has always used. A failure here means the standard-library digest moved, which is a
-# dedup break for every install without orjson, never a test to update.
+# dedup break for every install without meteorjson, never a test to update.
 GOLDEN_DIGESTS = [
     pytest.param(
         {"input": "plain"},
@@ -261,19 +261,19 @@ def test_content_hash__set_valued_item__digest_is_pinned(stdlib_encoder):
 def test_content_hash__differs_between_encoders(monkeypatch):
     """The reason a digest must never travel, pinned as a fact rather than a worry.
 
-    orjson writes compact separators and real UTF-8; the standard library writes
+    meteorjson writes compact separators and real UTF-8; the standard library writes
     ``", "`` and escapes non-ASCII. Same content, different bytes, different digest.
     Dedup survives this only because every digest it compares was computed by the
     client doing the comparing.
     """
-    if orjson is None:
-        pytest.skip("orjson ships no wheel for this platform")
+    if meteorjson is None:
+        pytest.skip("meteorjson ships no wheel for this platform")
     content = {"input": {"b": 2, "a": 1, "text": "héllo 🙂"}}
 
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
     accelerated = dataset_item.DatasetItem(**content).content_hash()
 
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     stdlib = dataset_item.DatasetItem(**content).content_hash()
 
     assert accelerated != stdlib, (
@@ -333,7 +333,7 @@ class _InputKey(enum.Enum):
 
 
 @pytest.mark.skipif(
-    orjson is None, reason="requires orjson support for non-string keys"
+    meteorjson is None, reason="requires meteorjson support for non-string keys"
 )
 @pytest.mark.parametrize(
     "key",
@@ -342,7 +342,7 @@ class _InputKey(enum.Enum):
 def test_content_hash__preserves_flexible_digest_with_supported_mapping_key(
     key, monkeypatch
 ):
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
     item = dataset_item.DatasetItem(
         input={key: "value"}, date=datetime.date(2024, 1, 3)
     )
@@ -354,12 +354,12 @@ def test_content_hash__preserves_flexible_digest_with_supported_mapping_key(
 
 
 @pytest.mark.skipif(
-    orjson is None, reason="requires orjson support for non-string keys"
+    meteorjson is None, reason="requires meteorjson support for non-string keys"
 )
 def test_insert__enum_key_with_datetime_value__deduplicates_after_hash_sync(
     monkeypatch,
 ):
-    monkeypatch.setattr(json_helpers, "_orjson", orjson)
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
     value = datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
     item = {"input": {_InputKey.LABEL: value}}
     capture = UploadCapture()
@@ -382,10 +382,10 @@ def test_insert__enum_key_with_datetime_value__deduplicates_after_hash_sync(
     assert len(capture.items) == 1
 
 
-def test_insert__mixed_mapping_keys_without_orjson__deduplicates_after_hash_sync(
+def test_insert__mixed_mapping_keys_without_meteorjson__deduplicates_after_hash_sync(
     monkeypatch,
 ):
-    monkeypatch.setattr(json_helpers, "_orjson", None)
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
     item = {"input": {("doc", 1): "tuple", 2: "int", None: "null", True: "bool"}}
     capture = UploadCapture()
     dataset = make_dataset(Dataset, Mock(), capture)

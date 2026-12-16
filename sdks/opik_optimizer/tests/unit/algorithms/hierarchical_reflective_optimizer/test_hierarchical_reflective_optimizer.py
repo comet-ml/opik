@@ -248,6 +248,78 @@ class TestHierarchicalReflectiveOptimizerCounters:
         assert len(result.history) == 1
         assert result.history[0]["trials_completed"] == 1
 
+    def test_optimize_prompt__after_a_stopped_run__runs_its_trials(
+        self,
+        mock_optimization_context,
+        monkeypatch: pytest.MonkeyPatch,
+        simple_chat_prompt,
+        mock_dataset,
+        sample_dataset_items,
+        sample_metric,
+    ) -> None:
+        """A run that stops sets the stop flag; the next optimize_prompt on the
+        same optimizer must still run its trials."""
+        mock_optimization_context()
+        dataset = mock_dataset(
+            sample_dataset_items, name="test-dataset", dataset_id="dataset-123"
+        )
+        optimizer = HierarchicalReflectiveOptimizer(model="gpt-4o-mini", verbose=0)
+
+        monkeypatch.setattr(
+            optimizer,
+            "evaluate_prompt",
+            lambda **kwargs: _mock_experiment_result(0.5)
+            if kwargs.get("return_evaluation_result")
+            else 0.5,
+        )
+        analysis = HierarchicalRootCauseAnalysis(
+            total_test_cases=1,
+            num_batches=1,
+            unified_failure_modes=[
+                FailureMode(name="Failure", description="desc", root_cause="cause")
+            ],
+            synthesis_notes="Test",
+        )
+        monkeypatch.setattr(
+            optimizer,
+            "_hierarchical_root_cause_analysis",
+            lambda evaluation_result: analysis,
+        )
+
+        improvement_calls: list[int] = []
+
+        def no_better_candidate(**kwargs):
+            # A candidate that does not beat the baseline, so the failure mode
+            # is retried and the next attempt finds max_trials reached, which
+            # sets the stop flag.
+            improvement_calls.append(kwargs.get("attempt", 0))
+            prompts_arg = kwargs.get("best_prompts", {})
+            same = {name: p.copy() for name, p in prompts_arg.items()}
+            return same, 0.0, _mock_experiment_result(0.0)
+
+        monkeypatch.setattr(
+            optimizer, "_generate_and_evaluate_improvement", no_better_candidate
+        )
+
+        first = optimizer.optimize_prompt(
+            prompt=simple_chat_prompt,
+            dataset=dataset,
+            metric=sample_metric,
+            max_trials=1,
+        )
+        assert first.details["trials_completed"] == 1
+        calls_after_first = len(improvement_calls)
+
+        second = optimizer.optimize_prompt(
+            prompt=simple_chat_prompt,
+            dataset=dataset,
+            metric=sample_metric,
+            max_trials=1,
+        )
+
+        assert len(improvement_calls) == calls_after_first + 1
+        assert second.details["trials_completed"] == 1
+
 
 class TestHierarchicalReflectiveOptimizerEarlyStop:
     @pytest.mark.parametrize(

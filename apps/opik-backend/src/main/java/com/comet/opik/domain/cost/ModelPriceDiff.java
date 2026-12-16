@@ -31,9 +31,7 @@ public record ModelPriceDiff(
     }
 
     static ModelPriceDiff of(@NonNull List<ModelPriceRow> stored, @NonNull List<ModelPriceDraft> requested) {
-        // Rows saved before names were kept as typed hold a name already cut once, so two stored rows can share a key.
-        Map<Key, List<ModelPriceRow>> storedByKey = new LinkedHashMap<>();
-        stored.forEach(row -> storedByKey.computeIfAbsent(Key.of(row.price()), unused -> new ArrayList<>()).add(row));
+        Map<Key, List<ModelPriceRow>> storedByKey = byKey(stored);
         var created = new ArrayList<ModelPriceDraft>();
         var updated = new ArrayList<ModelPriceChange>();
         var unchanged = new ArrayList<ModelPriceRow>();
@@ -53,6 +51,40 @@ public record ModelPriceDiff(
                 .deleted(storedByKey.values().stream().flatMap(List::stream).toList())
                 .unchanged(List.copyOf(unchanged))
                 .build();
+    }
+
+    /**
+     * The drafts with each omitted {@code custom_rates} filled from the stored row of the same model and provider: the
+     * same match the diff makes, so a row saved under a new id or by an old client still keeps its rates. A rename is
+     * a new key, so its rates must be sent again.
+     */
+    static List<ModelPriceDraft> keepOmittedRates(@NonNull List<ModelPriceRow> stored,
+            @NonNull List<ModelPriceDraft> requested) {
+        Map<Key, List<ModelPriceRow>> storedByKey = byKey(stored);
+        var complete = new ArrayList<ModelPriceDraft>();
+        // Every draft takes its match, as in the diff, so an omitted row gets the rates of the row it will update.
+        for (ModelPriceDraft draft : requested) {
+            ModelPriceRow existing = takeMatch(storedByKey, draft.price());
+            if (!draft.customRatesOmitted()) {
+                complete.add(draft);
+                continue;
+            }
+            List<CustomRate> kept = existing == null || draft.price().kind() != CustomModelPrice.Kind.FIXED
+                    ? List.of()
+                    : existing.price().customRates();
+            complete.add(draft.toBuilder()
+                    .price(draft.price().toBuilder().customRates(kept).build())
+                    .customRatesOmitted(false)
+                    .build());
+        }
+        return List.copyOf(complete);
+    }
+
+    // Rows saved before names were kept as typed hold a name already cut once, so two stored rows can share a key.
+    private static Map<Key, List<ModelPriceRow>> byKey(List<ModelPriceRow> stored) {
+        Map<Key, List<ModelPriceRow>> storedByKey = new LinkedHashMap<>();
+        stored.forEach(row -> storedByKey.computeIfAbsent(Key.of(row.price()), unused -> new ArrayList<>()).add(row));
+        return storedByKey;
     }
 
     // The row spelled exactly as requested wins: renaming another row to that spelling would break the unique key.
@@ -86,7 +118,22 @@ public record ModelPriceDiff(
                 && samePrice(before.cacheWritePerMillion(), after.cacheWritePerMillion())
                 && Objects.equals(before.aliasModelName(), after.aliasModelName())
                 && Objects.equals(before.aliasProvider(), after.aliasProvider())
-                && Objects.equals(stored.note(), requested.note());
+                && Objects.equals(stored.note(), requested.note())
+                && sameRates(before.customRates(), after.customRates());
+    }
+
+    // Both lists are sorted by key (CustomModelPrice sorts them).
+    static boolean sameRates(@NonNull List<CustomRate> before, @NonNull List<CustomRate> after) {
+        if (before.size() != after.size()) {
+            return false;
+        }
+        for (int i = 0; i < before.size(); i++) {
+            if (!before.get(i).fieldKey().equals(after.get(i).fieldKey())
+                    || before.get(i).rate().compareTo(after.get(i).rate()) != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean samePrice(@Nullable BigDecimal left, @Nullable BigDecimal right) {
