@@ -116,7 +116,6 @@ import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
   failureMessageOf,
 } from "./useSaveModelPrices";
-import PriceFormula from "./PriceFormula";
 import { chargedPriceFieldsOf } from "./priceTerms";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
@@ -139,7 +138,7 @@ const PROVIDER_EMPTY_MESSAGE =
 const MODEL_EMPTY_MESSAGE = "Not in the list. Will be saved as a custom model.";
 const ALIAS_TARGET_EMPTY_MESSAGE =
   "Not in the list. Saving checks that this model has a price.";
-const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
+const SPANS_OWN_PROVIDER_LABEL = "Span's own provider";
 const SET_PRICES_LABEL = "Set prices";
 const COPY_FROM_MODEL_LABEL = "Copy from existing model";
 const MAX_MODEL_SUGGESTIONS = 50;
@@ -472,8 +471,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     newFields.findIndex(
       (field) => field.field_key.toLowerCase() === key.toLowerCase(),
     );
-  const formulaRates = sentRates.flatMap((sent) =>
-    sent.field ? [{ field: sent.field, rate: sent.rate }] : [],
+  const ratedFields = sentRates.flatMap((sent) =>
+    sent.field ? [sent.field] : [],
   );
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [sentFieldKeys, setSentFieldKeys] = useState<string[]>([]);
@@ -1263,17 +1262,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   setProvider(emptyIfLabel(value, ANY_PROVIDER_LABEL));
                 }}
               />
-              {providerProblems.length > 0 ? (
-                providerProblems.map((problem, i) => (
-                  <p key={i} className="comet-body-xs text-destructive">
-                    {problem.message}
-                  </p>
-                ))
-              ) : (
-                <p className="comet-body-xs text-muted-slate">
-                  Empty = any provider
+              {providerProblems.map((problem, i) => (
+                <p key={i} className="comet-body-xs text-destructive">
+                  {problem.message}
                 </p>
-              )}
+              ))}
             </div>
             <div className="space-y-1.5">
               <Label id={MODEL_LABEL_ID}>Model name</Label>
@@ -1376,9 +1369,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   }}
                 />
               )}
-              <p className="comet-body-xs text-muted-slate">
-                Empty = the span&apos;s own provider
-              </p>
             </div>
             <div className="space-y-1.5">
               <Label id={ALIAS_MODEL_LABEL_ID}>Priced like</Label>
@@ -1687,18 +1677,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </div>
         )}
 
-        {kind !== "alias" && (
-          <PriceFormula
-            prices={linePrices}
-            builtIn={builtIn}
-            savedRow={loaded.row}
-            rates={customRatesEnabled ? formulaRates : undefined}
-          />
-        )}
-
         {customRatesEnabled && kind === "fixed" && (
           <UsageHint
-            fields={formulaRates.map(({ field }) => field)}
+            fields={ratedFields}
             provider={provider}
             model={model}
             hasTokenPrices={
@@ -1751,15 +1732,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               {isSetAsideUnpriced
                 ? "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."
                 : "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."}
-            </AlertDescription>
-          </Alert>
-        )}
-        {canEdit && (
-          <Alert variant="callout" size="sm">
-            <Info />
-            <AlertDescription size="sm">
-              New prices apply to new spans only. Existing spans keep their
-              estimated cost.
             </AlertDescription>
           </Alert>
         )}

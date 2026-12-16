@@ -21,9 +21,7 @@ import { ChipDefinition, chipOptionsValue } from "@/shared/filter-chips/types";
 import { COLUMN_TYPE } from "@/types/shared";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
-import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import { Button } from "@/ui/button";
 import {
   ANY_PROVIDER_LABEL,
@@ -450,11 +448,6 @@ const CostCenterTab: React.FC = () => {
             </div>
           )
         }
-      />
-
-      <ExplainerCallout
-        className="mb-4"
-        {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
       />
 
       <>

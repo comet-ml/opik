@@ -86,7 +86,7 @@ describe("SpanCostBreakdown", () => {
     render(<SpanCostBreakdown span={span} />);
 
     expect(screen.getByText("$0.0000114")).toBeTruthy();
-    expect(screen.getByText("This span ran at today's prices.")).toBeTruthy();
+    expect(screen.queryByText(/today's prices/)).toBeNull();
     expect(screen.getByText("Custom")).toBeTruthy();
     expect(screen.getByText("$0.0000108")).toBeTruthy();
     expect(screen.getByText("$0.0000006")).toBeTruthy();
@@ -108,7 +108,7 @@ describe("SpanCostBreakdown", () => {
     });
     render(<SpanCostBreakdown span={span} />);
 
-    expect(screen.queryByText(/ran at today's prices/)).toBeNull();
+    expect(screen.queryByText("Custom")).toBeNull();
     expect(screen.queryByText("Rate/1M tok")).toBeNull();
   });
 
@@ -308,14 +308,15 @@ describe("ThreadCostBreakdown", () => {
     ).toBeTruthy();
   });
 
-  it("says prices were used when this span ran for a model with one current span", () => {
+  it("says nothing about the prices of a model whose one span ran at today's", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     threadOf([span]);
 
     renderThread(0.0000114);
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("This span ran at today's prices.")).toBeTruthy();
+    expect(screen.getByText("$0.0000108")).toBeTruthy();
+    expect(screen.queryByText(/ran at|today's prices/)).toBeNull();
   });
 
   it("counts the changed spans of a model with several", () => {
@@ -412,7 +413,7 @@ describe("ThreadCostBreakdown", () => {
 
     fireEvent.click(screen.getByText("gpt-4.1-mini"));
 
-    expect(screen.getByText("These spans ran at today's prices.")).toBeTruthy();
+    expect(screen.queryByText(/ran at|today's prices/)).toBeNull();
     expect(screen.getByText("$0.0000216")).toBeTruthy();
   });
 });
@@ -669,9 +670,7 @@ describe("custom rates in the cost breakdown", () => {
     ]);
     expect(screen.getByText("8 requests")).toBeTruthy();
     expect(screen.getByText("4 seconds")).toBeTruthy();
-    expect(
-      screen.getByText("ran at today's prices", { exact: false }),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Prices changed|today's prices/)).toBeNull();
   });
 
   it("shows the custom rates the spans were billed with when today's differ", () => {

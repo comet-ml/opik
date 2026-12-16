@@ -434,11 +434,7 @@ describe("CostCenterTab", () => {
     it("lets everyone edit on open source, where there is no organization", () => {
       renderTab();
 
-      expect(
-        screen.getByText(
-          "Model prices used to estimate cost. Changes apply to spans logged after you save.",
-        ),
-      ).toBeVisible();
+      expect(screen.queryByText(/Changes apply to spans logged/)).toBeNull();
       expect(screen.queryByText(/One list for every workspace/)).toBeNull();
       expect(screen.getByRole("button", { name: /Add model/ })).toBeVisible();
       expect(
@@ -1707,6 +1703,16 @@ describe("CostCenterTab", () => {
       expect(title()).toBe("New model");
     });
 
+    it("leaves the cost formula and the note about existing spans to the docs", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(
+        screen.queryByRole("button", { name: "How the cost is calculated" }),
+      ).toBeNull();
+      expect(screen.queryByText(/New prices apply to new spans/)).toBeNull();
+    });
+
     it("names the provider, with its logo when the app has one", () => {
       renderTab(ADMIN);
 
@@ -1739,33 +1745,7 @@ describe("CostCenterTab", () => {
       expect(onProvider).toHaveFocus();
     });
 
-    it("shows the cost formula with the prices that will be used", () => {
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      expect(screen.queryByTestId("price-formula")).toBeNull();
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000",
-      );
-      expect(formula).toHaveTextContent(/Tin\s*input tokens, not cached\s*T/);
-      expect(formula).toHaveTextContent(
-        /Tout\s*output tokens · built-in price/,
-      );
-      expect(formula).toHaveTextContent(
-        /Tcw\s*cache write tokens · billed at the input price/,
-      );
-
-      fireEvent.change(priceInput("Input"), { target: { value: "3" } });
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$3.00+Tout·$10.00+Tcr·$1.25+Tcw·$3.001,000,000",
-      );
-    });
-
-    it("leaves a free row's prices out of the formula and doesn't save its cache price", async () => {
+    it("doesn't save a free row's cache price", async () => {
       catalogState.current = catalogOf(3, [
         overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
@@ -1782,13 +1762,6 @@ describe("CostCenterTab", () => {
 
       openRow("gpt-4o");
       expect(priceInput("Cache read")).toHaveValue("0");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).toHaveTextContent("cost=$0");
-      expect(screen.getByTestId("price-formula")).not.toHaveTextContent(
-        "cache read tokens",
-      );
 
       fireEvent.change(screen.getByLabelText("Note"), {
         target: { value: "Free for the pilot" },
@@ -1925,12 +1898,6 @@ describe("CostCenterTab", () => {
       expect(
         screen.getByRole("button", { name: "Save changes" }),
       ).toBeEnabled();
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).toHaveTextContent(
-        /Tcr·\$1\.25/,
-      );
     });
 
     it("makes a built-in model free without saving the cache price its box was filled with", async () => {
@@ -1960,21 +1927,6 @@ describe("CostCenterTab", () => {
         input_price: "0",
         output_price: "0",
       });
-    });
-
-    it("leaves a new model's unpriced fields out of the formula, and bills cache at the input price", () => {
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.change(priceInput("Input"), { target: { value: "1" } });
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$1.00+Tcr·$1.00+Tcw·$1.001,000,000",
-      );
-      expect(formula).not.toHaveTextContent("output tokens");
     });
 
     it("says which cache prices fall back to the input price", () => {
@@ -2016,30 +1968,33 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
-    it("explains an empty provider instead of listing it", async () => {
+    it("says what an empty provider means in its placeholder instead of listing it", async () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       const provider = screen.getByLabelText("Provider");
+      expect(provider).toHaveAttribute("placeholder", "Any provider");
       fireEvent.focus(provider);
       expect(
         await screen.findByRole("option", { name: "openai" }),
       ).toBeInTheDocument();
       expect(screen.queryByRole("option", { name: "Any provider" })).toBeNull();
-      expect(screen.getByText("Empty = any provider")).toBeVisible();
+      expect(screen.queryByText("Empty = any provider")).toBeNull();
       fireEvent.keyDown(provider, { key: "Escape" });
 
       fireEvent.click(
         screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      fireEvent.focus(screen.getByLabelText("On provider"));
+      const onProvider = screen.getByLabelText("On provider");
+      expect(onProvider).toHaveAttribute("placeholder", "Span's own provider");
+      fireEvent.focus(onProvider);
       expect(
         await screen.findByRole("option", { name: "openai" }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("option", { name: "The span's own provider" }),
+        screen.queryByRole("option", { name: "Span's own provider" }),
       ).toBeNull();
-      expect(screen.getByText("Empty = the span's own provider")).toBeVisible();
+      expect(screen.queryByText("Empty = the span's own provider")).toBeNull();
     });
 
     it("suggests model names for the chosen provider and keeps a new one", async () => {
@@ -4937,127 +4892,6 @@ describe("CostCenterTab", () => {
       expect(
         screen.queryByRole("button", { name: "What your spans should send" }),
       ).toBeNull();
-    });
-
-    it("shows only the custom rate for a model priced by it alone", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          ...loaded.rows,
-          {
-            id: "row-9",
-            model: "acme-transcribe",
-            provider: "",
-            kind: "fixed",
-            custom_rates: [{ field_key: "web_search_requests", rate: "4" }],
-          },
-        ],
-      });
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent("cost=N1·$41,000");
-      expect(formula).not.toHaveTextContent("input tokens");
-    });
-
-    it("adds each custom rate to the cost formula", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          {
-            ...loaded.rows[0],
-            custom_rates: [
-              { field_key: "audio_input_tokens", rate: "40" },
-              { field_key: "web_search_requests", rate: "10" },
-            ],
-          },
-          ...loaded.rows.slice(1),
-        ],
-      });
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000+N1·$401,000,000+N2·$101,000",
-      );
-      expect(formula).toHaveTextContent(
-        /Tin\s*input tokens, not cached or audio\s*T/,
-      );
-      expect(formula).toHaveTextContent(
-        /Tout\s*output tokens · built-in price/,
-      );
-      expect(formula).toHaveTextContent(
-        /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price, counted where the provider reports them on their own/,
-      );
-      expect(formula).toHaveTextContent(
-        /N2\s*Web searches \(web_search_requests\) · added on top of the token cost/,
-      );
-
-      fireEvent.change(
-        screen.getByRole("textbox", { name: "Rate for Web searches" }),
-        { target: { value: "12.5" } },
-      );
-      expect(formula).toHaveTextContent("+N2·$12.51,000");
-    });
-
-    it("wraps the cost formula's terms onto more lines, and scrolls only sideways", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          {
-            ...loaded.rows[0],
-            custom_rates: [
-              { field_key: "audio_input_tokens", rate: "40" },
-              { field_key: "web_search_requests", rate: "10" },
-            ],
-          },
-          ...loaded.rows.slice(1),
-        ],
-      });
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-
-      const formula = screen.getByTestId("price-formula-scroll");
-      expect(formula).toHaveClass(
-        "flex-wrap",
-        "overflow-x-auto",
-        "overflow-y-hidden",
-      );
-      expect(
-        within(formula)
-          .getAllByTestId("price-formula-term")
-          .map((term) => term.textContent),
-      ).toEqual(["+N1·$401,000,000", "+N2·$101,000"]);
-    });
-
-    it("leaves custom rates out of the cost formula while they are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).not.toHaveTextContent("N1");
     });
 
     it("shows a rate with its unit in the box and what one unit costs under it", async () => {
