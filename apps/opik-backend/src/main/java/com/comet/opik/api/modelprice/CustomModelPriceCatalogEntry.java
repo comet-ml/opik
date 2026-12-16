@@ -19,6 +19,6 @@ public record CustomModelPriceCatalogEntry(
         @Schema(description = "The built-in rates the entry falls back to; null for custom and alias entries") CustomModelPriceRates builtIn,
         @Schema(description = "The rates a new span of this model and provider pays; all null for an alias") @NonNull CustomModelPriceRates prices,
         @Schema(description = "For an alias, the target's rates a new span of this model and provider pays, a span with no provider for an any-provider alias; null when it pays none") CustomModelPriceRates aliasPrices,
-        @Schema(description = "The organization's row, as the list returns it; null for a default") CustomModelPriceRow row,
+        @Schema(description = "The organization's row, as the list returns it; null for a default, except a fixed row with only custom rates while custom rates are off, which prices nothing and stands in for its default") CustomModelPriceRow row,
         @Schema(description = "For a default, the organization's row under another name or provider that prices its spans now; null otherwise") CustomModelPriceRowRef pricedBy) {
 }

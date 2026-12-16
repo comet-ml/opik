@@ -150,9 +150,11 @@ class SpanCostCalculator {
                 uncached(usage.audioPromptTokens(), usage.cachedAudioTokens()), uncachedTokens);
         long imagePromptTokens = partAtOwnRate(modelPrice.inputImageTokenPrice(),
                 uncached(usage.imagePromptTokens(), usage.cachedImageTokens()), uncachedTokens - audioPromptTokens);
-        // A reported text count is used as sent, so a negative one (corrupt input) is clamped like a derived one.
+        // A reported text count is used as sent, capped at what cache, audio and image leave, and never negative.
+        long remainingPromptTokens = uncachedTokens - audioPromptTokens - imagePromptTokens;
         long textPromptTokens = Math.max(0, Optional.ofNullable(usage.textPromptTokens())
-                .orElse(uncachedTokens - audioPromptTokens - imagePromptTokens));
+                .map(reported -> Math.min(reported, remainingPromptTokens))
+                .orElse(remainingPromptTokens));
         long audioCompletionTokens = isPositive(modelPrice.outputAudioTokenPrice())
                 ? usage.audioCompletionTokens()
                 : 0;
@@ -241,6 +243,36 @@ class SpanCostCalculator {
             }
         }
         return List.copyOf(charges);
+    }
+
+    /**
+     * The custom rate a model priced per second or per character bills its own unit at. It replaces the built-in rate
+     * inside the calculator's cost, which is then this charge alone, so no token line can show it.
+     */
+    public static List<UnitCharge> customPerUnitCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
+        if (modelPrice.calculator() == VIDEO_GENERATION_CALCULATOR) {
+            return customPerUnitCharge(modelPrice, BuiltInPricedField.VIDEO_DURATION_SECONDS,
+                    modelPrice.videoOutputPrice(), originalCount(usage, VIDEO_DURATION_KEY));
+        }
+        if (modelPrice.calculator() == AUDIO_SPEECH_CALCULATOR) {
+            return customPerUnitCharge(modelPrice, BuiltInPricedField.INPUT_CHARACTERS,
+                    modelPrice.audioInputCharacterPrice(), originalCount(usage, INPUT_CHARACTERS_KEY));
+        }
+        return List.of();
+    }
+
+    private static List<UnitCharge> customPerUnitCharge(ModelPrice modelPrice, String fieldKey, BigDecimal perUnit,
+            long amount) {
+        if (amount <= 0 || !modelPrice.customBuiltInRates().contains(fieldKey)) {
+            return List.of();
+        }
+        long ratePer = ModelPriceField.builtIn(fieldKey).orElseThrow().ratePer();
+        var rate = UnitRate.builder()
+                .fieldKey(fieldKey)
+                .rate(perUnit.multiply(BigDecimal.valueOf(ratePer)))
+                .ratePer(ratePer)
+                .build();
+        return List.of(UnitCharge.builder().rate(rate).amount(amount).cost(cost(perUnit, amount)).build());
     }
 
     /** The prompt size a price's tiers are chosen by, as the calculator reads it from the span's usage. */

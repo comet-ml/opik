@@ -260,7 +260,7 @@ public class OpikConfiguration extends JobConfiguration {
     }
 
     @JsonIgnore
-    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) must be set when serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED) is true: the backend runs guardrail checks on opik-inference")
+    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE) must be set when serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED) is true: the backend runs guardrail checks on opik-inference")
     public boolean isGuardrailsInferenceConfigured() {
         return !serviceToggles.isGuardrailsValidationsEnabled() || inference.isConfigured();
     }
@@ -274,7 +274,7 @@ public class OpikConfiguration extends JobConfiguration {
     }
 
     @JsonIgnore
-    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) must be set when aiLabels.enabled (AI_LABELS_ENABLED) is true")
+    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE) must be set when aiLabels.enabled (AI_LABELS_ENABLED) is true")
     public boolean isAiLabelsInferenceConfigured() {
         return !aiLabels.isEnabled() || inference.isConfigured();
     }
@@ -297,7 +297,7 @@ public class OpikConfiguration extends JobConfiguration {
 
     // Topics embeds ai-labels' summaries through ai-labels' opik-inference deployment: without labels there is nothing.
     @JsonIgnore
-    @AssertTrue(message = "topics.enabled (TOPICS_ENABLED) requires aiLabels.enabled (AI_LABELS_ENABLED), inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL)")
+    @AssertTrue(message = "topics.enabled (TOPICS_ENABLED) requires aiLabels.enabled (AI_LABELS_ENABLED), inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE)")
     public boolean isTopicsAiLabelsEnabled() {
         return !topics.isEnabled() || (aiLabels.isEnabled() && inference.isConfigured());
     }

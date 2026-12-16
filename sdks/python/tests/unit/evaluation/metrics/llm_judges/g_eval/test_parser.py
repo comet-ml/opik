@@ -775,3 +775,35 @@ def test_parser__logprob_path_with_code_fence_or_leading_prose__reason_read_like
         log_probs_supported=False,
     )
     assert wrapped.reason == text_path.reason
+
+
+def test_parser__logprob_path_boolean_score_with_digit_alternatives__raises():
+    # {"score": true, ...} has no digits after "score", so the parser falls
+    # back to the fixed offset (index 3, the " true" token). Its top logprobs
+    # hold digits, which would otherwise be weighted into a score of about
+    # 0.84 although the text path rejects the boolean.
+    entries = [
+        _entry('{"', -0.01),
+        _entry("score", -0.01),
+        _entry('":', -0.01),
+        _entry(
+            " true",
+            -0.1,
+            top=[
+                {"token": " true", "logprob": -0.1},
+                {"token": " 8", "logprob": -2.0},
+                {"token": " 9", "logprob": -2.3},
+            ],
+        ),
+        _entry(", ", -0.01),
+        _entry('"reason"', -0.01),
+        _entry(': "', -0.01),
+        _entry("ok", -0.01),
+        _entry('"}', -0.01),
+    ]
+    content = '{"score": true, "reason": "ok"}'
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )

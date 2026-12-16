@@ -211,6 +211,8 @@ class IsolatedSubprocessExecutor:
             dict: Complete environment dictionary for the subprocess
         """
         env = os.environ.copy()
+        # Only a key passed in env_vars, the job's own, may reach the subprocess.
+        env.pop("OPIK_API_KEY", None)
         if env_vars:
             # Filter out None values and log them - subprocess.Popen requires all values to be strings
             for key, value in env_vars.items():

@@ -27,10 +27,15 @@ def get_ui_url(url_override: Optional[str] = None) -> str:
     return url_override.rstrip("/").removesuffix("/api") + "/"
 
 
+def _encode_path_segment(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
 def get_experiment_url_by_id(
     dataset_id: str, experiment_id: str, base_url: str, workspace: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     experiments = urllib.parse.quote(json.dumps([experiment_id]))
     return (
         f"{ui_url}{workspace}/experiments/{dataset_id}/compare"
@@ -65,6 +70,7 @@ def get_dataset_url_by_id(
     base_url: str, workspace: str, project_id: str, dataset_id: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/datasets/{dataset_id}/items"
 
 
@@ -72,6 +78,7 @@ def get_test_suite_url_by_id(
     base_url: str, workspace: str, project_id: str, test_suite_id: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return (
         f"{ui_url}{workspace}/projects/{project_id}/test-suites/{test_suite_id}/items"
     )
@@ -79,6 +86,7 @@ def get_test_suite_url_by_id(
 
 def get_project_url_by_id(base_url: str, project_id: str, workspace: str) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/"
 
 
@@ -86,6 +94,7 @@ def get_agent_playground_url_by_project_id(
     base_url: str, project_id: str, workspace: str
 ) -> str:
     ui_url = get_ui_url(base_url)
+    workspace = _encode_path_segment(workspace)
     return f"{ui_url}{workspace}/projects/{project_id}/agent-playground"
 
 
