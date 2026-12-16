@@ -69,6 +69,7 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
+import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.experimental.runners.Enclosed;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -3114,6 +3115,42 @@ class OpenTelemetryResourceTest {
                     .value(BigDecimal.valueOf(lastValue))
                     .source(ScoreSource.SDK)
                     .build())));
+        }
+
+        @Test
+        @DisplayName("root spans of two traces sharing one opik.span_id each score their own trace")
+        void genAiEvaluationsOfRootSpansSharingAnOpikSpanId() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var sharedSpanId = UUID_V7_GENERATOR.generate().toString();
+            var otelSpans = Stream.generate(() -> topLevelSpan(List.of(stringAttribute("opik.span_id", sharedSpanId)))
+                    .toBuilder()
+                    .addEvents(event("gen_ai.evaluation.result", List.of(
+                            attribute("gen_ai.evaluation.name", RandomStringUtils.secure().nextAlphanumeric(10)),
+                            doubleAttribute("gen_ai.evaluation.score.value",
+                                    RandomUtils.secure().randomInt(0, 1_000) / 1_000.0))))
+                    .build())
+                    .limit(2)
+                    .toList();
+            sendBatch(Entity.entity(exportRequest(otelSpans).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            otelSpans.forEach(otelSpan -> {
+                var evaluation = otelSpan.getEvents(0).getAttributesList();
+                var actualTrace = traceResourceClient.getById(opikTraceIdOf(otelSpan), workspaceName, okApikey);
+                assertThat(actualTrace.feedbackScores())
+                        .usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
+                                .withIgnoredFields(TraceAssertions.IGNORED_FIELDS_SCORES)
+                                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                                .build())
+                        .containsExactly(FeedbackScore.builder()
+                                .name(evaluation.getFirst().getValue().getStringValue())
+                                .value(BigDecimal.valueOf(evaluation.get(1).getValue().getDoubleValue()))
+                                .source(ScoreSource.SDK)
+                                .build());
+            });
         }
 
         @Test

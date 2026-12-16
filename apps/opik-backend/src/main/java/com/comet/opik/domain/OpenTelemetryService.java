@@ -43,9 +43,11 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -321,25 +323,27 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
         var convertedSpans = OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(),
                 integrationName);
-        // The GenAI evaluations of a span become its feedback scores. A resent batch maps to the same span ids and
-        // score names, so it replaces the scores rather than adding to them. Linking below keeps the span ids.
-        var evaluationScores = IntStream.range(0, otelSpans.size())
-                .boxed()
-                .flatMap(index -> OpenTelemetryEventsMapper.extractFeedbackScores(otelSpans.get(index).span()).stream()
-                        .map(score -> toSpanScore(convertedSpans.get(index), score)))
-                .toList();
         var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans));
         var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
-        // A root span becomes its trace, so its evaluations score the trace instead. Decided by the batch, not by
-        // whether the trace is stored already: a resent batch then scores the same trace again.
-        Map<UUID, UUID> traceIdByRootSpanId = rootSpans.stream()
-                .collect(Collectors.toMap(Span::id, Span::traceId));
-        var scoresByRoot = evaluationScores.stream()
-                .collect(Collectors.partitioningBy(score -> traceIdByRootSpanId.containsKey(score.id())));
+        // The GenAI evaluations of a span become its feedback scores, and those of a root span its trace's: the root
+        // becomes the trace. Roots are matched by position, not id, since opik.span_id can repeat an id in a batch;
+        // linking keeps the order. A resent batch maps to the same ids and score names, so it replaces the scores
+        // rather than adding to them.
+        Set<Span> roots = Collections.newSetFromMap(new IdentityHashMap<>());
+        roots.addAll(rootSpans);
+        var scoresByRoot = IntStream.range(0, opikSpans.size())
+                .boxed()
+                .flatMap(index -> {
+                    var span = opikSpans.get(index);
+                    var isRoot = roots.contains(span);
+                    var entityId = isRoot ? span.traceId() : span.id();
+                    return OpenTelemetryEventsMapper.extractFeedbackScores(otelSpans.get(index).span()).stream()
+                            .map(score -> Map.entry(isRoot, toScoreItem(entityId, project.name(), score)));
+                })
+                .collect(Collectors.partitioningBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
         var spanScores = scoresByRoot.get(false);
-        var traceScores = scoresByRoot.get(true).stream()
-                .<FeedbackScoreBatchItem>map(score -> score.toBuilder().id(traceIdByRootSpanId.get(score.id())).build())
-                .toList();
+        var traceScores = scoresByRoot.get(true);
         // One policy for both batch inserts: a repeated insert collapses on the table key.
         var backoff = config.getInsertBackoff().toJavaDuration();
         var insertRetry = RetryUtils.handleClickHouseErrors(config.getInsertRetries(), backoff,
@@ -371,10 +375,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 : feedbackScoreService.scoreBatchOfProject(entityType, project.id(), scores);
     }
 
-    private static FeedbackScoreBatchItem toSpanScore(Span span, FeedbackScore score) {
+    private static FeedbackScoreBatchItem toScoreItem(UUID entityId, String projectName, FeedbackScore score) {
         return FeedbackScoreBatchItem.builder()
-                .id(span.id())
-                .projectName(span.projectName())
+                .id(entityId)
+                .projectName(projectName)
                 .name(score.name())
                 .value(score.value())
                 .categoryName(score.categoryName())
