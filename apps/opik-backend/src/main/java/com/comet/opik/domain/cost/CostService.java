@@ -46,7 +46,17 @@ public class CostService {
      */
     public static PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull PriceLayers layers) {
-        Estimate estimate = estimateCost(modelName, provider, usage, layers);
+        return batchPricer(layers).price(modelName, provider, usage, metadata);
+    }
+
+    /** Prices the spans of one batch, resolving each model and provider once for the batch. */
+    public static BatchPricer batchPricer(@NonNull PriceLayers layers) {
+        return new BatchPricer(layers);
+    }
+
+    static PricedCost price(@Nullable String modelName, @Nullable String provider,
+            @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull BatchPricer pricer) {
+        Estimate estimate = estimateCost(modelName, provider, usage, pricer);
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
@@ -66,11 +76,11 @@ public class CostService {
 
     // Pricing runs while spans are ingested, so it never fails the caller: an error while pricing gives no estimate.
     private static Estimate estimateCost(@Nullable String modelName, @Nullable String provider,
-            @Nullable Map<String, Integer> usage, PriceLayers layers) {
+            @Nullable Map<String, Integer> usage, BatchPricer pricer) {
         try {
-            Optional<String> resolvedProvider = ProviderRegistry.resolve(provider, modelName);
+            Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
             Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
-                    resolvedProvider, layers);
+                    resolvedProvider, pricer.layers(), pricer.matches());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,

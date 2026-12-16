@@ -17,8 +17,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -121,6 +123,21 @@ class PriceLookupMetricsTest {
         enabled.set(true);
 
         assertThat(gauge("opik.cost.model_prices.enabled")).isEqualTo(1);
+    }
+
+    @Test
+    void aCachedLookupIsCountedButNotTimed() {
+        var modelName = "gpt-5-mini-2025-08-07";
+        Map<List<Object>, Optional<ModelPriceResolver.PriceMatch>> matches = new HashMap<>();
+        int spans = RandomUtils.secure().randomInt(2, 10);
+
+        for (int i = 0; i < spans; i++) {
+            metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
+                    PriceLayers.BUILT_IN_ONLY, matches);
+        }
+
+        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in", NAME_FORM, "exact"), (long) spans));
+        assertThat(durations()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in"), 1L));
     }
 
     private Map<Attributes, Long> lookups() {
