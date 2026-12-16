@@ -526,8 +526,9 @@ def run_configure(
                         if _runs_hosted_mcp_server(base_url, check_tls_certificate):
                             return False
                     install_view.render_configure_hint(
-                        f"No hosted MCP server found at {base_url}. A local one needs "
-                        "an API key."
+                        # Without the address: it can hold a password.
+                        "No hosted MCP server found there. A local one needs an "
+                        "API key."
                     )
                     return True
 
