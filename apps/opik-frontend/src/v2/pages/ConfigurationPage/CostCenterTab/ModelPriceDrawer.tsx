@@ -48,6 +48,7 @@ import {
   PRICE_LABELS,
   PriceField,
   blockingWarnings,
+  describeFarFromSavedRate,
   byFieldKey,
   canonicalFieldKey,
   canonicalPrice,
@@ -1608,8 +1609,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     groups={line.isTyped ? rateGroupsOf(line) : []}
                     readOnly={readOnly}
                     problems={rateProblemsOf(line)}
-                    warnings={rateWarningsOf(line).map(
-                      ({ message }) => message,
+                    warnings={rateWarningsOf(line).map((warning) =>
+                      describeFarFromSavedRate(warning, fields),
                     )}
                     autoFocus={line.id === autoFocusId}
                     focusRate={line.id === focusRateId}
@@ -1651,7 +1652,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 className="comet-body-xs text-warning-box-text"
                 data-testid="custom-rate-warning"
               >
-                {warning.message}
+                {describeFarFromSavedRate(warning, fields)}
               </p>
             ))}
             {showsAddPrice && (

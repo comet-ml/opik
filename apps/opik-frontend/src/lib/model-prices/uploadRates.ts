@@ -267,7 +267,7 @@ export const readUploadedRates = (
 const describePer = (per: number, field: ModelPriceFieldDef) =>
   describeRatePer(per, field.unit);
 
-const describeQuotedRate = (rate: string) => {
+export const describeQuotedRate = (rate: string) => {
   const [integer, fraction] = rate.split(".");
   return `$${integer.replace(/\B(?=(\d{3})+$)/g, ",")}${
     fraction ? `.${fraction}` : ""

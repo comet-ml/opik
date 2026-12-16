@@ -962,6 +962,60 @@ describe("saving one model", () => {
     ).toBe("Too many");
   });
 
+  it("names a rate far from its saved one by its field's label and unit", () => {
+    const fields = [
+      {
+        field_key: "video_duration_seconds",
+        label: "Video seconds",
+        category: "video" as const,
+        unit: "second" as const,
+        rate_per: 1,
+        built_in: true,
+      },
+      {
+        field_key: "audio_input_tokens",
+        label: "Audio input tokens",
+        category: "audio" as const,
+        unit: "token" as const,
+        rate_per: 1_000_000,
+        built_in: true,
+      },
+    ];
+    const explain = (message: string) =>
+      describeBatchProblem(
+        {
+          row: 0,
+          field: "custom_rates[0].rate",
+          code: "far_from_saved",
+          message,
+        },
+        [{ model: "sora-2", provider: "openai", kind: "fixed" as const }],
+        fields,
+      );
+
+    expect(
+      explain(
+        "The video_duration_seconds rate changed from 0.25 to 0.0083333333, under a third of the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: Video seconds changed from $0.25 to $0.0083333333 per second, under a third of the saved rate.",
+    );
+    expect(
+      explain(
+        "The audio_input_tokens rate changed from 40 to 1200, over 3 times the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: Audio input tokens changed from $40 to $1,200 per 1M tok, over 3 times the saved rate.",
+    );
+    expect(
+      explain(
+        "The unknown_key rate changed from 1 to 9, over 3 times the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: The unknown_key rate changed from 1 to 9, over 3 times the saved rate",
+    );
+  });
+
   it("keeps the problems of the saved row and of the whole list", () => {
     const problems = [
       { row: 0, field: "input_price", code: "a", message: "first" },

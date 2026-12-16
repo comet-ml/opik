@@ -278,7 +278,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
       );
       if (run !== previewRun.current) return;
       const describeProblem = (problem: ModelPriceProblem) =>
-        describeBatchProblem(problem, request.rows);
+        describeBatchProblem(problem, request.rows, fieldsOf(list));
       setPreview({
         request,
         result: outcome.result,
@@ -295,7 +295,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     } else if (outcome.kind === "invalid") {
       setServerErrors(
         outcome.errors.map((problem) =>
-          describeBatchProblem(problem, request.rows),
+          describeBatchProblem(problem, request.rows, fieldsOf(list)),
         ),
       );
     } else {
@@ -312,7 +312,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     } else if (outcome.kind === "invalid") {
       setServerErrors(
         outcome.errors.map((problem) =>
-          describeBatchProblem(problem, preview.request.rows),
+          describeBatchProblem(problem, preview.request.rows, fieldsOf(list)),
         ),
       );
       setPreview(undefined);

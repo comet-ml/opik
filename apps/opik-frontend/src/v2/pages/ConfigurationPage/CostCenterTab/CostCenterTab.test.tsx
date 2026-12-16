@@ -5414,6 +5414,36 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("names a rate far from its saved one by its field's label and unit", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 0,
+            field: "custom_rates[0].rate",
+            code: "far_from_saved",
+            message:
+              "The web_search_requests rate changed from 10 to 1500, over 3 times the saved rate",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), {
+        target: { value: "1500" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(rateLine("Web searches")).findByTestId(
+          "custom-rate-warning",
+        ),
+      ).toHaveTextContent(
+        "Web searches changed from $10 to $1,500 per 1K requests, over 3 times the saved rate.",
+      );
+    });
+
     it("shows a rate's warning or problem under the rate it names", async () => {
       withRates();
       const loaded = shownList();
