@@ -40,6 +40,8 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -97,7 +99,11 @@ class OpenTelemetryServiceUnitTest {
         redisKey = "otelTraceId:%s:%s:%s".formatted(workspaceId, projectId,
                 Base64.getEncoder().encodeToString(otelTraceId));
 
-        var config = OpenTelemetryConfig.builder().ttl(io.dropwizard.util.Duration.minutes(5)).build();
+        var config = OpenTelemetryConfig.builder()
+                .ttl(io.dropwizard.util.Duration.minutes(5))
+                .insertRetries(3)
+                .insertBackoff(io.dropwizard.util.Duration.milliseconds(10))
+                .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
                 redisson);
@@ -138,6 +144,27 @@ class OpenTelemetryServiceUnitTest {
         // the lookup succeeded and found nothing, so the store is attempted and its failure swallowed
         verify(storeBucket).set(expectedOpikTraceId(startMillis), TTL);
         assertThat(traceId).isEqualTo(expectedOpikTraceIdAsUuid(startMillis));
+    }
+
+    @Test
+    void retriesTraceAndSpanBatchInsertsThatTimeOut() {
+        doReturn(Mono.just(lookupMissed())).when(lookupBatch).execute();
+        doReturn(Mono.just(new BatchResult<>(List.of(), 0))).when(storeBatch).execute();
+        var traceAttempts = new AtomicInteger();
+        var spanAttempts = new AtomicInteger();
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+                .thenAnswer(invocation -> timesOutOnce(traceAttempts,
+                        (long) invocation.<TraceBatch>getArgument(0).traces().size()));
+        when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
+                .thenAnswer(invocation -> timesOutOnce(spanAttempts,
+                        (long) invocation.<SpanBatch>getArgument(0).spans().size()));
+
+        StepVerifier.create(parseAndStore(System.currentTimeMillis() - 1_000))
+                .expectNext(2L)
+                .verifyComplete();
+
+        assertThat(traceAttempts).hasValue(2);
+        assertThat(spanAttempts).hasValue(2);
     }
 
     @Test
@@ -292,6 +319,13 @@ class OpenTelemetryServiceUnitTest {
 
         return service.parseAndStoreSpans(request, projectName)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId));
+    }
+
+    /** An insert that times out on its first subscription and stores {@code inserted} rows on the next. */
+    private static Mono<Long> timesOutOnce(AtomicInteger attempts, long inserted) {
+        return Mono.defer(() -> attempts.incrementAndGet() == 1
+                ? Mono.error(new TimeoutException("insert timed out"))
+                : Mono.just(inserted));
     }
 
     /** The lookup batch's result when Redis holds no mapping for the request's one trace. */

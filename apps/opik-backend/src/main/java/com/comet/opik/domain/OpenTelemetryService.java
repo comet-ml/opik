@@ -12,6 +12,7 @@ import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.Offload;
+import com.comet.opik.utils.RetryUtils;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.inject.ImplementedBy;
 import com.google.protobuf.ByteString;
@@ -452,13 +453,13 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         Mono<Long> createSpans = Mono.defer(() -> {
             log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", project.name(),
                     opikSpans.size());
-            return spanService.create(SpanBatch.builder().spans(opikSpans).build(), project);
+            return spanService.create(SpanBatch.builder().spans(opikSpans).build(), project)
+                    .retryWhen(RetryUtils.handleClickHouseErrors(config.getInsertRetries(),
+                            config.getInsertBackoff().toJavaDuration(),
+                            config.getInsertBackoff().toJavaDuration().multipliedBy(1L << config.getInsertRetries())));
         });
 
-        // Every trace is written before any span: a failed trace write fails the request with no span stored, so a
-        // span never outlives a missing trace, and a stored trace in another project still answers with a conflict
-        // before any write.
-        return rootSpans.isEmpty() ? createSpans : createTraces(rootSpans, project).then(createSpans);
+        return rootSpans.isEmpty() ? createSpans : createTracesAndSpans(rootSpans, project, createSpans);
     }
 
     /** Converts the OTel spans into Opik spans of the project, under their mapped Opik trace id. */
@@ -521,7 +522,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * stored trace goes into one batch insert, without the per-trace lock: two concurrent requests that both miss the
      * lookup both insert the trace, and the last write wins, as on the SDK batch endpoint.
      */
-    private Mono<Void> createTraces(List<com.comet.opik.api.Span> rootSpans, ProjectIdName project) {
+    private Mono<Long> createTracesAndSpans(List<com.comet.opik.api.Span> rootSpans, ProjectIdName project,
+            Mono<Long> createSpans) {
         Set<UUID> rootTraceIds = rootSpans.stream()
                 .map(com.comet.opik.api.Span::traceId)
                 .collect(Collectors.toSet());
@@ -534,7 +536,12 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
-                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project).then();
+                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project)
+                                    .retryWhen(RetryUtils.handleClickHouseErrors(config.getInsertRetries(),
+                                            config.getInsertBackoff().toJavaDuration(),
+                                            config.getInsertBackoff().toJavaDuration()
+                                                    .multipliedBy(1L << config.getInsertRetries())))
+                                    .then();
 
                     // Exporters batch by time, so another top-level span of a trace that an earlier batch created can
                     // arrive later; the trace exists and the batch's spans still belong to it. Failing would drop the
@@ -550,7 +557,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                     }))
                             .then();
 
-                    return createOnStoredTraces.then(createNewTraces);
+                    // A stored trace in another project fails the request before any write. New traces can't
+                    // conflict, so their batch and the spans are written concurrently: a span row does not need its
+                    // trace row, and each batch retries its own transient failures.
+                    return createOnStoredTraces.then(Mono.zip(createNewTraces.thenReturn(Boolean.TRUE), createSpans,
+                            (__, spans) -> spans));
                 });
     }
 
