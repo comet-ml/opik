@@ -30,6 +30,8 @@ schedule==1.2.1
 tiktoken==0.14.0
 redis==6.4.0
 rq==2.6.0
+# Decrypts the Optimization Studio job credential (opik_backend/job_credentials.py).
+cryptography==51.0.1
 opik-optimizer==3.2.0
 # gepa moves with opik-optimizer, in this same commit: 3.2.0 is the first
 # published release whose own metadata declares gepa>=0.1.0, so the floor the
