@@ -26,7 +26,17 @@ have.
 
 Opt-in is `AI_LABELS_ENABLED_WORKSPACES`: comma-separated workspace ids, or `*` for every workspace with a project, those
 created later included. Empty, the default, labels nothing. It is a Helm value, so a change is a deploy. There is no API.
-The `ai_label_workspaces` table in MySQL is no longer read.
+
+`*` is for single-tenant deployments: every workspace starts its backfill at once, and the sweep's queries and the
+`ai_labels.enabled_workspace.reads` metric carry every workspace id.
+
+Earlier versions read the opt-in from the `ai_label_workspaces` table in MySQL. Before upgrading a deployment that has
+rows there, set `AI_LABELS_ENABLED_WORKSPACES` to the ids this returns. Otherwise ai-labels and Topics stop for them.
+
+```sql
+-- MySQL
+SELECT workspace_id FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY workspace_id;
+```
 
 Before enabling a workspace, check how much it will backfill: its traces in the horizon (7 days by default). Traces
 created before a task's `applies_from` are never labeled.
@@ -547,8 +557,8 @@ without a code change, list every workspace at `:vectors` in `TOPICS_ENABLED_WOR
 `cancel_reason = 'workspace_disabled'`, and a run by hand answers `409`. The job still runs the sweep.
 
 To stop discovery runs for one workspace, list it at `:vectors`, or remove it from `TOPICS_ENABLED_WORKSPACES`, which
-also stops its topic vectors (a deploy). Taking it off `AI_LABELS_ENABLED_WORKSPACES` stops its ai-labels summaries too
-(see "Opting workspaces in and out"). The next plan cancels its runs in flight with `cancel_reason =
+also stops its topic vectors (a deploy). Taking it off `AI_LABELS_ENABLED_WORKSPACES` (also a deploy) stops both
+its ai-labels summaries and its topic vectors (see "Opting workspaces in and out"). The next plan cancels its runs in flight with `cancel_reason =
 'workspace_disabled'`.
 
 ### Retries

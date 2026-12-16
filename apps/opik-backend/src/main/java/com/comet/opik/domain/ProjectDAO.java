@@ -70,7 +70,7 @@ interface ProjectDAO {
 
     /**
      * Every workspace with a project, so every one with traces. Installation-wide by design: its caller is the
-     * ai-labels job, which runs across workspaces. A loose scan of {@code projects_workspace_id_name_uk}.
+     * ai-labels job, which runs across workspaces. Read from an index alone, never the rows.
      */
     @SqlQuery("SELECT DISTINCT workspace_id FROM projects ORDER BY workspace_id")
     List<String> findWorkspaceIds();

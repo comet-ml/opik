@@ -264,6 +264,7 @@ Call opik api on http://localhost:5173/api
 | component.backend.backendConfigMap.enabled | bool | `true` |  |
 | component.backend.enabled | bool | `true` |  |
 | component.backend.env.AI_LABELS_ENABLED | string | `"false"` |  |
+| component.backend.env.AI_LABELS_ENABLED_WORKSPACES | string | `""` |  |
 | component.backend.env.AI_LABELS_INFERENCE_URL | string | `""` |  |
 | component.backend.env.ANALYTICS_DB_DATABASE_NAME | string | `"opik"` |  |
 | component.backend.env.ANALYTICS_DB_HOST | string | `"clickhouse-opik-clickhouse"` |  |

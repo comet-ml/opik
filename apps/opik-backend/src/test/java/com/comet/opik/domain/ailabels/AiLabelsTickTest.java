@@ -595,6 +595,26 @@ class AiLabelsTickTest {
     }
 
     @Test
+    @DisplayName("only a workspace in enabledWorkspaces is labeled, and none while it is empty")
+    void onlyListedWorkspacesAreLabeled() {
+        var listed = ID_GENERATOR.generateId().toString();
+        var unlisted = ID_GENERATOR.generateId().toString();
+        trace(listed, ID_GENERATOR.generateId(), 1);
+        trace(unlisted, ID_GENERATOR.generateId(), 1);
+
+        tick();
+
+        assertThat(submits(DECIDE_PATH, listed)).isEmpty();
+
+        AiLabelsTestUtils.setEnabled(config(), listed, true);
+        tick();
+
+        assertThat(submits(DECIDE_PATH, listed)).hasSize(1);
+        assertThat(submits(DECIDE_PATH, unlisted)).isEmpty();
+        assertThat(submits(GENERATE_PATH, unlisted)).isEmpty();
+    }
+
+    @Test
     @DisplayName("enabledWorkspaces *: labels a workspace created after the config was read, with no entry of its own")
     void everyWorkspaceIsLabeled() {
         config().setEnabledWorkspaces(Set.of("*"));

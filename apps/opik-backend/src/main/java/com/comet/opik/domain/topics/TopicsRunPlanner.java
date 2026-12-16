@@ -208,14 +208,11 @@ public class TopicsRunPlanner {
                         + "flight '{}'", workspaceId, reset.reset().size(), reset.inFlight().size()));
     }
 
-    /**
-     * {@code then} once the workspace reaches {@code stage}, checked on a bounded-elastic thread; a
-     * {@link ConflictException} otherwise.
-     */
+    /** {@code then} if the workspace reaches {@code stage}, a config read; a {@link ConflictException} otherwise. */
     private <T> Mono<T> optedIn(String workspaceId, TopicsStage stage, Supplier<Mono<T>> then) {
-        return Mono.fromCallable(() -> workspaceService.reaches(workspaceId, stage))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(enabled -> enabled ? then.get() : Mono.error(notOptedIn(workspaceId, stage)));
+        return Mono.defer(() -> workspaceService.reaches(workspaceId, stage)
+                ? then.get()
+                : Mono.error(notOptedIn(workspaceId, stage)));
     }
 
     private static ConflictException notOptedIn(String workspaceId, TopicsStage stage) {

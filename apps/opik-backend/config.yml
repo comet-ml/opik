@@ -2816,8 +2816,8 @@ aiLabels:
   #  Description: Runs the ai-labels job. Server-side only, never exposed to the UI.
   enabled: ${AI_LABELS_ENABLED:-false}
   #  Default: empty (no workspace)
-  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included. Set in
-  #  Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
+  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included; *
+  #  is for single-tenant deployments. Set in Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
   enabledWorkspaces: "${AI_LABELS_ENABLED_WORKSPACES:-}"
   #  Default: unset (the tasks bundled under ai-labels/tasks/)
   #  Description: Directory of task YAML to load instead of the bundled tasks
