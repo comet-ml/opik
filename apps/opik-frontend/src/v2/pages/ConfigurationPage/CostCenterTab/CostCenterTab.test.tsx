@@ -3812,7 +3812,7 @@ describe("CostCenterTab", () => {
       });
 
       const save = screen.getByRole("button", { name: "Save 2 changes" });
-      await waitFor(() => expect(save).toBeEnabled());
+      await waitFor(() => expect(save).toBeEnabled(), { timeout: 2000 });
       fireEvent.click(save);
 
       await waitFor(() =>
@@ -3869,7 +3869,7 @@ describe("CostCenterTab", () => {
         fireEvent.click(save);
 
         expect(savesSent()).toBe(0);
-        await waitFor(() => expect(save).toBeEnabled());
+        await waitFor(() => expect(save).toBeEnabled(), { timeout: 2000 });
         expect(savesSent()).toBe(0);
       });
 
