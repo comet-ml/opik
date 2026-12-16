@@ -56,3 +56,41 @@ def test_parse_model_output__hallucination_empty_reason_list__no_reason_provided
     result = parser.parse_model_output(content='{"score": 0.4, "reason": []}', name="m")
 
     assert result.reason == "No reason provided"
+
+
+def test_parse_model_output__missing_or_null_reason__defaults_gracefully():
+    for payload in ('{"score": 0.0}', '{"score": 0.0, "reason": null}'):
+        result = parser.parse_model_output(content=payload, name="m")
+        assert result.value == 0.0
+        assert result.reason == "No reason provided"
+
+
+def test_parse_model_output__think_block_and_trailing_prose__parses_cleanly():
+    content = (
+        '<think>Checking {context} vs {output}, draft {"score": 0.9}</think>\n'
+        '{"score": 0.2, "reason": ["mostly supported"]}\nNote: done.'
+    )
+    result = parser.parse_model_output(content=content, name="m")
+
+    assert result.value == pytest.approx(0.2)
+    assert result.reason == "mostly supported"
+
+
+@pytest.mark.parametrize(
+    "invalid_output",
+    [
+        '[{"score": 0.5, "reason": ["ok"]}]',
+        '{"score": true, "reason": ["bool score"]}',
+        '{"score": NaN, "reason": ["nan score"]}',
+        '{"score": -0.1, "reason": ["negative"]}',
+        '{"reason": ["missing score"]}',
+    ],
+)
+def test_parse_model_output__invalid_payload_shapes__raises_metric_error(
+    invalid_output: str,
+):
+    with pytest.raises(
+        exceptions.MetricComputationError,
+        match=logging_messages.HALLUCINATION_DETECTION_FAILED,
+    ):
+        parser.parse_model_output(content=invalid_output, name="m")

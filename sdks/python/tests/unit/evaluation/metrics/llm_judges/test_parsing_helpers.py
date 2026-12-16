@@ -49,6 +49,37 @@ class TestExtractJsonContentOrRaise:
         with pytest.raises(exceptions.JSONParsingError):
             parsing_helpers.extract_json_content_or_raise("{not: valid json}")
 
+    def test_reasoning_think_block_with_braces_and_example_json__stripped(self):
+        content = (
+            '<think>Evaluate {context} against {output}. Maybe {"score": 0.9}?</think>\n'
+            '{"score": 0.1, "reason": ["grounded"]}'
+        )
+        assert parsing_helpers.extract_json_content_or_raise(content) == {
+            "score": 0.1,
+            "reason": ["grounded"],
+        }
+
+    def test_orphan_closing_think_tag__strips_leading_reasoning(self):
+        content = (
+            "Checking {claim_1} step by step...\n</THINK>\n"
+            '```json\n{"score": 0.25, "reason": ["ok"]}\n```'
+        )
+        assert parsing_helpers.extract_json_content_or_raise(content) == {
+            "score": 0.25,
+            "reason": ["ok"],
+        }
+
+    def test_leading_prose_with_non_json_braces__recovers_subsequent_json(self):
+        content = 'Result for {sample_1}: {"score": 0.3, "reason": ["minor"]} trailing'
+        assert parsing_helpers.extract_json_content_or_raise(content) == {
+            "score": 0.3,
+            "reason": ["minor"],
+        }
+
+    def test_closing_brace_before_opening_brace__raises(self):
+        with pytest.raises(exceptions.JSONParsingError):
+            parsing_helpers.extract_json_content_or_raise("} malformed {")
+
 
 class TestReasonToText:
     def test_reason_to_text__list_of_reasons__joined_with_newlines(self):
