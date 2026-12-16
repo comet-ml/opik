@@ -1,7 +1,7 @@
 import {
   costsMatch,
   groupSpanCosts,
-  hasCustomRates,
+  hasUnitRates,
   priceGroup,
   priceSpan,
   visibleLines,
@@ -126,11 +126,11 @@ describe("priceSpan with custom rates", () => {
   });
 });
 
-describe("hasCustomRates", () => {
+describe("hasUnitRates", () => {
   it("is true when the row the backend charges carries custom rates", () => {
-    expect(hasCustomRates({ ...resolution(0), unit_lines: null })).toBe(true);
+    expect(hasUnitRates({ ...resolution(0), unit_lines: null })).toBe(true);
     expect(
-      hasCustomRates({
+      hasUnitRates({
         match: {
           provider: "openai",
           name_form: "exact",
@@ -146,14 +146,46 @@ describe("hasCustomRates", () => {
   });
 
   it("is true when the backend sends a custom rate line", () => {
-    expect(hasCustomRates({ match: null, unit_lines: [searchLine(1)] })).toBe(
+    expect(hasUnitRates({ match: null, unit_lines: [searchLine(1)] })).toBe(
       true,
     );
   });
 
+  it("is false for a row whose rates only change a token slice's rate inside the token cost", () => {
+    const slicesOnly = {
+      match: {
+        provider: "openai",
+        name_form: "exact",
+        row: {
+          ...ROW,
+          custom_rates: [
+            { field_key: "audio_input_tokens", rate: "40" },
+            { field_key: "audio_output_tokens", rate: "80" },
+            { field_key: "reasoning_tokens", rate: "8" },
+          ],
+        },
+      },
+    };
+    expect(hasUnitRates(slicesOnly)).toBe(false);
+    expect(
+      hasUnitRates({
+        match: {
+          ...slicesOnly.match,
+          row: {
+            ...slicesOnly.match.row,
+            custom_rates: [
+              ...slicesOnly.match.row.custom_rates,
+              { field_key: "web_search_requests", rate: "10" },
+            ],
+          },
+        },
+      }),
+    ).toBe(true);
+  });
+
   it("is false for a row without them", () => {
     expect(
-      hasCustomRates({
+      hasUnitRates({
         match: {
           provider: "openai",
           name_form: "exact",
@@ -162,7 +194,7 @@ describe("hasCustomRates", () => {
         unit_lines: [],
       }),
     ).toBe(false);
-    expect(hasCustomRates({ match: null })).toBe(false);
+    expect(hasUnitRates({ match: null })).toBe(false);
   });
 });
 

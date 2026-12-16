@@ -266,11 +266,22 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
   return Array.from(byKey.values());
 };
 
-export const hasCustomRates = (
+// A rate on one of these changes that slice's rate inside the token cost, so the backend never sends a unit line for it.
+const TOKEN_SLICE_KEYS = new Set([
+  "audio_input_tokens",
+  "audio_output_tokens",
+  "reasoning_tokens",
+]);
+
+export const hasUnitRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
   Boolean(resolution.unit_lines?.length) ||
-  Boolean(pricingRowOf(resolution)?.custom_rates?.length);
+  Boolean(
+    pricingRowOf(resolution)?.custom_rates?.some(
+      (rate) => !TOKEN_SLICE_KEYS.has(rate.field_key),
+    ),
+  );
 
 const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
