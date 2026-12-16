@@ -17,41 +17,42 @@ declare module "vitest" {
 
 // Decides, per provider, where the integration suite's LLM calls go.
 //
-// By default (replay) tests answer from recordings. A request with no
-//   recording goes to the provider when its key is set, and fails the run
-//   when it is not. The tests that need the real provider (liveLlm.ts) always
-//   call it; without the key they skip. A provider with neither key nor
-//   recordings is not proxied: its tests skip on hasOpenAiApiKey() and
-//   friends.
-// OPIK_TEST_LLM_RECORD=missing (with a key): requests that have a recording
-//   replay it; the others go to the provider through the proxy, which saves
-//   the answer. OPIK_TEST_LLM_RECORD=all sends and saves every request.
+// Tests answer from recordings. The tests that need the real provider
+//   (liveLlm.ts) call it with its key; without the key they skip. A provider
+//   with neither key nor recordings is not proxied: its tests skip on
+//   hasOpenAiApiKey() and friends.
+// OPIK_TEST_LLM_RECORD says what happens to a request with no recording:
+//   none: it fails the run. The default in CI, so CI never calls a provider
+//         for a request that is not a live test's.
+//   missing: with the provider's key, it goes to the provider and the answer
+//         is saved, to be committed with the change. The default outside CI;
+//         without the key it fails the run.
+//   all: with the key, every request goes to the provider and is saved again.
 export function planLlmCalls(
   env: NodeJS.ProcessEnv,
   hasRecordings: (provider: Provider) => boolean,
 ): { plan: ProxyPlan; summary: string } {
-  const record = env.OPIK_TEST_LLM_RECORD || undefined;
-  if (record !== undefined && record !== "missing" && record !== "all") {
+  // Anything set in CI, even "false", keeps CI from recording.
+  const inCi = !!env.CI || !!env.GITHUB_ACTIONS;
+  const record = env.OPIK_TEST_LLM_RECORD || (inCi ? "none" : "missing");
+  if (record !== "none" && record !== "missing" && record !== "all") {
     throw new Error(
-      `OPIK_TEST_LLM_RECORD must be missing or all, not ${record}`,
+      `OPIK_TEST_LLM_RECORD must be none, missing or all, not ${record}`,
     );
   }
-  const recording = record !== undefined;
   const plan: ProxyPlan = {};
   const summary: string[] = [];
   for (const provider of Object.keys(PROVIDERS) as Provider[]) {
     const { apiKeyEnv, baseUrlEnv } = PROVIDERS[provider];
     const liveKey = env[apiKeyEnv] || undefined;
     const upstream = env[baseUrlEnv];
-    if (recording) {
-      if (liveKey) {
-        plan[provider] = {
-          mode: "record",
-          upstream,
-          liveKey,
-          onlyMissing: record === "missing",
-        };
-      }
+    if (record !== "none" && liveKey) {
+      plan[provider] = {
+        mode: "record",
+        upstream,
+        liveKey,
+        onlyMissing: record === "missing",
+      };
     } else if (liveKey || hasRecordings(provider)) {
       plan[provider] = { mode: "replay", upstream, liveKey };
     }
@@ -59,18 +60,23 @@ export function planLlmCalls(
     // A base URL from the environment (or .env) is where the real key goes.
     const via = upstream && route ? ` via ${new URL(upstream).host}` : "";
     summary.push(
-      route
-        ? `${provider} ${route.mode}${via}${route.liveKey ? " (live tests: on)" : ` (no ${apiKeyEnv}: live tests skip, requests without a recording fail)`}`
-        : `${provider} off (no ${apiKeyEnv}${recording ? "" : " and no recordings"}: its tests skip)`,
+      !route
+        ? `${provider} off (no ${apiKeyEnv} and no recordings: its tests skip)`
+        : route.mode === "record"
+          ? `${provider} record ${record}${via}`
+          : `${provider} replay${via}${route.liveKey ? " (live tests: on)" : ` (no ${apiKeyEnv}: live tests skip)`}`,
     );
   }
-  if (recording && Object.keys(plan).length === 0) {
+  if (
+    env.OPIK_TEST_LLM_RECORD &&
+    record !== "none" &&
+    !Object.values(plan).some((route) => route.mode === "record")
+  ) {
     throw new Error(
       `OPIK_TEST_LLM_RECORD=${record} needs OPENAI_API_KEY or ANTHROPIC_API_KEY`,
     );
   }
-  const label = recording ? `record ${record}` : "replay";
-  return { plan, summary: `🧪 LLM calls (${label}): ${summary.join(", ")}` };
+  return { plan, summary: `🧪 LLM calls: ${summary.join(", ")}` };
 }
 
 export default async function setup(project: TestProject) {
@@ -113,16 +119,11 @@ export default async function setup(project: TestProject) {
         `⚠️ ${failed.length} live LLM request(s) failed on the provider's side:\n  ${failed.map((answer) => answer.description).join("\n  ")}`,
       );
     }
-    if (proxy.fallbacks.length > 0) {
-      console.warn(
-        `⚠️ ${proxy.fallbacks.length} LLM request(s) had no recording and went to the provider. The weekly recording refresh saves them; to record them now, run with OPIK_TEST_LLM_RECORD=missing:\n  ${[...new Set(proxy.fallbacks)].join("\n  ")}`,
-      );
-    }
     // A test can pass on a fallback path after an unanswered request, so the
     // run fails here whatever the tests reported.
     if (proxy.misses.length > 0) {
       throw new Error(
-        `${proxy.misses.length} LLM request(s) had no recording. Record them with the provider key set and OPIK_TEST_LLM_RECORD=missing:\n  ${[...new Set(proxy.misses)].join("\n  ")}`,
+        `${proxy.misses.length} LLM request(s) had no recording. Record them: run the suite outside CI with the provider key set, and commit the new files:\n  ${[...new Set(proxy.misses)].join("\n  ")}`,
       );
     }
     // Tests can pass on a fallback path here too; a run that leaves requests
@@ -137,24 +138,25 @@ export default async function setup(project: TestProject) {
         `${unrecorded.length} LLM request(s) got no answer that could be saved (a provider error, a rate limit or a refused write; see the test output):\n  ${unrecorded.join("\n  ")}`,
       );
     }
+    // A partial or failed run asks for fewer recordings than the suite uses.
+    const files = project.vitest.state
+      .getFiles()
+      .filter((file) => file.projectName === project.name);
+    const all = (await project.globTestFiles()).testFiles.length;
+    const incomplete =
+      files.length < all || project.config.testNamePattern
+        ? "the run was filtered"
+        : files.some((file) => file.result?.state === "fail") ||
+            project.vitest.state.getCountOfFailedTests() > 0
+          ? "tests failed"
+          : undefined;
+    const withRecordings = planned.filter((provider) => store.has(provider));
     if (process.env.OPIK_TEST_LLM_PRUNE === "true") {
-      // A partial or failed run asks for fewer recordings than the suite uses.
-      const ran = project.vitest.state
-        .getFiles()
-        .filter((file) => file.projectName === project.name).length;
-      const all = (await project.globTestFiles()).testFiles.length;
-      const refusal =
-        ran < all || project.config.testNamePattern
-          ? "the run was filtered"
-          : project.vitest.state.getCountOfFailedTests() > 0
-            ? "tests failed"
-            : undefined;
-      if (refusal) {
-        console.warn(`🧹 Not pruning recordings: ${refusal}`);
+      if (incomplete) {
+        console.warn(`🧹 Not pruning recordings: ${incomplete}`);
         return;
       }
-      for (const provider of planned) {
-        if (!store.has(provider)) continue;
+      for (const provider of withRecordings) {
         if (proxy.used(provider).size === 0) {
           console.warn(`🧹 Not pruning ${provider}: no test asked for it`);
           continue;
@@ -162,6 +164,18 @@ export default async function setup(project: TestProject) {
         const removed = store.prune(provider, proxy.used(provider));
         console.info(`🧹 Removed ${removed} unused ${provider} recording(s)`);
       }
+      return;
+    }
+    if (incomplete) return;
+    const unused = withRecordings.flatMap((provider) =>
+      store
+        .unused(provider, proxy.used(provider))
+        .map((key) => `${provider}/${key}.json`),
+    );
+    if (unused.length > 0) {
+      throw new Error(
+        `${unused.length} LLM recording(s) were not used by any test. Delete them, or run the whole suite with OPIK_TEST_LLM_PRUNE=true:\n  ${unused.join("\n  ")}`,
+      );
     }
   };
 }

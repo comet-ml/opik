@@ -3,43 +3,82 @@ import { planLlmCalls } from "../../integration/llmReplay/globalSetup";
 
 const recordings = () => true;
 const noRecordings = () => false;
+const CI = { CI: "true" };
 
 describe("planLlmCalls", () => {
-  it("replays without keys; live tests skip and requests without a recording fail", () => {
-    const { plan, summary } = planLlmCalls({}, recordings);
+  it("replays in CI without keys, and live tests skip", () => {
+    const { plan, summary } = planLlmCalls(CI, recordings);
 
     expect(plan).toEqual({
       openai: { mode: "replay", upstream: undefined, liveKey: undefined },
       anthropic: { mode: "replay", upstream: undefined, liveKey: undefined },
     });
     expect(summary).toContain(
-      "no OPENAI_API_KEY: live tests skip, requests without a recording fail",
+      "openai replay (no OPENAI_API_KEY: live tests skip)",
     );
   });
 
-  it("replays with keys, which live tests and requests without a recording use", () => {
+  it("only replays in CI with keys, which live tests use", () => {
     const { plan } = planLlmCalls(
-      {
-        OPENAI_API_KEY: "k1",
-        ANTHROPIC_API_KEY: "k2",
+      { ...CI, OPENAI_API_KEY: "k1", ANTHROPIC_API_KEY: "k2" },
+      recordings,
+    );
+
+    expect(plan.openai).toEqual({
+      mode: "replay",
+      upstream: undefined,
+      liveKey: "k1",
+    });
+    expect(plan.anthropic).toMatchObject({ mode: "replay", liveKey: "k2" });
+  });
+
+  it.each([
+    ["GITHUB_ACTIONS", "true"],
+    ["CI", "false"],
+  ])("treats %s=%s as CI", (name, value) => {
+    const { plan } = planLlmCalls(
+      { [name]: value, OPENAI_API_KEY: "k1" },
+      recordings,
+    );
+
+    expect(plan.openai?.mode).toBe("replay");
+  });
+
+  it("records missing answers outside CI for the providers that have a key", () => {
+    const { plan, summary } = planLlmCalls(
+      { OPENAI_API_KEY: "k1" },
+      recordings,
+    );
+
+    expect(plan).toEqual({
+      openai: {
+        mode: "record",
+        upstream: undefined,
+        liveKey: "k1",
+        onlyMissing: true,
       },
+      anthropic: { mode: "replay", upstream: undefined, liveKey: undefined },
+    });
+    expect(summary).toContain("openai record missing");
+  });
+
+  it("only replays outside CI when asked to", () => {
+    const { plan } = planLlmCalls(
+      { OPIK_TEST_LLM_RECORD: "none", OPENAI_API_KEY: "k1" },
       recordings,
     );
 
     expect(plan.openai).toMatchObject({ mode: "replay", liveKey: "k1" });
-    expect(plan.anthropic).toMatchObject({ mode: "replay", liveKey: "k2" });
   });
 
-  it("proxies a provider that has a key and no recordings", () => {
-    const { plan } = planLlmCalls({ OPENAI_API_KEY: "k1" }, noRecordings);
+  it("replays outside CI without a key", () => {
+    const { plan } = planLlmCalls({}, recordings);
 
-    expect(plan).toEqual({
-      openai: { mode: "replay", upstream: undefined, liveKey: "k1" },
-    });
+    expect(plan.openai?.mode).toBe("replay");
   });
 
   it("leaves a provider with no key and no recordings to skip, and says why", () => {
-    const { plan, summary } = planLlmCalls({}, noRecordings);
+    const { plan, summary } = planLlmCalls(CI, noRecordings);
 
     expect(plan).toEqual({});
     expect(summary).toContain(
@@ -47,9 +86,10 @@ describe("planLlmCalls", () => {
     );
   });
 
-  it("records only the providers that have a key", () => {
+  it("records every request in CI when asked to", () => {
     const { plan } = planLlmCalls(
       {
+        ...CI,
         OPIK_TEST_LLM_RECORD: "all",
         OPENAI_API_KEY: "k1",
         OPENAI_BASE_URL: "http://up",
@@ -57,23 +97,12 @@ describe("planLlmCalls", () => {
       recordings,
     );
 
-    expect(plan).toEqual({
-      openai: {
-        mode: "record",
-        upstream: "http://up",
-        liveKey: "k1",
-        onlyMissing: false,
-      },
+    expect(plan.openai).toEqual({
+      mode: "record",
+      upstream: "http://up",
+      liveKey: "k1",
+      onlyMissing: false,
     });
-  });
-
-  it("records only the requests that have no recording", () => {
-    const { plan } = planLlmCalls(
-      { OPIK_TEST_LLM_RECORD: "missing", OPENAI_API_KEY: "k1" },
-      recordings,
-    );
-
-    expect(plan.openai?.onlyMissing).toBe(true);
   });
 
   it("refuses an unknown record value", () => {
@@ -82,12 +111,12 @@ describe("planLlmCalls", () => {
         { OPIK_TEST_LLM_RECORD: "true", OPENAI_API_KEY: "k1" },
         recordings,
       ),
-    ).toThrow(/must be missing or all/);
+    ).toThrow(/must be none, missing or all/);
   });
 
-  it("refuses to record without a key", () => {
+  it("refuses to record when asked to without a key", () => {
     expect(() =>
-      planLlmCalls({ OPIK_TEST_LLM_RECORD: "missing" }, recordings),
+      planLlmCalls({ ...CI, OPIK_TEST_LLM_RECORD: "missing" }, recordings),
     ).toThrow(/needs OPENAI_API_KEY or ANTHROPIC_API_KEY/);
   });
 });

@@ -95,7 +95,7 @@ jobs:
         run: |
           for key in OPENAI_API_KEY ANTHROPIC_API_KEY; do
             if [ -z "${!key}" ]; then
-              echo "::warning::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; its live tests skip, and its requests without a recording fail."
+              echo "::warning::${key}_TYPESCRIPT_SDK_TESTS is unset or empty; its live tests skip."
             fi
           done
 

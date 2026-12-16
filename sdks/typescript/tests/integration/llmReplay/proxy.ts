@@ -15,8 +15,8 @@ import {
 //               Forwarded with the real key (liveKey), never saved; the
 //               provider's answer is kept per test id for liveLlm.
 //   REPLAY_KEY, or no key: replay mode only. Answered from its recording;
-//               without one it goes to the provider with the real key, not
-//               saved (a fallback), and with no real key it fails the run.
+//               without one it fails, and the run with it. It never goes to
+//               the provider.
 //   the real key: a recording run. Answered as its mode says, and saved.
 //   other:      a key the test chose itself. Forwarded as sent, never with
 //               the real key swapped in, never answered from or saved to a
@@ -50,9 +50,7 @@ export interface LiveAnswer {
 export interface LlmProxy {
   url: string;
   baseUrl: (provider: Provider) => string;
-  // Replayed requests that had no recording: sent live, or without a key
-  // missed.
-  fallbacks: string[];
+  // Replayed requests that had no recording.
   misses: string[];
   live: LiveAnswer[];
   used: (provider: Provider) => Set<string>;
@@ -102,7 +100,6 @@ export async function startLlmProxy(
   plan: ProxyPlan,
   store: CassetteStore = new CassetteStore(),
 ): Promise<LlmProxy> {
-  const fallbacks: string[] = [];
   const misses: string[] = [];
   const live: LiveAnswer[] = [];
   const used = new Map<Provider, Set<string>>();
@@ -256,16 +253,13 @@ export async function startLlmProxy(
     if (route.mode === "replay") {
       const reply = recorded(provider, key);
       if (reply) return reply;
-      const request = `${provider} ${method} ${path} (${key}): ${body.slice(0, 200)}`;
-      if (route.liveKey) {
-        fallbacks.push(request);
-        return forward(provider, req, path, body, route.liveKey);
-      }
-      misses.push(request);
+      misses.push(
+        `${provider} ${method} ${path} (${key}): ${body.slice(0, 200)}`,
+      );
       // 404 and not 5xx: the AI SDK retries server errors with a backoff.
       return json(404, {
         error: {
-          message: `No recording for this ${provider} request (${method} ${path}, key ${key}), and ${apiKeyEnv} is not set to send it to the provider. Record it with ${apiKeyEnv} set and OPIK_TEST_LLM_RECORD=missing.`,
+          message: `No recording for this ${provider} request (${method} ${path}, key ${key}). Record it: run the suite outside CI with ${apiKeyEnv} set, and commit the new file.`,
         },
       });
     }
@@ -315,7 +309,6 @@ export async function startLlmProxy(
   return {
     url,
     baseUrl: (provider) => `${url}/${provider}`,
-    fallbacks,
     misses,
     live,
     used: (provider) => used.get(provider) ?? new Set(),

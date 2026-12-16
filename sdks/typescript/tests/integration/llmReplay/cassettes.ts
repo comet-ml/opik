@@ -133,13 +133,22 @@ export class CassetteStore {
     fs.renameSync(temporary, file);
   }
 
+  // The keys of the recordings a full run did not ask for.
+  unused(provider: Provider, used: Set<string>): string[] {
+    const dir = path.join(this.dir, provider);
+    return fs.existsSync(dir)
+      ? fs
+          .readdirSync(dir)
+          .filter((name) => name.endsWith(".json"))
+          .map((name) => name.slice(0, -5))
+          .filter((key) => !used.has(key))
+      : [];
+  }
+
   // Deletes the recordings a full run did not ask for; returns how many.
   prune(provider: Provider, used: Set<string>): number {
-    const dir = path.join(this.dir, provider);
-    const stale = fs
-      .readdirSync(dir)
-      .filter((name) => name.endsWith(".json") && !used.has(name.slice(0, -5)));
-    for (const name of stale) fs.rmSync(path.join(dir, name));
+    const stale = this.unused(provider, used);
+    for (const key of stale) fs.rmSync(this.file(provider, key));
     return stale.length;
   }
 }

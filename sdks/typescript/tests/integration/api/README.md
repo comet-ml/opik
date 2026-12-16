@@ -18,4 +18,4 @@ Tests automatically run when a real API key is detected.
 
 ## LLM calls
 
-Tests that call an LLM replay recordings (`tests/integration/llmReplay/cassettes`) with or without a key. A request with no recording goes to the provider when its key is set, and fails the run when it is not. The one test that needs the real provider (OpenAI's log-probabilities) runs when `OPENAI_API_KEY` is set and skips otherwise. `OPIK_TEST_LLM_RECORD=missing` records the requests that have none. See "Integration Tests" in `design/TESTING.md`.
+Tests that call an LLM replay recordings (`tests/integration/llmReplay/cassettes`) with or without a key. Outside CI, with the provider's key set, a request with no recording is sent to the provider and recorded, to be committed with the change; in CI, or without the key, it fails the run. The one test that needs the real provider (OpenAI's log-probabilities) runs when `OPENAI_API_KEY` is set and skips otherwise. See "Integration Tests" in `design/TESTING.md`.

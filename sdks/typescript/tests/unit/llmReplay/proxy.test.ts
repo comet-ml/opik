@@ -200,10 +200,10 @@ describe("LLM record/replay proxy", () => {
 
     const replaying = await start("replay");
     await post(replaying, { model: "m", input: "kept" });
-    const removed = new CassetteStore(dir).prune(
-      "openai",
-      replaying.used("openai"),
-    );
+    const store = new CassetteStore(dir);
+    expect(store.unused("openai", replaying.used("openai"))).toHaveLength(1);
+    expect(recordings()).toHaveLength(2);
+    const removed = store.prune("openai", replaying.used("openai"));
 
     expect(removed).toBe(1);
     expect(recordings()).toHaveLength(1);
@@ -268,10 +268,9 @@ describe("LLM record/replay proxy", () => {
 
     expect(response.status).toBe(404);
     expect((await response.json()).error.message).toMatch(
-      /No recording for this openai request.*OPIK_TEST_LLM_RECORD=missing/,
+      /No recording for this openai request.*run the suite outside CI with OPENAI_API_KEY set/,
     );
     expect(proxy.misses).toHaveLength(1);
-    expect(proxy.fallbacks).toEqual([]);
     expect(upstreamCalls).toHaveLength(1);
   });
 
@@ -346,28 +345,25 @@ describe("LLM record/replay proxy", () => {
       expect(recordings()).toEqual([]);
     });
 
-    it("sends a replayed request that has no recording to the provider, and saves nothing", async () => {
+    it("fails a replayed request that has no recording and never sends it to the provider", async () => {
       const proxy = await start("replay", SECRET);
 
       const response = await post(proxy, { model: "m" }, REPLAY_KEY);
 
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ answer: "from the model" });
-      expect(upstreamCalls).toHaveLength(1);
-      expect(upstreamCalls[0].authorization).toBe(`Bearer ${SECRET}`);
-      expect(proxy.fallbacks).toHaveLength(1);
-      expect(proxy.misses).toEqual([]);
+      expect(response.status).toBe(404);
+      expect(proxy.misses).toHaveLength(1);
+      expect(upstreamCalls).toEqual([]);
       expect(recordings()).toEqual([]);
     });
 
-    it("treats a replayed request with no key as a placeholder, sending it with the real key", async () => {
+    it("treats a replayed request with no key as a placeholder, never sending it to the provider", async () => {
       const proxy = await start("replay", SECRET);
 
       const response = await post(proxy, { model: "m" }, "");
 
-      expect(response.status).toBe(200);
-      expect(upstreamCalls[0].authorization).toBe(`Bearer ${SECRET}`);
-      expect(proxy.fallbacks).toHaveLength(1);
+      expect(response.status).toBe(404);
+      expect(proxy.misses).toHaveLength(1);
+      expect(upstreamCalls).toEqual([]);
     });
 
     it("still replays a request that has a recording", async () => {
@@ -378,7 +374,6 @@ describe("LLM record/replay proxy", () => {
 
       expect(upstreamCalls).toHaveLength(1);
       expect(proxy.misses).toEqual([]);
-      expect(proxy.fallbacks).toEqual([]);
     });
 
     it("never answers a recording run's own-key request from a recording", async () => {
