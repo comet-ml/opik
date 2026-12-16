@@ -255,7 +255,7 @@ class OpikTracer(BaseTracer):
                 # Don't set error_info - this is not an error
             elif not self._should_skip_error(error_str):
                 error_info = ErrorInfoDict(
-                    exception_type="Exception",
+                    exception_type=run_parse_helpers.get_exception_type(error_str),
                     traceback=error_str,
                 )
             else:
@@ -759,7 +759,7 @@ class OpikTracer(BaseTracer):
                 span_data.init_end_time().update(output=ERROR_SKIPPED_OUTPUTS)
             else:
                 error_info = ErrorInfoDict(
-                    exception_type="Exception",
+                    exception_type=run_parse_helpers.get_exception_type(error_str),
                     traceback=error_str,
                 )
                 span_data.init_end_time().update(

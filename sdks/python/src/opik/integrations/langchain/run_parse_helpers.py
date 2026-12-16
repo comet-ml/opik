@@ -241,6 +241,19 @@ def is_langgraph_parent_command(error_traceback: str) -> bool:
     )
 
 
+def get_exception_type(error_traceback: str) -> str:
+    """
+    Get the exception class name from a run's error string.
+
+    LangChain stores a run's error as ``repr(error)`` followed by the traceback,
+    e.g. ``ValueError('boom')Traceback ...``, so the name is the text before the
+    first ``(``. Falls back to ``"Exception"`` when the string does not start that
+    way, e.g. for an exception class with a custom ``__repr__``.
+    """
+    match = re.match(r"[A-Za-z_]\w*(?=\()", error_traceback)
+    return match.group(0) if match else "Exception"
+
+
 def extract_resume_value_from_command(obj: Any) -> Optional[str]:
     """
     Extract the resume value from a LangGraph Command object or serialized Command dict.

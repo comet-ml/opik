@@ -523,6 +523,37 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
     )
 
 
+@pytest.mark.parametrize(
+    "error_traceback, expected",
+    [
+        (
+            "ValueError('boom')Traceback (most recent call last):\n  ...",
+            "ValueError",
+        ),
+        ("RateLimitError('Error code: 429')", "RateLimitError"),
+        ("GeneratorExit()Traceback (most recent call last):\n  ...", "GeneratorExit"),
+        ("<custom repr>Traceback (most recent call last):\n  ...", "Exception"),
+        ("", "Exception"),
+    ],
+)
+def test_get_exception_type(error_traceback: str, expected: str):
+    assert run_parse_helpers.get_exception_type(error_traceback) == expected
+
+
+def test_opik_tracer__invocation_raises__exception_type_logged(fake_backend):
+    chain = PromptTemplate(input_variables=["n"], template="About {n}.") | _RaisingLLM()
+
+    tracer = OpikTracer()
+    with pytest.raises(RuntimeError):
+        chain.invoke({"n": "1"}, config={"callbacks": [tracer]})
+    tracer.flush()
+
+    trace_tree = fake_backend.trace_trees[0]
+    llm_span = trace_tree.spans[-1]
+    assert trace_tree.error_info["exception_type"] == "RuntimeError"
+    assert llm_span.error_info["exception_type"] == "RuntimeError"
+
+
 class _RunDictRecorder(BaseTracer):
     """Captures each run's ``run.dict()`` — the exact input OpikTracer feeds the classifier.
 
