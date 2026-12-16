@@ -207,7 +207,8 @@ const readInputMessages = (input: unknown): LLMMessageDescriptor[] => {
   }
 };
 
-// Anthropic takes the system prompt beside the messages, as a string or text blocks.
+// Anthropic takes the system prompt beside the messages, as a string or text blocks. The Anthropic and Bedrock
+// mappers already read it, so this only covers inputs another format mapped.
 const getTopLevelSystemText = (input: unknown): string => {
   const system = isPlainObject(input)
     ? (input as { system?: unknown }).system
@@ -227,7 +228,13 @@ export const getPlaygroundMessagesFromInput = (
   const messages = convertLLMMessagesToPlaygroundMessages(
     readInputMessages(input),
   );
-  const systemText = messages.length > 0 ? getTopLevelSystemText(input) : "";
+  const hasSystemMessage = messages.some(
+    ({ role }) => role === LLM_MESSAGE_ROLE.system,
+  );
+  const systemText =
+    messages.length > 0 && !hasSystemMessage
+      ? getTopLevelSystemText(input)
+      : "";
 
   return systemText
     ? [{ role: LLM_MESSAGE_ROLE.system, content: systemText }, ...messages]

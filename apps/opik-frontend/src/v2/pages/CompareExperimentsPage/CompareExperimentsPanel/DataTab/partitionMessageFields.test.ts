@@ -4,16 +4,18 @@ import { partitionMessageFields } from "./partitionMessageFields";
 describe("partitionMessageFields", () => {
   describe("mixed selections", () => {
     it("keeps scalar columns selected alongside a conversation", () => {
-      const { messageData, remainingData } = partitionMessageFields({
+      const actual = partitionMessageFields({
         messages: [{ role: "user", content: "How do I cancel?" }],
         expected_answer: "Full refund",
         difficulty: 3,
       });
 
-      expect(Object.keys(messageData)).toEqual(["messages"]);
-      expect(remainingData).toEqual({
-        expected_answer: "Full refund",
-        difficulty: 3,
+      expect(actual).toEqual({
+        messageData: {
+          messages: [{ role: "user", content: "How do I cancel?" }],
+        },
+        remainingData: { expected_answer: "Full refund", difficulty: 3 },
+        remainingHasMessages: false,
       });
     });
 
@@ -26,6 +28,25 @@ describe("partitionMessageFields", () => {
       expect(Object.keys(messageData)).toEqual(["messages"]);
       expect(remainingData).toEqual({
         metadata: { source: "import", rows: 2 },
+      });
+    });
+  });
+
+  describe("several conversation columns", () => {
+    it("keeps a conversation column of another format as data instead of dropping it", () => {
+      const contents = [{ role: "user", parts: [{ text: "Hi from Gemini" }] }];
+      const actual = partitionMessageFields({
+        messages: [{ role: "user", content: [{ text: "Hi from Bedrock" }] }],
+        contents,
+        difficulty: 3,
+      });
+
+      expect(actual).toEqual({
+        messageData: {
+          messages: [{ role: "user", content: [{ text: "Hi from Bedrock" }] }],
+        },
+        remainingData: { contents, difficulty: 3 },
+        remainingHasMessages: true,
       });
     });
   });
@@ -54,6 +75,7 @@ describe("partitionMessageFields", () => {
       expect(partitionMessageFields(undefined)).toEqual({
         messageData: {},
         remainingData: {},
+        remainingHasMessages: false,
       });
     });
 
@@ -61,6 +83,7 @@ describe("partitionMessageFields", () => {
       expect(partitionMessageFields({})).toEqual({
         messageData: {},
         remainingData: {},
+        remainingHasMessages: false,
       });
     });
 
