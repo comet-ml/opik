@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * What replacing an organization's stored rows with a requested list changes. Rows are matched by the key spans look
@@ -60,24 +61,37 @@ public record ModelPriceDiff(
      */
     static List<ModelPriceDraft> keepOmittedRates(@NonNull List<ModelPriceRow> stored,
             @NonNull List<ModelPriceDraft> requested) {
-        Map<Key, List<ModelPriceRow>> storedByKey = byKey(stored);
+        List<Optional<ModelPriceRow>> matches = matches(stored, requested);
         var complete = new ArrayList<ModelPriceDraft>();
-        // Every draft takes its match, as in the diff, so an omitted row gets the rates of the row it will update.
-        for (ModelPriceDraft draft : requested) {
-            ModelPriceRow existing = takeMatch(storedByKey, draft.price());
+        for (int index = 0; index < requested.size(); index++) {
+            ModelPriceDraft draft = requested.get(index);
             if (!draft.customRatesOmitted()) {
                 complete.add(draft);
                 continue;
             }
-            List<CustomRate> kept = existing == null || draft.price().kind() != CustomModelPrice.Kind.FIXED
+            List<CustomRate> kept = draft.price().kind() != CustomModelPrice.Kind.FIXED
                     ? List.of()
-                    : existing.price().customRates();
+                    : matches.get(index).map(existing -> existing.price().customRates()).orElse(List.of());
             complete.add(draft.toBuilder()
                     .price(draft.price().toBuilder().customRates(kept).build())
                     .customRatesOmitted(false)
                     .build());
         }
         return List.copyOf(complete);
+    }
+
+    /**
+     * The stored row each requested draft will update, in request order, or empty for a draft that creates one. Every
+     * draft takes its match as the diff does, so two drafts never claim the same stored row.
+     */
+    static List<Optional<ModelPriceRow>> matches(@NonNull List<ModelPriceRow> stored,
+            @NonNull List<ModelPriceDraft> requested) {
+        Map<Key, List<ModelPriceRow>> storedByKey = byKey(stored);
+        var matches = new ArrayList<Optional<ModelPriceRow>>();
+        for (ModelPriceDraft draft : requested) {
+            matches.add(Optional.ofNullable(takeMatch(storedByKey, draft.price())));
+        }
+        return List.copyOf(matches);
     }
 
     // Rows saved before names were kept as typed hold a name already cut once, so two stored rows can share a key.

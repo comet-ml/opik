@@ -476,6 +476,39 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
+    void newZeroRateIsRefusedOnDryRunAndSave() {
+        String model = randomModel();
+        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
+        var before = find();
+        var rows = List.of(fixedWithRate(model, "1", WEB_SEARCHES, "0"),
+                rateOnly("sora-2", "openai", BuiltInPricedField.VIDEO_DURATION_SECONDS, "0"));
+
+        for (boolean dryRun : List.of(true, false)) {
+            try (var response = put(body(rows, null), dryRun)) {
+                assertThat(response.getStatus()).isEqualTo(422);
+                assertThat(response.readEntity(CustomModelPriceProblems.class).errors()).containsExactly(
+                        CustomModelPriceValidator.Problem.builder()
+                                .row(0)
+                                .field("custom_rates[0].rate")
+                                .code(CustomModelPriceValidator.Code.RATE_NOT_POSITIVE)
+                                .message(
+                                        "custom_rates[0].rate must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
+                                                .formatted(WEB_SEARCHES))
+                                .build(),
+                        CustomModelPriceValidator.Problem.builder()
+                                .row(1)
+                                .field("custom_rates[0].rate")
+                                .code(CustomModelPriceValidator.Code.RATE_NOT_POSITIVE)
+                                .message(
+                                        "custom_rates[0].rate must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
+                                                .formatted(BuiltInPricedField.VIDEO_DURATION_SECONDS))
+                                .build());
+            }
+        }
+        assertThat(find()).isEqualTo(before);
+    }
+
+    @Test
     void newRowWithNeitherPriceNorRateIsRefused() {
         var row = JsonUtils.createObjectNode().put("model", randomModel()).put("provider", "openai")
                 .put("kind", "fixed");
