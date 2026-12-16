@@ -43,11 +43,15 @@ export const toMessages = (
 export const withFinishReason = (turn: Turn, finishReason: unknown): Turn =>
   isString(finishReason) ? { ...turn, finishReason } : turn;
 
-export const tokenUsage = (
-  prompt: unknown,
-  completion: unknown,
-  total?: unknown,
-): LLMMapperResult["usage"] => {
+export const tokenUsage = ({
+  prompt,
+  completion,
+  total,
+}: {
+  prompt: unknown;
+  completion: unknown;
+  total?: unknown;
+}): LLMMapperResult["usage"] => {
   if (!isNumber(prompt) && !isNumber(completion) && !isNumber(total)) {
     return undefined;
   }
@@ -61,6 +65,37 @@ export const tokenUsage = (
       : (promptTokens ?? 0) + (completionTokens ?? 0),
   };
 };
+
+type BlocksMapper = (
+  content: unknown,
+  role: MessageRole,
+) => LLMBlockDescriptor[];
+
+// A user turn that only returns tool results reads as a tool message.
+export const messageTurn = (
+  message: Json,
+  mapBlocks: BlocksMapper,
+  isToolResult: (block: unknown) => boolean,
+): Turn => {
+  const role = onlyToolResults(message.content, isToolResult)
+    ? "tool"
+    : (message.role as MessageRole);
+  return { role, blocks: mapBlocks(message.content, role) };
+};
+
+// A request with its system prompt beside the messages, as Anthropic and Bedrock Converse take it.
+export const systemAndMessagesInput = (
+  data: Json,
+  mapBlocks: BlocksMapper,
+  isToolResult: (block: unknown) => boolean,
+): LLMMapperResult => ({
+  messages: toMessages("input", [
+    { role: "system", blocks: mapBlocks(data.system, "system") },
+    ...(isArray(data.messages) ? data.messages.filter(isJson) : []).map(
+      (message) => messageTurn(message, mapBlocks, isToolResult),
+    ),
+  ]),
+});
 
 export const textBlock = (
   text: string,

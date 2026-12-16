@@ -11,13 +11,13 @@ import {
   inlineDataUrl,
   isJson,
   Json,
-  MediaKind,
   mediaBlock,
-  onlyToolResults,
+  MediaKind,
+  messageTurn,
+  systemAndMessagesInput,
   textBlock,
   tokenUsage,
   toMessages,
-  Turn,
   withFinishReason,
 } from "../blocks";
 
@@ -82,22 +82,11 @@ const mapBlocks = (content: unknown, role: MessageRole): LLMBlockDescriptor[] =>
       )
     : [];
 
-const toTurn = (message: Json): Turn => {
-  const role = onlyToolResults(
-    message.content,
-    (block) => isJson(block) && isJson(block.toolResult),
-  )
-    ? "tool"
-    : (message.role as MessageRole);
-  return { role, blocks: mapBlocks(message.content, role) };
-};
+const isToolResult = (block: unknown): boolean =>
+  isJson(block) && isJson(block.toolResult);
 
-const mapInput = (data: Json): LLMMapperResult => ({
-  messages: toMessages("input", [
-    { role: "system", blocks: mapBlocks(data.system, "system") },
-    ...(isArray(data.messages) ? data.messages.filter(isJson) : []).map(toTurn),
-  ]),
-});
+const mapInput = (data: Json): LLMMapperResult =>
+  systemAndMessagesInput(data, mapBlocks, isToolResult);
 
 const mapOutput = (data: Json): LLMMapperResult => {
   if (!isJson(data.output) || !isJson(data.output.message)) {
@@ -106,9 +95,16 @@ const mapOutput = (data: Json): LLMMapperResult => {
   const usage = isJson(data.usage) ? data.usage : {};
   return {
     messages: toMessages("output", [
-      withFinishReason(toTurn(data.output.message), data.stopReason),
+      withFinishReason(
+        messageTurn(data.output.message, mapBlocks, isToolResult),
+        data.stopReason,
+      ),
     ]),
-    usage: tokenUsage(usage.inputTokens, usage.outputTokens, usage.totalTokens),
+    usage: tokenUsage({
+      prompt: usage.inputTokens,
+      completion: usage.outputTokens,
+      total: usage.totalTokens,
+    }),
   };
 };
 

@@ -191,11 +191,15 @@ const mapOutput = (data: Json): LLMMapperResult => {
         ),
       ),
     ),
-    usage: tokenUsage(
-      field(counts, "prompt_token_count", "promptTokenCount"),
-      field(counts, "candidates_token_count", "candidatesTokenCount"),
-      field(counts, "total_token_count", "totalTokenCount"),
-    ),
+    usage: tokenUsage({
+      prompt: field(counts, "prompt_token_count", "promptTokenCount"),
+      completion: field(
+        counts,
+        "candidates_token_count",
+        "candidatesTokenCount",
+      ),
+      total: field(counts, "total_token_count", "totalTokenCount"),
+    }),
   };
 };
 

@@ -14,11 +14,10 @@ import {
   isRemoteUrl,
   Json,
   mediaBlock,
-  onlyToolResults,
+  systemAndMessagesInput,
   textBlock,
   tokenUsage,
   toMessages,
-  Turn,
   withFinishReason,
 } from "../blocks";
 
@@ -80,22 +79,11 @@ const mapBlocks = (
   );
 };
 
-const toTurn = (message: Json): Turn => {
-  const role = onlyToolResults(
-    message.content,
-    (block) => isJson(block) && block.type === "tool_result",
-  )
-    ? "tool"
-    : (message.role as MessageRole);
-  return { role, blocks: mapBlocks(message.content, role) };
-};
+const isToolResult = (block: unknown): boolean =>
+  isJson(block) && block.type === "tool_result";
 
-const mapInput = (data: Json): LLMMapperResult => ({
-  messages: toMessages("input", [
-    { role: "system", blocks: mapBlocks(data.system, "system") },
-    ...(isArray(data.messages) ? data.messages.filter(isJson) : []).map(toTurn),
-  ]),
-});
+const mapInput = (data: Json): LLMMapperResult =>
+  systemAndMessagesInput(data, mapBlocks, isToolResult);
 
 const usageOf = (usage: unknown): LLMMapperResult["usage"] => {
   if (
@@ -109,12 +97,13 @@ const usageOf = (usage: unknown): LLMMapperResult["usage"] => {
     const value = usage[key];
     return isNumber(value) ? value : 0;
   };
-  return tokenUsage(
-    tokens("input_tokens") +
+  return tokenUsage({
+    prompt:
+      tokens("input_tokens") +
       tokens("cache_creation_input_tokens") +
       tokens("cache_read_input_tokens"),
-    tokens("output_tokens"),
-  );
+    completion: tokens("output_tokens"),
+  });
 };
 
 const mapOutput = (data: Json): LLMMapperResult => ({
