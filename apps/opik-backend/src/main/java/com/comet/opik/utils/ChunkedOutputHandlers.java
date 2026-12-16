@@ -54,6 +54,7 @@ public class ChunkedOutputHandlers {
         }
     }
 
+    /** Calls {@link #handleMessage} and {@link #handleClose} under the lock it holds: the lock must be reentrant. */
     @Locked
     public void handleError(@NonNull ErrorMessage errorMessage) {
         try {
