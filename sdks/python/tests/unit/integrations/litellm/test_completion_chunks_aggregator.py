@@ -123,3 +123,27 @@ def test_aggregate__text_only_stream__has_no_tool_calls():
     message = _message([_chunk(content=text_parts[0]), _chunk(content=text_parts[1])])
 
     assert message == _expected_message("".join(text_parts), None)
+
+
+def test_aggregate__streamed_reasoning_content__is_joined_into_the_message():
+    reasoning_parts = [_random("reasoning"), _random("reasoning")]
+    text = _random("text")
+    chunks = [
+        litellm.types.utils.ModelResponseStream(
+            id="chatcmpl-1",
+            model="deepseek-reasoner",
+            choices=[
+                litellm.types.utils.StreamingChoices(
+                    index=0,
+                    delta=Delta(role="assistant", reasoning_content=part),
+                )
+            ],
+        )
+        for part in reasoning_parts
+    ]
+    chunks.append(_chunk(content=text, finish_reason="stop"))
+
+    message = _message(chunks)
+
+    assert message["content"] == text
+    assert message["reasoning_content"] == "".join(reasoning_parts)

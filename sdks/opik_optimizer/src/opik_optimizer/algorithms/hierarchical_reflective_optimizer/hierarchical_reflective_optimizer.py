@@ -620,6 +620,9 @@ class HierarchicalReflectiveOptimizer(BaseOptimizer):
         previous_iteration_score: float = initial_score
         self._history_builder.clear()
         self._iterations_completed = iteration
+        # The stop flag is per run: a previous optimize_prompt that stopped at
+        # max_trials or on convergence must not end this one before it starts.
+        self._should_stop_optimization = False
 
         while context.trials_completed < max_trials:
             # Check should_stop flag at start of each iteration

@@ -56,8 +56,8 @@ jobs:
                 GH_REPO: ${{ github.repository }}
               run: |
                 # A run cancelled while it waited for the one before it has no times
-                runs=$(gh run list --workflow backend_tests.yml --branch main --event push --status completed --limit 10 \
-                  --json databaseId,conclusion --jq '[.[] | select(.conclusion != "cancelled")][:3][].databaseId')
+                runs=$(gh run list --workflow backend_tests.yml --branch main --event push --status completed --limit 20 \
+                  --json databaseId,conclusion --jq '[.[] | select(.conclusion != "cancelled")][:10][].databaseId')
                 for run in $runs; do
                   gh run download "$run" --pattern 'backend-class-times-*' --dir "$RUNNER_TEMP/class-times/$run" || echo "Run $run has no class run times" &
                 done
@@ -92,6 +92,23 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                 fetch-depth: 1
+
+            # The first test classes pull these images one after another. Here they are pulled side by side while
+            # the JDK set-up, the cache restore and the compile run. Nothing waits for this step or reads its
+            # result: a pull that fails, and an image the grep misses (it reads only DockerImageName.parse("...")
+            # in the *ContainerUtils classes), is pulled by Testcontainers when a test asks for it, as before.
+            - name: Pull the test container images in the background
+              if: ${{ startsWith(matrix.name, 'Integration') }}
+              shell: bash
+              run: |
+                images=$(grep -hoE 'DockerImageName\.parse\("[^"]+"\)' src/test/java/com/comet/opik/api/resources/utils/*ContainerUtils.java | cut -d'"' -f2 | sort -u) || true
+                if [[ -z "$images" ]]; then
+                  echo "::warning::No container image was found in the *ContainerUtils classes, so none is pulled ahead of the tests"
+                fi
+                for image in $images; do
+                  echo "Pulling $image"
+                  docker pull --quiet "$image" > /dev/null 2>&1 &
+                done
 
             - name: Set up JDK 25
               uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6

@@ -1,8 +1,8 @@
 import time
 import abc
 
-from typing import List, Callable
-from .. import messages
+from typing import List, Callable, Optional
+from .. import data_loss, messages
 
 
 BASE_BATCH_MEMORY_LIMIT_MB = 50
@@ -15,23 +15,50 @@ class BaseBatcher(abc.ABC):
         max_batch_size: int,
         flush_interval_seconds: float,
         batch_memory_limit_mb: int = BASE_BATCH_MEMORY_LIMIT_MB,
+        data_loss_tracker: Optional[data_loss.DataLossTracker] = None,
     ):
         self._flush_interval_seconds: float = flush_interval_seconds
         self._flush_callback: Callable[[messages.BaseMessage], None] = flush_callback
         self._accumulated_messages: List[messages.BaseMessage] = []
         self._max_batch_size: int = max_batch_size
         self._batch_memory_limit_mb: int = batch_memory_limit_mb
+        self._data_loss_tracker = data_loss_tracker
 
         self._last_time_flush_callback_called: float = time.time()
 
     def flush(self) -> None:
         if len(self._accumulated_messages) > 0:
-            batch_messages = self._create_batches_from_accumulated_messages()
-            self._accumulated_messages = []
+            try:
+                batch_messages = self._create_batches_from_accumulated_messages()
+            except Exception as exception:
+                for message in self._accumulated_messages:
+                    self._record_dropped_message(
+                        message, data_loss.FailureReason.UNKNOWN, exception
+                    )
+                raise
+            finally:
+                self._accumulated_messages = []
 
             for batch_message in batch_messages:
                 self._flush_callback(batch_message)
         self._last_time_flush_callback_called = time.time()
+
+    def _record_dropped_message(
+        self,
+        message: messages.BaseMessage,
+        reason: data_loss.FailureReason,
+        exception: Exception,
+    ) -> None:
+        if self._data_loss_tracker is None:
+            return
+        self._data_loss_tracker.record(
+            data_loss.FailedMessageInfo(
+                message_type=type(message).__name__,
+                reason=reason,
+                item_count=message.item_count,
+                detail=str(exception),
+            )
+        )
 
     def is_ready_to_flush(self) -> bool:
         elapsed = time.time() - self._last_time_flush_callback_called

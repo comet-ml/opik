@@ -104,7 +104,7 @@ const useModelById = (modelId: string, options: QueryConfig<GuardrailModel>) =>
 const ModelsTab: React.FunctionComponent = () => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const {
-    permissions: { canConfigureWorkspaceSettings },
+    permissions: { canUpdateGuardrailPolicies },
   } = usePermissions();
 
   const [openCreatePanel, setOpenCreatePanel] = useState(false);
@@ -275,7 +275,7 @@ const ModelsTab: React.FunctionComponent = () => {
         selectedColumns,
         sortableColumns: sortableBy,
       }),
-      ...(canConfigureWorkspaceSettings
+      ...(canUpdateGuardrailPolicies
         ? [
             generateActionsColumDef({
               cell: GuardrailModelRowActionsCell,
@@ -292,7 +292,7 @@ const ModelsTab: React.FunctionComponent = () => {
       columnsOrder,
       selectedColumns,
       sortableBy,
-      canConfigureWorkspaceSettings,
+      canUpdateGuardrailPolicies,
       policies,
       handleOpenModel,
     ],
@@ -334,7 +334,7 @@ const ModelsTab: React.FunctionComponent = () => {
     <div className="flex min-h-full flex-col">
       <div className="mb-4 flex items-center justify-between gap-4">
         <h1 className="comet-body-accented truncate break-words">Models</h1>
-        {!isEmpty && canConfigureWorkspaceSettings && (
+        {!isEmpty && canUpdateGuardrailPolicies && (
           <Button variant="default" size="xs" onClick={handleCreateClick}>
             <Plus className="mr-1 size-4" />
             Fine-tune a model
@@ -358,7 +358,7 @@ const ModelsTab: React.FunctionComponent = () => {
           description={
             "A model answers one yes/no question about a text, trained on your own labelled examples,\nso a custom classifier rule can enforce your team's judgement rather than a general one."
           }
-          {...(canConfigureWorkspaceSettings && {
+          {...(canUpdateGuardrailPolicies && {
             primaryActionLabel: "Fine-tune your first model",
             onPrimaryAction: handleCreateClick,
           })}
