@@ -30,6 +30,7 @@ export const ProblemCode = {
     NoBase: "no_base",
     PricedPerUnit: "priced_per_unit",
     PriceOutOfRange: "price_out_of_range",
+    FarFromSaved: "far_from_saved",
     NotAList: "not_a_list",
     CustomRatesDisabled: "custom_rates_disabled",
     TooManyRates: "too_many_rates",
