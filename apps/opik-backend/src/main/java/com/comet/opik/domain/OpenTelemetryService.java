@@ -5,6 +5,7 @@ import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatch;
+import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
@@ -16,7 +17,6 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.comet.opik.utils.WorkspaceUtils;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import com.google.protobuf.ByteString;
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -355,7 +355,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
         var spanScores = scoresByRoot.get(false);
         var traceScores = scoresByRoot.get(true);
-        var threadTagsByThreadId = threadTagsByThreadId(otelSpans, opikSpans, rootSpans, project.name());
+        var threadTagsByTraceId = threadTagsByTraceId(otelSpans, opikSpans, rootSpans, project.name());
         // One policy for both batch inserts: a repeated insert collapses on the table key.
         var backoff = config.getInsertBackoff().toJavaDuration();
         var insertRetry = RetryUtils.handleClickHouseErrors(config.getInsertRetries(), backoff,
@@ -370,14 +370,13 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
         Mono<Long> createAll = rootSpans.isEmpty()
                 ? createSpans
-                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry, threadTagsByTraceId);
         // After the spans and traces, not alongside them: the score events lead to span and trace lookups (annotation
         // queue routing). The score inserts retry their transient failures with the same policy as the span and trace
         // inserts, since the exporter doesn't resend a batch answered with a 500: a repeated insert replaces the score.
         return createAll.flatMap(storedSpans -> Mono.when(
                 storeScores(EntityType.SPAN, project, spanScores, insertRetry),
-                storeScores(EntityType.TRACE, project, traceScores, insertRetry),
-                addThreadTags(project, threadTagsByThreadId))
+                storeScores(EntityType.TRACE, project, traceScores, insertRetry))
                 .thenReturn(storedSpans));
     }
 
@@ -401,15 +400,19 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     /**
-     * The opik.thread_tags of the request, by thread id. Only the root span of a new trace with a thread id tags that
-     * thread, as only it sets the trace's thread id. The tags of a span with a parent are never keyed, so a child that
-     * shares an Opik id with a root can't tag the root's thread. The other spans' tags are logged and ignored.
+     * The opik.thread_tags of the request, by the trace whose root span set them. Only the root span of a trace with
+     * a thread id tags that thread, as only it sets the trace's thread id. The root is matched as the same span
+     * instance, not by span id, so another top-level span of the trace, or a span of another trace whose id collides
+     * with the root's, can't tag the root's thread. The other spans' tags are logged and ignored.
      *
      * @param opikSpans the Opik spans converted from {@code otelSpans}, in the same order
+     * @param rootSpans the roots of {@code opikSpans}, one per trace
      */
-    private static Map<String, Set<String>> threadTagsByThreadId(List<ParsedOtelSpan> otelSpans, List<Span> opikSpans,
+    private static Map<UUID, Set<String>> threadTagsByTraceId(List<ParsedOtelSpan> otelSpans, List<Span> opikSpans,
             List<Span> rootSpans, String projectName) {
-        Map<UUID, Set<String>> threadTagsBySpanId = new HashMap<>();
+        Map<UUID, Span> rootSpanByTraceId = rootSpans.stream()
+                .collect(Collectors.toMap(Span::traceId, Function.identity()));
+        Map<UUID, Set<String>> threadTagsByTraceId = new HashMap<>();
         Set<UUID> ignoredThreadTagSpanIds = new HashSet<>();
         for (int i = 0; i < otelSpans.size(); i++) {
             var threadTags = OpenTelemetryMapper.extractThreadTags(otelSpans.get(i).span());
@@ -417,67 +420,67 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 continue;
             }
             var span = opikSpans.get(i);
-            if (span.parentSpanId() != null) {
+            if (rootSpanByTraceId.get(span.traceId()) != span || OpenTelemetrySpansMapper.threadIdOf(span) == null) {
                 ignoredThreadTagSpanIds.add(span.id());
                 continue;
             }
-            threadTagsBySpanId.merge(span.id(), threadTags, (first, duplicate) -> {
-                var merged = new LinkedHashSet<>(first);
-                merged.addAll(duplicate);
-                return merged;
-            });
+            threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()).addAll(threadTags);
         }
-        if (threadTagsBySpanId.isEmpty() && ignoredThreadTagSpanIds.isEmpty()) {
-            return Map.of();
-        }
-
-        Set<UUID> taggingRootSpanIds = new HashSet<>();
-        Map<String, Set<String>> threadTagsByThreadId = new HashMap<>();
-        for (var rootSpan : rootSpans) {
-            var threadTags = threadTagsBySpanId.get(rootSpan.id());
-            var threadId = threadIdOf(rootSpan.metadata());
-            if (threadTags != null && StringUtils.isNotBlank(threadId)) {
-                taggingRootSpanIds.add(rootSpan.id());
-                threadTagsByThreadId.computeIfAbsent(threadId, _ -> new LinkedHashSet<>()).addAll(threadTags);
-            }
-        }
-        threadTagsBySpanId.keySet().stream()
-                .filter(spanId -> !taggingRootSpanIds.contains(spanId))
-                .forEach(ignoredThreadTagSpanIds::add);
         if (!ignoredThreadTagSpanIds.isEmpty()) {
             log.warn("Ignored thread tags of spans that are not the root span of a new trace with a thread id, "
                     + "attribute '{}', projectName '{}', spans '{}'",
                     GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, projectName, ignoredThreadTagSpanIds);
         }
-        return threadTagsByThreadId;
+        return threadTagsByTraceId;
     }
 
     /**
-     * Adds the thread tags that the root spans of the new traces set, once their spans and traces are stored. A
-     * thread whose tags would pass the limit gets none of them: that is the client's data, so it is logged and the
-     * export still succeeds. Any other failure fails the export, so the exporter sends the batch again: storing it
-     * again keeps the same Opik ids, and adding tags a thread already has changes nothing.
+     * Adds the thread tags that the root spans set, once their spans and traces are stored. A root whose trace the
+     * request creates tags its thread. A root whose trace was already stored tags it only when the stored trace is in
+     * that thread: an export sent again after a failed tagging step finds its traces stored, while a late top-level
+     * span naming another thread doesn't move the stored trace, so it can't tag that thread. A thread whose tags would
+     * pass the limit gets none of them, without holding back the other threads: that is the client's data, so it is
+     * logged and the export still succeeds. Any other failure fails the export, so the exporter sends the batch
+     * again: storing it again keeps the same Opik ids, and adding tags a thread already has changes nothing.
      */
-    private Mono<Void> addThreadTags(ProjectIdName project, Map<String, Set<String>> threadTagsByThreadId) {
-        if (threadTagsByThreadId.isEmpty()) {
+    private Mono<Void> addThreadTags(ProjectIdName project, List<Span> newTraceRoots, List<Span> storedTraceRoots,
+            Map<UUID, Set<String>> threadTagsByTraceId) {
+        if (threadTagsByTraceId.isEmpty()) {
             return Mono.empty();
         }
-        return traceThreadService.addTags(project.id(), threadTagsByThreadId)
-                .onErrorResume(TagOperations::isTagLimitError, error -> {
-                    log.warn("Ignored thread tags over the limit of tags per thread, limit '{}', attribute '{}', "
-                            + "projectName '{}', threadIds '{}'", TagOperations.MAX_TAGS_PER_ITEM,
-                            GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, project.name(),
-                            threadTagsByThreadId.keySet());
-                    return Mono.empty();
-                });
-    }
-
-    /** The thread id the mapper stored in a span's metadata, or null when it has none. */
-    private static String threadIdOf(JsonNode metadata) {
-        if (metadata != null && metadata.has("thread_id")) {
-            return metadata.get("thread_id").asText();
-        }
-        return null;
+        var taggingStoredRoots = storedTraceRoots.stream()
+                .filter(root -> threadTagsByTraceId.containsKey(root.traceId()))
+                .toList();
+        Mono<List<Span>> taggingRoots = taggingStoredRoots.isEmpty()
+                ? Mono.just(newTraceRoots)
+                : traceService.getByIds(taggingStoredRoots.stream().map(Span::traceId).toList())
+                        .filter(trace -> trace.threadId() != null)
+                        .collectMap(Trace::id, Trace::threadId)
+                        .map(storedThreadIds -> Stream.concat(newTraceRoots.stream(), taggingStoredRoots.stream()
+                                .filter(root -> OpenTelemetrySpansMapper.threadIdOf(root)
+                                        .equals(storedThreadIds.get(root.traceId()))))
+                                .toList());
+        return taggingRoots
+                .flatMap(roots -> {
+                    Map<String, Set<String>> threadTagsByThreadId = new HashMap<>();
+                    roots.stream()
+                            .filter(root -> threadTagsByTraceId.containsKey(root.traceId()))
+                            .forEach(root -> threadTagsByThreadId
+                                    .computeIfAbsent(OpenTelemetrySpansMapper.threadIdOf(root),
+                                            _ -> new LinkedHashSet<>())
+                                    .addAll(threadTagsByTraceId.get(root.traceId())));
+                    return threadTagsByThreadId.isEmpty()
+                            ? Mono.<Set<String>>empty()
+                            : traceThreadService.addTags(project.id(), threadTagsByThreadId);
+                })
+                .doOnNext(overLimitThreadIds -> {
+                    if (!overLimitThreadIds.isEmpty()) {
+                        log.warn("Ignored thread tags over the limit of tags per thread, limit '{}', attribute '{}', "
+                                + "projectName '{}', threadIds '{}'", TagOperations.MAX_TAGS_PER_ITEM,
+                                GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, project.name(), overLimitThreadIds);
+                    }
+                })
+                .then();
     }
 
     /**
@@ -488,7 +491,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * lookup both insert the trace, and the last write wins, as on the SDK batch endpoint.
      */
     private Mono<Long> createTracesAndSpans(List<Span> rootSpans, ProjectIdName project, Mono<Long> createSpans,
-            Retry insertRetry) {
+            Retry insertRetry, Map<UUID, Set<String>> threadTagsByTraceId) {
         Set<UUID> rootTraceIds = rootSpans.stream()
                 .map(Span::traceId)
                 .collect(Collectors.toSet());
@@ -530,7 +533,9 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     // write's own error and status, such as the 400 of an id outside the ingestion window.
                     return createOnStoredTraces.then(Mono.zipDelayError(createNewTraces.thenReturn(Boolean.TRUE),
                             createSpans).map(Tuple2::getT2))
-                            .onErrorMap(Exceptions::isMultiple, error -> Exceptions.unwrapMultiple(error).getFirst());
+                            .onErrorMap(Exceptions::isMultiple, error -> Exceptions.unwrapMultiple(error).getFirst())
+                            .flatMap(storedSpans -> addThreadTags(project, rootsByStored.get(false),
+                                    rootsByStored.get(true), threadTagsByTraceId).thenReturn(storedSpans));
                 });
     }
 

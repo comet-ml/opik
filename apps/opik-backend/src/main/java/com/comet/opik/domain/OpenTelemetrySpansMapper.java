@@ -265,13 +265,22 @@ class OpenTelemetrySpansMapper {
                 .environment(rootSpan.environment())
                 .source(Source.SDK);
 
-        if (rootSpan.metadata() != null && rootSpan.metadata().has("thread_id")) {
-            String threadId = rootSpan.metadata().get("thread_id").asText();
-            if (StringUtils.isNotBlank(threadId)) {
-                traceBuilder.threadId(threadId);
-            }
+        var threadId = threadIdOf(rootSpan);
+        if (threadId != null) {
+            traceBuilder.threadId(threadId);
         }
         return traceBuilder.build();
+    }
+
+    /** The thread id the mapper stored in a span's metadata, or null when it has none or a blank one. */
+    static String threadIdOf(com.comet.opik.api.Span span) {
+        if (span.metadata() != null && span.metadata().has("thread_id")) {
+            String threadId = span.metadata().get("thread_id").asText();
+            if (StringUtils.isNotBlank(threadId)) {
+                return threadId;
+            }
+        }
+        return null;
     }
 
     /** The earliest span start per OTel trace, which the Opik trace id derives from. */
