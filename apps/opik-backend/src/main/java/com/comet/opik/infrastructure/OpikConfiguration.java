@@ -177,6 +177,9 @@ public class OpikConfiguration extends JobConfiguration {
     private FreeModelConfig freeModel = new FreeModelConfig();
 
     @Valid @NotNull @JsonProperty
+    private OptimizationsConfig optimizations = OptimizationsConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
     private OptimizationLogsConfig optimizationLogs = new OptimizationLogsConfig();
 
     @Valid @NotNull @JsonProperty

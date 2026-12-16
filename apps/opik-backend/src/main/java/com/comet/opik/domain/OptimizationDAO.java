@@ -983,7 +983,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
             LEFT JOIN optimization_costs AS oc ON o.id = oc.optimization_id
             GROUP BY o.*
             ORDER BY o.id DESC
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>'<if(max_execution_time)>, max_execution_time = <max_execution_time><endif>
             ;
             """;
 
@@ -1117,7 +1117,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
             FROM optimization_final AS o
             LEFT JOIN optimization_costs AS oc ON o.id = oc.optimization_id
             ORDER BY o.id DESC
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>'<if(max_execution_time)>, max_execution_time = <max_execution_time><endif>
             ;
             """;
 
@@ -1450,6 +1450,9 @@ class OptimizationDAOImpl implements OptimizationDAO {
                     bindTemplateParams(template, searchCriteria);
                     addTracesPartitionedFlag(template);
                     addSpanWeeksBound(template);
+
+                    configuration.getOptimizations().listMaxExecutionSeconds()
+                            .ifPresent(seconds -> template.add("max_execution_time", seconds));
 
                     template.add("limit", size);
                     template.add("offset", offset);

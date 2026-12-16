@@ -1577,6 +1577,14 @@ annotationQueueRouting:
   # Description: Number of entries trimmed at a time when the stream exceeds streamMaxLen
   streamTrimLimit: ${ANNOTATION_QUEUE_ROUTING_STREAM_TRIM_LIMIT:-1000}
 
+# Configuration for reading optimizations
+optimizations:
+  # Default: 0s (no limit sent; the one of the ClickHouse user or server applies)
+  # Description: ClickHouse max_execution_time of the optimizations list query, whole seconds up to 4m. The query goes on
+  #   after the client or a proxy gives up on the request, so set it near the shortest proxy timeout in front of the
+  #   backend to stop queries nobody waits for
+  listMaxExecutionTime: ${OPTIMIZATIONS_LIST_MAX_EXECUTION_TIME:-0s}
+
 # Configuration for Optimization Studio logs synchronization
 optimizationLogs:
   # Default: true

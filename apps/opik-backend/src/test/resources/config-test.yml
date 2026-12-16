@@ -1681,6 +1681,12 @@ agentConfig:
   # Description: Duration of the distributed lock held during blueprint create/update operations
   blueprintLockDuration: 5000ms
 
+# Configuration for reading optimizations
+optimizations:
+  # Default: 0s
+  # Description: ClickHouse max_execution_time of the optimizations list query. 0s sends no limit
+  listMaxExecutionTime: 0s
+
 # Stalled Optimization Studio run reaper configuration
 optimizationStalledReaper:
   # Disabled in tests: no suite exercises the reaper, and leaving the scheduled job off avoids it
