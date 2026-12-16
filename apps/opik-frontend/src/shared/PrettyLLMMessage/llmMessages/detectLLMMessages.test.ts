@@ -146,7 +146,12 @@ describe("detectLLMMessages", () => {
       },
       "openai",
     ],
-    ["a Gemini request", "input", { contents: "Hello" }, "google"],
+    [
+      "a Gemini request",
+      "input",
+      { model: "gemini-2.5-flash", contents: "Hello" },
+      "google",
+    ],
     [
       "a Gemini response",
       "output",

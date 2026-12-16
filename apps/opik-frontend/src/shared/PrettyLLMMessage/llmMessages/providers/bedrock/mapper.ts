@@ -16,6 +16,7 @@ import {
   messageTurn,
   systemAndMessagesInput,
   textBlock,
+  thinkingBlock,
   tokenUsage,
   toMessages,
   withFinishReason,
@@ -60,7 +61,7 @@ const mapBlock = (
   const videoUrl = mediaUrlOf("video", block.video);
   if (videoUrl) return mediaBlock("video", videoUrl, `Video ${index + 1}`);
   const reasoning = reasoningTextOf(block.reasoningContent);
-  if (reasoning) return textBlock(reasoning, role);
+  if (reasoning) return thinkingBlock(reasoning);
   if (isJson(block.toolUse)) {
     return callBlock(block.toolUse.name, block.toolUse.input, "Tool call");
   }

@@ -23,6 +23,23 @@ const GEMINI_PART_KEYS = [
 
 const GEMINI_ROLES = ["user", "model", "function", "tool"];
 
+// The other keys of a generateContent request, in both spellings.
+const GEMINI_REQUEST_KEYS = [
+  "model",
+  "config",
+  "system_instruction",
+  "systemInstruction",
+  "generation_config",
+  "generationConfig",
+  "safety_settings",
+  "safetySettings",
+  "tools",
+  "tool_config",
+  "toolConfig",
+  "cached_content",
+  "cachedContent",
+];
+
 export const isGeminiPart = (part: unknown): boolean =>
   isPlainObject(part) &&
   !("type" in (part as object)) &&
@@ -38,18 +55,26 @@ export const isGeminiContent = (content: unknown): boolean => {
   );
 };
 
+// Plain text `contents` is too common a parameter to claim on its own: only beside other request keys, and no others.
+const isGeminiRequest = (data: Record<string, unknown>): boolean => {
+  const otherKeys = Object.keys(data).filter((key) => key !== "contents");
+  return (
+    otherKeys.length > 0 &&
+    otherKeys.every((key) => GEMINI_REQUEST_KEYS.includes(key))
+  );
+};
+
 // `contents` is a string, a Content, or a list of Contents, Parts and strings.
 export const hasGeminiInputFormat = (data: unknown): boolean => {
   if (!isPlainObject(data)) return false;
-  const contents = (data as Record<string, unknown>).contents;
-  if (isString(contents)) return contents.length > 0;
+  const d = data as Record<string, unknown>;
+  const contents = d.contents;
+  if (isString(contents)) return contents.length > 0 && isGeminiRequest(d);
   if (isGeminiContent(contents)) return true;
-  return (
-    isArray(contents) &&
-    contents.length > 0 &&
-    contents.every(
-      (item) => isString(item) || isGeminiContent(item) || isGeminiPart(item),
-    )
+  if (!isArray(contents) || contents.length === 0) return false;
+  if (contents.every(isString)) return isGeminiRequest(d);
+  return contents.every(
+    (item) => isString(item) || isGeminiContent(item) || isGeminiPart(item),
   );
 };
 
@@ -62,10 +87,10 @@ export const hasGeminiOutputFormat = (data: unknown): boolean => {
     candidates.every((candidate) => {
       if (!isPlainObject(candidate)) return false;
       const c = candidate as Record<string, unknown>;
-      // A candidate blocked by safety filters has a finish reason and no content
+      // A candidate blocked by safety filters has a finish reason and no content (null from the Python SDK)
       return (
         isGeminiContent(c.content) ||
-        (c.content === undefined &&
+        (c.content == null &&
           (isString(c.finish_reason) || isString(c.finishReason)))
       );
     })

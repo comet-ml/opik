@@ -16,6 +16,7 @@ import {
   mediaKindOf,
   onlyToolResults,
   textBlock,
+  thinkingBlock,
   tokenUsage,
   toMessages,
   Turn,
@@ -32,7 +33,11 @@ const mapPart = (
   role: MessageRole,
   index: number,
 ): LLMBlockDescriptor => {
-  if (isString(part.text)) return textBlock(part.text, role);
+  if (isString(part.text)) {
+    return part.thought === true
+      ? thinkingBlock(part.text)
+      : textBlock(part.text, role);
+  }
 
   const inlineData = field(part, "inline_data", "inlineData");
   if (isJson(inlineData)) {

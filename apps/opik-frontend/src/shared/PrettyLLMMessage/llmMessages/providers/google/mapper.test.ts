@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { mapGoogleMessages } from "./mapper";
-import { codeBlock, formatJson } from "../blocks";
+import { codeBlock, formatJson, textBlock, thinkingBlock } from "../blocks";
 
 describe("mapGoogleMessages", () => {
   describe("Input formats", () => {
     it("should map string contents to one user message", () => {
       const result = mapGoogleMessages(
-        { contents: "Why is the sky blue?" },
+        { model: "gemini-2.5-flash", contents: "Why is the sky blue?" },
         { fieldType: "input" },
       );
 
@@ -121,6 +121,30 @@ describe("mapGoogleMessages", () => {
   });
 
   describe("Part types", () => {
+    it("should show a thought part as thinking, apart from the answer", () => {
+      const result = mapGoogleMessages(
+        {
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [
+                  { text: "The sky scatters blue light.", thought: true },
+                  { text: "Rayleigh scattering." },
+                ],
+              },
+            },
+          ],
+        },
+        { fieldType: "output" },
+      );
+
+      expect(result.messages[0].blocks).toEqual([
+        thinkingBlock("The sky scatters blue light."),
+        textBlock("Rayleigh scattering.", "assistant"),
+      ]);
+    });
+
     it("should show code execution, non-media inline data and unknown parts as code", () => {
       const result = mapGoogleMessages(
         {

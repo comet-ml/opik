@@ -87,6 +87,27 @@ describe("detectGoogleFormat", () => {
         false,
       );
     });
+
+    it("should leave plain text contents without other request keys to the other formats", () => {
+      expect(
+        detectGoogleFormat(
+          { path: "notes.txt", contents: "Shopping list" },
+          { fieldType: "input" },
+        ),
+      ).toBe(false);
+      expect(
+        detectGoogleFormat(
+          { contents: "Shopping list" },
+          { fieldType: "input" },
+        ),
+      ).toBe(false);
+      expect(
+        detectGoogleFormat(
+          { model: "gemini-2.5-flash", contents: ["Hi", "there"], tags: [] },
+          { fieldType: "input" },
+        ),
+      ).toBe(false);
+    });
   });
 
   describe("Output formats", () => {
@@ -110,6 +131,12 @@ describe("detectGoogleFormat", () => {
       expect(
         detectGoogleFormat(
           { candidates: [{ finishReason: "SAFETY" }] },
+          { fieldType: "output" },
+        ),
+      ).toBe(true);
+      expect(
+        detectGoogleFormat(
+          { candidates: [{ content: null, finish_reason: "SAFETY" }] },
           { fieldType: "output" },
         ),
       ).toBe(true);

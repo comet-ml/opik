@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { mapBedrockMessages } from "./mapper";
+import { thinkingBlock } from "../blocks";
 
 describe("mapBedrockMessages", () => {
   describe("Input formats", () => {
@@ -117,9 +118,8 @@ describe("mapBedrockMessages", () => {
         label: "document",
       });
 
-      const reasoning = result.messages[1].blocks[0];
-      expect(reasoning.blockType === "text" && reasoning.props.children).toBe(
-        "The user sent a report.",
+      expect(result.messages[1].blocks[0]).toEqual(
+        thinkingBlock("The user sent a report."),
       );
     });
   });
