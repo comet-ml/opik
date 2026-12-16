@@ -8,7 +8,8 @@ import { PrettyLLMMessageThinkingBlockProps } from "./types";
 // reasoning such as "17*23 = 17*20" reads wrong once markdown turns the asterisks into emphasis.
 const PrettyLLMMessageThinkingBlock: React.FC<PrettyLLMMessageThinkingBlockProps> =
   React.memo(({ text, className }) => (
-    <Accordion type="single" collapsible className={className}>
+    // Keyed by the text: the viewer reuses this block for the next trace's thinking, which must start collapsed
+    <Accordion key={text} type="single" collapsible className={className}>
       <AccordionItem value="thinking" className="border-none">
         {/* A native button, so the toggle is reachable and operable from the keyboard */}
         <AccordionPrimitive.Header className="flex">

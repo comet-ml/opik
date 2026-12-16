@@ -16,6 +16,21 @@ describe("PrettyLLMMessageThinkingBlock", () => {
     expect(screen.getByText(THOUGHT)).toBeVisible();
   });
 
+  it("starts collapsed again when it shows another thinking", () => {
+    const { rerender } = render(
+      <PrettyLLMMessageThinkingBlock text={THOUGHT} />,
+    );
+    fireEvent.click(screen.getByText("Thinking"));
+
+    rerender(<PrettyLLMMessageThinkingBlock text="Another thought." />);
+
+    expect(screen.queryByText("Another thought.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Thinking" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
   it("toggles from a focusable button that reports whether it is open", () => {
     render(<PrettyLLMMessageThinkingBlock text={THOUGHT} />);
     const toggle = screen.getByRole("button", { name: "Thinking" });
