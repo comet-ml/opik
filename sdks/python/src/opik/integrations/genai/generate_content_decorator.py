@@ -113,12 +113,14 @@ class GenerateContentTrackDecorator(base_track_decorator.BaseTrackDecorator):
         else:
             model = None
 
-        usage = llm_usage.try_build_opik_usage_or_log_error(
-            provider=LLMProvider(self.provider),
-            usage=result_dict["usage_metadata"],
-            logger=LOGGER,
-            error_message="Failed to log token usage from genai generate_response call",
-        )
+        usage = None
+        if result_dict.get("usage_metadata") is not None:
+            usage = llm_usage.try_build_opik_usage_or_log_error(
+                provider=LLMProvider(self.provider),
+                usage=result_dict["usage_metadata"],
+                logger=LOGGER,
+                error_message="Failed to log token usage from genai generate_response call",
+            )
 
         total_cost = None
         if self._cost_callback is not None:

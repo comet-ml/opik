@@ -129,6 +129,21 @@ class ModelPriceResolver {
     }
 
     /**
+     * The providers, sorted, under which the organization has a row a span named {@code modelName} would match: the
+     * rows a span with no provider misses, as it only reaches {@link CustomModelPrice#ANY_PROVIDER} rows.
+     */
+    List<String> rowProvidersOf(@NonNull String modelName, @NonNull PriceLayers layers) {
+        if (!layers.hasRows()) {
+            return List.of();
+        }
+        Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        return layers.rowProviders().stream()
+                .filter(provider -> findCustomUnder(layers, provider, spellings, true, row -> true).isPresent())
+                .sorted()
+                .toList();
+    }
+
+    /**
      * The built-in price a span of this model gets under each provider that files one of its spellings, sorted by
      * provider: how an any-provider row's spans are priced without it. The providers come from an index, so this
      * doesn't try every provider.
@@ -184,8 +199,10 @@ class ModelPriceResolver {
         Optional<PriceMatch> builtIn = custom.filter(CustomMatch::throughVendorPrefix)
                 .flatMap(gatewayMatch -> findUnder(lookupOrder, gatewaySpellings.get()))
                 .or(() -> findBuiltIn(modelName, resolvedProvider, lookupOrder, spellings));
-        // A fixed row only sets token rates, which a model billed per character or per second never reads.
-        if (custom.isEmpty() || builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false)) {
+        // Token rates, audio and reasoning rates included, are never read for a model billed per character or per
+        // second, so a row that sets only those leaves its built-in price. Unit rates do apply to it.
+        boolean pricedPerUnit = builtIn.map(match -> match.price().isPricedPerUnit()).orElse(false);
+        if (custom.isEmpty() || (pricedPerUnit && !setsAUnitRate(custom.get().row()))) {
             return builtIn;
         }
         CustomMatch fixed = custom.get();
@@ -196,7 +213,7 @@ class ModelPriceResolver {
         }
         ModelPrice base = builtIn.map(PriceMatch::price).orElseGet(ModelPrice::empty);
         return Optional.of(PriceMatch.builder()
-                .price(ModelPriceMerger.merge(base, fixed.row()))
+                .price(ModelPriceMerger.merge(base, fixed.row(), layers))
                 .provider(fixed.provider())
                 .nameForm(fixed.nameForm())
                 .customRow(fixed.row())
@@ -216,9 +233,13 @@ class ModelPriceResolver {
                         .build());
     }
 
+    private boolean setsAUnitRate(CustomModelPrice row) {
+        return row.customRates().stream().anyMatch(rate -> !ModelPriceField.splitsTokens(rate.fieldKey()));
+    }
+
     private boolean setsAnyRate(CustomModelPrice row) {
         return row.inputPerMillion() != null || row.outputPerMillion() != null || row.cacheReadPerMillion() != null
-                || row.cacheWritePerMillion() != null;
+                || row.cacheWritePerMillion() != null || row.hasCustomRates();
     }
 
     private Optional<PriceMatch> findBuiltIn(String modelName, Optional<String> resolvedProvider,

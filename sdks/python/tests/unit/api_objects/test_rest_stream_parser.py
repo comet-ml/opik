@@ -134,6 +134,29 @@ def test_read_and_parse_full_stream__size_correlated_error__halves_page_and_retr
     assert len(spans) == 2
 
 
+@pytest.mark.parametrize(
+    "max_results, expected_sizes",
+    [(10, [10]), (120, [120, 60, 50])],
+)
+def test_read_and_parse_full_stream__limited_results__shrinks_actual_request_until_floor(
+    max_results, expected_sizes
+):
+    requested_sizes = []
+
+    def read_source(current_batch_size, last_retrieved_id):
+        requested_sizes.append(current_batch_size)
+        raise httpx.ReadTimeout("timed out")
+
+    with pytest.raises(httpx.ReadTimeout):
+        rest_stream_parser.read_and_parse_full_stream(
+            read_source=read_source,
+            parsed_item_class=rest_api_types.SpanPublic,
+            max_results=max_results,
+        )
+
+    assert requested_sizes == expected_sizes
+
+
 def test_read_and_parse_full_stream__shrink_floor_reached__reraises(
     spans_stream_source,
 ):

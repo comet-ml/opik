@@ -8,6 +8,11 @@ on:
         required: false
         default: false
         type: boolean
+      save_build_cache:
+        description: "Save the backend build cache to GHCR on pushes to main. Set it in one caller only, so that two runs never write the same tag"
+        required: false
+        default: false
+        type: boolean
     outputs:
       image_tag:
         description: "The GHCR image tag used for this build"
@@ -57,14 +62,53 @@ jobs:
           # versions; deleting the ci-e2e tag in cleanup_e2e_docker.yaml leaves those
           # children behind as orphans that bloat the package listing.
           BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+          # The backend build downloads about 1800 files from Maven Central, and a runner whose
+          # address is rate limited there fails the build. Two build caches in GHCR avoid most of
+          # these downloads: one for the exact backend sources (no Maven run at all) and one for
+          # the same pom.xml (the dependency layer). The tags start with ci-e2e- so that
+          # cleanup_e2e_docker.yaml sweeps them like the test images.
+          CACHE_REPO: ${{ env.DOCKER_REGISTRY }}/opik-backend
+          # Same exclusions as apps/opik-backend/.dockerignore. A stale list only costs cache
+          # hits: BuildKit still compares the real files of every layer.
+          BUILD_KEY: ${{ hashFiles('apps/opik-backend/**', '!apps/opik-backend/src/test/**', '!apps/opik-backend/docs/**', '!apps/opik-backend/data-migrations/**', '!apps/opik-backend/*.md', '!apps/opik-backend/test_*.sh') }}
+          DEPS_KEY: ${{ hashFiles('apps/opik-backend/Dockerfile', 'apps/opik-backend/pom.xml', 'apps/opik-backend/spotless.xml', 'apps/opik-backend/lombok.config') }}
+          SAVE_BUILD_CACHE: ${{ inputs.save_build_cache && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           SERVICES="backend python-backend"
           if [ "${{ inputs.include_guardrails }}" = "true" ]; then
             SERVICES="$SERVICES guardrails-backend"
           fi
+
+          BUILD_REF="${CACHE_REPO}:ci-e2e-cache-build-${BUILD_KEY}"
+          DEPS_REF="${CACHE_REPO}:ci-e2e-cache-deps-${DEPS_KEY}"
+          CACHE_FROM=""
+          CACHE_TO=""
+          for REF in "$BUILD_REF" "$DEPS_REF"; do
+            if docker buildx imagetools inspect "$REF" > /dev/null 2>&1; then
+              CACHE_FROM="${CACHE_FROM}        - type=registry,ref=${REF}"$'\n'
+            elif [ "$SAVE_BUILD_CACHE" = "true" ]; then
+              # Only a tag that does not exist is written: writing a tag again leaves the old
+              # manifest in GHCR without a tag. A failed save does not fail the build.
+              CACHE_TO="${CACHE_TO}        - type=registry,ref=${REF},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true"$'\n'
+            fi
+          done
+
+          COMPOSE_FILES=(-f deployment/docker-compose/docker-compose.yaml)
+          if [ -n "${CACHE_FROM}${CACHE_TO}" ]; then
+            CACHE_OVERRIDE="${RUNNER_TEMP}/backend-build-cache.yaml"
+            printf 'services:\n  backend:\n    build:\n' > "$CACHE_OVERRIDE"
+            if [ -n "$CACHE_FROM" ]; then
+              printf '      cache_from:\n%s' "$CACHE_FROM" >> "$CACHE_OVERRIDE"
+            fi
+            if [ -n "$CACHE_TO" ]; then
+              printf '      cache_to:\n%s' "$CACHE_TO" >> "$CACHE_OVERRIDE"
+            fi
+            cat "$CACHE_OVERRIDE"
+            COMPOSE_FILES+=(-f "$CACHE_OVERRIDE")
+          fi
+
           # shellcheck disable=SC2086
-          docker compose -f deployment/docker-compose/docker-compose.yaml \
-            build $SERVICES
+          docker compose "${COMPOSE_FILES[@]}" build $SERVICES
 
       - name: Push images to GHCR
         run: |

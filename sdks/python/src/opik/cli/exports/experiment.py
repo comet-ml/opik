@@ -555,7 +555,7 @@ def export_experiment_by_id(
             console=console,
         ) as progress:
             task = progress.add_task("Getting experiment items...", total=None)
-            experiment_items = experiment.get_items()
+            experiment_items = experiment.get_items(max_results=None)
             progress.update(task, description="Got experiment items")
 
         # Create experiment data structure

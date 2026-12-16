@@ -5,6 +5,8 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .custom_model_price_change import CustomModelPriceChange
+from .custom_model_price_field import CustomModelPriceField
+from .custom_model_price_field_change import CustomModelPriceFieldChange
 from .custom_model_price_row import CustomModelPriceRow
 from .problem import Problem
 
@@ -20,6 +22,13 @@ class CustomModelPriceReplaceResult(UniversalBaseModel):
     updated: typing.Optional[typing.List[CustomModelPriceChange]] = None
     deleted: typing.Optional[typing.List[CustomModelPriceRow]] = None
     unchanged: typing.Optional[int] = None
+    fields_created: typing.Optional[typing.List[CustomModelPriceField]] = pydantic.Field(default=None)
+    """
+    Fields this save adds; absent when it leaves the fields as they are
+    """
+
+    fields_updated: typing.Optional[typing.List[CustomModelPriceFieldChange]] = None
+    fields_deleted: typing.Optional[typing.List[CustomModelPriceField]] = None
     warnings: typing.Optional[typing.List[Problem]] = None
 
     if IS_PYDANTIC_V2:
