@@ -454,9 +454,10 @@ const parseExportedJson = (
 export const parsePriceUpload = (
   text: string,
   fields?: ModelPriceFieldDef[],
+  savedRows?: ModelPriceRow[],
 ): LiteLlmUpload => {
   const start = text.trimStart();
-  if (start.startsWith("{")) return parseLiteLlmUpload(text, fields);
+  if (start.startsWith("{")) return parseLiteLlmUpload(text, fields, savedRows);
   if (start.startsWith("[")) return parseExportedJson(text, fields);
   return parsePriceCsv(text, fields);
 };

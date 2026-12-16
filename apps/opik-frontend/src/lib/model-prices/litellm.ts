@@ -5,18 +5,25 @@ import type {
   PriceField,
 } from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal, shiftDecimalLeft } from "./rows";
+import {
+  canonicalPrice,
+  isDecimal,
+  priceKeyOf,
+  shiftDecimalLeft,
+} from "./rows";
 import { MAX_DECIMALS } from "./validation";
 import {
   CUSTOM_RATES_KEY,
   CUSTOM_RATE_UNITS_KEY,
   RatedUpload,
   SKIPPED_RATES_NOTE,
+  UploadedRate,
   describeUnitWithoutRate,
   readUploadedRates,
   readUploadedUnits,
   resolveUploadedRates,
 } from "./uploadRates";
+import { findField } from "./fields";
 
 export const LITELLM_KEYS: Record<PriceField, string> = {
   input_price: "input_cost_per_token",
@@ -24,6 +31,39 @@ export const LITELLM_KEYS: Record<PriceField, string> = {
   cache_read_price: "cache_read_input_token_cost",
   cache_write_price: "cache_creation_input_token_cost",
 };
+
+// LiteLLM's own keys for what Opik prices with a built-in field. Their values are per one unit, like its token prices.
+export const LITELLM_RATE_KEYS: Record<string, string> = {
+  input_cost_per_character: "input_characters",
+  output_cost_per_second: "video_duration_seconds",
+  output_cost_per_video_per_second: "video_duration_seconds",
+  input_cost_per_audio_token: "audio_input_tokens",
+  output_cost_per_audio_token: "audio_output_tokens",
+  output_cost_per_reasoning_token: "reasoning_tokens",
+};
+
+const IMPORTED_COST_KEYS = new Set([
+  ...Object.values(LITELLM_KEYS),
+  ...Object.keys(LITELLM_RATE_KEYS),
+]);
+
+const isRateKey = (key: string) =>
+  Object.prototype.hasOwnProperty.call(LITELLM_RATE_KEYS, key);
+
+// LiteLLM names every price it has with "cost" in the key, so a key like that the reader doesn't take is a price lost.
+const isUnimportedCostKey = (key: string) =>
+  key.includes("cost") && !IMPORTED_COST_KEYS.has(key);
+
+const joinAnd = (words: string[]) =>
+  words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+    : words.join("");
+
+const describeUnimported = (model: string, key: string) =>
+  `${model}: ${key} isn't imported; Opik can't price it from a LiteLLM file.`;
+
+const describeOnlyUnimported = (model: string, keys: string[]) =>
+  `${model}: Opik can't price ${joinAnd(keys)} from a LiteLLM file, and the model has no other price.`;
 
 // Float math turns 3e-6 * 1e6 into 2.9999999999999996, so round to 12 significant digits first.
 export const perTokenToPerMillion = (perToken: number, decimals = 12): string =>
@@ -176,6 +216,8 @@ export interface LiteLlmUpload {
   rows: ModelPriceRow[];
   errors: string[];
   notes?: string[];
+  // Shown with the preview's warnings, to check before saving.
+  warnings?: string[];
   // Fields the file's custom rates need that the organization doesn't have yet, saved with the rows.
   newFields?: ModelPriceFieldDef[];
 }
@@ -184,6 +226,37 @@ const describeZeroCachePrices = (count: number) =>
   `Left out ${count} cache ${
     count === 1 ? "price" : "prices"
   } of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.`;
+
+// Two keys of one model that set the same rate would leave the backend to pick one, so both are named instead.
+const rateClashesOf = (
+  model: string,
+  own: UploadedRate[],
+  custom: UploadedRate[],
+  fields: ModelPriceFieldDef[],
+): string[] => {
+  const sources = new Map<string, string[]>();
+  const add = (fieldKey: string, source: string) => {
+    const key = (
+      findField(fields, fieldKey)?.field_key ?? fieldKey
+    ).toLowerCase();
+    sources.set(key, [...(sources.get(key) ?? []), source]);
+  };
+  own.forEach((rate) => add(LITELLM_RATE_KEYS[rate.field_key], rate.field_key));
+  custom.forEach((rate) =>
+    add(rate.field_key, `${CUSTOM_RATES_KEY}.${rate.field_key.trim()}`),
+  );
+  return Array.from(sources.entries())
+    .filter(
+      ([, named]) =>
+        named.length > 1 && named.some((source) => isRateKey(source)),
+    )
+    .map(
+      ([key, named]) =>
+        `${model}: ${joinAnd(named)} both set ${
+          findField(fields, key)?.field_key ?? key
+        }. Keep one.`,
+    );
+};
 
 // JSON.parse keeps only the last of two models with the same name, so the
 // entries are read from the text: a model listed twice is then refused like a
@@ -223,9 +296,11 @@ const entriesOf = (json: string): [string, unknown][] => {
   return entries;
 };
 
+// savedRows are the organization's rows, whose rates a model that sets only LiteLLM's own rate keys keeps.
 export const parseLiteLlmUpload = (
   text: string,
   fields?: ModelPriceFieldDef[],
+  savedRows: ModelPriceRow[] = [],
 ): LiteLlmUpload => {
   let parsed: unknown;
   try {
@@ -244,8 +319,12 @@ export const parseLiteLlmUpload = (
       ],
     };
   }
+  const savedRatesOf = (row: ModelPriceRow) =>
+    savedRows.find((saved) => priceKeyOf(saved) === priceKeyOf(row))
+      ?.custom_rates ?? [];
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
   const rated: RatedUpload[] = [];
   let zeroCachePrices = 0;
   let skippedRates = false;
@@ -289,37 +368,80 @@ export const parseLiteLlmUpload = (
     if (typeof entry.note === "string" && entry.note.trim()) {
       row.note = entry.note.trim();
     }
-    // A model left without custom_rates keeps its saved rates.
+    const presentKeys = Object.keys(entry).filter(
+      (key) => entry[key] !== undefined && entry[key] !== null,
+    );
+    const unimported = presentKeys.filter(isUnimportedCostKey);
+    // Read with the custom rates, under LiteLLM's key so a problem names what the file says.
+    const ownRates = Object.fromEntries(
+      presentKeys.filter(isRateKey).map((key) => [key, entry[key]]),
+    );
+    const hasOwnRates = Object.keys(ownRates).length > 0;
+    // A model left without custom_rates, or LiteLLM's keys for them, keeps its saved rates.
     const fileUnits = entry[CUSTOM_RATE_UNITS_KEY];
-    if (entry[CUSTOM_RATES_KEY] !== undefined || fileUnits !== undefined) {
+    const hasFileRates = entry[CUSTOM_RATES_KEY] !== undefined || hasOwnRates;
+    if (hasFileRates || fileUnits !== undefined) {
+      const own = readUploadedRates(ownRates, true);
       const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
       const units = readUploadedUnits(fileUnits);
-      const readErrors = [...read.errors, ...units.errors];
+      const readErrors = [...own.errors, ...read.errors, ...units.errors];
       if (!fields) {
         skippedRates ||=
+          own.rates.length > 0 ||
           read.rates.length > 0 ||
           units.units.length > 0 ||
           readErrors.length > 0;
       } else if (readErrors.length) {
         readErrors.forEach((error) => errors.push(`${model}: ${error}.`));
         return;
-      } else if (entry[CUSTOM_RATES_KEY] === undefined) {
+      } else if (!hasFileRates) {
         units.units.forEach((unit) =>
           errors.push(describeUnitWithoutRate(model, unit.field_key)),
         );
         if (units.units.length) return;
       } else {
+        const clashes = rateClashesOf(model, own.rates, read.rates, fields);
+        if (clashes.length) {
+          errors.push(...clashes);
+          return;
+        }
+        const ownMapped = own.rates.map((rate) => ({
+          ...rate,
+          field_key: LITELLM_RATE_KEYS[rate.field_key],
+        }));
+        const setKeys = new Set(
+          ownMapped.map((rate) => rate.field_key.toLowerCase()),
+        );
+        const kept =
+          entry[CUSTOM_RATES_KEY] === undefined
+            ? savedRatesOf(row).filter(
+                (rate) => !setKeys.has(rate.field_key.toLowerCase()),
+              )
+            : [];
+        const rates = [
+          ...ownMapped,
+          ...read.rates,
+          ...kept.map((rate) => ({
+            field_key: rate.field_key,
+            rate: canonicalPrice(rate.rate),
+          })),
+        ];
         rated.push({
           row,
           where: model,
-          rates: read.rates,
+          rates,
           units: [...read.units, ...units.units],
         });
-        priced ||= read.rates.length > 0;
+        priced ||= rates.length > 0;
       }
     }
     if (priced) {
       rows.push(row);
+      unimported.forEach((key) =>
+        warnings.push(describeUnimported(model, key)),
+      );
+    } else if (unimported.length) {
+      errors.push(describeOnlyUnimported(model, unimported));
     } else {
       errors.push(`${model}: no price fields found.`);
     }
@@ -337,6 +459,7 @@ export const parseLiteLlmUpload = (
       ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
       ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
     ],
+    warnings,
     newFields: resolved?.newFields ?? [],
   };
 };

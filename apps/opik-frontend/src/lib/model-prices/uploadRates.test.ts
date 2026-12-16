@@ -1,5 +1,9 @@
 import { parsePriceUpload } from "./csvUpload";
-import { readUploadedRates, readUploadedUnits } from "./uploadRates";
+import {
+  SKIPPED_RATES_NOTE,
+  readUploadedRates,
+  readUploadedUnits,
+} from "./uploadRates";
 import type { ModelPriceFieldDef } from "./types";
 
 const WEB_SEARCH: ModelPriceFieldDef = {
@@ -619,5 +623,201 @@ describe("custom rates in an upload", () => {
     expect(csv.notes).toEqual([
       "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
     ]);
+  });
+});
+
+describe("LiteLLM's own keys for non-token prices", () => {
+  const builtIn = (
+    field_key: string,
+    label: string,
+    unit: ModelPriceFieldDef["unit"],
+    rate_per: number,
+  ): ModelPriceFieldDef => ({
+    field_key,
+    label,
+    category: "other",
+    unit,
+    rate_per,
+    built_in: true,
+  });
+  const BUILT_INS = [
+    builtIn("audio_input_tokens", "Audio input tokens", "token", 1_000_000),
+    builtIn("audio_output_tokens", "Audio output tokens", "token", 1_000_000),
+    builtIn("reasoning_tokens", "Reasoning tokens", "token", 1_000_000),
+    builtIn("video_duration_seconds", "Video seconds", "second", 1),
+    builtIn("input_characters", "Input characters", "character", 1_000_000),
+  ];
+  const ALL_FIELDS = [...BUILT_INS, WEB_SEARCH];
+
+  it("reads per-second and per-character prices into the built-in rates, quoted per their unit", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "crqa-vendor-video": {
+          litellm_provider: "openai",
+          output_cost_per_second: 0.1,
+        },
+        "crqa-vendor-tts": {
+          litellm_provider: "openai",
+          input_cost_per_character: 0.000015,
+        },
+        "crqa-vendor-search": {
+          litellm_provider: "openai",
+          input_cost_per_token: 0.0000025,
+          output_cost_per_token: 0.00001,
+          search_context_cost_per_query: { search_context_size_medium: 0.035 },
+          custom_rates: { web_search_requests: 0.009 },
+        },
+      }),
+      ALL_FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows.map((row) => [row.model, row.custom_rates])).toEqual([
+      [
+        "crqa-vendor-video",
+        [{ field_key: "video_duration_seconds", rate: "0.1" }],
+      ],
+      ["crqa-vendor-tts", [{ field_key: "input_characters", rate: "15" }]],
+      ["crqa-vendor-search", [{ field_key: "web_search_requests", rate: "9" }]],
+    ]);
+    expect(upload.newFields).toEqual([]);
+    expect(upload.warnings).toEqual([
+      "crqa-vendor-search: search_context_cost_per_query isn't imported; Opik can't price it from a LiteLLM file.",
+    ]);
+  });
+
+  it("reads LiteLLM's audio, reasoning and per-video-second prices", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "gpt-audio": {
+          input_cost_per_token: 0.0000025,
+          output_cost_per_token: 0.00001,
+          input_cost_per_audio_token: 0.00004,
+          output_cost_per_audio_token: 0.00008,
+          output_cost_per_reasoning_token: 0.00003,
+        },
+        "veo-like": { output_cost_per_video_per_second: 0.0083333333 },
+      }),
+      ALL_FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows.map((row) => row.custom_rates)).toEqual([
+      [
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "audio_output_tokens", rate: "80" },
+        { field_key: "reasoning_tokens", rate: "30" },
+      ],
+      [{ field_key: "video_duration_seconds", rate: "0.0083333333" }],
+    ]);
+  });
+
+  it("keeps a saved model's other rates when the file sets only LiteLLM's own keys", () => {
+    const saved = [
+      {
+        model: "openai/gpt-audio",
+        provider: "openai",
+        kind: "fixed" as const,
+        custom_rates: [
+          { field_key: "web_search_requests", rate: "10.0" },
+          { field_key: "audio_input_tokens", rate: "30" },
+        ],
+      },
+    ];
+    const upload = (entry: object) =>
+      parsePriceUpload(
+        JSON.stringify({
+          "gpt-audio": { litellm_provider: "openai", ...entry },
+        }),
+        ALL_FIELDS,
+        saved,
+      ).rows[0].custom_rates;
+
+    expect(upload({ input_cost_per_audio_token: 0.00004 })).toEqual([
+      { field_key: "audio_input_tokens", rate: "40" },
+      { field_key: "web_search_requests", rate: "10" },
+    ]);
+    expect(
+      upload({
+        input_cost_per_audio_token: 0.00004,
+        custom_rates: {},
+      }),
+    ).toEqual([{ field_key: "audio_input_tokens", rate: "40" }]);
+  });
+
+  it("refuses a rate set twice, naming both keys", () => {
+    expect(
+      parsePriceUpload(
+        JSON.stringify({
+          a: {
+            output_cost_per_second: 0.1,
+            output_cost_per_video_per_second: 0.2,
+          },
+          b: {
+            input_cost_per_character: 0.000015,
+            custom_rates: { INPUT_CHARACTERS: 0.00002 },
+          },
+        }),
+        ALL_FIELDS,
+      ).errors,
+    ).toEqual([
+      "a: output_cost_per_second and output_cost_per_video_per_second both set video_duration_seconds. Keep one.",
+      "b: input_cost_per_character and custom_rates.INPUT_CHARACTERS both set input_characters. Keep one.",
+    ]);
+  });
+
+  it("names the keys it can't import when a model has no other price", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "per-query": {
+          input_cost_per_second: 0.0001,
+          search_context_cost_per_query: { search_context_size_low: 0.03 },
+        },
+        tiered: {
+          input_cost_per_token: 0.000001,
+          cache_creation_input_token_cost_above_1hr: 0.000002,
+        },
+      }),
+      ALL_FIELDS,
+    );
+
+    expect(upload.errors).toEqual([
+      "per-query: Opik can't price input_cost_per_second and search_context_cost_per_query from a LiteLLM file, and the model has no other price.",
+    ]);
+    expect(upload.warnings).toEqual([
+      "tiered: cache_creation_input_token_cost_above_1hr isn't imported; Opik can't price it from a LiteLLM file.",
+    ]);
+  });
+
+  it("refuses a converted rate past 10 decimals, and a 0, by LiteLLM's key", () => {
+    expect(
+      parsePriceUpload(
+        JSON.stringify({
+          tiny: { input_cost_per_character: 1e-17 },
+          free: { output_cost_per_second: 0 },
+        }),
+        ALL_FIELDS,
+      ).errors,
+    ).toEqual([
+      "free: output_cost_per_second must be above 0. Leave it out if this model doesn't charge for it.",
+      "tiny: input_characters is $0.00000000001 per 1M characters, as a LiteLLM file's rates are per one unit. At most 10 decimals.",
+    ]);
+  });
+
+  it("leaves them out, like custom rates, while custom rates are off", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        tts: {
+          input_cost_per_token: 0.000001,
+          input_cost_per_character: 0.000015,
+        },
+        video: { output_cost_per_second: 0.1 },
+      }),
+    );
+
+    expect(upload.rows.map((row) => row.model)).toEqual(["tts"]);
+    expect(upload.rows[0]).not.toHaveProperty("custom_rates");
+    expect(upload.errors).toEqual(["video: no price fields found."]);
+    expect(upload.notes).toEqual([SKIPPED_RATES_NOTE]);
   });
 });

@@ -5950,6 +5950,44 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("imports LiteLLM's own audio price and lists a price it can't import among the checks", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        updated: [{ before: shownList().rows[0], after: request.rows[0] }],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: JSON.stringify({
+            "gpt-4o": {
+              litellm_provider: "openai",
+              input_cost_per_token: 0.000002,
+              input_cost_per_audio_token: 0.00004,
+              search_context_cost_per_query: {
+                search_context_size_medium: 0.035,
+              },
+            },
+          }),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(
+        await screen.findByTestId("batch-preview-warnings"),
+      ).toHaveTextContent(
+        "gpt-4o: search_context_cost_per_query isn't imported; Opik can't price it from a LiteLLM file.",
+      );
+      expect(
+        mutateAsync.mock.lastCall![0].request.rows[0].custom_rates,
+      ).toEqual([
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_search_requests", rate: "10" },
+      ]);
+    });
+
     it("lists the fields a batch update removes", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({

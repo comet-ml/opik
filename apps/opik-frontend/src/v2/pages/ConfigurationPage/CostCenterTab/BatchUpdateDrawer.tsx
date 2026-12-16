@@ -20,6 +20,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
   BuiltInPrice,
   LITELLM_KEYS,
+  LITELLM_RATE_KEYS,
   ModelPriceList,
   ModelPriceProblem,
   ModelPriceReplace,
@@ -73,6 +74,12 @@ const JSON_KEYS = [
   "litellm_provider",
   ...PRICE_FIELDS.map((field) => LITELLM_KEYS[field]),
   "note",
+];
+
+const JSON_RATE_KEYS = [
+  ...Object.keys(LITELLM_RATE_KEYS),
+  CUSTOM_RATES_KEY,
+  CUSTOM_RATE_UNITS_KEY,
 ];
 
 const CSV_COLUMNS = [
@@ -238,6 +245,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     const upload = parsePriceUpload(
       textRef.current,
       customRatesEnabled ? fieldsOf(list) : undefined,
+      list.rows,
     );
     const batch = upsertMany(list, upload.rows);
     const { positions, changedPositions, duplicates } = batch;
@@ -275,9 +283,12 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
         request,
         result: outcome.result,
         uploaded: positions.length,
-        warnings: warnings
-          .filter((warning) => !isInformational(warning))
-          .map(describeProblem),
+        warnings: [
+          ...(upload.warnings ?? []),
+          ...warnings
+            .filter((warning) => !isInformational(warning))
+            .map(describeProblem),
+        ],
         notes: upload.notes ?? [],
         nameNotes: warnings.filter(isInformational).map(describeProblem),
       });
@@ -463,11 +474,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                     <FormatKeys
                       keys={
                         customRatesEnabled
-                          ? [
-                              ...JSON_KEYS,
-                              CUSTOM_RATES_KEY,
-                              CUSTOM_RATE_UNITS_KEY,
-                            ]
+                          ? [...JSON_KEYS, ...JSON_RATE_KEYS]
                           : JSON_KEYS
                       }
                     />
