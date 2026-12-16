@@ -1,4 +1,4 @@
-<div align="center"><b><a href="README.md">English</a> | <a href="readme_CN.md">简体中文</a> | <a href="readme_ES.md">Español</a> | <a href="readme_FR.md">Français</a> | <a href="readme_DE.md">Deutsch</a> | <a href="readme_JA.md">日本語</a></b></div>
+<div align="center"><b><a href="README.md">English</a> | <a href="readme_CN.md">简体中文</a> | <a href="readme_ES.md">Español</a> | <a href="readme_FR.md">Français</a> | <a href="readme_DE.md">Deutsch</a> | <a href="readme_JA.md">日本語</a> | <a href="readme_KO.md">한국어</a></b></div>
 
 > Nota: Este archivo fue traducido automáticamente. ¡Las mejoras de traducción son bienvenidas!
 
@@ -303,6 +303,7 @@ La forma más sencilla de registrar trazas es usar una de nuestras integraciones
 | ADK                   | Registra trazas para Google Agent Development Kit (ADK)       | [Documentación](https://www.comet.com/docs/opik/integrations/adk?utm_source=opik&utm_medium=github&utm_content=google_adk_link&utm_campaign=opik)                              |
 | AG2                   | Registra trazas para llamadas a LLM de AG2                            | [Documentación](https://www.comet.com/docs/opik/integrations/ag2?utm_source=opik&utm_medium=github&utm_content=ag2_link&utm_campaign=opik)                                     |
 | Agent Spec            | Registra trazas para llamadas de Agent Spec                         | [Documentación](https://www.comet.com/docs/opik/integrations/agentspec?utm_source=opik&utm_medium=github&utm_content=agentspec_link&utm_campaign=opik)                         |
+| agentgateway          | Registra trazas para llamadas a LLM de agentgateway | [Documentación](https://www.comet.com/docs/opik/integrations/agentgateway?utm_source=opik&utm_medium=github&utm_content=agentgateway_link&utm_campaign=opik) |
 | AIsuite               | Registra trazas para llamadas a LLM de aisuite                        | [Documentación](https://www.comet.com/docs/opik/integrations/aisuite?utm_source=opik&utm_medium=github&utm_content=aisuite_link&utm_campaign=opik)                             |
 | Agno                  | Registra trazas para llamadas del framework de orquestación de agentes Agno | [Documentación](https://www.comet.com/docs/opik/integrations/agno?utm_source=opik&utm_medium=github&utm_content=agno_link&utm_campaign=opik)                                   |
 | Anthropic             | Registra trazas para llamadas a LLM de Anthropic                      | [Documentación](https://www.comet.com/docs/opik/integrations/anthropic?utm_source=opik&utm_medium=github&utm_content=anthropic_link&utm_campaign=opik)                         |

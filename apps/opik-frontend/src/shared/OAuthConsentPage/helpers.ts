@@ -35,21 +35,12 @@ export const parseParams = (search: string): ParsedParams | null => {
   };
 };
 
-// Both the Allow and Deny outcomes leave the SPA by assigning a client redirect target to
-// window.location. The initial target is OAuth for the hosted MCP over HTTP transport:
-// clients receive the callback on a hosted https endpoint or an RFC 8252 §7.3 loopback
-// listener (http://127.0.0.1|localhost) — both http(s). We only ever navigate to an http(s)
-// URL, which keeps script-executing schemes (javascript:/data:) off this origin regardless
-// of what the backend validated. Custom-scheme native deep-links are out of scope for the
-// HTTP-transport target; revisit this gate if that client model is added.
-const isHttpRedirect = (url: URL): boolean =>
-  url.protocol === "http:" || url.protocol === "https:";
+const isAllowedRedirect = (url: URL): boolean =>
+  ["http:", "https:", "claude:"].includes(url.protocol);
 
-// Allow navigates to the backend-built redirect_to (registered redirect_uri + auth code).
-// Gated by the same http(s) check as Deny so the two outcomes share one scheme policy.
 export const navigateToRedirect = (redirectTo: string): boolean => {
   try {
-    if (!isHttpRedirect(new URL(redirectTo))) return false;
+    if (!isAllowedRedirect(new URL(redirectTo))) return false;
     window.location.href = redirectTo;
     return true;
   } catch {
@@ -69,7 +60,7 @@ export const denyAndRedirect = (
 ): boolean => {
   try {
     const url = new URL(redirectUri);
-    if (!isHttpRedirect(url)) return false;
+    if (!isAllowedRedirect(url)) return false;
     url.searchParams.set("error", "access_denied");
     if (state) url.searchParams.set("state", state);
     window.location.href = url.toString();

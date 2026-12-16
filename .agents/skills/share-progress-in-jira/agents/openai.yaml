@@ -1,0 +1,6 @@
+interface:
+  display_name: "share-progress-in-jira"
+  short_description: "Post branch progress to its Jira ticket"
+  default_prompt: "Use $share-progress-in-jira for my current branch."
+policy:
+  allow_implicit_invocation: false

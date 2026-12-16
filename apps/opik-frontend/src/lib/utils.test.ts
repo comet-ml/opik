@@ -547,4 +547,12 @@ describe("formatCount", () => {
   ])("formats %i with unit %s as %s", (count, unit, expected) => {
     expect(formatCount(count, unit)).toBe(expected);
   });
+
+  it("writes the number with the formatter it is given", () => {
+    const grouped = (count: number) => count.toLocaleString("en-US");
+
+    expect(formatCount(1200, "span")).toBe("1200 spans");
+    expect(formatCount(1200, "span", grouped)).toBe("1,200 spans");
+    expect(formatCount(1, "span", grouped)).toBe("1 span");
+  });
 });

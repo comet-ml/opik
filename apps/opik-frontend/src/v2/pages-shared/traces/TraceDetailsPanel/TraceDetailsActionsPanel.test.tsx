@@ -113,3 +113,31 @@ describe("TraceDetailsActionsPanel header", () => {
     expect(screen.getAllByRole("menuitem")).toHaveLength(3);
   });
 });
+
+describe("TraceDetailsActionsPanel with a missing trace", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("titles the panel Missing trace and hides OpikAssist", () => {
+    renderPanel({ isTraceMissing: true });
+
+    expect(screen.getByText("Missing trace")).toBeTruthy();
+    expect(screen.queryByText("Improve with Ollie")).toBeNull();
+  });
+
+  it("keeps span export but drops delete trace when a span is selected", () => {
+    renderPanel({ isTraceMissing: true });
+    openActionsMenu();
+
+    expect(screen.getByText("Export as CSV")).toBeTruthy();
+    expect(screen.getByText("Export as JSON")).toBeTruthy();
+    expect(screen.queryByText("Delete trace")).toBeNull();
+  });
+
+  it("hides the actions menu when the missing trace itself is selected", () => {
+    renderPanel({ isTraceMissing: true, spanId: "" });
+
+    expect(screen.queryByText("Actions menu")).toBeNull();
+  });
+});

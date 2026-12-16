@@ -2,7 +2,6 @@ package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.ProjectTopics;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
@@ -10,6 +9,8 @@ import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 import jakarta.annotation.Nullable;
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import reactor.core.publisher.Mono;
@@ -26,6 +27,8 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  */
 @Singleton
 public class TopicsMetrics {
+
+    public static final String METER = "opik.topics";
 
     static final String API_STATUS_ERROR = "error";
 
@@ -69,13 +72,11 @@ public class TopicsMetrics {
     private final DoubleHistogram churn;
     private final DoubleHistogram churnAny;
     private final LongCounter nightlyDecisions;
+    private final LongCounter degradedCalls;
     private final LongCounter nights;
 
-    public TopicsMetrics() {
-        this(GlobalOpenTelemetry.get().getMeter("opik.topics"));
-    }
-
-    TopicsMetrics(@NonNull Meter meter) {
+    @Inject
+    public TopicsMetrics(@NonNull @Named(METER) Meter meter) {
         this.runs = meter.counterBuilder("topics.runs")
                 .setDescription("Finished runs, by status (saved, failed) and error code; start_failed when the run "
                         + "could not start, abandoned when the project's next run found one its pod left running")
@@ -103,7 +104,8 @@ public class TopicsMetrics {
                 .setDescription("Live topics of a project after each saved nightly update")
                 .build();
         this.retired = meter.counterBuilder("topics.topics.retired")
-                .setDescription("Topics retired (deleted) by saved nightly updates, by reason: low_share, replaced")
+                .setDescription(
+                        "Topics retired (deleted) by saved nightly updates, by reason: low_share, replaced, merged")
                 .build();
         this.born = meter.counterBuilder("topics.topics.born")
                 .setDescription("Topics born by saved nightly updates")
@@ -122,6 +124,11 @@ public class TopicsMetrics {
                         + "no_list). A queued run whose claim finds its night saved or no list is counted again, as a "
                         + "skip. Every series of a workspace listed at startup starts at 0; one listed later starts "
                         + "at its first decision")
+                .build();
+        this.degradedCalls = meter.counterBuilder("topics.nightly.degraded_calls")
+                .setDescription("LLM calls of a nightly update that failed while the update went on without them, "
+                        + "by call (naming, verify) and error code (llm_timeout, llm_error): their groups stay in "
+                        + "Other until the next night")
                 .build();
         this.nights = meter.counterBuilder(NIGHTLY_NIGHTS)
                 .setDescription("Nights of the nightly job, by outcome: finished once its budget ended, counted by "
@@ -153,6 +160,11 @@ public class TopicsMetrics {
 
     void llm(@NonNull Workspace workspace, @NonNull LlmCall call, @NonNull String outcome) {
         llmCalls.add(1, attributes(workspace).put(CALL, call.getValue()).put(OUTCOME, outcome).build());
+    }
+
+    void degradedCall(@NonNull Workspace workspace, @NonNull LlmCall call, @NonNull TopicProject.RunError code) {
+        degradedCalls.add(1, attributes(workspace).put(CALL, call.getValue()).put(ERROR_CODE, code.getValue())
+                .build());
     }
 
     /** A saved nightly update's live topics and the topics it gave birth to. */

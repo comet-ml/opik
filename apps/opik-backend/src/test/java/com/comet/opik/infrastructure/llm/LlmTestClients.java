@@ -83,7 +83,7 @@ public class LlmTestClients {
         }
 
         @Override
-        public Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime) {
+        public Mono<String> tryAcquireSlot(Lock lock, int totalSlots, Duration leaseTime, Duration waitTime) {
             throw new UnsupportedOperationException();
         }
 

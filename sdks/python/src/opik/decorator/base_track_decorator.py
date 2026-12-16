@@ -258,6 +258,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -274,6 +275,7 @@ class BaseTrackDecorator(abc.ABC):
                     opik_distributed_trace_headers=track_start_options.opik_distributed_trace_headers,
                     track_options=track_options,
                     finally_callback=self._after_call,
+                    opik_args_data=track_start_options.opik_args,
                 )
                 return result
             except Exception as exception:
@@ -296,6 +298,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -312,6 +315,7 @@ class BaseTrackDecorator(abc.ABC):
                     opik_distributed_trace_headers=track_start_options.opik_distributed_trace_headers,
                     track_options=track_options,
                     finally_callback=self._after_call,
+                    opik_args_data=track_start_options.opik_args,
                 )
                 return result
             except Exception as exception:
@@ -334,6 +338,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -389,6 +394,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return await func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -657,6 +663,20 @@ def _apply_entrypoint(
     activate_runner()
 
 
+def _remove_tracking_kwargs(func: Callable, kwargs: Dict[str, Any]) -> None:
+    # With tracing disabled nothing reads these keyword arguments, so they are
+    # dropped without parsing; opik_args stays when the tracked function declares it.
+    arguments_helpers.extract_distributed_trace_headers(kwargs)
+    if "opik_args" not in kwargs:
+        return
+    try:
+        declares_opik_args = "opik_args" in inspect.signature(func).parameters
+    except (ValueError, TypeError):
+        declares_opik_args = False
+    if not declares_opik_args:
+        kwargs.pop("opik_args", None)
+
+
 def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
     """
     Pops span and trace (if trace exists) data created by @track decorator
@@ -773,8 +793,9 @@ def add_start_candidates(
             client = opik_client.get_global_client()
 
             if client.config.log_start_trace_span:
-                client.__internal_api__span__(
-                    **span_creation_result.span_data.as_start_parameters
+                _send_start_message(
+                    client.__internal_api__span__,
+                    span_creation_result.span_data.as_start_parameters,
                 )
     else:
         _show_root_span_not_created_warning_if_needed(
@@ -828,7 +849,25 @@ def add_start_trace_candidate(
 
     client = opik_client.get_global_client()
     if client.config.log_start_trace_span:
-        client.__internal_api__trace__(**trace_data.as_start_parameters)
+        _send_start_message(
+            client.__internal_api__trace__, trace_data.as_start_parameters
+        )
+
+
+def _send_start_message(
+    send: Callable[..., Any], start_parameters: Dict[str, Any]
+) -> None:
+    # The span or trace is already on the context, so a failed start message must not
+    # escape. Raising here would skip _after_call and leave it there for later calls.
+    try:
+        send(**start_parameters)
+    except Exception as exception:
+        LOGGER.error(
+            logging_messages.UNEXPECTED_EXCEPTION_ON_START_MESSAGE,
+            start_parameters.get("name"),
+            str(exception),
+            exc_info=True,
+        )
 
 
 def _show_root_span_not_created_warning_if_needed(

@@ -214,16 +214,9 @@ class TestRulesAnonymizer:
 
         result = anonymizer.anonymize(data)
 
-        # At max_depth=2, level3 should not be processed
-        expected = {
-            "level1": {
-                "level2": {
-                    "level3": {
-                        "phone": "123-456-7890"  # Should remain unchanged
-                    }
-                }
-            }
-        }
+        # At max_depth=2 the remaining subtree is replaced, so the phone is
+        # never stored raw.
+        expected = {"level1": {"level2": "[max depth reached]"}}
         assert result == expected
 
     def test_anonymize__max_depth_exact_limit(self):
@@ -368,16 +361,18 @@ class TestRulesAnonymizerDictKeys:
 
         assert result == {"[EMAIL]": "kept", "[EMAIL] (2)": "also kept"}
 
-    def test_anonymize__keys_at_max_depth_boundary__keys_and_values_unchanged(self):
+    def test_anonymize__keys_at_max_depth_boundary__key_redacted_value_replaced(self):
         anonymizer = rules_anonymizer.RulesAnonymizer(
             [self.EMAIL], max_depth=1, anonymize_dict_keys=True
         )
 
-        data = {"jane@example.com": "contact jane@example.com"}
+        result = anonymizer.anonymize({"jane@example.com": "contact jane@example.com"})
 
-        assert anonymizer.anonymize(data) == data
+        assert result == {"[EMAIL]": "[max depth reached]"}
 
-    def test_anonymize__nested_keys_past_max_depth__only_outer_keys_redacted(self):
+    def test_anonymize__nested_keys_at_max_depth__all_keys_redacted_values_replaced(
+        self,
+    ):
         anonymizer = rules_anonymizer.RulesAnonymizer(
             [self.EMAIL], max_depth=2, anonymize_dict_keys=True
         )
@@ -386,7 +381,16 @@ class TestRulesAnonymizerDictKeys:
             {"a@example.com": {"b@example.com": "c@example.com"}}
         )
 
-        assert result == {"[EMAIL]": {"b@example.com": "c@example.com"}}
+        assert result == {"[EMAIL]": {"[EMAIL]": "[max depth reached]"}}
+
+    def test_anonymize__email_key_one_level_above_limit__key_not_left_readable(self):
+        anonymizer = rules_anonymizer.RulesAnonymizer(
+            [self.EMAIL], max_depth=2, anonymize_dict_keys=True
+        )
+
+        result = anonymizer.anonymize({"scores": {"jane@example.com": {"value": 1}}})
+
+        assert result == {"scores": {"[EMAIL]": "[max depth reached]"}}
 
     def test_anonymize__email_dict_key_keys_disabled__key_unchanged(self):
         anonymizer = rules_anonymizer.RulesAnonymizer([self.EMAIL])

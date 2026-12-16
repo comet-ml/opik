@@ -31,6 +31,7 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -174,6 +175,7 @@ public class ProjectsResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_CREATE)
     public Response update(@PathParam("id") UUID id,
             @RequestBody(content = @Content(schema = @Schema(implementation = ProjectUpdate.class))) @Valid ProjectUpdate project) {
 
@@ -262,6 +264,7 @@ public class ProjectsResource {
                 .build();
 
         ProjectMetricResponse<? extends Number> response = projectMetricsService.getProjectMetrics(projectId, request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Retrieved project id metrics for projectId '{}', on workspace_id '{}', metric '{}'", projectId,
@@ -300,6 +303,7 @@ public class ProjectsResource {
                 .build();
 
         KpiCardResponse response = kpiCardService.getKpiCards(criteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -328,6 +332,7 @@ public class ProjectsResource {
                 projectIds, workspaceId);
         FeedbackScoreNames feedbackScoreNames = feedbackScoreService
                 .getProjectsFeedbackScoreNames(projectIds)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found feedback score names '{}' by project_ids '{}', on workspaceId '{}'",
@@ -393,6 +398,7 @@ public class ProjectsResource {
 
         log.info("Find token usage names by project_id '{}', on workspaceId '{}'", projectId, workspaceId);
         List<String> tokenUsageNames = projectMetricsService.getProjectTokenUsageNames(workspaceId, projectId)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Found token usage names '{}' by project_id '{}', on workspaceId '{}'",

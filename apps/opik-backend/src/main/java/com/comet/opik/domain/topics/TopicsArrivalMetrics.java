@@ -1,11 +1,11 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
-import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 
@@ -23,11 +23,7 @@ class TopicsArrivalMetrics {
     private final DoubleHistogram duration;
 
     @Inject
-    TopicsArrivalMetrics() {
-        this(GlobalOpenTelemetry.get().getMeter("opik.topics"));
-    }
-
-    TopicsArrivalMetrics(@NonNull Meter meter) {
+    TopicsArrivalMetrics(@NonNull @Named(TopicsMetrics.METER) Meter meter) {
         this.labelled = meter.counterBuilder("topics.arrival.labelled")
                 .setDescription("Traces the vectors tick labelled on arrival, by outcome and workspace: topic or other "
                         + "(a trace_topics row written), no_prototypes (the project has no saved list, or one with "

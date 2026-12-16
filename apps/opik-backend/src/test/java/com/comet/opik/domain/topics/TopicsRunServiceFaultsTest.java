@@ -1,10 +1,13 @@
 package com.comet.opik.domain.topics;
 
 import com.comet.opik.TestConfigUtils;
+import com.comet.opik.api.resources.utils.ConfigOverrides;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.WorkspaceNameService;
+import com.comet.opik.domain.topics.TopicsMetricsReader.Point;
 import com.comet.opik.infrastructure.inference.InferenceClient;
+import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.inference.ItemResponse.GenerateResponse;
 import com.comet.opik.infrastructure.inference.ItemResponse.GenerateResult;
@@ -13,16 +16,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import io.dropwizard.util.Duration;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -48,9 +54,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -63,7 +71,7 @@ import static org.mockito.Mockito.when;
  * The run service when a store fails or stalls on cue, which the containers of {@link TopicsRunServiceTest}
  * can't do: a failing window read, save or mark, the retried trace_topics insert, and the run and insert timeouts on
  * virtual time. The stores are mocked; the run reads the fixture's window, so its steps are the real ones. Also the
- * prototype check and the time bounds of the window read and the insert.
+ * prototype check and the time bounds of the window read and the insert, and a labelling run whose pass fails.
  */
 @DisplayName("topics run service faults")
 class TopicsRunServiceFaultsTest {
@@ -81,6 +89,7 @@ class TopicsRunServiceFaultsTest {
     private final UUID runId = IDS.generate();
     private final LocalDate night = LocalDate.ofInstant(FIXTURE.night, ZoneOffset.UTC);
 
+    private final ConfigOverrides overrides = new ConfigOverrides();
     private InMemoryMetricReader metricReader;
     private TopicProjectDAO projectDAO;
     private TopicDAO topicDAO;
@@ -109,13 +118,16 @@ class TopicsRunServiceFaultsTest {
         windowDAO = mock(TopicWindowDAO.class);
         when(windowDAO.readWindow(eq(projectId), any(), any(), anyInt(), anyLong()))
                 .thenReturn(Flux.fromIterable(window()));
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         when(projectDAO.markSaved(any(), any(), any(), any())).thenReturn(1);
         when(traceTopicsDAO.insert(any())).thenReturn(Mono.just((long) TRACES));
+        when(traceTopicsDAO.deleteRowsOfDeletedTraces(any())).thenReturn(Mono.just(0));
         var idGenerator = mock(IdGenerator.class);
         when(idGenerator.generateId()).thenAnswer(invocation -> IDS.generate());
         var metrics = TopicsMetricsReader.metrics(metricReader);
         var config = TestConfigUtils.loadConfigTest().getTopics();
+        // The retry tests count attempts, not their spacing: backoffs from 1 ms, the config's floor.
+        config.getRun().setInsertBackoff(Duration.milliseconds(1));
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
                 mock(WorkspaceNameService.class));
         var reader = new TopicWindowReader(config, windowDAO);
@@ -123,6 +135,11 @@ class TopicsRunServiceFaultsTest {
         algorithm = spy(TopicsTestAlgorithm.algorithm());
         service = new TopicsRunService(config, reader, llm, store, new TopicRunOutcomes(store), idGenerator,
                 metrics, algorithm);
+    }
+
+    @AfterEach
+    void tearDown() {
+        overrides.restoreAll();
     }
 
     @Test
@@ -171,6 +188,37 @@ class TopicsRunServiceFaultsTest {
     }
 
     @Test
+    @DisplayName("a labelling run whose pass fails is marked failed with internal and counted failed in topics.runs, "
+            + "and is not ended saved")
+    void labelsRunWhenPassFailsFailsWithInternal() {
+        var store = spy(this.store);
+        var labelService = mock(TopicWindowLabelService.class);
+        var planner = mock(TopicsRunPlanner.class);
+        var subscriber = new TopicsRunSubscriber(TestConfigUtils.loadConfigTest().getTopics(),
+                mock(RedissonReactiveClient.class), store, mock(TopicsRunService.class), labelService, planner,
+                mock(TopicsRunPublisher.class));
+        var message = TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
+                .mode(TopicProject.RunMode.LABELS).build();
+        doReturn(Mono.just(true)).when(store).claim(eq(message), any());
+        doReturn(Mono.just(workspace)).when(store).resolveWorkspace(workspaceId);
+        doReturn(Mono.just(true)).when(store).heartbeat(message);
+        doReturn(Mono.empty()).when(store).endCancelled(workspaceId, projectId, runId);
+        when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(),
+                eq(TopicProject.RunError.INTERNAL))).thenReturn(1);
+        when(labelService.labelWindow(eq(projectId), any(), eq(LabelTrigger.RESUME)))
+                .thenReturn(Mono.just(LabelPassOutcome.FAILED));
+        when(planner.planAfterRun()).thenReturn(Mono.empty());
+
+        subscriber.processEvent(message).block();
+
+        assertThat(points(metricReader, "topics.runs")).containsExactly(new Point(1, Attributes.builder()
+                .put("workspace_id", workspaceId).put("workspace_name", workspaceName).put("status", "failed")
+                .put("error_code", TopicProject.RunError.INTERNAL.getValue()).build()));
+        verify(store, never()).endLabels(any(), any());
+        verify(planner).planAfterRun();
+    }
+
+    @Test
     @DisplayName("a run cancelled during its LLM call fails its attempt with timeout and cancels the call")
     void cancelDuringTheCall() {
         when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(), any())).thenReturn(1);
@@ -197,7 +245,7 @@ class TopicsRunServiceFaultsTest {
     @DisplayName("a MySQL save that fails writes no trace_topics row and counts the run failed once")
     void failedSaveWritesNoLabels() {
         when(projectDAO.markFailed(eq(workspaceId), eq(projectId), eq(runId), any(), any())).thenReturn(1);
-        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(projectDAO.saveList(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("MySQL down"));
         answer(FIXTURE.answer);
 
@@ -287,19 +335,15 @@ class TopicsRunServiceFaultsTest {
         }));
         answer(FIXTURE.answer);
         var scheduler = VirtualTimeScheduler.getOrSet();
-        TopicRunOutcome outcome;
-        try {
-            var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
-                    .toFuture();
-            // The run reaches the insert in real time; each step of virtual time then ends a stalled attempt.
-            Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
-                scheduler.advanceTimeBy(READ_TIMEOUT.toJavaDuration());
-                return run.isDone();
-            });
-            outcome = run.get();
-        } finally {
-            VirtualTimeScheduler.reset();
-        }
+        overrides.onRestore(VirtualTimeScheduler::reset);
+        var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
+                .toFuture();
+        // The run reaches the insert in real time; each step of virtual time then ends a stalled attempt.
+        Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
+            scheduler.advanceTimeBy(READ_TIMEOUT.toJavaDuration());
+            return run.isDone();
+        });
+        var outcome = run.get();
 
         assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
         assertThat(attempts).hasValue(1 + INSERT_RETRIES);
@@ -318,18 +362,14 @@ class TopicsRunServiceFaultsTest {
                 .thenReturn(Mono.<GenerateResponse>never().doOnCancel(cancelled::incrementAndGet));
         var timeout = TestConfigUtils.loadConfigTest().getTopics().getRun().getProjectTimeout().toJavaDuration();
         var scheduler = VirtualTimeScheduler.getOrSet();
-        TopicRunOutcome outcome;
-        try {
-            var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
-                    .toFuture();
-            Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
-                scheduler.advanceTimeBy(timeout);
-                return run.isDone();
-            });
-            outcome = run.get();
-        } finally {
-            VirtualTimeScheduler.reset();
-        }
+        overrides.onRestore(VirtualTimeScheduler::reset);
+        var run = service.discover(runId, projectId, night, TRACES).contextWrite(TopicsTestData.context(workspace))
+                .toFuture();
+        Awaitility.await().atMost(Duration.seconds(30).toJavaDuration()).until(() -> {
+            scheduler.advanceTimeBy(timeout);
+            return run.isDone();
+        });
+        var outcome = run.get();
 
         assertThat(outcome.errorCode()).isEqualTo("timeout");
         assertThat(outcome.stats().has("window_from")).isTrue();
@@ -350,7 +390,7 @@ class TopicsRunServiceFaultsTest {
             + "writes no trace_topics row: the traces keep last night's")
     void failedUpdateSaveWritesNoLabels(String failure) {
         discoveryThenEmptyNaming();
-        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any(), any()));
+        var save = when(projectDAO.saveList(any(), any(), eq(runId), any(), any(), any(), any()));
         if (failure.equals("MySQL is down")) {
             save.thenThrow(new IllegalStateException("MySQL down"));
         } else {
@@ -370,6 +410,35 @@ class TopicsRunServiceFaultsTest {
         assertThat(sum(metricReader, "topics.runs", "status", "failed", "error_code", "save")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("a nightly update whose naming call errors saves and counts the call in topics.nightly.degraded_calls "
+            + "by workspace, call and error code")
+    @SuppressWarnings("unchecked")
+    void failedCallIsCounted() {
+        discoveryThenEmptyNaming();
+        // Only the added call fails: any call of tonight's real steps gets the empty naming answer.
+        when(client.generate(argThat(request -> request.requestId().endsWith(":failing")), any()))
+                .thenReturn(Mono.error(mock(InferenceException.class)));
+        var naming = LlmRequest.builder().call(LlmCall.NAMING).tag("failing").prompt("p")
+                .schema(InferenceJson.MAPPER.createObjectNode()).maxTokens(10).build();
+        // One naming call ahead of tonight's real steps, whichever path it takes.
+        doAnswer(invocation -> {
+            var steps = (NightStep<TopicUpdate>) invocation.callRealMethod();
+            return NightStep.ask(naming, answer -> steps, () -> steps);
+        }).when(algorithm).update(any(), any(), anyInt());
+
+        var outcome = service.nightlyUpdate(IDS.generate(), projectId, night.plusDays(1), TRACES)
+                .contextWrite(TopicsTestData.context(workspace)).block();
+
+        assertThat(outcome.status()).isEqualTo(TopicProject.RunStatus.SAVED);
+        assertThat(points(metricReader, "topics.nightly.degraded_calls")).singleElement().satisfies(point -> {
+            assertThat(point.value()).isEqualTo(1);
+            assertThat(point.get("call")).isEqualTo("naming");
+            assertThat(point.get("error_code")).isEqualTo("llm_error");
+            assertThat(point.get("workspace_name")).isEqualTo(workspaceName);
+        });
+    }
+
     /**
      * The topics and the project row the discovery run saved, as the nightly update reads them back. Returns the
      * topics.
@@ -381,7 +450,7 @@ class TopicsRunServiceFaultsTest {
         var otherVectors = ArgumentCaptor.forClass(PrototypeVectors.class);
         var windowUntil = ArgumentCaptor.forClass(Instant.class);
         verify(projectDAO).saveList(eq(workspaceId), eq(projectId), isNull(), eq(runId), any(),
-                windowUntil.capture(), otherVectors.capture(), eq(TopicEmbedding.MODEL));
+                windowUntil.capture(), otherVectors.capture());
         verify(traceTopicsDAO).insert(any());
         var project = TopicProject.builder()
                 .workspaceId(workspaceId)
@@ -390,7 +459,6 @@ class TopicsRunServiceFaultsTest {
                 .listRunId(runId)
                 .windowUntil(windowUntil.getValue())
                 .otherVectors(otherVectors.getValue())
-                .embedModel(TopicEmbedding.MODEL)
                 .build();
         when(projectDAO.findProjects(eq(workspaceId), any())).thenReturn(List.of(project));
         when(topicDAO.findByProject(workspaceId, projectId)).thenReturn(topics.getValue());

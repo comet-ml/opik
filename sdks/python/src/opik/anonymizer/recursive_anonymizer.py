@@ -1,7 +1,12 @@
 import abc
+import logging
 from typing import Any, Dict, Optional
 
 from . import anonymizer
+
+logger = logging.getLogger(__name__)
+
+MAX_DEPTH_PLACEHOLDER = "[max depth reached]"
 
 
 class RecursiveAnonymizer(anonymizer.Anonymizer):
@@ -33,7 +38,11 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     def anonymize(
         self, data: anonymizer.AnonymizerDataType, **kwargs: Any
     ) -> anonymizer.AnonymizerDataType:
-        return self._recursive_anonymize(data, **kwargs)
+        return self._recursive_anonymize(
+            data,
+            _depth_warning=[False],
+            **kwargs,
+        )
 
     @abc.abstractmethod
     def anonymize_text(self, data: str, **kwargs: Any) -> str:
@@ -44,10 +53,23 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
         data: anonymizer.AnonymizerDataType,
         depth: int = 0,
         field_name: Optional[str] = None,
+        _depth_warning: Optional[list] = None,
         **kwargs: Any,
     ) -> anonymizer.AnonymizerDataType:
         if depth >= self.max_depth:
-            return data
+            # Never return the raw subtree here: it may contain PII, and this
+            # method's contract is that only anonymized data reaches Opik.
+            # Warn once per top-level call, not once per capped subtree.
+            if _depth_warning is not None and not _depth_warning[0]:
+                logger.warning(
+                    "Anonymizer reached max_depth=%d; replacing the remaining "
+                    "subtree with %r so it is not stored raw. Raise max_depth "
+                    "if this payload is legitimate.",
+                    self.max_depth,
+                    MAX_DEPTH_PLACEHOLDER,
+                )
+                _depth_warning[0] = True
+            return MAX_DEPTH_PLACEHOLDER
 
         if field_name is None:
             field_name = ""
@@ -55,14 +77,18 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
         if isinstance(data, str):
             return self.anonymize_text(data, field_name=field_name, **kwargs)
         elif isinstance(data, dict):
-            # Keys live at the same level as their values, so they follow the
-            # same depth limit: once values are no longer anonymized, keys
-            # are left untouched too.
-            anonymize_keys = depth + 1 < self.max_depth and self.anonymize_dict_keys
+            # Keys are anonymized whenever the option is on, even at the depth
+            # limit: a value there is replaced by the placeholder, and its key
+            # must not be left readable next to it.
+            anonymize_keys = self.anonymize_dict_keys
             result: Dict[Any, Any] = {}
             for key, value in data.items():
                 new_value = self._recursive_anonymize(
-                    value, depth + 1, field_name=f"{field_name}.{key}", **kwargs
+                    value,
+                    depth + 1,
+                    field_name=f"{field_name}.{key}",
+                    _depth_warning=_depth_warning,
+                    **kwargs,
                 )
                 new_key = key
                 if anonymize_keys and isinstance(key, str):
@@ -77,7 +103,11 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
         elif isinstance(data, (list, tuple)):
             items = [
                 self._recursive_anonymize(
-                    item, depth + 1, field_name=f"{field_name}.{i}", **kwargs
+                    item,
+                    depth + 1,
+                    field_name=f"{field_name}.{i}",
+                    _depth_warning=_depth_warning,
+                    **kwargs,
                 )
                 for i, item in enumerate(data)
             ]

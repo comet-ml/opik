@@ -32,6 +32,7 @@ from .llm_models.client import AsyncLlmModelsClient, LlmModelsClient
 from .llm_provider_key.client import AsyncLlmProviderKeyClient, LlmProviderKeyClient
 from .manual_evaluation.client import AsyncManualEvaluationClient, ManualEvaluationClient
 from .mcp_o_auth.client import AsyncMcpOAuthClient, McpOAuthClient
+from .model_prices.client import AsyncModelPricesClient, ModelPricesClient
 from .ollama.client import AsyncOllamaClient, OllamaClient
 from .ollie_state.client import AsyncOllieStateClient, OllieStateClient
 from .open_telemetry_ingestion.client import AsyncOpenTelemetryIngestionClient, OpenTelemetryIngestionClient
@@ -48,6 +49,10 @@ from .runners.client import AsyncRunnersClient, RunnersClient
 from .service_toggles.client import AsyncServiceTogglesClient, ServiceTogglesClient
 from .spans.client import AsyncSpansClient, SpansClient
 from .system_analytics_queries.client import AsyncSystemAnalyticsQueriesClient, SystemAnalyticsQueriesClient
+from .system_dashboard_saved_queries.client import (
+    AsyncSystemDashboardSavedQueriesClient,
+    SystemDashboardSavedQueriesClient,
+)
 from .system_usage.client import AsyncSystemUsageClient, SystemUsageClient
 from .topics.client import AsyncTopicsClient, TopicsClient
 from .traces.client import AsyncTracesClient, TracesClient
@@ -119,7 +124,7 @@ class OpikApi:
         self.mcp_o_auth = McpOAuthClient(client_wrapper=self._client_wrapper)
         self.agent_insights_enrollment = AgentInsightsEnrollmentClient(client_wrapper=self._client_wrapper)
         self.system_analytics_queries = SystemAnalyticsQueriesClient(client_wrapper=self._client_wrapper)
-        self.dashboard_saved_queries = DashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
+        self.system_dashboard_saved_queries = SystemDashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
         self.topics = TopicsClient(client_wrapper=self._client_wrapper)
         self.system_usage = SystemUsageClient(client_wrapper=self._client_wrapper)
         self.agent_configs = AgentConfigsClient(client_wrapper=self._client_wrapper)
@@ -133,6 +138,7 @@ class OpikApi:
         self.check = CheckClient(client_wrapper=self._client_wrapper)
         self.automation_rule_evaluators = AutomationRuleEvaluatorsClient(client_wrapper=self._client_wrapper)
         self.chat_completions = ChatCompletionsClient(client_wrapper=self._client_wrapper)
+        self.dashboard_saved_queries = DashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
         self.dashboards = DashboardsClient(client_wrapper=self._client_wrapper)
         self.datasets = DatasetsClient(client_wrapper=self._client_wrapper)
         self.environments = EnvironmentsClient(client_wrapper=self._client_wrapper)
@@ -146,6 +152,7 @@ class OpikApi:
         self.llm_provider_key = LlmProviderKeyClient(client_wrapper=self._client_wrapper)
         self.runners = RunnersClient(client_wrapper=self._client_wrapper)
         self.manual_evaluation = ManualEvaluationClient(client_wrapper=self._client_wrapper)
+        self.model_prices = ModelPricesClient(client_wrapper=self._client_wrapper)
         self.ollama = OllamaClient(client_wrapper=self._client_wrapper)
         self.ollie_state = OllieStateClient(client_wrapper=self._client_wrapper)
         self.open_telemetry_ingestion = OpenTelemetryIngestionClient(client_wrapper=self._client_wrapper)
@@ -281,7 +288,9 @@ class AsyncOpikApi:
         self.mcp_o_auth = AsyncMcpOAuthClient(client_wrapper=self._client_wrapper)
         self.agent_insights_enrollment = AsyncAgentInsightsEnrollmentClient(client_wrapper=self._client_wrapper)
         self.system_analytics_queries = AsyncSystemAnalyticsQueriesClient(client_wrapper=self._client_wrapper)
-        self.dashboard_saved_queries = AsyncDashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
+        self.system_dashboard_saved_queries = AsyncSystemDashboardSavedQueriesClient(
+            client_wrapper=self._client_wrapper
+        )
         self.topics = AsyncTopicsClient(client_wrapper=self._client_wrapper)
         self.system_usage = AsyncSystemUsageClient(client_wrapper=self._client_wrapper)
         self.agent_configs = AsyncAgentConfigsClient(client_wrapper=self._client_wrapper)
@@ -295,6 +304,7 @@ class AsyncOpikApi:
         self.check = AsyncCheckClient(client_wrapper=self._client_wrapper)
         self.automation_rule_evaluators = AsyncAutomationRuleEvaluatorsClient(client_wrapper=self._client_wrapper)
         self.chat_completions = AsyncChatCompletionsClient(client_wrapper=self._client_wrapper)
+        self.dashboard_saved_queries = AsyncDashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
         self.dashboards = AsyncDashboardsClient(client_wrapper=self._client_wrapper)
         self.datasets = AsyncDatasetsClient(client_wrapper=self._client_wrapper)
         self.environments = AsyncEnvironmentsClient(client_wrapper=self._client_wrapper)
@@ -308,6 +318,7 @@ class AsyncOpikApi:
         self.llm_provider_key = AsyncLlmProviderKeyClient(client_wrapper=self._client_wrapper)
         self.runners = AsyncRunnersClient(client_wrapper=self._client_wrapper)
         self.manual_evaluation = AsyncManualEvaluationClient(client_wrapper=self._client_wrapper)
+        self.model_prices = AsyncModelPricesClient(client_wrapper=self._client_wrapper)
         self.ollama = AsyncOllamaClient(client_wrapper=self._client_wrapper)
         self.ollie_state = AsyncOllieStateClient(client_wrapper=self._client_wrapper)
         self.open_telemetry_ingestion = AsyncOpenTelemetryIngestionClient(client_wrapper=self._client_wrapper)

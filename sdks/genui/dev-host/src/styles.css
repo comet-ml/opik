@@ -35,6 +35,9 @@ body {
 .host-main {
   min-width: 0;
 }
+.host-main[data-fill] {
+  height: 320px;
+}
 .host-side {
   display: flex;
   flex-direction: column;

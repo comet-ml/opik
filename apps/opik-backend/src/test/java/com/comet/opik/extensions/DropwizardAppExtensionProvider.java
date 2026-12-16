@@ -1,5 +1,6 @@
 package com.comet.opik.extensions;
 
+import com.comet.opik.api.resources.utils.ProductionOnlyScan;
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
@@ -57,7 +58,12 @@ public class DropwizardAppExtensionProvider
 
     @Override
     public void beforeAll(ExtensionContext context) throws Exception {
-        app.beforeAll(context);
+        try {
+            app.beforeAll(context);
+        } finally {
+            // A start that fails before guicey has initialised leaves the scan's class loader on this thread
+            ProductionOnlyScan.restore();
+        }
     }
 
     @Override

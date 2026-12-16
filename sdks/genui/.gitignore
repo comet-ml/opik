@@ -7,3 +7,6 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 python/src/opik_genui/data/
+local-packages/
+test-results/
+playwright-report/

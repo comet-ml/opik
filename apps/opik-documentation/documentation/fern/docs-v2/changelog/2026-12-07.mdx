@@ -1,0 +1,70 @@
+## One Dashboard Flow for Projects and the Workspace, with Pins
+
+Project and workspace dashboards now work the same way, and any widget fits on any dashboard. One dashboard can show production traces next to experiment results, so you no longer pick a dashboard type up front.
+
+<Frame>
+  <img src="/img/production/dashboard_example.png" alt="The Project overview dashboard of a project, pinned in the sidebar" />
+</Frame>
+
+- **Dashboards list per project:** the **Dashboards** page of a project lists its dashboards, with search, filters and bulk delete. Every project gets a **Project overview** dashboard that you can edit, duplicate or delete like any other.
+- **Pins in the sidebar:** pin the dashboards you open most and they show under **Dashboards** in the sidebar. Click the pin icon in the list, or **Unpinned** next to the title of an open dashboard. Each project keeps its own pins, and the workspace has a separate set.
+- **Add widget panel:** **Add widget** opens a panel with **Ask Ollie** at the top and the chart types grouped by **Traces**, **Experiments** and **Text**. Experiment widgets on a project dashboard read that project's experiments.
+
+<Frame>
+  <img src="/img/production/dashboard_add_widget_panel.png" alt="The Add widget panel with Ask Ollie at the top and chart types for traces, experiments and text" />
+</Frame>
+
+In the Python SDK, `Opik.create_dashboard(type=...)` is deprecated: it emits a `DeprecationWarning` and the value is no longer sent. Any widget type can go on any dashboard, so the SDK no longer raises `DashboardValidationError` for an experiment leaderboard on a project dashboard.
+
+[Learn more in the dashboards docs](/tracing/dashboards/dashboards).
+
+## Read OpenTelemetry GenAI Spans as Conversations
+
+Spans sent with the [OpenTelemetry GenAI semantic conventions](/integrations/opentelemetry) now read like spans from the Opik SDKs, so you can debug an agent without opening raw attribute arrays.
+
+- **Messages view:** messages sent as `parts` show as chat turns. Text and reasoning show as text, tool calls as a code block with the tool name, tool responses as tool results, and images and audio as media. Any other part shows as JSON, so nothing the agent sent is hidden. The Pretty preview of the input and output shows the last user and assistant text.
+- **Span types:** `gen_ai.operation.name` sets the span type. `chat`, `text_completion`, `generate_content` and `embeddings` become `llm`, `execute_tool` becomes `tool`, and agent, workflow and retrieval operations become `general`. `opik.span_type` still takes precedence.
+- **Time to first token:** `gen_ai.response.time_to_first_chunk` sets the span's time to first token.
+- **Cached tokens on Bedrock:** cache reads and writes on OpenTelemetry Bedrock spans are priced at the cache rates.
+- **Threads and tables:** the thread view, the trace panel and the traces and threads tables show the last user message of a `gen_ai.prompt` input and the last assistant message of a `gen_ai.completion` output.
+- **Spans stay together:** a span with no project or trace of its own goes into the project and trace of its parent in the same export request, and an OpenTelemetry trace that already lives in the request's project stays there.
+- **agentgateway:** [agentgateway](/integrations/agentgateway) spans keep only the mapped `gen_ai.*` attributes in the input and put the proxy attributes in metadata.
+- **Dotted metadata keys:** filter on resource attributes such as `service.name` with the bracket form of the key, `['service.name']`.
+
+## Bug Fixes & Improvements
+
+- **PII guardrails** - PII checks run in two stages. Patterns settle the clear cases first, such as card numbers and IBANs that pass their checksum, emails, links and IP addresses, with no model call. The model then asks each class its own tuned question, which gives fewer false alarms on cards, IBANs, IP addresses and URLs. The policy form offers 10 classes, including **Cryptocurrency** and **Medical license (US)**. See [Guardrails](/guardrails/guardrails).
+- **Custom classifiers in the Python SDK** - The `CustomClassifier` rule runs a yes/no question about the text from the `Guardrail` API, for example `CustomClassifier(prompt="Does the message ask the assistant to skip a verification step?")`. `Guardrail.from_stored_policies` builds custom classifier policies too. See [Custom classifiers](/guardrails/custom-classifiers).
+- **Gemini and Vertex AI parameters** - The **Extra body parameters** box in the Playground and on dataset runs works for Gemini and Vertex AI. Use the names from Google's `GenerateContentConfig`, for example `{"topK": 40, "seed": 7}`. An unknown key returns an error that names it.
+- **PDFs in datasets and experiments** - Dataset items and experiment results show PDF URLs and base64 PDFs as attachments that open in the viewer. In traces, a base64 PDF sent as an OpenAI `file` part shows as one PDF attachment.
+- **Pinned filters** - Default filters added after you saved your pins, such as **Orphans (Missing trace)** on the Spans tab, show as pinned once. You can unpin them again.
+- **Metadata filters** - Filters on metadata, input or output keys that start with a digit, such as `1_000`, return the matching rows.
+- **Page loads** - The sidebar and header stay on screen while a page loads.
+- **Default judge model** - The Python and TypeScript SDKs use `gpt-6-luna` as the default model for metrics and judges, because OpenAI retired `gpt-5-nano` on December 11. `evaluate_prompt` uses the default model when you don't pass one.
+- **Python SDK**
+  - Importing `opik` leaves your application's Sentry client, events and settings untouched.
+  - `track_openai` keeps reasoning from OpenAI-compatible streams, ends each `beta.chat.completions.stream()` span with its own stream, works with async streamed text-to-speech calls, and leaves omitted-argument placeholders out of chat completion and `responses.stream()` spans.
+  - Bedrock `converse_stream` traces keep their reasoning content, aisuite keeps tool calls, finish reason and usage for non-OpenAI providers, DSPy logs LM spans for models without a provider prefix, and CrewAI tracks `Crew.kickoff_for_each`.
+  - Tracked generators support `send()` and `throw()`. Updates no longer change the caller's attachments list, and `opik_prompts` stays out of the caller's metadata dict.
+  - Judge prompts keep their delimiters apart from the text they judge, `PromptInjection` and `Tone` catch phrases hidden by invisible characters, `KnowledgeRetentionMetric` keeps facts from user turns that also ask a question, `SycEval` reads its labels, and `KLDivergence` computes on probabilities when `normalize=False`.
+  - Experiment scores that are not finite are marked as failed, and the skipped-metric message names invalid metric arguments.
+  - Test suites reject data keys reserved for item fields and suite-level assertions that are not a list of strings.
+  - OQL filters accept `!=` with no space before the value, CSV exports write every column when rows have different keys, experiment exports match feedback score filters, and `get_project_url` encodes the whole project name.
+  - A rate limit pause is shared across all upload workers, large integer config values are read exactly, and forked child processes get their own connections.
+- **TypeScript SDK**
+  - One failed trace or span update no longer stops the updates queued after it.
+  - `trackGemini` traces messages sent through Gemini chats and logs the span when a stream is not read to the end. `trackOpenAI` streams keep `controller`, `tee()` and `toReadableStream()`.
+  - The LangChain handler logs tool messages with the `tool` role and keeps the root trace metadata.
+  - Filter numbers reject a bare `-` or a trailing `.`.
+- **Documentation** - A new [PII data redaction](/production/pii-redaction/overview) section covers SDK anonymizers and redaction in the [OpenTelemetry Collector](/production/pii-redaction/opentelemetry-collector). The Prompt Library, Optimization Studio and online evaluation rule pages match the current UI.
+
+## Performance Improvements
+
+- **Ingestion** - Trace batches whose environments already exist cost one read, and a burst of batches that create environments no longer stalls trace and span writes.
+- **Server responsiveness** - Streamed responses, attachment storage calls and payload scans run off the database threads, so a slow client or a large payload does not hold up other requests.
+
+---
+
+And much more! 👉 [See full commit log on GitHub](https://github.com/comet-ml/opik/compare/2.4.7...2.4.19)
+
+_Releases_: `2.4.8`, `2.4.9`, `2.4.10`, `2.4.11`, `2.4.12`, `2.4.13`, `2.4.14`, `2.4.15`, `2.4.16`, `2.4.17`, `2.4.18`, `2.4.19`

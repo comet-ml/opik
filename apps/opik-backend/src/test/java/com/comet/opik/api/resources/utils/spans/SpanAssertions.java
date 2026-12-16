@@ -177,6 +177,11 @@ public class SpanAssertions {
                     assertThat(actualSpan.lastUpdatedAt())
                             // Some JVMs can resolve higher than microseconds, such as nanoseconds in the Ubuntu AMD64 JVM
                             .isAfterOrEqualTo(expectedSpan.lastUpdatedAt().truncatedTo(ChronoUnit.MICROS));
+                } else if (expectedSpan.createdAt() != null) {
+                    // Stamped by the server after the expected span was built, so no wall-clock tolerance: reading an
+                    // oversized span back on a loaded runner took longer than the 2 s below allowed.
+                    assertThat(actualSpan.lastUpdatedAt())
+                            .isAfterOrEqualTo(expectedSpan.createdAt().truncatedTo(ChronoUnit.MICROS));
                 } else {
                     assertThat(actualSpan.lastUpdatedAt()).isCloseTo(Instant.now(), within(2, ChronoUnit.SECONDS));
                 }

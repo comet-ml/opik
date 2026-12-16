@@ -6,6 +6,7 @@ import weakref
 from typing import (
     Any,
     AsyncGenerator,
+    Awaitable,
     Callable,
     Generator,
     List,
@@ -20,7 +21,12 @@ import opik.logging_messages as logging_messages
 from opik.api_objects import span, trace
 from opik.types import DistributedTraceHeadersDict, ErrorInfoDict
 
-from . import arguments_helpers, error_info_collector, span_creation_handler
+from . import (
+    arguments_helpers,
+    error_info_collector,
+    opik_args,
+    span_creation_handler,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +49,7 @@ class FinishGeneratorCallback(Protocol):
         capture_output: bool,
         generators_span_to_end: Optional[span.SpanData] = None,
         generators_trace_to_end: Optional[trace.TraceData] = None,
+        flush: bool = False,
     ) -> None: ...
 
 
@@ -53,10 +60,12 @@ class BaseTrackedGenerator(Generic[YieldType]):
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ):
         self._start_span_arguments = start_span_arguments
         self._opik_distributed_trace_headers = opik_distributed_trace_headers
         self._track_options = track_options
+        self._opik_args_data = opik_args_data
 
         self._created_span_data: Optional[span.SpanData] = None
         self._created_trace_data: Optional[trace.TraceData] = None
@@ -74,8 +83,15 @@ class BaseTrackedGenerator(Generic[YieldType]):
         if self._created_span_data is not None:
             return
 
+        trace_args = self._opik_args_data.trace_args if self._opik_args_data else None
         result = span_creation_handler.create_span_respecting_context(
-            self._start_span_arguments, self._opik_distributed_trace_headers
+            self._start_span_arguments,
+            self._opik_distributed_trace_headers,
+            preset_trace_id=trace_args.id if trace_args else None,
+        )
+        # Same as a tracked function: opik_args only shape a trace created here.
+        opik_args.apply_opik_args_to_trace(
+            opik_args=self._opik_args_data, trace_data=result.trace_data
         )
 
         self._created_trace_data = result.trace_data
@@ -120,10 +136,15 @@ class BaseTrackedGenerator(Generic[YieldType]):
             self._accumulated_values,
             generations_aggregator=self._track_options.generations_aggregator,
         )
+        # `flush=True` promises the same thing here as it does for a plain tracked
+        # function: the data just logged is sent before control returns to the
+        # caller. Only the end of the generator can honour it -- that is when the
+        # span is logged -- so the flag is carried by the wrapper.
         self._finally_callback(
             output=output,
             error_info=None,
             capture_output=self._track_options.capture_output,
+            flush=self._track_options.flush,
             generators_span_to_end=self._created_span_data,
             generators_trace_to_end=self._created_trace_data,
         )
@@ -131,19 +152,44 @@ class BaseTrackedGenerator(Generic[YieldType]):
     def _handle_generator_exception_before_raising(
         self, exception: BaseException
     ) -> None:
+        if self._created_span_data is None:
+            return
         if not self._mark_span_finished():
             return
 
+        try:
+            exception_text = str(exception)
+        except Exception:
+            LOGGER.debug(
+                "Failed to format tracked generator exception %s",
+                type(exception).__name__,
+                exc_info=True,
+            )
+            exception_text = f"<unformattable {type(exception).__name__}>"
+
         LOGGER.debug(
             "Exception raised from tracked generator: %s",
-            str(exception),
+            exception_text,
             exc_info=True,
         )
-        error_info = error_info_collector.collect(exception)
+        try:
+            error_info: ErrorInfoDict = error_info_collector.collect(exception)
+        except Exception:
+            LOGGER.debug(
+                "Failed to collect error info for tracked generator exception %s",
+                type(exception).__name__,
+                exc_info=True,
+            )
+            error_info = {
+                "exception_type": type(exception).__name__,
+                "traceback": "",
+            }
+
         self._finally_callback(
             output=None,
             error_info=error_info,
             capture_output=self._track_options.capture_output,
+            flush=self._track_options.flush,
             generators_span_to_end=self._created_span_data,
             generators_trace_to_end=self._created_trace_data,
         )
@@ -152,17 +198,19 @@ class BaseTrackedGenerator(Generic[YieldType]):
 class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
     def __init__(
         self,
-        generator: Generator[YieldType, None, None],
+        generator: Generator[YieldType, None, object],
         start_span_arguments: arguments_helpers.StartSpanParameters,
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ) -> None:
         super().__init__(
             start_span_arguments=start_span_arguments,
             opik_distributed_trace_headers=opik_distributed_trace_headers,
             track_options=track_options,
             finally_callback=finally_callback,
+            opik_args_data=opik_args_data,
         )
         self._generator = generator
 
@@ -170,6 +218,17 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         return self
 
     def __next__(self) -> YieldType:
+        return self._resume(lambda: next(self._generator))
+
+    # `send` and `throw` complete the generator protocol: `contextlib.contextmanager`
+    # delivers an error raised in its `with` body through `throw()`.
+    def send(self, value: Any) -> YieldType:
+        return self._resume(lambda: self._generator.send(value))
+
+    def throw(self, *args: Any) -> YieldType:
+        return self._resume(lambda: self._generator.throw(*args))
+
+    def _resume(self, step: Callable[[], YieldType]) -> YieldType:
         try:
             self._ensure_span_and_trace_created()
             assert self._created_span_data is not None
@@ -177,40 +236,46 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
             with context_storage.temporary_context(
                 self._created_span_data, self._created_trace_data
             ):
-                value = next(self._generator)
+                value = step()
                 self._accumulated_values.append(value)
                 return value
         except StopIteration:
             self._handle_stop_iteration_before_raising()
             raise
-        except Exception as exception:
+        except BaseException as exception:
+            # StopIteration is handled above; catch BaseException so non-Exception
+            # terminations still finalize the started span with error info.
             self._handle_generator_exception_before_raising(exception)
             raise
 
-    def close(self) -> None:
+    def close(self) -> object:
         """Close the underlying generator and end the span.
 
         Mirrors `generator.close()`, so `contextlib.closing` and an explicit close
-        both end the span of a generator that was not consumed to the end. A failure
-        during cleanup is recorded on the span rather than lost behind a span that
-        claims to have succeeded.
+        both end the span of a generator that was not consumed to the end. Returns
+        the underlying close result, which can be a value on Python 3.13 and later.
+        A failure during cleanup is recorded on the span rather than lost behind a
+        span that claims to have succeeded.
         """
         try:
+            # Older Python type stubs declare close() as returning only None.
+            close_generator: Callable[[], object] = self._generator.close
             # An ended span must not be pushed: popping it would also pop the
             # caller's span, which sits beneath it on the context.
             if self._created_span_data is None or self._span_finished:
-                self._generator.close()
+                result = close_generator()
             else:
                 # The generator's `finally` runs here, so it must see its own span
                 # as current, as it does in `__next__`.
                 with context_storage.temporary_context(
                     self._created_span_data, self._created_trace_data
                 ):
-                    self._generator.close()
+                    result = close_generator()
         except BaseException as exception:
             self._handle_generator_exception_before_raising(exception)
             raise
         self._finalize_if_unfinished()
+        return result
 
     def _finalize_at_exit(self) -> None:
         self.close()
@@ -236,12 +301,14 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         opik_distributed_trace_headers: Optional[DistributedTraceHeadersDict],
         track_options: arguments_helpers.TrackOptions,
         finally_callback: FinishGeneratorCallback,
+        opik_args_data: Optional[opik_args.OpikArgs] = None,
     ) -> None:
         super().__init__(
             start_span_arguments=start_span_arguments,
             opik_distributed_trace_headers=opik_distributed_trace_headers,
             track_options=track_options,
             finally_callback=finally_callback,
+            opik_args_data=opik_args_data,
         )
         self._generator = generator
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -250,6 +317,17 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         return self
 
     async def __anext__(self) -> YieldType:
+        return await self._resume(lambda: self._generator.__anext__())
+
+    # `contextlib.asynccontextmanager` delivers an error raised in its `async with`
+    # body through `athrow()`.
+    async def asend(self, value: Any) -> YieldType:
+        return await self._resume(lambda: self._generator.asend(value))
+
+    async def athrow(self, *args: Any) -> YieldType:
+        return await self._resume(lambda: self._generator.athrow(*args))
+
+    async def _resume(self, step: Callable[[], Awaitable[YieldType]]) -> YieldType:
         try:
             self._ensure_span_and_trace_created()
             assert self._created_span_data is not None
@@ -259,13 +337,15 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
             with context_storage.temporary_context(
                 self._created_span_data, self._created_trace_data
             ):
-                value = await self._generator.__anext__()
+                value = await step()
                 self._accumulated_values.append(value)
                 return value
         except StopAsyncIteration:
             self._handle_stop_iteration_before_raising()
             raise
-        except Exception as exception:
+        except BaseException as exception:
+            # StopAsyncIteration is handled above; catch BaseException so task
+            # cancellation finalizes the started span instead of leaving it open.
             self._handle_generator_exception_before_raising(exception)
             raise
 

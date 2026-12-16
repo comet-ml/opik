@@ -7,6 +7,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from opik.exceptions import MetricComputationError
 from opik.evaluation.metrics.base_metric import BaseMetric
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.score_result import ScoreResult
 
 # Default tone lexicons/phrases kept inline for easier discoverability.
@@ -90,33 +91,44 @@ class Tone(BaseMetric):
         self._min_sentiment = min_sentiment
         self._max_upper_ratio = max_upper_ratio
         self._max_exclamations = max_exclamations
+        # Lexicon words are cleaned like the output in score(), so a word that
+        # legitimately contains a format character can match a token.
         self._positive = set(
-            word.lower()
+            _text_normalization.reveal_hidden_text(word).lower()
             for word in (
                 _POSITIVE_LEXICON if positive_lexicon is None else positive_lexicon
             )
         )
         self._negative = set(
-            word.lower()
+            _text_normalization.reveal_hidden_text(word).lower()
             for word in (
                 _NEGATIVE_LEXICON if negative_lexicon is None else negative_lexicon
             )
         )
         phrases = _FORBIDDEN_PHRASES if forbidden_phrases is None else forbidden_phrases
-        self._forbidden = [phrase.lower() for phrase in phrases]
+        # Phrases go through the same cleanup as the output in score(), so a
+        # phrase that legitimately contains a format character (e.g. a
+        # zero-width non-joiner in Persian) still matches. A phrase made only of
+        # such characters would become "" and match everything, so it is dropped.
+        self._forbidden = [
+            _text_normalization.reveal_hidden_text(phrase).lower()
+            for phrase in phrases
+            if _text_normalization.reveal_hidden_text(phrase) or not phrase
+        ]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
-        if not output or not output.strip():
+        revealed = _text_normalization.reveal_hidden_text(output)
+        if not revealed or not revealed.strip():
             raise MetricComputationError("Text is empty (Tone metric).")
 
-        tokens = re.findall(r"\b\w+\b", output.lower())
+        tokens = re.findall(r"\b\w+\b", revealed.lower())
         if not tokens:
             raise MetricComputationError("Unable to tokenize text for Tone metric.")
 
         sentiment_score = self._compute_sentiment(tokens)
         upper_ratio = _uppercase_ratio(output)
         exclamation_count = output.count("!")
-        forbidden_hit = any(phrase in output.lower() for phrase in self._forbidden)
+        forbidden_hit = any(phrase in revealed.lower() for phrase in self._forbidden)
 
         passes = (
             sentiment_score >= self._min_sentiment

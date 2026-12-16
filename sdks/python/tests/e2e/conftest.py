@@ -16,10 +16,12 @@ ATTACHMENT_FILE_SIZE = 2 * 1024 * 1024
 
 @pytest.fixture(autouse=True)
 def _fast_llm_judge_reasoning_effort(monkeypatch):
-    """Force LLMJudge's default reasoning_effort to "minimal" for the e2e
-    suite so LLM-bound assertion runs (test_test_suite, etc.) don't burn
-    time on reasoning tokens. Production default stays "low"."""
-    monkeypatch.setattr(llm_judge_config, "DEFAULT_REASONING_EFFORT", "minimal")
+    """Force LLMJudge's default reasoning_effort to "none", the least the
+    default judge (gpt-6-luna) does, so LLM-bound assertion runs
+    (test_test_suite, etc.) don't burn time on reasoning tokens. Production
+    default stays "low". A model without "none" gets the nearest level it
+    takes, see LiteLLMChatModel."""
+    monkeypatch.setattr(llm_judge_config, "DEFAULT_REASONING_EFFORT", "none")
 
 
 @pytest.fixture(autouse=True, scope="module")

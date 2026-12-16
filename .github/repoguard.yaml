@@ -3,3 +3,6 @@ waivers:
   - check: no-hardcoded-keys
     reason: "Not credentials: the test's PEM header wraps an RSA key generated at runtime, and the docs examples use made-up OpenAI-style placeholders (all rejected by OpenAI)."
     findings: [sha256:3021d90eb943, sha256:3da7d2a655ad, sha256:4d7795d2437f, sha256:bd03daf15882]
+  - check: published-artifacts-clean
+    reason: "Not secrets: the opik Helm chart's default Redis password (installs set their own), the PostHog project key the TypeScript SDK ships for client-side analytics, and the Python base image's GPG_KEY (the Python release signing key fingerprint)."
+    findings: [sha256:198a49037fad, sha256:a5cc291455bd, sha256:6c3b7674b58d]

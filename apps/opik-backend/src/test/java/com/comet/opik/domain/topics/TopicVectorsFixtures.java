@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** The rows the topic vectors tests write and expect: statuses, outputs and vectors of a trace. */
 @UtilityClass
-class TopicVectorsFixtures {
+public class TopicVectorsFixtures {
 
     static final String TASK = TopicEmbedding.SUMMARY_TASK;
     // Vectors are compared whole. topic_vectors stores BFloat16, 8 bits of mantissa: a unit vector's components, read
@@ -25,7 +25,7 @@ class TopicVectorsFixtures {
             .withComparatorForFields(TopicVectorsFixtures::compareVectors, "vector")
             .build();
 
-    static AiLabelStatus doneStatus(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
+    public static AiLabelStatus doneStatus(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
         return AiLabelStatus.builder()
                 .workspaceId(workspaceId)
                 .projectId(projectId)
@@ -43,11 +43,12 @@ class TopicVectorsFixtures {
                 .build();
     }
 
-    static AiLabel outputLabel(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
+    public static AiLabel outputLabel(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
         return outputLabel(workspaceId, projectId, traceId, taskVersion, summaryOf(traceId, taskVersion));
     }
 
-    static AiLabel outputLabel(String workspaceId, UUID projectId, UUID traceId, int taskVersion, String summary) {
+    public static AiLabel outputLabel(String workspaceId, UUID projectId, UUID traceId, int taskVersion,
+            String summary) {
         var output = InferenceJson.MAPPER.createObjectNode().put("summary", summary);
         return AiLabel.builder()
                 .workspaceId(workspaceId)
@@ -63,7 +64,7 @@ class TopicVectorsFixtures {
                 .build();
     }
 
-    static String summaryOf(UUID traceId, int taskVersion) {
+    public static String summaryOf(UUID traceId, int taskVersion) {
         return "Intent of trace %s, version %d".formatted(traceId, taskVersion);
     }
 
@@ -71,12 +72,12 @@ class TopicVectorsFixtures {
      * The trace's created_at in its statuses: an hour before its id's time, so it is neither the id's time nor the
      * status's write time, and the same on every row of the trace.
      */
-    static Instant traceCreatedAt(UUID traceId) {
+    public static Instant traceCreatedAt(UUID traceId) {
         return Instant.ofEpochMilli(traceId.getMostSignificantBits() >>> 16).minus(1, ChronoUnit.HOURS);
     }
 
     /** The row the tick writes for a trace with {@link #outputLabel}: its summary, embedded and scaled to length 1. */
-    static TopicVector vector(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
+    public static TopicVector vector(String workspaceId, UUID projectId, UUID traceId, int taskVersion) {
         var text = summaryOf(traceId, taskVersion);
         return TopicVector.builder()
                 .workspaceId(workspaceId)
@@ -92,13 +93,13 @@ class TopicVectorsFixtures {
                 .build();
     }
 
-    static List<TopicVector> expectedVectors(String workspaceId, UUID projectId, List<UUID> traceIds,
+    public static List<TopicVector> expectedVectors(String workspaceId, UUID projectId, List<UUID> traceIds,
             int taskVersion) {
         return traceIds.stream().map(traceId -> vector(workspaceId, projectId, traceId, taskVersion)).toList();
     }
 
     /** A deterministic, non-unit vector of {@link TopicEmbedding#DIMENSIONS} numbers per text. */
-    static float[] rawVector(String text) {
+    public static float[] rawVector(String text) {
         int seed = text.hashCode();
         var vector = new float[TopicEmbedding.DIMENSIONS];
         for (int i = 0; i < vector.length; i++) {
@@ -108,7 +109,7 @@ class TopicVectorsFixtures {
     }
 
     /** Whole vectors, in any order; the floats of {@code vector} as {@link #VECTORS} compares them. */
-    static void assertVectors(List<TopicVector> actual, List<TopicVector> expected) {
+    public static void assertVectors(List<TopicVector> actual, List<TopicVector> expected) {
         assertThat(actual).usingRecursiveFieldByFieldElementComparator(VECTORS)
                 .containsExactlyInAnyOrderElementsOf(expected);
     }
@@ -129,7 +130,7 @@ class TopicVectorsFixtures {
     }
 
     /** {@link #rawVector} of the text, scaled to length 1. */
-    static float[] expectedVector(String text) {
+    public static float[] expectedVector(String text) {
         var raw = rawVector(text);
         double sum = 0;
         for (var value : raw) {

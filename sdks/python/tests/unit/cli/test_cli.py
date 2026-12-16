@@ -1,9 +1,11 @@
 """Tests for CLI commands."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-from contextlib import contextmanager
 
+import click
+import pytest
 from click.testing import CliRunner
 
 from opik.cli import cli
@@ -443,3 +445,31 @@ class TestCheckPermissionsCommand:
         assert result.exit_code != 0
         assert isinstance(result.exception, ValueError)
         assert "API key is required" in str(result.exception)
+
+
+class TestOutputStreamEncoding:
+    """Redirected CLI output must replace only characters the stream cannot encode."""
+
+    @pytest.mark.parametrize(
+        "encoding, expected_output",
+        [
+            ("cp1252", "? ?"),
+            ("utf-8", "\u280b \U0001f4ca"),
+        ],
+    )
+    def test_cli_output__redirected_stdout__preserves_expected_encoding(
+        self, encoding, expected_output, monkeypatch
+    ):
+        output = "\u280b \U0001f4ca"
+
+        @click.command()
+        def encoding_probe():
+            print(output)
+
+        monkeypatch.setitem(cli.commands, "encoding-probe", encoding_probe)
+        result = CliRunner(charset=encoding).invoke(
+            cli, ["encoding-probe"], catch_exceptions=False
+        )
+
+        assert result.exit_code == 0
+        assert result.stdout.splitlines() == [expected_output]

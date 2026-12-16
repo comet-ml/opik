@@ -103,8 +103,7 @@ const PromptCard: React.FC<PromptCardProps> = ({
   const {
     permissions: { canUsePlayground },
   } = usePermissions();
-  const { loadPlayground, isPlaygroundEmpty, isPendingProviderKeys } =
-    useLoadPlayground();
+  const { loadPlayground, isPlaygroundEmpty, isPending } = useLoadPlayground();
 
   const promptName = rawPrompt.name;
   const promptId = rawPrompt.id;
@@ -336,7 +335,7 @@ const PromptCard: React.FC<PromptCardProps> = ({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem
-                    disabled={isPendingProviderKeys}
+                    disabled={isPending}
                     onClick={handleOpenInPlayground}
                   >
                     <Play className="mr-2 size-3.5" />

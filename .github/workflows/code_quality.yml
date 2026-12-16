@@ -171,7 +171,7 @@ jobs:
         working-directory: sdks/genui
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Cache pre-commit environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -240,6 +240,8 @@ jobs:
   # "nothing to lint" comment and passes).
   # ---------------------------------------------------------------------------
   summary:
+    # Unique check name, so main's required status check can't be met by another workflow's job.
+    name: Code Quality gate
     needs: [detect, lint]
     if: always()
     runs-on: ubuntu-latest
@@ -344,12 +346,21 @@ jobs:
           edit-mode: replace
           body-path: /tmp/precommit-table.md
 
-      # Gate: the workflow is red iff any lint leg failed. (detect/summary infra
-      # failures surface on their own.) Fork PRs get no sticky comment, so the
-      # remediation also lives in this step log — the one place every contributor
-      # can see.
+      # This job is the required check, so it is red unless detect succeeded and
+      # every lint leg passed or none was needed. A failed detect skips lint, and
+      # a skipped lint alone would read as "nothing to lint".
+      - name: Gate on detect result
+        if: needs.detect.result != 'success'
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+        run: |
+          echo "::error::detect finished as '${DETECT_RESULT}', so no linter ran. Re-run the workflow."
+          exit 1
+
+      # Fork PRs get no sticky comment, so the remediation also lives in this
+      # step log — the one place every contributor can see.
       - name: Gate on lint result
-        if: needs.lint.result == 'failure'
+        if: needs.lint.result == 'failure' || needs.lint.result == 'cancelled'
         run: |
           echo "::error::One or more linters failed. Fix locally:"
           echo "  pip install pre-commit   # or: brew install pre-commit"

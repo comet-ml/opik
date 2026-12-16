@@ -31,5 +31,6 @@ public record ViewVersion(
 
     public static final int MAX_HTML_LENGTH = 1_000_000;
     public static final String INPUT_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
+    public static final int MAX_INPUT_NAME_LENGTH = 100;
     public static final String LIBRARY_NAME_PATTERN = "^[a-z][a-z0-9-]*$";
 }

@@ -1,8 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
 import { ViewHost, type HostAdapter } from "opik-genui/ViewHost";
 import type { Theme } from "opik-genui/tokens";
-import type { Library, View, ViewData, ViewInput } from "opik-genui/view";
+import type {
+  Library,
+  View,
+  ViewData,
+  ViewInput,
+  ViewState,
+} from "opik-genui/view";
 import vegaUrl from "opik-genui/libraries/vega.js?url";
+import tableUrl from "opik-genui/libraries/table.js?url";
 import cost from "../fixtures/cost.json";
 
 interface Example {
@@ -13,7 +20,30 @@ interface Example {
 
 const EXAMPLE = cost as Example;
 
-const LIBRARY_URLS: Record<Library, string> = { vega: vegaUrl };
+declare global {
+  interface Window {
+    stateWrites?: number;
+    savedViewState?: ViewState;
+  }
+}
+
+const LIBRARY_URLS: Record<Library, string> = {
+  vega: vegaUrl,
+  table: tableUrl,
+};
+
+const saving = /[#&]state(&|$)/.test(window.location.hash);
+const filling = /[#&]fill(&|$)/.test(window.location.hash);
+const seeded = /[#&]saved=([^&]+)/.exec(window.location.hash);
+let saved: ViewState | null = seeded
+  ? (JSON.parse(decodeURIComponent(seeded[1])) as ViewState)
+  : null;
+const loadState = () => saved;
+const saveState = (state: ViewState) => {
+  window.stateWrites = (window.stateWrites ?? 0) + 1;
+  window.savedViewState = state;
+  saved = state;
+};
 
 const fetchLibrary = (name: Library) =>
   fetch(LIBRARY_URLS[name]).then((r) => r.text());
@@ -40,7 +70,14 @@ function ExampleView({
     [example],
   );
   const adapter = useMemo<HostAdapter>(
-    () => ({ fetchInput, fetchLibrary, theme, onError }),
+    () => ({
+      fetchInput,
+      fetchLibrary,
+      theme,
+      onError,
+      fill: filling,
+      ...(saving ? { loadState, saveState } : {}),
+    }),
     [fetchInput, theme, onError],
   );
   return <ViewHost view={example.view} adapter={adapter} />;
@@ -59,7 +96,11 @@ export function App() {
 
   return (
     <div className="host" data-theme={theme}>
-      <main className="host-main" data-testid="host-main">
+      <main
+        className="host-main"
+        data-testid="host-main"
+        data-fill={filling ? "" : undefined}
+      >
         <ExampleView example={example} theme={theme} onError={onError} />
       </main>
       <aside className="host-side">
