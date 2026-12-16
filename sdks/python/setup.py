@@ -54,7 +54,7 @@ setup(
         #   that fixes a published advisory.
         # - A library without a cap always gets its newest release.
         "boto3-stubs[bedrock-runtime]>=1.34.110",
-        "boto3-stubs<=1.44.19",
+        "boto3-stubs<=1.44.23",
         "click",
         "click<=8.5.1",
         "httpx",  # some older version of openai/litellm are broken with httpx>=0.28.0
@@ -62,7 +62,7 @@ setup(
         "rapidfuzz>=3.0.0,<4.0.0",
         "rapidfuzz<=3.14.7",
         "openai",
-        "openai<=3.65.0",
+        "openai<=3.68.0",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
         "pydantic-settings<=2.16.4",
         "pydantic>=2.0.0,<3.0.0",
@@ -72,7 +72,7 @@ setup(
         "rich",
         "rich<=15.0.0",
         "sentry_sdk>=2.0.0",
-        "sentry_sdk<=3.0.2",
+        "sentry_sdk<=3.1.0",
         "tenacity",
         "tenacity<=9.2.1",
         "tqdm",
@@ -81,21 +81,28 @@ setup(
         "uuid6<=2025.0.1",
         # Optional accelerator for JSON encoding; see opik/json_helpers.py. Guarded
         # twice -- this marker keeps pip from attempting a source build where no
-        # wheel exists, and the import there is optional, so a missing orjson costs
+        # wheel exists, and the import there is optional, so a missing meteorjson costs
         # speed rather than breaking anything.
-        # An allowlist rather than a denylist: orjson publishes CPython wheels for
+        # An allowlist rather than a denylist: meteorjson publishes CPython wheels for
         # these architectures only, and a denylist would let a future architecture
         # through to a source build. armv7l is left out entirely because a marker
         # cannot tell glibc (wheel exists) from musl (none).
+        # This replaced `orjson`, which writes past its output buffer on deeply nested
+        # arrays in every release from 3.10.6 to 3.13.0 and has no fixed release; see
+        # opik/json_helpers.py. meteorjson is the maintained fork carrying the fix, and
+        # its maintenance window ends 2027-05-31 -- revisit this dependency before then.
+        # Alone among these requirements it carries no `name<=X` cooldown cap: this is
+        # the one dependency held for its security fixes, so a patch release has to
+        # reach users as soon as it ships rather than waiting for Renovate to move a
+        # cap. `<4` is the fork's own supported range, and it promises semver.
         (
-            "orjson>=3.9.10;"
+            "meteorjson>=3.13.0,<4;"
             " platform_python_implementation == 'CPython'"
             " and platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64 i686 x86'"
             " and (sys_platform != 'win32'"
             " or platform_machine != 'ARM64'"
             " or python_version >= '3.11')"
         ),
-        "orjson<=3.13.0; platform_python_implementation == 'CPython' and platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64 i686 x86' and (sys_platform != 'win32' or platform_machine != 'ARM64' or python_version >= '3.11')",
         "jinja2",
         "jinja2<=3.1.6",
         "watchfiles>=1.0.0,<2.0.0",
@@ -161,7 +168,7 @@ setup(
             #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
-            "litellm<=1.112.2",
+            "litellm<=1.113.4",
         ],
     },
     entry_points={

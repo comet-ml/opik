@@ -3,8 +3,10 @@ package com.comet.opik.domain;
 import com.comet.opik.api.Dashboard;
 import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
+import com.comet.opik.api.DashboardSeedKey;
 import com.comet.opik.api.DashboardType;
 import com.comet.opik.api.DashboardUpdate;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.filter.Filter;
@@ -32,6 +34,7 @@ import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +53,8 @@ public interface DashboardService {
 
     Dashboard create(Dashboard dashboard, DashboardScope scope);
 
+    PinnedInsightsViews findPinned(UUID projectId, Set<UUID> ids);
+
     Dashboard findById(UUID id, DashboardScope scope);
 
     Dashboard findByName(String name, UUID projectId);
@@ -62,6 +67,8 @@ public interface DashboardService {
     void delete(UUID id, DashboardScope scope);
 
     void delete(Set<UUID> ids, DashboardScope scope);
+
+    void deleteInsightsViewsByProjectIds(String workspaceId, Set<UUID> projectIds);
 }
 
 @Slf4j
@@ -81,6 +88,7 @@ class DashboardServiceImpl implements DashboardService {
     private final @NonNull FilterQueryBuilder filterQueryBuilder;
     private final @NonNull ProjectService projectService;
     private final @NonNull DashboardSavedQueryService dashboardSavedQueryService;
+    private final @NonNull DashboardSeedTemplates seedTemplates;
 
     @Override
     public Dashboard create(@NonNull Dashboard dashboard, @NonNull DashboardScope scope) {
@@ -130,6 +138,55 @@ class DashboardServiceImpl implements DashboardService {
                 }
             }
         });
+    }
+
+    @Override
+    public PinnedInsightsViews findPinned(@NonNull UUID projectId, @NonNull Set<UUID> ids) {
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        projectService.validateProjectIdExists(projectId, workspaceId);
+        seedMissing(workspaceId, projectId);
+
+        return template.inTransaction(READ_ONLY, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            var pinned = ids.isEmpty()
+                    ? List.<PinnedInsightsViews.View>of()
+                    : dao.findProjectViewsByIds(workspaceId, projectId, DashboardScope.INSIGHTS.getValue(), ids);
+            return new PinnedInsightsViews(pinned, dao.findSeeded(workspaceId, projectId));
+        });
+    }
+
+    private void seedMissing(String workspaceId, UUID projectId) {
+        var seededKeys = template.inTransaction(READ_ONLY,
+                handle -> handle.attach(DashboardDAO.class).findSeedKeys(workspaceId, projectId));
+        Arrays.stream(DashboardSeedKey.values())
+                .filter(seedKey -> !seededKeys.contains(seedKey.getValue()))
+                .forEach(seedKey -> seed(workspaceId, projectId, seedKey));
+    }
+
+    private void seed(String workspaceId, UUID projectId, DashboardSeedKey seedKey) {
+        var dashboard = seedTemplates.get(seedKey).toBuilder()
+                .id(idGenerator.generateId())
+                .projectId(projectId)
+                .workspaceId(workspaceId)
+                .type(DashboardType.MULTI_PROJECT)
+                .scope(DashboardScope.INSIGHTS)
+                .createdBy(RequestContext.SYSTEM_USER)
+                .lastUpdatedBy(RequestContext.SYSTEM_USER)
+                .build();
+        boolean seeded = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            if (dao.saveSeed(workspaceId, projectId, seedKey.getValue(), dashboard.id(),
+                    RequestContext.SYSTEM_USER) == 0) {
+                return false;
+            }
+            dao.save(dashboard, workspaceId);
+            return true;
+        });
+        if (seeded) {
+            log.info("Seeded dashboard '{}' with seed '{}' for project '{}' in workspace '{}'",
+                    dashboard.id(), seedKey, projectId, workspaceId);
+        }
     }
 
     @Override
@@ -298,6 +355,22 @@ class DashboardServiceImpl implements DashboardService {
 
         log.info("Deleted dashboards by ids, count '{}', scope '{}' in workspace '{}'",
                 ids.size(), scope, workspaceId);
+    }
+
+    @Override
+    public void deleteInsightsViewsByProjectIds(@NonNull String workspaceId, @NonNull Set<UUID> projectIds) {
+        if (projectIds.isEmpty()) {
+            return;
+        }
+        int deleted = template.inTransaction(WRITE, handle -> {
+            var dao = handle.attach(DashboardDAO.class);
+            dao.deleteSeedsByProjectIds(workspaceId, projectIds);
+            return dao.deleteByProjectIds(workspaceId, DashboardScope.INSIGHTS.getValue(), projectIds);
+        });
+        if (deleted > 0) {
+            log.info("Deleted the insights views of deleted projects, workspace '{}', views '{}'", workspaceId,
+                    deleted);
+        }
     }
 
     private void validateWidgets(JsonNode config) {

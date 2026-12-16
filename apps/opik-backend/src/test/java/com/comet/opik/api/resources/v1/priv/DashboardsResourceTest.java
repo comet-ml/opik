@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RandomTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -907,7 +908,7 @@ class DashboardsResourceTest {
                     .toList();
 
             List<Dashboard> sortedByName = created.stream()
-                    .sorted(Comparator.comparing(Dashboard::name, String.CASE_INSENSITIVE_ORDER))
+                    .sorted(Comparator.comparing(Dashboard::name, MySQLTextOrder.TEXT))
                     .toList();
 
             var sorting = SortingField.builder().field("name").direction(Direction.ASC).build();

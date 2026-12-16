@@ -1,0 +1,66 @@
+# Every reactive chain a resource subscribes starts on the request scheduler and records it, for
+# apps/opik-backend/src/main/java/com/comet/opik/api/resources/v1/{priv,internal}.
+#
+# A resource's chain starts on the request scheduler (Offload.subscribeOnOriginal, right before the contextWrite)
+# while its Jetty thread waits, and Offload.resumeOriginal moves its own logic back there after its last client call.
+# Both add no hop when no pool was recorded. A resource records Offload.virtualThreads() either through
+# AsyncUtils.setRequestContext(ctx, requestContext) or with Offload.originalOn(ctx, Offload.virtualThreads()).
+# A chain that writes its context some other way, or none at all, silently keeps its logic on the client thread
+# (ClickHouseWorker, redisson-netty) after its last client call, which is the bug the request scheduler exists
+# to prevent, and no test of the endpoint's result shows it.
+#
+# Fixtures live in java-resource-request-scheduler.java next to this file. Run them after any edit here:
+#   semgrep test --config .semgrep/java-resource-request-scheduler.yaml .semgrep/java-resource-request-scheduler.java
+rules:
+  - id: resource-context-without-request-scheduler
+    languages: [java]
+    severity: ERROR
+    message: >-
+      A resource's reactive context must record the request scheduler, or Offload.resumeOriginal adds no hop and
+      the request's logic stays on the client thread. Use AsyncUtils.setRequestContext(ctx, requestContext), or
+      start the context with Offload.originalOn(ctx, Offload.virtualThreads()).
+    paths:
+      include:
+        - "**/api/resources/v1/priv/**"
+        - "**/api/resources/v1/internal/**"
+        - "**/java-resource-request-scheduler.java"
+    patterns:
+      - pattern: $CHAIN.contextWrite($WRITE)
+      - pattern-not: $CHAIN.contextWrite(($C) -> <... setRequestContext($C, $RC) ...>)
+      - pattern-not: $CHAIN.contextWrite(($C) -> <... AsyncUtils.setRequestContext($C, $RC) ...>)
+      - pattern-not: $CHAIN.contextWrite(($C) -> <... Offload.originalOn($C, Offload.virtualThreads()) ...>)
+  - id: resource-chain-without-context
+    languages: [java]
+    severity: ERROR
+    message: >-
+      A resource subscribes this chain without writing its context, so it never records the request scheduler.
+      Add .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext)), or
+      .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads())) when the chain needs no request
+      context.
+    paths:
+      include:
+        - "**/api/resources/v1/priv/**"
+        - "**/api/resources/v1/internal/**"
+        - "**/java-resource-request-scheduler.java"
+    patterns:
+      - pattern-either:
+          - pattern: $CHAIN.block()
+          - pattern: $CHAIN.subscribe(...)
+      - pattern-not: $A.contextWrite(...). ... .block()
+      - pattern-not: $A.contextWrite(...). ... .subscribe(...)
+      - pattern-not: $A.contextWrite(...).block()
+      - pattern-not: $A.contextWrite(...).subscribe(...)
+  - id: resource-chain-not-started-on-request-scheduler
+    languages: [java]
+    severity: ERROR
+    message: >-
+      A resource's chain starts on the request scheduler: put .transform(Offload::subscribeOnOriginal) right before
+      the contextWrite that records it, or the chain starts on the Jetty request thread.
+    paths:
+      include:
+        - "**/api/resources/v1/priv/**"
+        - "**/api/resources/v1/internal/**"
+        - "**/java-resource-request-scheduler.java"
+    patterns:
+      - pattern: $CHAIN.contextWrite($WRITE)
+      - pattern-not: $A.transform(Offload::subscribeOnOriginal).contextWrite($WRITE)

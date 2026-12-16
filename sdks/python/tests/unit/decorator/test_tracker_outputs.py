@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import gc
@@ -9,7 +10,9 @@ from unittest import mock
 import pydantic
 import pytest
 
+import opik
 from opik import context_storage, opik_context, rest_api, PromptType
+from opik.anonymizer import anonymizer
 from opik.api_objects import opik_client, trace, prompt
 from opik.decorator import generator_wrappers, tracker
 from opik.guardrails import tracing as guardrails_tracing
@@ -2270,6 +2273,88 @@ def test_track__span_updated_with_prompts__happy_flow(fake_backend):
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+def test_track__span_updated_with_prompts_and_shared_metadata__prompts_not_linked_to_next_span(
+    fake_backend,
+):
+    prompts = [
+        prompt.Prompt.from_fern_prompt_version(
+            name="system_prompt",
+            prompt_version=rest_api.PromptVersionDetail(
+                template="You are a helpful assistant.",
+                commit="asdb123",
+                type=PromptType.MUSTACHE,
+            ),
+        ),
+    ]
+    shared_metadata = {"team": "search"}
+
+    @tracker.track
+    def f_with_prompt():
+        opik_context.update_current_span(metadata=shared_metadata, prompts=prompts)
+
+    @tracker.track
+    def f_without_prompt():
+        opik_context.update_current_span(metadata=shared_metadata)
+
+    @tracker.track
+    def f_outer():
+        f_with_prompt()
+        f_without_prompt()
+
+    f_outer()
+    tracker.flush_tracker()
+
+    expected_prompts = [p.__internal_api__to_info_dict__() for p in prompts]
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output=None,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output=None,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                source="sdk",
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_with_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search", "opik_prompts": expected_prompts},
+                        source="sdk",
+                    ),
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_without_prompt",
+                        input={},
+                        output=None,
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        metadata={"team": "search"},
+                        source="sdk",
+                    ),
+                ],
+            )
+        ],
+        source="sdk",
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+    assert shared_metadata == {"team": "search"}
+
+
 def test_track__trace_updated_with_prompts__happy_flow(fake_backend):
     prompts = [
         prompt.Prompt.from_fern_prompt_version(
@@ -3110,6 +3195,135 @@ def test_track__generator_still_alive_at_exit__closed_by_exit_hook(fake_backend)
     assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
 
 
+def test_track__generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # `contextlib.contextmanager` delivers an error raised in the `with` body
+    # through `generator.throw()`, so the wrapper must offer it, as a generator
+    # does. Without it the user's error was replaced by an AttributeError, their
+    # cleanup only ran when the wrapper was garbage-collected, and the span was
+    # reported as a success.
+    cleaned_up = []
+
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_used_as_context_manager__body_raises__error_propagated_and_recorded_on_span(
+    fake_backend,
+):
+    # The async half: `contextlib.asynccontextmanager` uses `athrow()`.
+    cleaned_up = []
+
+    @contextlib.asynccontextmanager
+    @tracker.track
+    async def f(x):
+        try:
+            yield "yielded-1"
+        finally:
+            cleaned_up.append("closed")
+
+    with pytest.raises(ValueError, match="with-body failed"):
+        async with f("generator-input"):
+            raise ValueError("with-body failed")
+
+    assert cleaned_up == ["closed"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == "ValueError"
+    assert trace_tree.error_info["message"] == "with-body failed"
+    assert trace_tree.spans[0].error_info["exception_type"] == "ValueError"
+
+
+def test_track__generator_used_as_context_manager__generator_handles_body_error__error_suppressed_and_span_succeeds(
+    fake_backend,
+):
+    # A context manager that handles the error suppresses it, as it would untracked.
+    @contextlib.contextmanager
+    @tracker.track
+    def f(x):
+        try:
+            yield "yielded-1"
+        except ValueError:
+            pass
+
+    with f("generator-input"):
+        raise ValueError("with-body failed")
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__generator_send__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert next(generator) == "yielded-1"
+    assert generator.send("yielded-2") == " yielded-2"
+    with pytest.raises(StopIteration):
+        next(generator)
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_track__async_generator_asend__value_delivered_to_generator_and_yields_recorded(
+    fake_backend,
+):
+    @tracker.track
+    async def f(x):
+        received = yield "yielded-1"
+        yield f" {received}"
+
+    generator = f("generator-input")
+    assert await generator.__anext__() == "yielded-1"
+    assert await generator.asend("yielded-2") == " yielded-2"
+    with pytest.raises(StopAsyncIteration):
+        await generator.__anext__()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2"), fake_backend.trace_trees[0]
+    )
+
+
 def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend):
     @dataclasses.dataclass(slots=True)
     class Point:
@@ -3148,4 +3362,187 @@ def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend)
 
     assert len(fake_backend.trace_trees) == 1
 
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__trace_with_int_thread_id__thread_id_sent_as_string(fake_backend):
+    @tracker.track
+    def f(x, thread_id):
+        opik_context.update_current_trace(thread_id=thread_id)
+        return f"output-{x}"
+
+    f("input-1", thread_id=42)
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1", "thread_id": 42},
+        output={"output": "output-input-1"},
+        thread_id="42",
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1", "thread_id": 42},
+                output={"output": "output-input-1"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_non_string_tags__tags_sent_as_strings(fake_backend):
+    @tracker.track
+    def f(x):
+        opik_context.update_current_span(tags=[1, None, "tag"])
+        return f"output-{x}"
+
+    f("input-1")
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1"},
+        output={"output": "output-input-1"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1"},
+                output={"output": "output-input-1"},
+                tags=["1", "tag"],
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_invalid_model__only_that_span_is_dropped(fake_backend):
+    @tracker.track
+    def f_inner(x, model):
+        opik_context.update_current_span(model=model)
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("input-1", model=123)
+        f_inner("input-2", model="gpt-4o")
+        return "outer-output"
+
+    f_outer()
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "input-2", "model": "gpt-4o"},
+                        output={"output": "inner-output-input-2"},
+                        model="gpt-4o",
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+class _FailingAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data, **kwargs):
+        if data == {"x": "unsafe"}:
+            raise RuntimeError("anonymizer failed")
+        return data
+
+
+def test_track__anonymizer_raises_on_one_span__only_that_span_is_dropped(
+    fake_backend,
+):
+    @tracker.track
+    def f_inner(x):
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("unsafe")
+        f_inner("safe")
+        return "outer-output"
+
+    opik.hooks.add_anonymizer(_FailingAnonymizer())
+    try:
+        f_outer()
+        tracker.flush_tracker()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "safe"},
+                        output={"output": "inner-output-safe"},
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])

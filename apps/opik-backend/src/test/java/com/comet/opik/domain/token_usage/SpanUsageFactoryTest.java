@@ -59,19 +59,6 @@ class SpanUsageFactoryTest {
 
         @ParameterizedTest
         @NullAndEmptySource
-        @ValueSource(strings = {" ", "\t"})
-        void createWhenProviderIsBlankKeepsTheClientTotals(String provider) {
-            var usage = usage("input_tokens", 200, "output_tokens", 100, "cache_read_input_tokens", 30,
-                    "prompt_tokens", 230, "completion_tokens", 100, "total_tokens", 330);
-
-            var spanUsage = SpanUsageFactory.create(provider, usage);
-
-            assertThat(spanUsage).isEqualTo(new SpanUsage(OriginalUsage.from(usage), null,
-                    new OpenAiLikeUsage(230L, 100L, 330L, null), List.of()));
-        }
-
-        @ParameterizedTest
-        @NullAndEmptySource
         void createWhenUsageIsEmptyReturnsEmptyUsage(Map<String, Integer> usage) {
             var spanUsage = SpanUsageFactory.create("anthropic", usage);
 
@@ -110,22 +97,58 @@ class SpanUsageFactoryTest {
             assertThat(spanUsage.openAiLike()).isEqualTo(new OpenAiLikeUsage(null, null, 30L, null));
         }
 
+    }
+
+    /** A span that names no provider, like a custom model priced by an organization row for any provider. */
+    @Nested
+    class WithoutAProvider {
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {" ", "\t"})
+        void createReadsTheUsageLikeAProviderWithoutAFormatOfItsOwn(String provider) {
+            var usage = usage("input_tokens", 200, "output_tokens", 100, "cache_read_input_tokens", 30,
+                    "prompt_tokens", 230, "completion_tokens", 100, "total_tokens", 330);
+
+            var spanUsage = SpanUsageFactory.create(provider, usage);
+
+            assertThat(spanUsage).isEqualTo(new SpanUsage(OriginalUsage.from(usage),
+                    OpenAiNativeUsage.builder().provider("").variant("chat_completions")
+                            .promptTokens(230).cachedTokens(30).completionTokens(100).totalTokens(330).build(),
+                    OpenAiLikeUsage.of(230, 100, 330, 30), List.of()));
+        }
+
         @Test
-        void createWhenTheClientSentPromptAndCompletionAddsTheirSumAsTotal() {
+        void createReadsCacheWritesAndReads() {
+            var usage = usage("prompt_tokens", 1000, "completion_tokens", 100, "cache_read_input_tokens", 200,
+                    "cache_creation_input_tokens", 300);
+
+            var spanUsage = SpanUsageFactory.create(null, usage);
+
+            assertThat(spanUsage.nativeUsage()).isEqualTo(OpenAiNativeUsage.builder()
+                    .provider("").variant("chat_completions")
+                    .promptTokens(1000).cachedTokens(200).cacheWriteTokens(300).completionTokens(100).build());
+            assertThat(spanUsage.warnings()).isEmpty();
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        void createReportsNoWarningForUsageNoFormatReads(String provider) {
+            var usage = usage("characters", 1200, "images", 2);
+
+            var spanUsage = SpanUsageFactory.create(provider, usage);
+
+            assertThat(spanUsage).isEqualTo(new SpanUsage(OriginalUsage.from(usage), null, OpenAiLikeUsage.EMPTY,
+                    List.of()));
+        }
+
+        @Test
+        void createKeepsThePromptAndCompletionTheClientSent() {
             var usage = usage("prompt_tokens", 20, "completion_tokens", 10, "some_provider_field", 5);
 
             var spanUsage = SpanUsageFactory.create(null, usage);
 
-            assertThat(spanUsage.openAiLike()).isEqualTo(new OpenAiLikeUsage(20L, 10L, 30L, null));
-        }
-
-        @Test
-        void createWhenTheClientSentOnlyThePromptLeavesTheOtherTotalsUnknown() {
-            var usage = usage("prompt_tokens", 200);
-
-            var spanUsage = SpanUsageFactory.create(null, usage);
-
-            assertThat(spanUsage.openAiLike()).isEqualTo(new OpenAiLikeUsage(200L, null, null, null));
+            assertThat(spanUsage.openAiLike()).isEqualTo(OpenAiLikeUsage.of(20, 10, 30, 0));
         }
     }
 

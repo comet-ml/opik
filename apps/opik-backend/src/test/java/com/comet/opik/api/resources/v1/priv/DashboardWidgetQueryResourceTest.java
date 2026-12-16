@@ -32,6 +32,7 @@ import com.comet.opik.api.view.ViewInputKind;
 import com.comet.opik.api.view.ViewType;
 import com.comet.opik.api.view.ViewVersionCreate;
 import com.comet.opik.domain.FreeFormSqlConcurrencyLimiter;
+import com.comet.opik.domain.FreeFormSqlQueryService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
@@ -490,6 +491,30 @@ class DashboardWidgetQueryResourceTest {
         assertStatus(
                 callSaveDashboardQuery("SELECT 1 -- " + "x".repeat(70_000), null, API_KEY_A, WORKSPACE_NAME_A),
                 422);
+    }
+
+    @Test
+    @DisplayName("SQL a widget run would reject is refused on save, with the run's message")
+    void saveDashboardQuery__whenRunWouldReject__thenBadRequest() {
+        try (var response = callSaveDashboardQuery(
+                "SELECT toJSONString(map('q', query)) AS result FROM system.query_log", projectIdA, API_KEY_A,
+                WORKSPACE_NAME_A)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.BAD_REQUEST.getStatusCode());
+            assertThat(response.readEntity(ErrorMessage.class).errors())
+                    .containsExactly(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE);
+        }
+    }
+
+    @Test
+    @DisplayName("a query dividing by the date range's width is accepted on save, as every run has a non-empty range")
+    void saveDashboardQuery__whenDividingByWindowWidth__thenCreated() {
+        var sql = "SELECT toJSONString(map('bucket_seconds', toString(intDiv(604800,"
+                + " dateDiff('second', {{window_start}}, {{window_end}}))))) AS result FROM traces"
+                + " WHERE start_time >= {{window_start}} AND start_time <= {{window_end}} LIMIT 1";
+
+        try (var response = callSaveDashboardQuery(sql, projectIdA, API_KEY_A, WORKSPACE_NAME_A)) {
+            assertThat(response.getStatus()).isEqualTo(Response.Status.CREATED.getStatusCode());
+        }
     }
 
     @Test

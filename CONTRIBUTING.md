@@ -20,7 +20,7 @@ Please review the CLA before contributing:
 
 - `apps/`: deployable services and product surfaces (backend, frontend, docs, and supporting backends)
 - `sdks/`: SDKs (`python`, `typescript`, `opik_optimizer`) and code generation
-- `tests_end_to_end/`: end-to-end suites and helpers
+- `tests_end_to_end/installer_utils/`: stack health checks used by CI
 - `deployment/`: Docker and Helm deployment assets
 
 ## Component-specific guides
@@ -80,9 +80,9 @@ Workflows are also scanned for **security** issues with [zizmor](https://github.
 
 E2E workflows are skipped on pull requests opened from a fork, and their checks will show as **skipped** rather than passed or failed. This is expected and is not something your PR can fix.
 
-GitHub issues a read-only `GITHUB_TOKEN` to fork-originated `pull_request` events regardless of a workflow's `permissions:` block, and regardless of whether a maintainer approved the run. The shared E2E build pushes images to GHCR, so on a fork it fails with a 403 before any test executes. Skipping keeps that structural failure from showing up as a red check you cannot act on.
+GitHub gives fork-originated `pull_request` events a read-only `GITHUB_TOKEN` and no repository secrets, regardless of a workflow's `permissions:` block, and regardless of whether a maintainer approved the run. The end-to-end suite is maintained outside this repository and needs credentials to fetch, and the shared E2E build pushes images to GHCR, so neither works from a fork. Skipping keeps those structural failures from showing up as red checks you cannot act on.
 
-A maintainer can run the E2E suite against your branch before merging. The skip is temporary and will be removed once fork PRs can run E2E directly.
+A maintainer can run the E2E suite against your branch before merging.
 
 ## Dockerfiles
 
@@ -192,7 +192,7 @@ install, generate or sync, and it works the same in every clone and git worktree
   GitHub goes through the `gh` CLI. No MCP server needs a token; never write one into `.mcp.json`: it is committed.
 - Claude Code asks once per checkout before it starts the servers in `.mcp.json`, and a repo cannot approve its own
   servers. To approve them once for every clone and worktree, add this to your own `~/.claude/settings.json`:
-  `"enabledMcpjsonServers": ["opik-atlassian", "opik-chrome-devtools", "opik-context7", "opik-notion", "opik-playwright", "opik-playwright-test", "opik-sentry"]`. The `opik-` prefix keeps this from approving another repo's servers. For a personal server or override, use
+  `"enabledMcpjsonServers": ["opik-atlassian", "opik-chrome-devtools", "opik-context7", "opik-notion", "opik-playwright", "opik-sentry"]`. The `opik-` prefix keeps this from approving another repo's servers. For a personal server or override, use
   `claude mcp add --scope local` or your own `~/.cursor/mcp.json`.
 - Personal skills, agents and instructions do not go in the repo: use `~/.claude/` (or your tool's user folder)
   and `CLAUDE.local.md`, which is git-ignored.

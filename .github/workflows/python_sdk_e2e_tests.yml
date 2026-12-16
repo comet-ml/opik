@@ -74,6 +74,10 @@ jobs:
           contents: read
           packages: write
         uses: ./.github/workflows/build_e2e_docker.yaml
+        with:
+          # This workflow runs on every backend change on main, so it is the one that saves the
+          # backend build cache. The other callers only read it.
+          save_build_cache: true
 
     run-e2e:
         # No explicit if: needed here -- the default success() check skips this

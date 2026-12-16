@@ -4,6 +4,7 @@ import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.topics.TopicsRunPlanner;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -60,7 +61,10 @@ public class TopicsResource {
             log.warn("Topics run by hand ignores the vectors backfill gate, workspace '{}', project '{}'", workspaceId,
                     projectId);
         }
-        var runId = planner.runByHand(workspaceId, projectId, night(night), ignoreBackfill).block();
+        var runId = planner.runByHand(workspaceId, projectId, night(night), ignoreBackfill)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
         return Response.accepted(Map.of("run_id", runId)).build();
     }
 
@@ -74,7 +78,10 @@ public class TopicsResource {
     public Response runProjectNight(@PathParam("projectId") UUID projectId,
             @QueryParam("workspace_id") @NotBlank String workspaceId,
             @QueryParam("night") String night) {
-        var runId = planner.nightByHand(workspaceId, projectId, night(night)).block();
+        var runId = planner.nightByHand(workspaceId, projectId, night(night))
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
         return Response.accepted(Map.of("run_id", runId)).build();
     }
 
@@ -85,7 +92,9 @@ public class TopicsResource {
             @ApiResponse(responseCode = "409", description = "The workspace is not opted in at stage build or later, or topics are off, or the project has no topic_projects row or a run in flight; nothing changed")})
     public Response resetProject(@PathParam("projectId") UUID projectId,
             @QueryParam("workspace_id") @NotBlank String workspaceId) {
-        planner.resetByHand(projectId).contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)).block();
+        planner.resetByHand(projectId).transform(Offload::subscribeOnOriginal).contextWrite(
+                ctx -> Offload.originalOn(ctx, Offload.virtualThreads()).put(RequestContext.WORKSPACE_ID, workspaceId))
+                .block();
         return Response.noContent().build();
     }
 
@@ -95,7 +104,10 @@ public class TopicsResource {
             @ApiResponse(responseCode = "200", description = "The counts of lists reset and of projects skipped for a run in flight, with the skipped project ids"),
             @ApiResponse(responseCode = "409", description = "The workspace is not opted in at stage build or later, or topics are off; nothing changed")})
     public Response resetWorkspace(@QueryParam("workspace_id") @NotBlank String workspaceId) {
-        var reset = planner.resetWorkspaceByHand(workspaceId).block();
+        var reset = planner.resetWorkspaceByHand(workspaceId)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> Offload.originalOn(ctx, Offload.virtualThreads()))
+                .block();
         return Response.ok(Map.of("reset", reset.reset().size(), "skipped_in_flight", reset.inFlight().size(),
                 "in_flight_project_ids", reset.inFlight())).build();
     }

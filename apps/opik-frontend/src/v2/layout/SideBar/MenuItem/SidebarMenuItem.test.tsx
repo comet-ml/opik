@@ -40,7 +40,7 @@ const sidebar: RouteSidebar = {
   action: { label: "Create thing", permission: "canCreateDashboards", Dialog },
   pinned: {
     entityType: "things",
-    useItems: () => [],
+    useItems: vi.fn(() => []),
     getLink: (id) => ({ path: `/${id}` }),
   },
 };
@@ -111,6 +111,15 @@ describe("SidebarMenuItem", () => {
     renderItem(WORKSPACE_PATH, { canCreateDashboards: false });
 
     expect(screen.queryByLabelText("Create thing")).toBeNull();
+  });
+
+  it("loads the pinned items while collapsed, before the menu opens", () => {
+    declare(PROJECT_PATH);
+    vi.mocked(sidebar.pinned!.useItems).mockClear();
+
+    renderItem(PROJECT_PATH, { expanded: false });
+
+    expect(sidebar.pinned!.useItems).toHaveBeenCalled();
   });
 
   it("opens a menu with the pins and the action on hover when collapsed", () => {

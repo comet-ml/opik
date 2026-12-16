@@ -275,6 +275,40 @@ describe("priceSpan", () => {
     expect(fromAnOlderBackend.lines[1]).toMatchObject(freeCacheLine);
   });
 
+  it("bills a free row's cached tokens at $0 when the row sets the cache price to 0", () => {
+    const breakdown = priceSpan(
+      span({
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 10,
+          "prompt_tokens_details.cached_tokens": 400,
+        },
+      }),
+      {
+        ...OVERRIDE,
+        cost: "0.00001",
+        match: {
+          ...OVERRIDE.match!,
+          row: { ...OVERRIDE.match!.row!, cache_read_price: "0" },
+        },
+        lines: OVERRIDE.lines.map((line) =>
+          line.name === "cache_read"
+            ? { ...line, rate_per_million: "0" }
+            : line,
+        ),
+      },
+    );
+
+    expect(breakdown.lines[1]).toMatchObject({
+      name: "cache_read",
+      tokens: 400,
+      ratePerMillion: "0",
+      usesInputRate: false,
+      cost: 0,
+    });
+    expect(breakdown.addsUp).toBe(true);
+  });
+
   it("notices when its lines don't add up to the backend's cost", () => {
     const breakdown = priceSpan(span(), { ...OVERRIDE, cost: "0.0025" });
 
@@ -346,6 +380,9 @@ describe("describeMismatch", () => {
   it("names the tokens that may bill at other rates", () => {
     expect(describeMismatch(["audio", "reasoning", "audio"])).toBe(
       "The breakdown may not add up exactly: this model may bill audio tokens or reasoning tokens at rates not shown here.",
+    );
+    expect(describeMismatch(["audio", "image"])).toBe(
+      "The breakdown may not add up exactly: this model may bill audio tokens or image tokens at rates not shown here.",
     );
     expect(describeMismatch([])).toBe(
       "The breakdown may not add up exactly: this model may bill some tokens at rates not shown here.",

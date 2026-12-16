@@ -87,14 +87,24 @@ class ModelPriceMergerTest {
         var baseInput = randomRate();
         var baseOutput = randomRate();
         var baseCacheWrite = randomRate();
+        var baseCacheRead = randomRate();
         var inputAudioRatio = randomRatio();
+        var inputImageRatio = randomRatio();
+        var outputImageRatio = randomRatio();
+        var cacheReadAudioRatio = randomRatio();
+        var cacheReadImageRatio = randomRatio();
         var outputReasoningRatio = randomRatio();
         var outputAudioRatio = randomRatio();
         var oneHourWriteRatio = randomRatio();
         var base = ModelPrice.defaultBuilder()
                 .inputPrice(baseInput)
                 .inputAudioTokenPrice(baseInput.multiply(inputAudioRatio))
+                .inputImageTokenPrice(baseInput.multiply(inputImageRatio))
                 .outputPrice(baseOutput)
+                .outputImageTokenPrice(baseOutput.multiply(outputImageRatio))
+                .cacheReadInputTokenPrice(baseCacheRead)
+                .cacheReadInputAudioTokenPrice(baseCacheRead.multiply(cacheReadAudioRatio))
+                .cacheReadInputImageTokenPrice(baseCacheRead.multiply(cacheReadImageRatio))
                 .outputReasoningTokenPrice(baseOutput.multiply(outputReasoningRatio))
                 .outputAudioTokenPrice(baseOutput.multiply(outputAudioRatio))
                 .cacheCreationInputTokenPrice(baseCacheWrite)
@@ -104,7 +114,9 @@ class ModelPriceMergerTest {
         var inputPerMillion = randomPerMillion();
         var outputPerMillion = randomPerMillion();
         var cacheWritePerMillion = randomPerMillion();
+        var cacheReadPerMillion = randomPerMillion();
         var row = fixedRow()
+                .cacheReadPerMillion(cacheReadPerMillion)
                 .inputPerMillion(inputPerMillion)
                 .outputPerMillion(outputPerMillion)
                 .cacheWritePerMillion(cacheWritePerMillion)
@@ -112,15 +124,29 @@ class ModelPriceMergerTest {
         var input = perToken(inputPerMillion);
         var output = perToken(outputPerMillion);
         var cacheWrite = perToken(cacheWritePerMillion);
+        var cacheRead = perToken(cacheReadPerMillion);
+
+        var expected = base.toBuilder()
+                .inputPrice(input)
+                .inputAudioTokenPrice(input.multiply(inputAudioRatio))
+                .inputImageTokenPrice(input.multiply(inputImageRatio))
+                .outputPrice(output)
+                .outputReasoningTokenPrice(output.multiply(outputReasoningRatio))
+                .outputAudioTokenPrice(output.multiply(outputAudioRatio))
+                .outputImageTokenPrice(output.multiply(outputImageRatio))
+                .cacheReadInputTokenPrice(cacheRead)
+                .cacheReadInputAudioTokenPrice(cacheRead.multiply(cacheReadAudioRatio))
+                .cacheReadInputImageTokenPrice(cacheRead.multiply(cacheReadImageRatio))
+                .cacheCreationInputTokenPrice(cacheWrite)
+                .cacheCreationInputTokenPriceAbove1hr(cacheWrite.multiply(oneHourWriteRatio))
+                .build();
 
         ModelPrice merged = ModelPriceMerger.merge(base, row);
 
-        assertThat(merged.inputAudioTokenPrice()).isEqualByComparingTo(input.multiply(inputAudioRatio));
-        assertThat(merged.outputReasoningTokenPrice()).isEqualByComparingTo(output.multiply(outputReasoningRatio));
-        assertThat(merged.outputAudioTokenPrice()).isEqualByComparingTo(output.multiply(outputAudioRatio));
-        assertThat(merged.cacheCreationInputTokenPrice()).isEqualByComparingTo(cacheWrite);
-        assertThat(merged.cacheCreationInputTokenPriceAbove1hr())
-                .isEqualByComparingTo(cacheWrite.multiply(oneHourWriteRatio));
+        assertThat(merged)
+                .usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(expected);
     }
 
     @Test
@@ -196,6 +222,49 @@ class ModelPriceMergerTest {
         ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row);
 
         assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo(expected);
+    }
+
+    @Test
+    void audioAndReasoningRatesOverAnEmptyBaseAreBilled() {
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("40")).build(),
+                CustomRate.builder().fieldKey("reasoning_tokens").rate(new BigDecimal("8")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 1_000, "completion_tokens", 500,
+                "prompt_tokens_details.audio_tokens", 600, "completion_tokens_details.reasoning_tokens", 200));
+
+        ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row, PriceLayers.BUILT_IN_ONLY);
+
+        // 600 × $40/1M + 200 × $8/1M; the text tokens have no price.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0.0256");
+    }
+
+    @Test
+    void customAudioRateIsFlatAboveAPromptTier() {
+        var tier = ModelPrice.PromptTier.builder()
+                .threshold(200_000)
+                .inputPrice(new BigDecimal("0.000005"))
+                .outputPrice(BigDecimal.ZERO)
+                .cacheCreationInputTokenPrice(BigDecimal.ZERO)
+                .cacheReadInputTokenPrice(BigDecimal.ZERO)
+                .build();
+        var base = ModelPrice.defaultBuilder()
+                .inputPrice(new BigDecimal("0.0000025"))
+                .inputAudioTokenPrice(new BigDecimal("0.00004"))
+                .calculator(SpanCostCalculator::textGenerationCost)
+                .promptTiers(List.of(tier))
+                .build();
+        var row = fixedRow().customRates(List.of(
+                CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("20")).build()))
+                .build();
+        var usage = SpanUsageFactory.create("openai", Map.of("prompt_tokens", 300_000, "completion_tokens", 0,
+                "prompt_tokens_details.audio_tokens", 100_000));
+
+        ModelPrice merged = ModelPriceMerger.merge(base, row, PriceLayers.BUILT_IN_ONLY);
+
+        // Text 200K × $5/1M above the tier. The custom audio rate stays $20/1M; the built-in $40/1M doubles with it.
+        assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("3");
+        assertThat(base.calculator().apply(base, usage)).isEqualByComparingTo("9");
     }
 
     @Test

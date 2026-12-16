@@ -9,6 +9,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -198,6 +199,48 @@ public class JsonUtils {
         } catch (JsonProcessingException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * Converts a JsonNode to a Java object of the specified type, refusing what a lenient read would let through: an
+     * unknown property, and a fraction where a whole number is expected, which is otherwise truncated.
+     *
+     * @param node The JsonNode to convert
+     * @param valueType The target class type
+     * @return The converted Java object
+     * @throws UncheckedIOException wrapping the {@link com.fasterxml.jackson.databind.JsonMappingException} that
+     *                              names the refused property
+     */
+    public static <T> T readValueStrictly(@NonNull JsonNode node, @NonNull Class<T> valueType) {
+        try {
+            return strictReader(MAPPER.readerFor(valueType)).readValue(node);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    /**
+     * Reads a JsonNode over an existing object, such as a builder, with the same refusals as
+     * {@link #readValueStrictly}.
+     *
+     * @param node The JsonNode to read
+     * @param target The object to update
+     * @return The updated object
+     * @throws UncheckedIOException wrapping the {@link com.fasterxml.jackson.databind.JsonMappingException} that
+     *                              names the refused property
+     */
+    public static <T> T readForUpdatingStrictly(@NonNull JsonNode node, @NonNull T target) {
+        try {
+            return strictReader(MAPPER.readerForUpdating(target)).readValue(node);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    private static ObjectReader strictReader(ObjectReader reader) {
+        return reader
+                .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
     }
 
     /**

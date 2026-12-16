@@ -131,7 +131,7 @@ class GuardrailModelsClient:
         config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         description : typing.Optional[str]
             A note for people on what the model is for; the classifier never sees it
@@ -353,7 +353,7 @@ class GuardrailModelsClient:
         id : str
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -523,7 +523,7 @@ class AsyncGuardrailModelsClient:
         config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         description : typing.Optional[str]
             A note for people on what the model is for; the classifier never sees it
@@ -769,7 +769,7 @@ class AsyncGuardrailModelsClient:
         id : str
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

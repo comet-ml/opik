@@ -1,4 +1,5 @@
 import React from "react";
+import upperFirst from "lodash/upperFirst";
 import {
   CostLine,
   ModelPriceResolution,
@@ -10,9 +11,8 @@ import {
   visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
-import { cn } from "@/lib/utils";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import { CostNote } from "./CostCard";
+import { CostNote, CostSection } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
 import PriceTypeBadge from "./PriceTypeBadge";
 
@@ -43,7 +43,10 @@ type PriceDetailsProps = {
   showsPricesUsed: boolean;
   mismatch?: UsageHint[];
   notice?: React.ReactNode;
-  className?: string;
+  title?: React.ReactNode;
+  // Today's prices, when the lines show the billed ones.
+  todayResolution?: ModelPriceResolution;
+  builtInChanged?: boolean;
 };
 
 const PriceDetails: React.FC<PriceDetailsProps> = ({
@@ -55,32 +58,32 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
   showsPricesUsed,
   mismatch,
   notice,
-  className,
+  title,
+  todayResolution = resolution,
+  builtInChanged = false,
 }) => {
   const { data: builtIns } = useBuiltInPrices({
     enabled: needsBuiltInPrices(resolution),
   });
-  const versionChange = describeVersionChange(fromVersions, resolution);
+  const versionChange = describeVersionChange(fromVersions, todayResolution);
   const hasPrice = resolution.cost_source !== "none";
-  const todayNote = `The rates below are today's: ${spansText(
-    spans,
-  )} would cost ${formatExactCost(today)} now.`;
+  const todayCost = formatExactCost(today);
+  const todayNote = showsPricesUsed
+    ? `${upperFirst(spansText(spans))} would cost ${todayCost} at today's prices.`
+    : `The rates below are today's: ${spansText(spans)} would cost ${todayCost} now.`;
 
-  return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {showsPricesUsed
-            ? `Prices used when ${spansText(spans)} ran`
-            : "Today's prices"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">· {statusText(spans)}</span>
-      </div>
+  const status = `${
+    showsPricesUsed
+      ? `Prices used when ${spansText(spans)} ran`
+      : "Today's prices"
+  }. ${statusText(spans)}.`;
+  const tag = priceTypeOf(resolution, builtIns);
+  const notes = (
+    <>
       {notice}
       {spans.changed > 0 && (
         <CostNote variant="warning">
-          {`Prices changed since ${spansText(spans, spans.changed)} ran${
+          {`${builtInChanged ? "Built-in prices" : "Prices"} changed since ${spansText(spans, spans.changed)} ran${
             versionChange ? ` (${versionChange})` : ""
           }. ${todayNote}`}
         </CostNote>
@@ -93,6 +96,10 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
           )} used. ${todayNote}`}
         </CostNote>
       )}
+    </>
+  );
+  const lineItems = (
+    <>
       {hasPrice && resolution.lines.length > 0 ? (
         <CostLinesTable lines={visibleLines(lines)} />
       ) : (
@@ -101,6 +108,33 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
       {hasPrice && mismatch && (
         <CostNote>{describeMismatch(mismatch)}</CostNote>
       )}
+    </>
+  );
+
+  if (title) {
+    return (
+      <>
+        <CostSection>
+          <div className="flex items-center justify-between gap-3">
+            {title}
+            <PriceTypeBadge tag={tag} size="md" />
+          </div>
+          <span className="comet-body-s text-muted-slate">{status}</span>
+          {notes}
+        </CostSection>
+        <CostSection>{lineItems}</CostSection>
+      </>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PriceTypeBadge tag={tag} />
+        <span className="text-muted-slate">{status}</span>
+      </div>
+      {notes}
+      {lineItems}
     </div>
   );
 };

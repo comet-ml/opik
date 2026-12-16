@@ -1760,6 +1760,45 @@ def test_evaluate_prompt_happyflow(
         assert_equal(expected_trace, actual_trace)
 
 
+def test_evaluate_prompt__model_not_provided__default_model_used(fake_backend):
+    DEFAULT_MODEL_NAME = "the-default-model"
+
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                question="Hello, world!",
+                reference="Hello, world!",
+            ),
+        ]
+    )
+
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+    mock_models_factory_get, _ = create_mock_model(model_name=DEFAULT_MODEL_NAME)
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment,
+        mock_get_experiment_url_by_id,
+        mock_models_factory_get,
+    ):
+        result = evaluation.evaluate_prompt(
+            dataset=mock_dataset,
+            messages=[{"role": "user", "content": "LLM response: {{question}}"}],
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+        )
+
+    # None lets the factory resolve the model configured as `default_llm`.
+    mock_models_factory_get.assert_called_once_with(model_name=None)
+
+    forwarded_config = mock_create_experiment.call_args.kwargs["experiment_config"]
+    assert forwarded_config["model"] == DEFAULT_MODEL_NAME
+
+    assert len(result.test_results) == 1
+    assert result.test_results[0].score_results[0].value == 1.0
+
+
 def test_evaluate__aggregated_metric__happy_flow(
     fake_backend,
 ):
@@ -3410,6 +3449,25 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
         batch_size=helpers_module.EVALUATION_STREAM_DATASET_BATCH_SIZE,
         filter_string=None,
     )
+
+
+def test_evaluate__empty_dataset_item_ids__selects_no_items(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version,
+            task=lambda _: {"output": "unused"},
+            dataset_item_ids=[],
+        )
+
+    assert list(evaluate_task.call_args.kwargs["items_iter"]) == []
+    assert evaluate_task.call_args.kwargs["total_items"] == 0
+    stream.assert_not_called()
 
 
 def test_evaluate__falls_back_to_non_streaming_with_dataset_sampler(fake_backend):

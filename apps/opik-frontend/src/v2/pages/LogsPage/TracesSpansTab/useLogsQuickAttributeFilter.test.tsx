@@ -8,6 +8,7 @@ import { ChipDefinition } from "@/shared/filter-chips/types";
 import { COLUMN_TYPE } from "@/types/shared";
 import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useLogsQuickAttributeFilter } from "./useLogsQuickAttributeFilter";
+import { LOGS_DEFAULT_PINNED_CHIPS } from "./constants";
 
 vi.mock("@/lib/analytics/tracking", async (importOriginal) => {
   const actual =
@@ -103,6 +104,23 @@ describe("useLogsQuickAttributeFilter", () => {
       expect(readFilters("spans_filters")).toBeUndefined();
       expect(onLogsTypeChange).not.toHaveBeenCalled();
       expect(readPinned("logs.traces")).toContain("custom");
+    });
+
+    it("replaces a saved pin list that is not an array", async () => {
+      localStorage.setItem(
+        "chips:pinnedConfig:logs.traces",
+        JSON.stringify({ type: true }),
+      );
+      const { result } = setup(TRACE_DATA_TYPE.traces);
+
+      await act(async () => {
+        result.current.filter("input", "query", "hello");
+      });
+
+      expect(readPinned("logs.traces")).toEqual([
+        ...LOGS_DEFAULT_PINNED_CHIPS[TRACE_DATA_TYPE.traces],
+        "custom",
+      ]);
     });
 
     it("remembers the filters for this project under the traces key", async () => {

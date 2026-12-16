@@ -17,7 +17,6 @@ import com.comet.opik.api.metrics.MetricType;
 import com.comet.opik.api.metrics.ProjectMetricRequest;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
-import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.PostCutoverTraces;
 import com.comet.opik.api.resources.utils.PostCutoverTraces.TraceRow;
@@ -39,6 +38,7 @@ import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.stats.StatsMapper;
 import com.comet.opik.domain.topics.Topic;
 import com.comet.opik.domain.topics.TopicDAO;
+import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
@@ -72,10 +72,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
@@ -130,11 +130,9 @@ class TracesFilterByTopicResourceTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(redis, clickHouse, mysql, zookeeper).join();
         wireMock = WireMockUtils.startWireMock();
-        MigrationUtils.runMysqlDbMigration(mysql);
         // topics.enabled needs ai-labels, which reads only the cut-over traces table.
-        PostCutoverTraces.migrate(clickHouse);
+        TopicsTestContainers.startAndMigrate(redis, mysql, clickHouse, PostCutoverTraces::migrate);
         app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
                 .jdbcUrl(mysql.getJdbcUrl())
                 .databaseAnalyticsFactory(ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
@@ -143,6 +141,10 @@ class TracesFilterByTopicResourceTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.server().baseUrl()),
@@ -199,6 +201,8 @@ class TracesFilterByTopicResourceTest {
     }
 
     private static final String OTHER = TraceTopic.OTHER.toString();
+    private static final int SPREAD_TRACES = 60;
+    private static final int CONCURRENT_PAGE_READS = 8;
 
     /** The project's traces by the case each one stands for, and the topics they are labelled with. */
     private record Seed(Caller caller, UUID projectId, Topic labelled, Topic arrived, UUID saved,
@@ -525,8 +529,8 @@ class TracesFilterByTopicResourceTest {
         var now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         var traces = new ArrayList<TraceRow>();
         var rows = new ArrayList<TraceTopic>();
-        for (int i = 0; i < 120; i++) {
-            var createdAt = now.minusSeconds((long) (120 * Math.pow(1.09, i)));
+        for (int i = 0; i < SPREAD_TRACES; i++) {
+            var createdAt = now.minusSeconds((long) (120 * Math.pow(1.19, i)));
             var trace = i % 6 == 5
                     ? new TraceRow(caller.workspaceId(), projectId, ID_GENERATOR.generateId(createdAt), createdAt,
                             Source.EXPERIMENT.getValue(), VisibilityMode.DEFAULT.getValue())
@@ -566,29 +570,48 @@ class TracesFilterByTopicResourceTest {
         overrides.set(filter::getMaxSpans, filter::setMaxSpans, 4);
         // Each page is read twice, the second time with no first-page window: put the window back if a read fails.
         overrides.onRestore(() -> filter.setFirstPageWindow(spans));
+        var firstCasePages = new ArrayList<PageRead>();
+        var otherPages = new ArrayList<PageRead>();
         for (var listCase : cases) {
             for (int size : List.of(1, 6)) {
                 // Size 1 up to page 5 only: the first span holds them; size 6 crosses every span and the tail.
-                for (int page = 1; page <= (size == 1 ? 5 : 120 / size + 1); page++) {
-                    var params = new HashMap<>(listCase.getValue());
-                    params.put("page", String.valueOf(page));
-                    var inSpans = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
-                            listCase.getKey(), List.of(), size, params);
-                    filter.setFirstPageWindow(Duration.seconds(0));
-                    var whole = traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
-                            listCase.getKey(), List.of(), size, params);
-                    filter.setFirstPageWindow(spans);
-                    assertThat(inSpans).as("%s, size %d, page %d", listCase, size, page).isEqualTo(whole);
-                    if (whole.content().isEmpty()) {
-                        break;
-                    }
+                // Pages past a case's end are read too, and compare empty with empty.
+                for (int page = 1; page <= (size == 1 ? 5 : SPREAD_TRACES / size + 1); page++) {
+                    (listCase == cases.getFirst() ? firstCasePages : otherPages)
+                            .add(new PageRead(listCase, size, page));
                 }
             }
-            if (listCase == cases.getFirst()) {
-                // The spans were read: with no from_time, only a span read has a lower bound in its log comment.
-                assertThat(spanReads(projectId)).isPositive();
-            }
         }
+        var inSpans = new ArrayList<>(readPages(caller, projectId, firstCasePages));
+        // The spans were read: with no from_time, only a span read has a lower bound in its log comment.
+        assertThat(spanReads(projectId)).isPositive();
+        inSpans.addAll(readPages(caller, projectId, otherPages));
+        filter.setFirstPageWindow(Duration.seconds(0));
+        var pages = new ArrayList<>(firstCasePages);
+        pages.addAll(otherPages);
+        var whole = readPages(caller, projectId, pages);
+        filter.setFirstPageWindow(spans);
+        for (int i = 0; i < pages.size(); i++) {
+            var read = pages.get(i);
+            assertThat(inSpans.get(i)).as("%s, size %d, page %d", read.listCase(), read.size(), read.page())
+                    .isEqualTo(whole.get(i));
+        }
+    }
+
+    private record PageRead(Map.Entry<List<TraceFilter>, Map<String, String>> listCase, int size, int page) {
+    }
+
+    /** The pages in their order, read a few at a time. */
+    private List<Trace.TracePage> readPages(Caller caller, UUID projectId, List<PageRead> reads) {
+        return Flux.fromIterable(reads)
+                .flatMapSequential(read -> Mono.fromCallable(() -> {
+                    var params = new HashMap<>(read.listCase().getValue());
+                    params.put("page", String.valueOf(read.page()));
+                    return traceClient.getTraces(null, projectId, caller.apiKey(), caller.workspaceName(),
+                            read.listCase().getKey(), List.of(), read.size(), params);
+                }).subscribeOn(Schedulers.boundedElastic()), CONCURRENT_PAGE_READS)
+                .collectList()
+                .block();
     }
 
     private long spanReads(UUID projectId) {

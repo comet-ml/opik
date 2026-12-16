@@ -20,6 +20,7 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -41,7 +42,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class ModelPriceTable {
     private static final char MODEL_PROVIDER_SEPARATOR = '/';
-    private static final Map<String, ModelPrice> modelProviderPrices;
+    private static final Map<String, BuiltInModelPrice> modelProviderPrices;
     private static final Set<String> pricedProviders;
     private static final String pricesFingerprint;
     private static final Map<String, Map<String, List<String>>> prefixedModelNames;
@@ -83,8 +84,12 @@ public class ModelPriceTable {
                         Collections::unmodifiableMap));
     }
 
-    static ModelPrice get(String modelName, String provider) {
+    static BuiltInModelPrice get(String modelName, String provider) {
         return modelProviderPrices.get(createModelProviderKey(modelName, provider));
+    }
+
+    static Collection<BuiltInModelPrice> builtInPrices() {
+        return modelProviderPrices.values();
     }
 
     static boolean isPricedProvider(@NonNull String provider) {
@@ -149,10 +154,10 @@ public class ModelPriceTable {
         return Collections.unmodifiableMap(index);
     }
 
-    private static Map<String, ModelPrice> parseModelPrices() {
+    private static Map<String, BuiltInModelPrice> parseModelPrices() {
         Map<String, ModelCostData> modelCosts = readModelCosts();
 
-        Map<String, ModelPrice> parsedModelPrices = new HashMap<>();
+        Map<String, BuiltInModelPrice> parsedModelPrices = new HashMap<>();
         modelCosts.forEach((modelName, modelCost) -> {
             String runtimeKey = buildRuntimeKey(modelName, modelCost);
             if (runtimeKey == null) {
@@ -162,8 +167,8 @@ public class ModelPriceTable {
             if (price != null) {
                 // Per-image rows such as 1024-x-1024/gpt-image-1.5 share their model's key: a row that prices no token
                 // never replaces one that does.
-                parsedModelPrices.merge(runtimeKey, price,
-                        (kept, row) -> kept.hasTokenPrices() && !row.hasTokenPrices() ? kept : row);
+                parsedModelPrices.merge(runtimeKey, builtInPrice(modelName, modelCost, price),
+                        (kept, row) -> kept.price().hasTokenPrices() && !row.price().hasTokenPrices() ? kept : row);
             }
         });
 
@@ -237,7 +242,7 @@ public class ModelPriceTable {
     /**
      * Merges the overrides' entries into the given price map.
      */
-    private static void applyOverrides(Map<String, ModelPrice> prices, Map<String, ModelCostData> upstream,
+    private static void applyOverrides(Map<String, BuiltInModelPrice> prices, Map<String, ModelCostData> upstream,
             Map<String, ModelCostData> overrides) {
         // Apply direct overrides first, then aliases. Aliases resolve their target against `upstream`
         // (they exist to reuse an upstream LiteLLM row under a different name), but their *price* is
@@ -254,7 +259,7 @@ public class ModelPriceTable {
         aliasEntries.forEach(entry -> applyAlias(prices, upstream, entry.getKey(), entry.getValue()));
     }
 
-    private static void applyAlias(Map<String, ModelPrice> prices, Map<String, ModelCostData> upstream,
+    private static void applyAlias(Map<String, BuiltInModelPrice> prices, Map<String, ModelCostData> upstream,
             String aliasName, ModelCostData override) {
         String targetName = override.aliasOf();
         ModelCostData target = upstream.get(targetName);
@@ -272,7 +277,7 @@ public class ModelPriceTable {
             log.warn("Override alias '{}' target '{}' has no loadable provider; skipping", aliasName, targetName);
             return;
         }
-        ModelPrice targetPrice = prices.get(targetKey);
+        BuiltInModelPrice targetPrice = prices.get(targetKey);
         if (targetPrice == null) {
             log.warn("Override alias '{}' target '{}' (key '{}') has no loaded price; skipping",
                     aliasName, targetName, targetKey);
@@ -283,10 +288,11 @@ public class ModelPriceTable {
         if (aliasKey == null) {
             return;
         }
-        prices.put(aliasKey, targetPrice);
+        prices.put(aliasKey, targetPrice.toBuilder().modelName(aliasName).build());
     }
 
-    private static void applyDirectOverride(Map<String, ModelPrice> prices, String modelName, ModelCostData override) {
+    private static void applyDirectOverride(Map<String, BuiltInModelPrice> prices, String modelName,
+            ModelCostData override) {
         String runtimeKey = buildRuntimeKey(modelName, override);
         if (runtimeKey == null) {
             log.warn("Override entry '{}' has a blank provider or a legacy Bedrock name (provider '{}'); skipping",
@@ -295,8 +301,17 @@ public class ModelPriceTable {
         }
         ModelPrice price = buildModelPrice(modelName, override);
         if (price != null) {
-            prices.put(runtimeKey, price);
+            prices.put(runtimeKey, builtInPrice(modelName, override, price));
         }
+    }
+
+    private static BuiltInModelPrice builtInPrice(String modelName, ModelCostData modelCost, ModelPrice price) {
+        return BuiltInModelPrice.builder()
+                .modelName(modelName)
+                .provider(modelCost.litellmProvider())
+                .mode(modelCost.mode())
+                .price(price)
+                .build();
     }
 
     /**
@@ -328,31 +343,20 @@ public class ModelPriceTable {
             return null;
         }
 
-        BigDecimal inputPrice = Optional.ofNullable(modelCost.inputCostPerToken()).map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputPrice = Optional.ofNullable(modelCost.outputCostPerToken()).map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheCreationInputTokenPrice = Optional.ofNullable(modelCost.cacheCreationInputTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal cacheReadInputTokenPrice = Optional.ofNullable(modelCost.cacheReadInputTokenCost())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal videoOutputPrice = Optional.ofNullable(modelCost.outputCostPerVideoPerSecond())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal audioInputCharacterPrice = Optional.ofNullable(modelCost.inputCostPerCharacter())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal inputAudioTokenPrice = Optional.ofNullable(modelCost.inputCostPerAudioToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputAudioTokenPrice = Optional.ofNullable(modelCost.outputCostPerAudioToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
-        BigDecimal outputReasoningTokenPrice = Optional.ofNullable(modelCost.outputCostPerReasoningToken())
-                .map(BigDecimal::new)
-                .orElse(BigDecimal.ZERO);
+        BigDecimal inputPrice = parsePrice(modelCost.inputCostPerToken());
+        BigDecimal outputPrice = parsePrice(modelCost.outputCostPerToken());
+        BigDecimal cacheCreationInputTokenPrice = parsePrice(modelCost.cacheCreationInputTokenCost());
+        BigDecimal cacheReadInputTokenPrice = parsePrice(modelCost.cacheReadInputTokenCost());
+        BigDecimal videoOutputPrice = parsePrice(modelCost.outputCostPerVideoPerSecond());
+        BigDecimal audioInputCharacterPrice = parsePrice(modelCost.inputCostPerCharacter());
+        BigDecimal inputAudioTokenPrice = parsePrice(modelCost.inputCostPerAudioToken());
+        BigDecimal outputAudioTokenPrice = parsePrice(modelCost.outputCostPerAudioToken());
+        BigDecimal inputImageTokenPrice = parsePrice(modelCost.inputCostPerImageToken());
+        BigDecimal outputImageTokenPrice = parsePrice(modelCost.outputCostPerImageToken());
+        BigDecimal cacheReadInputAudioTokenPrice = parsePrice(modelCost.cacheReadInputAudioTokenCost());
+        BigDecimal cacheReadInputImageTokenPrice = parsePrice(modelCost.cacheReadInputImageTokenCost());
+        BigDecimal outputReasoningTokenPrice = parsePrice(modelCost.outputCostPerReasoningToken());
+
         List<ModelPrice.PromptTier> promptTiers = promptTiers(modelCost.otherFields());
 
         ModelMode mode = ModelMode.fromValue(modelCost.mode());
@@ -365,18 +369,27 @@ public class ModelPriceTable {
                 .outputPrice(outputPrice)
                 .cacheCreationInputTokenPrice(cacheCreationInputTokenPrice)
                 .cacheReadInputTokenPrice(cacheReadInputTokenPrice)
-                .cacheCreationInputTokenPriceAbove1hr(
-                        Optional.ofNullable(modelCost.cacheCreationInputTokenCostAbove1hr())
-                                .map(BigDecimal::new)
-                                .orElse(BigDecimal.ZERO))
+                .cacheCreationInputTokenPriceAbove1hr(parsePrice(modelCost.cacheCreationInputTokenCostAbove1hr()))
                 .videoOutputPrice(videoOutputPrice)
                 .audioInputCharacterPrice(audioInputCharacterPrice)
                 .inputAudioTokenPrice(inputAudioTokenPrice)
                 .outputAudioTokenPrice(outputAudioTokenPrice)
+                .inputImageTokenPrice(inputImageTokenPrice)
+                .outputImageTokenPrice(outputImageTokenPrice)
+                .cacheReadInputAudioTokenPrice(cacheReadInputAudioTokenPrice)
+                .cacheReadInputImageTokenPrice(cacheReadInputImageTokenPrice)
                 .outputReasoningTokenPrice(outputReasoningTokenPrice)
                 .calculator(calculator)
                 .promptTiers(promptTiers)
+                .unitRates(List.of())
                 .build();
+    }
+
+    /**
+     * Parses a price-file rate, which LiteLLM writes as a decimal string; an absent rate is zero.
+     */
+    private static BigDecimal parsePrice(String rate) {
+        return Optional.ofNullable(rate).map(BigDecimal::new).orElse(BigDecimal.ZERO);
     }
 
     /**

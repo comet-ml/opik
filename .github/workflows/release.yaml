@@ -102,8 +102,8 @@ jobs:
           REUSE_EXISTING_TAG: ${{ inputs.reuse_existing_tag }}
         run: |
           set -x
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
 
           if [ "${REUSE_EXISTING_TAG}" = "true" ]; then
             # Resolve the SHA the remote tag points to and surface it in the
@@ -316,7 +316,7 @@ jobs:
       # Same action + inputs as update_helm_readme.yaml, keeping CI and the
       # local pre-commit hook in agreement.
       - name: Regenerate Helm chart README
-        uses: losisin/helm-docs-github-action@9e0787c426fdec38be6288bb5c0559dcb388412c # v2
+        uses: ./.github/actions/helm-docs
         with:
           chart-search-root: deployment/helm_chart/opik
           git-push: false
@@ -342,8 +342,8 @@ jobs:
 
       - name: Commit all version changes
         run: |
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           
           # Add all modified version files
           git add sdks/typescript/package.json sdks/typescript/package-lock.json

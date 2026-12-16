@@ -49,8 +49,9 @@ dataset.insert_from_json(json_array=json, keys_mapping={"Model inputs": "input"}
 @track()
 def llm_task(item: Dict[str, Any]) -> Dict[str, Any]:
     response = openai_client.chat.completions.create(
-        model="gpt-3.5-turbo",
+        model="gpt-5.6-terra",
         messages=[{"role": "user", "content": item["input"]["message"]}],
+        reasoning_effort="none",
     )
 
     return {
