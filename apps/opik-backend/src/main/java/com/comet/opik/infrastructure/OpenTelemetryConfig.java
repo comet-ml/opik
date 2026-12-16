@@ -24,11 +24,11 @@ public class OpenTelemetryConfig {
     @MaxDuration(value = 7, unit = TimeUnit.DAYS)
     private Duration ttl;
 
-    @Min(0) @Max(10) @JsonProperty
+    @Min(0) @Max(5) @JsonProperty
     private int insertRetries;
 
     @Valid @JsonProperty
     @MinDuration(value = 10, unit = TimeUnit.MILLISECONDS)
-    @MaxDuration(value = 10, unit = TimeUnit.SECONDS)
+    @MaxDuration(value = 1, unit = TimeUnit.SECONDS)
     private Duration insertBackoff;
 }

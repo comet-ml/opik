@@ -1,6 +1,7 @@
 package com.comet.opik.domain;
 
 import com.comet.opik.api.Project;
+import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
@@ -33,6 +34,7 @@ import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple2;
+import reactor.util.retry.Retry;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.time.Duration;
@@ -313,17 +315,19 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(
                 OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(), integrationName)));
         var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
+        // One policy for both batch inserts: a repeated insert collapses on the table key.
+        var backoff = config.getInsertBackoff().toJavaDuration();
+        var insertRetry = RetryUtils.handleClickHouseErrors(config.getInsertRetries(), backoff,
+                backoff.multipliedBy(1L << config.getInsertRetries()));
 
         Mono<Long> createSpans = Mono.defer(() -> {
             log.info("Parsed OpenTelemetry span batch for project '{}' into {} spans", project.name(),
                     opikSpans.size());
             return spanService.create(SpanBatch.builder().spans(opikSpans).build(), project)
-                    .retryWhen(RetryUtils.handleClickHouseErrors(config.getInsertRetries(),
-                            config.getInsertBackoff().toJavaDuration(),
-                            config.getInsertBackoff().toJavaDuration().multipliedBy(1L << config.getInsertRetries())));
+                    .retryWhen(insertRetry);
         });
 
-        return rootSpans.isEmpty() ? createSpans : createTracesAndSpans(rootSpans, project, createSpans);
+        return rootSpans.isEmpty() ? createSpans : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
     }
 
     /**
@@ -333,10 +337,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * stored trace goes into one batch insert, without the per-trace lock: two concurrent requests that both miss the
      * lookup both insert the trace, and the last write wins, as on the SDK batch endpoint.
      */
-    private Mono<Long> createTracesAndSpans(List<com.comet.opik.api.Span> rootSpans, ProjectIdName project,
-            Mono<Long> createSpans) {
+    private Mono<Long> createTracesAndSpans(List<Span> rootSpans, ProjectIdName project, Mono<Long> createSpans,
+            Retry insertRetry) {
         Set<UUID> rootTraceIds = rootSpans.stream()
-                .map(com.comet.opik.api.Span::traceId)
+                .map(Span::traceId)
                 .collect(Collectors.toSet());
 
         return traceService.getProjectIdsByTraceIds(rootTraceIds)
@@ -348,10 +352,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
                             : traceService.create(TraceBatch.builder().traces(newTraces).build(), project)
-                                    .retryWhen(RetryUtils.handleClickHouseErrors(config.getInsertRetries(),
-                                            config.getInsertBackoff().toJavaDuration(),
-                                            config.getInsertBackoff().toJavaDuration()
-                                                    .multipliedBy(1L << config.getInsertRetries())))
+                                    .retryWhen(insertRetry)
                                     .then();
 
                     // Exporters batch by time, so another top-level span of a trace that an earlier batch created can
