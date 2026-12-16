@@ -4364,12 +4364,12 @@ describe("CostCenterTab", () => {
         ).toBeNull();
       });
 
-      it("counts the organization's hidden field columns with the hidden prices", async () => {
+      it("counts every hidden field column with the hidden prices, built-in ones too", async () => {
         withRates();
         renderTab(ADMIN);
 
         expect(screen.getByTestId("hidden-price-columns")).toHaveTextContent(
-          /^\+3$/,
+          /^\+4$/,
         );
         fireEvent.pointerMove(screen.getByTestId("columns-button"), {
           pointerType: "mouse",
@@ -4377,7 +4377,7 @@ describe("CostCenterTab", () => {
         expect(
           await screen.findByRole("tooltip", {}, { timeout: 2000 }),
         ).toHaveTextContent(
-          /^Columns · 3 price fields hidden: Cache read, Cache write, Web searches$/,
+          /^Columns · 4 price fields hidden: Cache read, Cache write, Audio input tokens, Web searches$/,
         );
       });
 

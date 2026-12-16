@@ -17,18 +17,18 @@ const describeHidden = (labels: string[]) =>
   } hidden: ${labels.join(", ")}`;
 
 type PriceColumnsButtonProps = ColumnsButtonProps<CatalogEntry> & {
-  customFields: ModelPriceFieldDef[];
+  fields: ModelPriceFieldDef[];
 };
 
 const PriceColumnsButton: React.FC<PriceColumnsButtonProps> = ({
-  customFields,
+  fields,
   ...props
 }) => {
   const hiddenLabels = [
     ...PRICE_FIELDS.filter(
       (field) => !props.selectedColumns.includes(field),
     ).map((field) => PRICE_LABELS[field]),
-    ...customFields
+    ...fields
       .filter(
         (field) =>
           !props.selectedColumns.includes(fieldColumnId(field.field_key)),
