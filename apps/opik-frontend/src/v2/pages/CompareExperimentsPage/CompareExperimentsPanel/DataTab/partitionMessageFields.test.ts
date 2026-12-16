@@ -60,6 +60,21 @@ describe("partitionMessageFields", () => {
       expect(remainingData).toEqual(data);
     });
 
+    it("keeps a text column named like a Gemini request as data", () => {
+      const rows = [
+        { contents: "Shopping list" },
+        { contents: ["milk", "eggs"] },
+      ];
+
+      expect(rows.map((row) => partitionMessageFields(row))).toEqual(
+        rows.map((row) => ({
+          messageData: {},
+          remainingData: row,
+          remainingHasMessages: false,
+        })),
+      );
+    });
+
     it("reports no remaining data when every column is a conversation", () => {
       const { messageData, remainingData } = partitionMessageFields({
         messages: [{ role: "user", content: "Hello" }],

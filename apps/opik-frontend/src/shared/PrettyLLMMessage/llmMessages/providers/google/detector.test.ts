@@ -3,15 +3,6 @@ import { detectGoogleFormat } from "./detector";
 
 describe("detectGoogleFormat", () => {
   describe("Input formats", () => {
-    it("should detect contents given as a string", () => {
-      expect(
-        detectGoogleFormat(
-          { contents: "Why is the sky blue?", config: { temperature: 0.2 } },
-          { fieldType: "input" },
-        ),
-      ).toBe(true);
-    });
-
     it("should detect a list of Contents in snake_case and camelCase", () => {
       expect(
         detectGoogleFormat(
@@ -88,25 +79,24 @@ describe("detectGoogleFormat", () => {
       );
     });
 
-    it("should leave plain text contents without other request keys to the other formats", () => {
+    it("should detect plain text contents as the SDKs log it", () => {
       expect(
-        detectGoogleFormat(
+        [
+          { contents: "Why is the sky blue?" },
+          { contents: ["Hi", "there"] },
+          { contents: "Hi", config: { temperature: 0.2 } },
+          { contents: "Hi", model: "gemini-2.5-flash", systemInstruction: "x" },
+        ].map((data) => detectGoogleFormat(data, { fieldType: "input" })),
+      ).toEqual([true, true, true, true]);
+    });
+
+    it("should leave plain text contents beside unrelated keys to the other formats", () => {
+      expect(
+        [
           { path: "notes.txt", contents: "Shopping list" },
-          { fieldType: "input" },
-        ),
-      ).toBe(false);
-      expect(
-        detectGoogleFormat(
-          { contents: "Shopping list" },
-          { fieldType: "input" },
-        ),
-      ).toBe(false);
-      expect(
-        detectGoogleFormat(
-          { model: "gemini-2.5-flash", contents: ["Hi", "there"], tags: [] },
-          { fieldType: "input" },
-        ),
-      ).toBe(false);
+          { contents: ["Hi", "there"], tags: [] },
+        ].map((data) => detectGoogleFormat(data, { fieldType: "input" })),
+      ).toEqual([false, false]);
     });
   });
 

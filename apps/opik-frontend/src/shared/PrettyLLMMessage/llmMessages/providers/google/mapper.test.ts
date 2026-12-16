@@ -5,17 +5,20 @@ import { codeBlock, formatJson, textBlock, thinkingBlock } from "../blocks";
 describe("mapGoogleMessages", () => {
   describe("Input formats", () => {
     it("should map string contents to one user message", () => {
-      const result = mapGoogleMessages(
-        { model: "gemini-2.5-flash", contents: "Why is the sky blue?" },
+      const actual = mapGoogleMessages(
+        { contents: "Why is the sky blue?" },
         { fieldType: "input" },
       );
 
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0].role).toBe("user");
-      const block = result.messages[0].blocks[0];
-      expect(block.blockType === "text" && block.props.children).toBe(
-        "Why is the sky blue?",
-      );
+      expect(actual).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "user",
+            blocks: [textBlock("Why is the sky blue?", "user")],
+          },
+        ],
+      });
     });
 
     it("should put the system instruction first and map model turns to assistant", () => {

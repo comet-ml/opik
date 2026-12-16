@@ -23,8 +23,10 @@ const GEMINI_PART_KEYS = [
 
 const GEMINI_ROLES = ["user", "model", "function", "tool"];
 
-// The other keys of a generateContent request, in both spellings.
+// The keys of a generateContent request, in both spellings. The Python and TypeScript SDKs log only `contents`
+// and `config`, and keep the model out of the input.
 const GEMINI_REQUEST_KEYS = [
+  "contents",
   "model",
   "config",
   "system_instruction",
@@ -55,14 +57,9 @@ export const isGeminiContent = (content: unknown): boolean => {
   );
 };
 
-// Plain text `contents` is too common a parameter to claim on its own: only beside other request keys, and no others.
-const isGeminiRequest = (data: Record<string, unknown>): boolean => {
-  const otherKeys = Object.keys(data).filter((key) => key !== "contents");
-  return (
-    otherKeys.length > 0 &&
-    otherKeys.every((key) => GEMINI_REQUEST_KEYS.includes(key))
-  );
-};
+// Plain text `contents` is too common a parameter to claim beside unrelated keys, like `write_file(path, contents)`.
+const isGeminiRequest = (data: Record<string, unknown>): boolean =>
+  Object.keys(data).every((key) => GEMINI_REQUEST_KEYS.includes(key));
 
 // `contents` is a string, a Content, or a list of Contents, Parts and strings.
 export const hasGeminiInputFormat = (data: unknown): boolean => {
