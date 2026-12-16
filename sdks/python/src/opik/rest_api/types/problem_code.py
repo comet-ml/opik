@@ -33,6 +33,7 @@ ProblemCode = typing.Union[
         "no_base",
         "priced_per_unit",
         "price_out_of_range",
+        "far_from_saved",
         "not_a_list",
         "custom_rates_disabled",
         "too_many_rates",

@@ -169,6 +169,7 @@ class ModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceResolution:
         """
@@ -182,6 +183,9 @@ class ModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -198,7 +202,7 @@ class ModelPricesClient:
         client.model_prices.resolve_model_price(model='model', )
         """
         _response = self._raw_client.resolve_model_price(
-            model=model, provider=provider, usage=usage, request_options=request_options
+            model=model, provider=provider, usage=usage, list_version=list_version, request_options=request_options
         )
         return _response.data
 
@@ -402,6 +406,7 @@ class AsyncModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceResolution:
         """
@@ -415,6 +420,9 @@ class AsyncModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -434,7 +442,7 @@ class AsyncModelPricesClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.resolve_model_price(
-            model=model, provider=provider, usage=usage, request_options=request_options
+            model=model, provider=provider, usage=usage, list_version=list_version, request_options=request_options
         )
         return _response.data
 
