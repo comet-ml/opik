@@ -37,9 +37,17 @@ class JobCredentialError(Exception):
 
 
 def take_keys_from_environment() -> None:
-    """Move the keys from os.environ into this process, so no subprocess or fork started later inherits them."""
+    """Move the keys from os.environ into this process, so no process started later inherits them in its environment."""
     global _taken_keys
+    if _taken_keys is not None:
+        return
     _taken_keys = {name: os.environ.pop(name, "") for name in KEY_ENVS}
+
+
+def forget_keys() -> None:
+    """Drop the keys in a process forked from this one that never decrypts, such as a code-metric worker."""
+    global _taken_keys
+    _taken_keys = {name: "" for name in KEY_ENVS}
 
 
 def associated_data(optimization_id: Any, workspace_id: Any) -> bytes:

@@ -169,6 +169,14 @@ class TestKeysTakenFromEnvironment:
         assert PREVIOUS_KEY_ENV not in os.environ
         assert decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID)) == API_KEY
 
+    def test_a_second_call_keeps_the_keys(self, monkeypatch):
+        monkeypatch.setenv(KEY_ENV, JAVA_FIXTURE_KEY)
+
+        take_keys_from_environment()
+        take_keys_from_environment()
+
+        assert decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID)) == API_KEY
+
     def test_create_app_takes_the_keys_first(self, monkeypatch):
         from opik_backend import create_app
 
@@ -179,6 +187,25 @@ class TestKeysTakenFromEnvironment:
 
         assert KEY_ENV not in os.environ
         assert decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID)) == API_KEY
+
+
+class TestCodeMetricWorker:
+    def test_forked_worker_drops_the_keys(self, monkeypatch):
+        from opik_backend import process_worker
+
+        monkeypatch.setenv(KEY_ENV, JAVA_FIXTURE_KEY)
+        take_keys_from_environment()
+        # Keep the test process's own signal handlers and garbage collector as they are.
+        monkeypatch.setattr(process_worker.signal, "signal", MagicMock())
+        monkeypatch.setattr(process_worker.gc, "freeze", MagicMock())
+        connection = MagicMock()
+        connection.recv.return_value = None
+
+        process_worker.worker_process_main(connection)
+
+        assert job_credentials._taken_keys == {KEY_ENV: "", PREVIOUS_KEY_ENV: ""}
+        with pytest.raises(JobCredentialError, match=KEY_ENV):
+            decrypt(JAVA_FIXTURE_TOKEN, associated_data(OPTIMIZATION_ID, WORKSPACE_ID))
 
 
 class TestSubprocessEnvironment:
