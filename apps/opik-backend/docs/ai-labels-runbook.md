@@ -38,6 +38,9 @@ rows there, set `AI_LABELS_ENABLED_WORKSPACES` to the ids this returns. Otherwis
 SELECT workspace_id FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY workspace_id;
 ```
 
+A rollback to such a version reads the table again, as it was left. If the list has changed since the upgrade, bring the
+table's rows in line with it before rolling back.
+
 Before enabling a workspace, check how much it will backfill: its traces in the horizon (7 days by default). Traces
 created before a task's `applies_from` are never labeled.
 
