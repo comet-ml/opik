@@ -1065,6 +1065,69 @@ class OnlineScoringLlmAsJudgeScorerTest {
                     .isEqualByComparingTo(String.valueOf(expectedScore)));
         }
 
+        @ParameterizedTest
+        @CsvSource({"0.2, true", ", false", "1.2, false"})
+        void onlyCompleteDecisionsVerdictsRecordEvaluationProvenance(Double secondAnswer, boolean complete) {
+            var message = asSuiteTrial(buildJevMessage("question", "answer"));
+            var probabilities = secondAnswer == null
+                    ? Map.of("q0", 0.93)
+                    : Map.of("q0", 0.93, "q1", secondAnswer);
+            when(decisionsClient.decide(any(), any())).thenReturn(Mono.just(response(probabilities)));
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(message).block();
+
+            if (complete) {
+                assertThat(captureStoredScores()).hasSize(2).allSatisfy(score -> {
+                    assertThat(score.assertionEvaluation()).isNotNull();
+                    assertThat(score.assertionEvaluation().origin()).isEqualTo(AssertionVerdictOrigin.EVALUATED);
+                    assertThat(score.assertionEvaluation().context()).isEqualTo(message.evaluation());
+                    assertThat(score.assertionEvaluation().fingerprint()).isNotBlank();
+                });
+            } else {
+                assertThat(captureStoredScores()).singleElement().satisfies(score -> {
+                    assertThat(score.name()).isEqualTo("answer_relevant");
+                    assertThat(score.assertionEvaluation()).isNull();
+                });
+            }
+        }
+
+        @Test
+        void decisionsFingerprintTracksTheReportedModelVersionAcrossTrials() {
+            var response = response(Map.of("q0", 0.93, "q1", 0.2));
+            when(decisionsClient.decide(any(), any())).thenReturn(Mono.just(response), Mono.just(response),
+                    Mono.just(response.toBuilder().model("typesafe/jev-new-version").build()));
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "first answer"))).block();
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "second answer"))).block();
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "third answer"))).block();
+
+            var batches = ArgumentCaptor.<List<FeedbackScoreBatchItem>>captor();
+            verify(feedbackScoreService, times(3)).scoreBatchOfTraces(batches.capture());
+            var fingerprints = batches.getAllValues().stream()
+                    .map(scores -> scores.getFirst().assertionEvaluation().fingerprint())
+                    .toList();
+            assertThat(fingerprints.get(0)).isEqualTo(fingerprints.get(1)).isNotEqualTo(fingerprints.get(2));
+        }
+
+        private TraceToScoreLlmAsJudge asSuiteTrial(TraceToScoreLlmAsJudge message) {
+            var versionId = UUID.randomUUID();
+            var experimentId = UUID.randomUUID();
+            var evaluation = TestSuiteEvaluation.builder()
+                    .trial(TestSuiteTrial.builder().experimentId(experimentId)
+                            .datasetItemId(UUID.randomUUID()).versionId(versionId)
+                            .policy(ExecutionPolicy.DEFAULT).build())
+                    .versionId(versionId)
+                    .expectedAssertions(List.of("answer_correct", "answer_relevant"))
+                    .build();
+            return message.toBuilder()
+                    .experimentId(experimentId)
+                    .categoryName(TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY)
+                    .evaluation(evaluation)
+                    .build();
+        }
+
         @Test
         void missingAnswerDropsOnlyThatScore() {
             var message = buildJevMessage("question", "answer");

@@ -547,16 +547,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                 || !strictVerdicts(chatResponse, message)) {
                             return scores;
                         }
-                        var provenance = AssertionEvaluation.builder()
-                                .origin(AssertionVerdictOrigin.EVALUATED)
-                                .context(message.evaluation())
-                                .fingerprint(evaluationFingerprint(message, chatResponse, result.getValue()))
-                                .build();
-                        return scores.stream()
-                                .map(score -> (FeedbackScoreBatchItem) score.toBuilder()
-                                        .assertionEvaluation(provenance)
-                                        .build())
-                                .toList();
+                        return withEvaluatedProvenance(scores, message,
+                                evaluationFingerprint(message, chatResponse, result.getValue()));
                     }
                 });
     }
@@ -616,10 +608,37 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                                         .withUserFacingNames(message.scoreNameMapping());
                                 OnlineScoringEngine.logResponseIssues(userFacingLogger, parsed, "traceId",
                                         trace.id());
-                                return toTraceScores(parsed, message);
+                                var scores = toTraceScores(parsed, message);
+                                if (message.evaluation() == null || scores.size() != code.schema().size()
+                                        || response.answers() == null
+                                        || !response.answers().keySet().equals(request.questions().keySet())
+                                        || StringUtils.isBlank(response.model())) {
+                                    return scores;
+                                }
+                                var provider = DecisionModels.find(request.model()).orElseThrow().provider();
+                                return withEvaluatedProvenance(scores, message, fingerprint(List.of(
+                                        "test-suite-decisions-v1",
+                                        code,
+                                        message.promptType(),
+                                        provider,
+                                        response.model(),
+                                        Objects.toString(response.provider(), ""),
+                                        DecisionScoringService.TRUE_THRESHOLD)));
                             }
                         }))
                 .defaultIfEmpty(List.of());
+    }
+
+    private static List<FeedbackScoreBatchItem> withEvaluatedProvenance(List<FeedbackScoreBatchItem> scores,
+            TraceToScoreLlmAsJudge message, String fingerprint) {
+        var provenance = AssertionEvaluation.builder()
+                .origin(AssertionVerdictOrigin.EVALUATED)
+                .context(message.evaluation())
+                .fingerprint(fingerprint)
+                .build();
+        return scores.stream()
+                .map(score -> (FeedbackScoreBatchItem) score.toBuilder().assertionEvaluation(provenance).build())
+                .toList();
     }
 
     private static boolean strictVerdicts(ChatResponse response, TraceToScoreLlmAsJudge message) {
@@ -657,6 +676,10 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 tools,
                 onlineScoringConfig.getMaxPromptFieldChars(),
                 onlineScoringConfig.getAgenticToolsMaxInjectedBytes());
+        return fingerprint(configuration);
+    }
+
+    private static String fingerprint(List<?> configuration) {
         return Hashing.sha256()
                 .hashString(JsonUtils.writeValueAsString(canonical(JsonUtils.valueToTree(configuration))),
                         StandardCharsets.UTF_8)

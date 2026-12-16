@@ -43,8 +43,8 @@ const trial = (
 
 describe("pair item export", () => {
   it("exports the case verdict and both trial verdicts in either result order", () => {
-    const passing = trial("1", RunStatus.PASSED);
-    const failing = trial("2", RunStatus.FAILED);
+    const passing = { ...trial("2", RunStatus.PASSED), trial_ordinal: 0 };
+    const failing = { ...trial("1", RunStatus.FAILED), trial_ordinal: 1 };
     const row: ExperimentsCompare = {
       id: "case",
       data: {},
@@ -83,6 +83,36 @@ describe("pair item export", () => {
     });
   });
 
+  it("keeps a known trial number and exports trials with missing or conflicting ordinals separately", () => {
+    const known = { ...trial("2", RunStatus.FAILED), trial_ordinal: 2 };
+    const unknown = trial("1", RunStatus.PASSED);
+    const firstAttempt = { ...trial("3", RunStatus.PASSED), trial_ordinal: 0 };
+    const secondAttempt = { ...trial("4", RunStatus.FAILED), trial_ordinal: 0 };
+    const row: ExperimentsCompare = {
+      id: "case",
+      data: {},
+      source: DATASET_ITEM_SOURCE.manual,
+      created_at: "",
+      last_updated_at: "",
+      experiment_items: [known, secondAttempt, unknown, firstAttempt],
+    };
+
+    const [result] = mapExperimentExportRows(
+      [row],
+      ["passed"],
+      [experiment("baseline"), experiment("candidate")],
+      true,
+    );
+
+    expect(result).toMatchObject({
+      "candidate.trial_3.status": RunStatus.FAILED,
+      "candidate.untracked_trial_1.status": RunStatus.PASSED,
+      "candidate.untracked_trial_2.status": RunStatus.FAILED,
+      "candidate.untracked_trial_3.status": RunStatus.PASSED,
+    });
+    expect(result).not.toHaveProperty(["candidate.trial_1.status"]);
+  });
+
   it("keeps role verdicts distinct when experiment names resemble trial keys", () => {
     const row: ExperimentsCompare = {
       id: "case",
@@ -91,8 +121,14 @@ describe("pair item export", () => {
       created_at: "",
       last_updated_at: "",
       experiment_items: [
-        trial("baseline-trial", RunStatus.FAILED, "baseline"),
-        trial("candidate-trial", RunStatus.PASSED, "candidate"),
+        {
+          ...trial("baseline-trial", RunStatus.FAILED, "baseline"),
+          trial_ordinal: 0,
+        },
+        {
+          ...trial("candidate-trial", RunStatus.PASSED, "candidate"),
+          trial_ordinal: 0,
+        },
       ],
       run_summaries_by_experiment: {
         baseline: { passed_runs: 1, total_runs: 1, status: RunStatus.PASSED },

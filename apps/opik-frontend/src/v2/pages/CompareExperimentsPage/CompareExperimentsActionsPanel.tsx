@@ -3,6 +3,7 @@ import get from "lodash/get";
 import slugify from "slugify";
 import uniq from "lodash/uniq";
 import first from "lodash/first";
+import countBy from "lodash/countBy";
 
 import EvaluateExperimentTracesButton from "@/v2/pages/CompareExperimentsPage/EvaluateExperimentTracesButton/EvaluateExperimentTracesButton";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
@@ -148,14 +149,26 @@ export const mapExperimentExportRows = (
             }
             const trials = (row.experiment_items ?? [])
               .filter((item) => item.experiment_id === experiment.id)
-              .sort((left, right) => left.id.localeCompare(right.id));
-            trials.forEach((item, index) => {
+              .sort(
+                (left, right) =>
+                  (left.trial_ordinal ?? Number.MAX_SAFE_INTEGER) -
+                    (right.trial_ordinal ?? Number.MAX_SAFE_INTEGER) ||
+                  left.id.localeCompare(right.id),
+              );
+            const ordinalCounts = countBy(trials, "trial_ordinal");
+            let untrackedTrial = 0;
+            trials.forEach((item) => {
+              const ordinal = item.trial_ordinal;
+              const trialKey =
+                ordinal != null && ordinalCounts[ordinal] === 1
+                  ? `trial_${ordinal + 1}`
+                  : `untracked_trial_${++untrackedTrial}`;
               processNestedExportColumn(
                 item,
                 column,
                 accumulator,
                 row.data,
-                `${experimentPrefix}trial_${index + 1}.`,
+                `${experimentPrefix}${trialKey}.`,
               );
             });
           });

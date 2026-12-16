@@ -212,6 +212,7 @@ export interface ExperimentItem {
   status?: RunStatus;
   assertion_results?: AssertionResult[];
   execution_policy?: ExecutionPolicy;
+  trial_ordinal?: number;
 }
 
 export interface AssertionResult {

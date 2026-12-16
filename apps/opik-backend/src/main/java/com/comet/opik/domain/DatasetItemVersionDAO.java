@@ -1773,7 +1773,14 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         'Tuple(value String, passed String, reason String)'))) AS assertions_array,
                     arraySort(a -> a.1, groupArray(tuple(name, toString(passed), toString(verdict_origin),
                         evaluation_version_id, evaluation_fingerprint, expected_assertions, trial_experiment_id,
-                        trial_dataset_item_id, trial_ordinal, trial_runs, trial_pass_threshold))) AS assertions
+                        trial_dataset_item_id, trial_ordinal, trial_runs, trial_pass_threshold))) AS assertions,
+                    if(notEmpty(assertions) AND notEmpty(assertions[1].8)
+                        AND assertions[1].9 BETWEEN 0 AND toInt64(assertions[1].10) - 1
+                        AND arrayAll(a -> a.4 = :versionId AND a.7 = assertions[1].7
+                            AND a.8 = assertions[1].8 AND a.9 = assertions[1].9
+                            AND a.10 = assertions[1].10, assertions),
+                        tuple(assertions[1].7, assertions[1].8, assertions[1].9),
+                        tuple('', '', toInt32(-1))) AS trial_identity
                 FROM assertion_results FINAL
                 WHERE workspace_id = :workspace_id
                 AND entity_type = 'trace'
@@ -2285,7 +2292,13 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         ei.metadata,
                         di.description,
                         ei.execution_policy,
-                        <if(pair)> arp.assertions_array <else> ei.assertions_array <endif>
+                        <if(pair)>
+                        arp.assertions_array,
+                        if(arp.trial_identity.1 = toString(ei.experiment_id)
+                            AND arp.trial_identity.2 IN (toString(ei.dataset_item_id),
+                                toString(ei.stable_dataset_item_id), toString(di.row_id)),
+                            arp.trial_identity.3, toInt32(-1))
+                        <else> ei.assertions_array <endif>
                     )) AS experiment_items_array
                 FROM (
                     SELECT
@@ -2313,6 +2326,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         eia.execution_policy AS execution_policy,
                         eia.assertions_array AS assertions_array
                         <if(pair)>
+                        , eia.dataset_item_id AS dataset_item_id
                         , (1
                             <if(experiment_item_filters)> AND <experiment_item_filters> <endif>
                             <if(feedback_scores_filters_agg)> AND <feedback_scores_filters_agg> <endif>
@@ -2435,6 +2449,12 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                         di.description,
                         ei.execution_policy,
                         arp.assertions_array
+                        <if(pair)>
+                        , if(arp.trial_identity.1 = toString(ei.experiment_id)
+                            AND arp.trial_identity.2 IN (toString(ei.dataset_item_id),
+                                toString(ei.stable_dataset_item_id), toString(di.row_id)),
+                            arp.trial_identity.3, toInt32(-1))
+                        <endif>
                     )) AS experiment_items_array
                 FROM experiment_items_for_display AS ei
                 LEFT JOIN dataset_items_resolved AS di ON di.id = ei.stable_dataset_item_id
@@ -4412,7 +4432,7 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
                             Long position = row.get("page_position", Long.class);
                             var item = position == null || position == 0
                                     ? null
-                                    : DatasetItemResultMapper.buildItemFromRow(row, metadata);
+                                    : DatasetItemResultMapper.buildItemFromRow(row, metadata, true);
                             return new PairItemRow(item, counts, row.get("page_total", Long.class));
                         }))
                         .collectList();

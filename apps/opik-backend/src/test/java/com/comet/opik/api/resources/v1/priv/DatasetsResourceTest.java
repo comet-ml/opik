@@ -12679,6 +12679,12 @@ class DatasetsResourceTest {
                     .path(datasetId.toString()).path("items/experiments/pair")
                     .queryParam("baseline_experiment_id", baseline)
                     .queryParam("candidate_experiment_id", candidate);
+            try (var response = pair.queryParam("view", "unsupported").request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+                assertThat(response.getStatus()).isEqualTo(400);
+            }
             var all = getPair(pair.queryParam("size", 1), workspaceName, apiKey);
             assertThat(all.path("total").asLong()).isEqualTo(3);
             assertThat(all.path("counts").path("new_failures").asLong()).isEqualTo(1);
@@ -12693,13 +12699,19 @@ class DatasetsResourceTest {
             var matchedCase = matching.path("content").get(0);
             assertThat(matchedCase.path("id").asText()).isEqualTo(regression.id().toString());
             var verdicts = new ArrayList<Boolean>();
+            var candidateTrialVerdicts = new HashMap<Integer, Boolean>();
             for (var run : matchedCase.path("experiment_items")) {
                 var assertions = run.path("assertion_results");
                 assertThat(assertions.size()).isEqualTo(1);
                 assertThat(assertions.get(0).path("value").asText()).isEqualTo("accuracy");
-                verdicts.add(assertions.get(0).path("passed").asBoolean());
+                var passed = assertions.get(0).path("passed").asBoolean();
+                verdicts.add(passed);
+                if (candidate.toString().equals(run.path("experiment_id").asText())) {
+                    candidateTrialVerdicts.put(run.path("trial_ordinal").asInt(-1), passed);
+                }
             }
             assertThat(verdicts).containsExactlyInAnyOrder(true, true, true, false);
+            assertThat(candidateTrialVerdicts).containsExactlyInAnyOrderEntriesOf(Map.of(0, false, 1, true));
             assertThat(matchedCase.toString()).doesNotContain("verdict_origin", "evaluation_fingerprint");
 
             var details = getPair(pair.queryParam("view", "new_failures")
