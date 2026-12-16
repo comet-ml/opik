@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Stream;
 
 import static org.awaitility.Awaitility.await;
@@ -44,9 +46,9 @@ import static org.awaitility.Awaitility.await;
  * migration, parameter, image or server config gives a new file and a real replay. When a file does not work, the
  * server is emptied, the changelog replays and the file saved after it replaces the old one.
  * <p>
- * Test JVMs can share the directory: a save renames a whole file into place, and one JVM at a time migrates a server
- * for each key, so two JVMs on one reused server do not both load the schema, and a JVM waiting on another one's replay
- * then loads its file. A server that is not empty always replays, and so does every server with
+ * Test JVMs can share the directory: a save renames a whole file into place. One thread of one JVM at a time migrates
+ * each server, under a lock named after its address, so two runs on one reused server do not both load the schema, and
+ * different servers do not wait on each other. A server that is not empty always replays, and so does every server with
  * {@code -Dopik.test.schemaSnapshot=false}. {@code -Dopik.test.schemaSnapshotDir} sets the directory, by default
  * {@code opik-test-clickhouse-schema} under {@code java.io.tmpdir}.
  */
@@ -70,11 +72,17 @@ public class ClickHouseSchemaSnapshot {
     /** Created after the tables they read from or write to, and after those tables got their rows. */
     private static final Set<String> LATE_ENGINES = Set.of("Distributed", "Dictionary", "View", "MaterializedView");
     /**
-     * A stalled server fails the setup within a minute, not at the CI job timeout. A statement waits as long as on the
-     * Liquibase JDBC path; no statement of a saved schema comes near it.
+     * A stalled server fails the setup in about a minute, not at the CI job timeout. A statement waits as long as on
+     * the Liquibase JDBC path; no statement of a saved schema comes near it.
      */
     private static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(30);
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    /** Outside the snapshot directory: runs with different directories can still share a reused server. */
+    private static final Path LOCK_DIRECTORY = Path.of(System.getProperty("java.io.tmpdir"),
+            "opik-test-clickhouse-locks");
+    /** A run stopped while it holds the lock (a breakpoint, a suspended process) does not stop the others for good. */
+    private static final Duration LOCK_WAIT = Duration.ofMinutes(5);
+    private static final ConcurrentMap<String, Object> SERVER_MONITORS = new ConcurrentHashMap<>();
 
     /** Runs {@code changelog} on the server. An empty server first gets the saved schema, when there is one. */
     static void migrate(ClickHouseContainer container, Runnable changelog) {
@@ -87,39 +95,49 @@ public class ClickHouseSchemaSnapshot {
     }
 
     /**
-     * {@link #migrate(ClickHouseContainer, Runnable)} with the snapshot in {@code file}, holding a lock on it for this
-     * JVM and the others. Without the lock, the changelog runs and no snapshot is read or saved.
+     * {@link #migrate(ClickHouseContainer, Runnable)} with the snapshot in {@code file}, holding the lock of the server
+     * against the other threads and JVMs. Without the lock, the changelog runs and no snapshot is read or saved.
      */
     public static void migrate(ClickHouseContainer container, Path file, Runnable changelog) {
-        synchronized (ClickHouseSchemaSnapshot.class) {
-            try (FileChannel lock = lock(file)) {
+        String server = "opik-test-clickhouse-%s-%d".formatted(container.getHost(), container.getMappedPort(8123));
+        synchronized (SERVER_MONITORS.computeIfAbsent(server, name -> new Object())) {
+            try (FileChannel lock = lock(LOCK_DIRECTORY.resolve(server + ".lock"))) {
                 if (lock != null && isEmpty(container)) {
                     migrateEmpty(container, file, changelog);
                 } else {
                     changelog.run();
                 }
             } catch (IOException exception) {
-                log.warn("Could not release the lock of the saved ClickHouse schema, file '{}'", file, exception);
+                log.warn("Could not release the ClickHouse server lock, server '{}'", server, exception);
             }
         }
     }
 
-    /** Null when the lock cannot be taken. Closing the channel releases it. */
-    private static FileChannel lock(Path file) {
-        Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+    /** Null when the lock cannot be taken within {@link #LOCK_WAIT}. Closing the channel releases it. */
+    private static FileChannel lock(Path lockFile) {
         try {
             Files.createDirectories(lockFile.getParent());
             FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             try {
-                channel.lock();
+                long deadline = System.nanoTime() + LOCK_WAIT.toNanos();
+                while (channel.tryLock() == null) {
+                    if (System.nanoTime() > deadline) {
+                        throw new IOException("Another run held the lock for longer than '%s'".formatted(LOCK_WAIT));
+                    }
+                    Thread.sleep(200);
+                }
                 return channel;
             } catch (IOException | RuntimeException exception) {
                 channel.close();
                 throw exception;
+            } catch (InterruptedException exception) {
+                channel.close();
+                Thread.currentThread().interrupt();
+                throw new IOException(exception);
             }
         } catch (IOException exception) {
-            log.warn("Could not lock the saved ClickHouse schema, replaying the changelog, file '{}'", lockFile,
-                    exception);
+            log.warn("Could not lock the ClickHouse server, running the changelog without the saved schema, file '{}'",
+                    lockFile, exception);
             return null;
         }
     }
@@ -263,6 +281,7 @@ public class ClickHouseSchemaSnapshot {
     }
 
     private static String run(ClickHouseContainer container, String statement) {
+        // The timeout ends at the response headers: wait_end_of_query=1 holds them until the statement ends
         var request = HttpRequest
                 .newBuilder(URI.create("http://%s:%d/?wait_end_of_query=1"
                         .formatted(container.getHost(), container.getMappedPort(8123))))
