@@ -9,7 +9,7 @@ og:title: Define Metrics for Optimization - Opik
 title: Define metrics
 ---
 
-Metrics drive optimizer decisions. This guide highlights the fastest way to pick proven presets from Opik’s evaluation catalog, then shows how to extend them when your use case demands it. If you need the full theory, see [Evaluation concepts](/evaluation/concepts) and the [metrics overview](/evaluation/metrics/overview).
+Metrics drive optimizer decisions. This guide highlights the fastest way to pick proven presets from Opik’s evaluation catalog, then shows how to extend them when your use case demands it. If you need the full theory, see [Evaluation overview](/evaluation/overview) and the [metrics overview](/evaluation/metrics/overview).
 
 ## Metric anatomy
 
@@ -103,7 +103,7 @@ For a working end-to-end example in the repository, see:
 | Factual QA | `LevenshteinRatio` or `ExactMatch` | Works with text-only datasets; deterministic and low cost. |
 | Retrieval / grounding | `AnswerRelevance` | Pass reference context via `context=[item["answer"]]` or retrieved docs. |
 | Safety | `Moderation` or custom LLM-as-a-judge | Combine with `MultiMetricObjective` to gate unsafe answers. |
-| Multi-turn trajectories | [Agent trajectory evaluator](/evaluation/advanced/evaluate_agent_trajectory) | Scores complete conversations, not just final outputs. |
+| Multi-turn trajectories | [Agent trajectory evaluator](/evaluation/score-agents#score-agent-trajectories) | Scores complete conversations, not just final outputs. |
 
 Reuse these heuristics before writing custom metrics—most are already imported in `opik.evaluation.metrics`.
 

@@ -1,0 +1,37 @@
+---
+title: Compare experiments
+headline: Compare experiments | Opik Documentation
+og:title: Compare experiments - Opik
+og:description: Compare two or more experiments side by side to see which cases improved and which regressed
+og:site_name: Opik Documentation
+---
+
+Compare experiments to see what a change did: which items now pass or score higher, and which items got worse. You can compare experiments that ran on the same dataset or the same test suite.
+
+## Open the comparison
+
+1. Open your project and go to the **Experiments** page.
+2. Select two or more experiments that ran on the same dataset or test suite.
+3. Click **Compare**.
+
+To add experiments to a comparison that is open, click **Compare** at the top of the page and select the experiments.
+
+<Frame>
+  <img src="/img/v2/evaluation/experiments-comparison.png" alt="Two test suite experiments compared side by side" />
+</Frame>
+
+## Read the comparison
+
+The comparison page has these tabs:
+
+- **Results**: Each dataset item or test item in a row, with the output and the scores of each experiment side by side. Click a row to see the full input, output and trace.
+- **Configuration**: The `experiment_config` of each experiment side by side, for example the model and the prompt.
+- **Feedback scores**: The scores of each experiment, metric by metric. Benchmark experiments only.
+- **Insights**: Charts that compare the scores of the experiments. Benchmark experiments only.
+- **Logs**: The traces that the experiments logged.
+
+## Next steps
+
+- [Read results with the SDK](/evaluation/read-experiment-results): Check scores in your own code
+- [Track a test case across experiments](/evaluation/test-case-history): Follow one item through every experiment
+- [Add scores to an existing experiment](/evaluation/score-agents#add-scores-to-an-existing-experiment): Score the experiments with a new metric before you compare them

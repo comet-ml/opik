@@ -1,0 +1,65 @@
+---
+title: Benchmarking agents
+headline: Benchmarking agents | Opik Documentation
+og:title: Benchmarking agents - Opik
+og:description: Use Opik datasets and metrics to measure the quality of your agent, compare models and prompts, and track scores over time
+og:site_name: Opik Documentation
+---
+
+A benchmark gives you a number for the quality of your agent. You run your agent on a dataset, metrics give a score to each output, and Opik records the result as an experiment. Compare experiments to choose the best model, prompt or configuration with data, not with a guess.
+
+<Frame>
+  <img src="/img/production/dashboard_insights_experiment.png" alt="The Insights tab of the experiment comparison page, with a radar chart and a bar chart of the scores of four experiments" />
+</Frame>
+
+## Why benchmark your agent
+
+- **Measure quality with numbers.** Score each output for hallucination, answer relevance, correctness or any other quality that matters to you, and see the average for each experiment.
+- **Compare on the same data.** Run two models or two prompts on the same dataset, and compare the scores side by side.
+- **Use the metrics that fit your agent.** Opik has heuristic metrics and LLM judges. You can also write your own judge and align it with human scores.
+- **Reproduce each result.** Each experiment records the dataset version, the prompt and the configuration that produced its scores.
+
+## Run it from your coding assistant or Ollie
+
+Your coding assistant can build and run benchmarks for you. The `opik configure` command installs the [MCP server](/mcp-server) and the Opik skills. Then you can ask, for example:
+
+- *"Build an Opik dataset of 50 test cases for this agent from the production traces in the my-agent project. Choose metrics that fit what the agent does."*
+- *"Benchmark my agent on the travel-qa dataset with gpt-4o-mini and with claude-sonnet-4-5. Tell me which model has the better hallucination and answer relevance scores."*
+- *"Evaluate my agent on the travel-qa dataset, then change the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment."*
+- *"Add an answer relevance score to my last experiment, without running the agent again."*
+
+In the Opik UI, ask [Ollie](/tracing/debug-agents):
+
+- *"Compare the last two experiments on the travel-qa dataset and show me the items where the score dropped the most."*
+- *"Show me the dataset for the last experiment."*
+
+## How it works
+
+1. [Prepare a dataset](/evaluation/prepare-dataset): Collect test cases from production traces, files or the UI, and expand them with AI.
+2. [Run a benchmark](/evaluation/run-benchmark): Run your agent on the dataset and score each output with [metrics](/evaluation/metrics/overview).
+3. [Score agents](/evaluation/score-agents): Score the steps that your agent takes, add scores for the whole experiment, or add new scores to an experiment that already ran.
+4. [Compare experiments](/evaluation/compare-experiments): Compare the scores of two or more experiments.
+
+## Monitor it
+
+Follow your scores from one experiment to the next, and in production:
+
+- **Dashboards:** Add an [experiment metrics](/tracing/dashboards/dashboards#experiment-metrics) line chart or a [leaderboard](/tracing/dashboards/dashboards#leaderboard) to a dashboard. Filter them on your dataset, and group them by a configuration key such as `model`.
+- **Custom widgets:** Describe a chart to Ollie, for example *"Average hallucination score per experiment on the travel-qa dataset"*, and add it to a dashboard as a [custom widget](/tracing/dashboards/custom_widgets).
+- **Production:** Score production traces with the same metrics as [online evaluation rules](/production/online-evaluation/rules), so you see if the quality in production stays at the level of your benchmark.
+
+<Frame>
+  <img src="/img/production/dashboard_widget_leaderboard.png" alt="A leaderboard widget ranking six experiments by correctness" />
+</Frame>
+
+Example prompts to monitor your benchmark:
+
+- To your coding assistant: *"Compare my last experiment on the travel-qa dataset with the best experiment on that dataset. Tell me which metrics dropped and show me the worst items."*
+- To your coding assistant: *"Create an Opik online evaluation rule that scores 10% of the production traces in the my-agent project for hallucination."*
+- To Ollie: *"Which experiment on the travel-qa dataset has the best correctness score, and what model does it use?"*
+
+## Next steps
+
+- [Prepare a dataset](/evaluation/prepare-dataset): Build your first dataset
+- [Metrics](/evaluation/metrics/overview): See the metrics that Opik has
+- [Testing agents for regressions](/evaluation/regression-testing): Check specific behaviors with pass or fail

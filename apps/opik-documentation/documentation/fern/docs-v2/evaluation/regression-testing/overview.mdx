@@ -1,0 +1,65 @@
+---
+title: Testing agents for regressions
+headline: Testing agents for regressions | Opik Documentation
+og:title: Testing agents for regressions - Opik
+og:description: Use Opik test suites to check that each change to your agent keeps the behaviors that already work, and track the pass rate over time
+og:site_name: Opik Documentation
+---
+
+A change to a prompt, a model or a tool can fix one case and break another. A test suite holds the cases that your agent must keep getting right. Run it after each change, and you know in minutes if the change broke a behavior that used to work.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-ui.png" alt="A test suite with its items and the Add Item panel with assertions and pass criteria" />
+</Frame>
+
+## Why use a test suite
+
+- **Write checks in plain language.** Each assertion is a sentence, for example *"The response does not invent a refund policy"*. An LLM judge checks it, so you write no scoring code.
+- **Get a clear answer.** Each test case passes or fails, and the judge tells you why it failed.
+- **Turn bugs into tests.** Add each failure from production to the suite, so the same bug cannot come back without you knowing.
+- **Handle output that changes from run to run.** Run each test case more than one time, and set how many runs must pass.
+- **Test whole conversations.** A suite can run a simulated user against your agent and check the full conversation.
+
+## Run it from your coding assistant or Ollie
+
+Your coding assistant can build and run test suites for you. Run `opik configure` to install the [MCP server](/mcp-server) and the Opik skills, then give your assistant this prompt:
+
+```text title="Prompt" wordWrap
+Create an Opik test suite for this agent from its recent traces that have errors, with one assertion for each type of failure. Run the suite, then fix the agent until the suite passes. Run the suite again after each change and show me the pass rate.
+```
+
+You can also give the prompt to [Ollie](/tracing/debug-agents) in the Opik UI.
+
+<Frame>
+  <img src="/img/v2/ollie/step-6-eval-verification.png" alt="Ollie running a test suite and showing pass/fail results" />
+</Frame>
+
+## How it works
+
+1. [Create a test suite](/evaluation/create-test-suite): Add test cases from production traces, in the UI, with Ollie or with the SDK.
+2. [Write assertions](/evaluation/write-assertions): Describe what a correct response does, for the whole suite or for one test case.
+3. [Run a test suite](/evaluation/run-test-suite): Run your agent on each test case. Each run creates an experiment with a pass or a fail for each test case.
+4. [Compare experiments](/evaluation/compare-experiments): Compare two runs to see which test cases started to fail.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
+</Frame>
+
+## Monitor it
+
+Each run of a suite is an experiment, so you can follow the pass rate from one change to the next:
+
+- **Dashboards:** Add a **Leaderboard** widget to a [dashboard](/tracing/dashboards/dashboards#leaderboard) and show the **Pass rate** column, filtered on your suite.
+- **History of a test case:** [Track a test case across experiments](/evaluation/test-case-history) to see when it started to fail.
+
+Example prompts to monitor your suite:
+
+- To your coding assistant: *"Compare the last two runs of the customer-support-qa suite. List the test cases that passed before and fail now."*
+- To your coding assistant: *"Add a CI step that runs the customer-support-qa suite on each pull request and fails the build when the pass rate is below 90%."*
+- To Ollie: *"Which test cases in the customer-support-qa suite failed in each of the last 5 runs?"*
+
+## Next steps
+
+- [Create a test suite](/evaluation/create-test-suite): Build your first suite
+- [Test multi-turn conversations](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a simulated user
+- [Benchmarking agents](/evaluation/benchmarking): Measure quality with scores instead of pass or fail

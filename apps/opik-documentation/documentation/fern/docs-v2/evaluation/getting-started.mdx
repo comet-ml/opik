@@ -1,189 +1,227 @@
 ---
-headline: Getting Started with Evaluation
-og:description: Get started evaluating your LLM application with Opik using Test
-  Suites or dataset-driven metrics
+headline: Evaluation quickstart | Opik Documentation
+og:description: Run your first evaluation in Opik. Test your agent for regressions
+  with a test suite, or benchmark it on a dataset with metrics.
 og:site_name: Opik Documentation
-og:title: Getting Started with Evaluation — Opik
-title: Getting started with Evaluation
+og:title: Evaluation quickstart - Opik
+title: Evaluation quickstart
 ---
 
-Opik provides two approaches to evaluation. Choose the one that fits your use case:
+Start from the question you want to answer about your agent:
 
-- **Test Suites**: Define assertions in natural language and let an LLM judge test them. Best for pass/fail behavioral testing.
-- **Datasets & Metrics**: Score outputs against a dataset using quantitative metrics. Best for measuring quality across many traces.
+| Your goal | Use | You get |
+|---|---|---|
+| Check that a change did not break your agent | [A test suite](#test-your-agent-for-regressions) | Pass or fail for each test case |
+| Measure how well your agent performs, or compare models and prompts | [A dataset and metrics](#benchmark-your-agent) | A score for each metric |
 
-## Quick start
+You can use both on the same agent. Both examples below test the same support agent, so you can compare the two approaches.
 
-<Tabs>
-  <Tab title="Test Suites">
-    Test Suites let you define expected behaviors as natural-language assertions and run them
-    against your agent. An LLM judge checks each assertion automatically.
+## Before you start
 
-    <CodeBlocks>
-      ```python title="Python" wordWrap
-      import opik
-      from openai import OpenAI
-      from opik.integrations.openai import track_openai
+Install the Opik SDK and the OpenAI SDK, then connect the Opik SDK to your Opik instance:
 
-      openai_client = track_openai(OpenAI())
-      opik_client = opik.Opik()
+<CodeBlocks>
+  ```bash title="Python"
+  pip install "opik[evaluation]" openai
+  opik configure
+  ```
 
-      # Create a suite with assertions
-      suite = opik_client.get_or_create_test_suite(
-          name="my-agent-tests",
-          project_name="my-agent",
-          global_assertions=[
-              "The response directly addresses the user's question",
-              "The response is concise (3 sentences or fewer)",
+  ```bash title="Typescript"
+  npm install opik openai
+  npx opik-ts configure
+  ```
+</CodeBlocks>
+
+The examples call OpenAI, so set the `OPENAI_API_KEY` environment variable.
+
+## Test your agent for regressions
+
+Use a test suite when you know how your agent must behave and you want to check that each change keeps that behavior. You write the expected behavior as assertions in plain language. An LLM judge checks each assertion and gives a pass or a fail.
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  import opik
+  from openai import OpenAI
+  from opik.integrations.openai import track_openai
+
+  openai_client = track_openai(OpenAI())
+  opik_client = opik.Opik()
+
+  # The behavior you expect, checked for every test case
+  suite = opik_client.get_or_create_test_suite(
+      name="my-agent-tests",
+      project_name="my-agent",
+      global_assertions=[
+          "The response directly addresses the user's question",
+          "The response is concise (3 sentences or fewer)",
+      ],
+      global_execution_policy={"runs_per_item": 2, "pass_threshold": 2},
+  )
+
+  # The test cases
+  suite.insert([
+      {"data": {"question": "How do I create a new project?", "context": "Go to Dashboard and click 'New Project'."}},
+      {"data": {"question": "What are the pricing tiers?", "context": "Free ($0/month), Pro ($29/month), Enterprise (custom)."}},
+  ])
+
+  # Your agent
+  def task(item):
+      response = openai_client.chat.completions.create(
+          model="gpt-4o-mini",
+          messages=[
+              {"role": "system", "content": "Answer based ONLY on the provided context."},
+              {"role": "user", "content": f"Question: {item['question']}\n\nContext:\n{item['context']}"},
           ],
-          global_execution_policy={"runs_per_item": 2, "pass_threshold": 2},
       )
+      return {"input": item, "output": response.choices[0].message.content}
 
-      # Add test cases
-      suite.insert([
-          {"data": {"question": "How do I create a new project?", "context": "Go to Dashboard and click 'New Project'."}},
-          {"data": {"question": "What are the pricing tiers?", "context": "Free ($0/month), Pro ($29/month), Enterprise (custom)."}},
-      ])
+  result = opik.run_tests(test_suite=suite, task=task)
+  print(f"Pass rate: {result.pass_rate:.0%}")
+  ```
 
-      # Define the task
-      def task(item):
-          response = openai_client.chat.completions.create(
-              model="gpt-4o-mini",
-              messages=[
-                  {"role": "system", "content": "Answer based ONLY on the provided context."},
-                  {"role": "user", "content": f"Question: {item['question']}\n\nContext:\n{item['context']}"},
-              ],
-          )
-          return {"input": item, "output": response.choices[0].message.content}
+  ```ts title="Typescript" wordWrap
+  import { Opik, TestSuite, runTests } from "opik";
+  import OpenAI from "openai";
 
-      # Run the evaluation
-      result = opik.run_tests(test_suite=suite, task=task)
-      print(f"Pass rate: {result.pass_rate:.0%}")
-      ```
+  const client = new Opik();
+  const openai = new OpenAI();
 
-      ```ts title="Typescript" wordWrap
-      import { Opik, TestSuite, runTests } from "opik";
-      import OpenAI from "openai";
+  // The behavior you expect, checked for every test case
+  const suite = await TestSuite.getOrCreate(client, {
+      name: "my-agent-tests",
+      projectName: "my-agent",
+      globalAssertions: [
+          "The response directly addresses the user's question",
+          "The response is concise (3 sentences or fewer)",
+      ],
+      globalExecutionPolicy: { runsPerItem: 2, passThreshold: 2 },
+  });
 
-      const client = new Opik();
-      const openai = new OpenAI();
+  // The test cases
+  await suite.insert([
+      { data: { question: "How do I create a new project?", context: "Go to Dashboard and click 'New Project'." } },
+      { data: { question: "What are the pricing tiers?", context: "Free ($0/month), Pro ($29/month), Enterprise (custom)." } },
+  ]);
 
-      // Create a suite with assertions
-      const suite = await TestSuite.getOrCreate(client, {
-          name: "my-agent-tests",
-          projectName: "my-agent",
-          globalAssertions: [
-              "The response directly addresses the user's question",
-              "The response is concise (3 sentences or fewer)",
+  // Your agent
+  const task = async (item: Record<string, string>) => {
+      const response = await openai.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [
+              { role: "system", content: "Answer based ONLY on the provided context." },
+              { role: "user", content: `Question: ${item.question}\n\nContext:\n${item.context}` },
           ],
-          globalExecutionPolicy: { runsPerItem: 2, passThreshold: 2 },
       });
+      return { input: item, output: response.choices[0].message.content };
+  };
 
-      // Add test cases
-      await suite.insert([
-          { data: { question: "How do I create a new project?", context: "Go to Dashboard and click 'New Project'." } },
-          { data: { question: "What are the pricing tiers?", context: "Free ($0/month), Pro ($29/month), Enterprise (custom)." } },
-      ]);
+  const result = await runTests({ testSuite: suite, task });
+  console.log(`Pass rate: ${((result.passRate ?? 0) * 100).toFixed(0)}%`);
+  ```
+</CodeBlocks>
 
-      // Define the task
-      const task = async (item: Record<string, string>) => {
+Each run creates an experiment in Opik. The experiment shows which test cases passed, which failed, and why the judge failed each assertion.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
+</Frame>
+
+When you change your agent, run the suite again. When a new bug appears in production, add it to the suite as a test case, so the suite catches it next time.
+
+Next: [Create a test suite](/evaluation/create-test-suite), [Write assertions](/evaluation/write-assertions) and [Run a test suite](/evaluation/run-test-suite).
+
+## Benchmark your agent
+
+Use a benchmark when you want a number for the quality of your agent, for example to choose between two models or two prompts. You run your agent on a dataset, and metrics give a score to each output.
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  import opik
+  from openai import OpenAI
+  from opik.evaluation import evaluate
+  from opik.evaluation.metrics import Hallucination
+  from opik.integrations.openai import track_openai
+
+  openai_client = track_openai(OpenAI())
+  opik_client = opik.Opik()
+
+  # The test cases
+  dataset = opik_client.get_or_create_dataset(name="my-agent-benchmark")
+  dataset.insert([
+      {"input": "How do I create a new project?", "context": ["Go to Dashboard and click 'New Project'."]},
+      {"input": "What are the pricing tiers?", "context": ["Free ($0/month), Pro ($29/month), Enterprise (custom)."]},
+  ])
+
+  # Your agent
+  def task(item):
+      response = openai_client.chat.completions.create(
+          model="gpt-4o-mini",
+          messages=[
+              {"role": "system", "content": "Answer based ONLY on the provided context."},
+              {"role": "user", "content": f"Question: {item['input']}\n\nContext:\n{item['context'][0]}"},
+          ],
+      )
+      return {"output": response.choices[0].message.content}
+
+  # Hallucination reads input and context from the dataset item, and output from the task
+  evaluate(
+      dataset=dataset,
+      task=task,
+      scoring_metrics=[Hallucination()],
+      experiment_name="gpt-4o-mini",
+      project_name="my-agent",
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  import { Opik, evaluate, Hallucination } from "opik";
+  import OpenAI from "openai";
+
+  const client = new Opik();
+  const openai = new OpenAI();
+
+  // The test cases
+  const dataset = await client.getOrCreateDataset("my-agent-benchmark");
+  await dataset.insert([
+      { input: "How do I create a new project?", context: ["Go to Dashboard and click 'New Project'."] },
+      { input: "What are the pricing tiers?", context: ["Free ($0/month), Pro ($29/month), Enterprise (custom)."] },
+  ]);
+
+  // Hallucination reads input and context from the dataset item, and output from the task
+  const result = await evaluate({
+      dataset,
+      task: async (item) => {
           const response = await openai.chat.completions.create({
               model: "gpt-4o-mini",
               messages: [
                   { role: "system", content: "Answer based ONLY on the provided context." },
-                  { role: "user", content: `Question: ${item.question}\n\nContext:\n${item.context}` },
+                  { role: "user", content: `Question: ${item.input}\n\nContext:\n${(item.context as string[])[0]}` },
               ],
           });
-          return { input: item, output: response.choices[0].message.content };
-      };
+          return { output: response.choices[0].message.content };
+      },
+      scoringMetrics: [new Hallucination()],
+      experimentName: "gpt-4o-mini",
+      projectName: "my-agent",
+  });
+  console.log(result.resultUrl);
+  ```
+</CodeBlocks>
 
-      // Run the evaluation
-      const result = await runTests({ testSuite: suite, task });
-      console.log(`Pass rate: ${((result.passRate ?? 0) * 100).toFixed(0)}%`);
-      ```
-    </CodeBlocks>
+Each run creates an experiment in Opik, with the score of each output and the average score for each metric. The `Hallucination` metric gives 1 when the output contains information that is not in the context, and 0 when it does not.
 
-    Each run creates an experiment in the Opik dashboard for easy comparison.
+To compare two versions of your agent, change the agent, for example the model, and run the benchmark again with a different `experiment_name`. Then select the 2 experiments in Opik and click **Compare**.
 
-    <Frame>
-      <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
-    </Frame>
+<Frame>
+  <img src="/img/v2/evaluation/experiments-comparison.png" alt="Two experiments compared side by side" />
+</Frame>
 
-    See the [Building Test Suites](/evaluation/advanced/building-test-suites) guide for the full walkthrough.
-  </Tab>
-  <Tab title="Datasets & Metrics">
-    Dataset-based evaluation scores your agent's outputs using quantitative metrics like
-    hallucination detection, answer relevance, or custom scoring functions.
+Next: [Prepare a dataset](/evaluation/prepare-dataset), [Run a benchmark](/evaluation/run-benchmark), [Score agents](/evaluation/score-agents) and the [Metrics](/evaluation/metrics/overview) section.
 
-    <CodeBlocks>
-      ```python title="Python" wordWrap
-      import opik
-      from opik.evaluation import evaluate
-      from opik.evaluation.metrics import Hallucination
+## Let your coding assistant run evaluations
 
-      opik.configure()
-      client = opik.Opik()
+If you build with an AI coding assistant, it can run both types of evaluation for you. The `opik configure` command installs the [MCP server](/mcp-server) and the Opik skills. Your assistant can then change the code, run the suite or the benchmark, read the results and try again.
 
-      # Create a dataset
-      dataset = client.get_or_create_dataset(name="my-eval-dataset")
-      dataset.insert([
-          {"input": "What is the capital of France?", "expected_output": "Paris"},
-          {"input": "What is 2+2?", "expected_output": "4"},
-      ])
+An example prompt:
 
-      # Define the task
-      def task(item):
-          # Your LLM call here
-          result = call_llm(item["input"])
-          return {"output": result}
-
-      # Run evaluation with metrics
-      evaluate(
-          dataset=dataset,
-          task=task,
-          scoring_metrics=[Hallucination()],
-          experiment_name="my-experiment-v1",
-      )
-      ```
-
-      ```ts title="Typescript" wordWrap
-      import { Opik, evaluate, Hallucination } from "opik";
-
-      const client = new Opik();
-
-      // Create a dataset
-      const dataset = await client.getOrCreateDataset("my-eval-dataset");
-      await dataset.insert([
-          { input: "What is the capital of France?", expectedOutput: "Paris" },
-          { input: "What is 2+2?", expectedOutput: "4" },
-      ]);
-
-      // Run evaluation with metrics
-      await evaluate({
-          dataset,
-          task: async (item) => {
-              const result = await callLlm(item.input);
-              return { output: result };
-          },
-          scoringMetrics: [new Hallucination()],
-          experimentName: "my-experiment-v1",
-      });
-      ```
-    </CodeBlocks>
-
-    See the [Datasets & Experiments](/evaluation/advanced/evaluate_your_llm) guide for the full walkthrough
-    and the [Metrics](/evaluation/metrics/overview) section for all available metrics.
-  </Tab>
-</Tabs>
-
-<Tip>
-  **Recommended if you build with an AI coding assistant.** Either approach can be run by your
-  assistant rather than by you. One command — `opik configure` — installs both the
-  [MCP server](/mcp-server) and the Opik skills, and evaluation becomes part of its development
-  loop: it changes the code, runs the suite or the evaluation, reads the scores, and iterates.
-
-  An example prompt:
-
-  *"Set up an Opik evaluation for this agent, then improve the agent and re-run the evaluation after
-  each change, showing me the scores each time."*
-</Tip>
+*"Set up an Opik evaluation for this agent, then improve the agent and run the evaluation again after each change. Show me the scores each time."*

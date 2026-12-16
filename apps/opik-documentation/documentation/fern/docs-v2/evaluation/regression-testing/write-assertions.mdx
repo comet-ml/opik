@@ -1,0 +1,92 @@
+---
+title: Write assertions
+headline: Write assertions | Opik Documentation
+og:title: Write assertions - Opik
+og:description: Write natural-language assertions for a test suite and set how many runs of each item must pass
+og:site_name: Opik Documentation
+---
+
+An assertion is a natural-language statement about what a correct response does, for example *"The response does not claim that Kubernetes is supported"*. An LLM judge reads the `input` and `output` of each run and decides whether every assertion holds.
+
+## Suite-level and item-level assertions
+
+- **Suite-level assertions** apply to every test item. Use them for the quality bars that every response must meet.
+- **Item-level assertions** apply only to one test item, in addition to the suite-level assertions. Use them for the behavior that a specific case checks.
+
+Set the suite-level assertions when you [create the suite](/evaluation/create-test-suite#create-a-suite), and the item-level assertions when you [add the items](/evaluation/create-test-suite#add-test-items).
+
+## Execution policies
+
+Execution policies control how many times each item is run and how many must pass. This is useful for handling non-deterministic LLM outputs. By default, each item runs once and must pass once (`runs_per_item: 1`, `pass_threshold: 1`); the examples on this page raise both.
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite = opik_client.get_or_create_test_suite(
+      name="flaky-output-tests",
+      global_assertions=["Response follows the expected format"],
+      global_execution_policy={"runs_per_item": 3, "pass_threshold": 2},
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  const suite = await TestSuite.getOrCreate(client, {
+    name: "flaky-output-tests",
+    globalAssertions: ["Response follows the expected format"],
+    globalExecutionPolicy: { runsPerItem: 3, passThreshold: 2 },
+  });
+  ```
+</CodeBlocks>
+
+**Pass/fail logic:**
+- A **run** passes if all its assertions pass
+- An **item** passes if `runs_passed >= pass_threshold`
+- The **pass rate** is the ratio of passed items to total items. A pass rate of `1.0` means every item passed; `0.0` means none did
+
+You can also override the policy for individual items:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite.insert([{
+      "data": {"question": "Is my account compromised?", "context": "..."},
+      "assertions": ["Response treats the concern with urgency"],
+      "execution_policy": {"runs_per_item": 5, "pass_threshold": 4},
+  }])
+  ```
+
+  ```ts title="Typescript" wordWrap
+  await suite.insert([{
+    data: { question: "Is my account compromised?", context: "..." },
+    assertions: ["Response treats the concern with urgency"],
+    executionPolicy: { runsPerItem: 5, passThreshold: 4 },
+  }]);
+  ```
+</CodeBlocks>
+
+## Update assertions and the execution policy
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite.update_test_settings(
+      global_assertions=[
+          "The response is grounded in the provided context",
+          "The response is concise",
+      ],
+      global_execution_policy={"runs_per_item": 5, "pass_threshold": 3},
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  await suite.updateTestSettings({
+    globalAssertions: [
+      "The response is grounded in the provided context",
+      "The response is concise",
+    ],
+    globalExecutionPolicy: { runsPerItem: 5, passThreshold: 3 },
+  });
+  ```
+</CodeBlocks>
+
+## Next steps
+
+- [Run a test suite](/evaluation/run-test-suite): Run your agent on the suite and choose the judge model
+- [Create a test suite](/evaluation/create-test-suite): Add more test items

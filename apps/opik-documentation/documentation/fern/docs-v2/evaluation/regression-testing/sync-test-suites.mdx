@@ -1,14 +1,14 @@
 ---
-headline: Sync test suites from a file
+headline: Keep test suites in your repository | Opik Documentation
 og:description: Keep the test cases of a test suite in a JSON or YAML file next
   to your agent code, and sync the suite with the file before each run.
 og:site_name: Opik Documentation
-og:title: Sync test suites from a file - Opik
+og:title: Keep test suites in your repository - Opik
 subtitle: Keep your test cases in a file next to your code
-title: Sync test suites from a file
+title: Keep test suites in your repository
 ---
 
-You can keep the test cases of a [test suite](/evaluation/advanced/building-test-suites) in a JSON or
+You can keep the test cases of a [test suite](/evaluation/create-test-suite) in a JSON or
 YAML file next to your agent code. You then change test cases in the same pull request as the code, and
 `suite.sync` makes the suite match the file before each run.
 
@@ -69,7 +69,7 @@ suite.sync(
 `sync` matches the test cases of the suite and the file on their `data`:
 
 - A test case with the same `data` keeps its id, so its
-  [experiment history](/evaluation/advanced/test_case_history) continues. Its assertions,
+  [experiment history](/evaluation/test-case-history) continues. Its assertions,
   description and execution policy are updated if they changed.
 - A test case with new or changed `data` is added as a new test case.
 - A test case that is no longer in the file is deleted.
@@ -79,6 +79,6 @@ All changes go into one new suite version, and no version is created when nothin
 
 ## Next steps
 
-- [Building test suites](/evaluation/advanced/building-test-suites)
+- [Create a test suite](/evaluation/create-test-suite)
 - [Evaluate multi-turn agents](/evaluation/evaluate_multi_turn_agents)
-- [Manage datasets](/evaluation/advanced/manage_datasets)
+- [Create a dataset](/evaluation/prepare-dataset#create-a-dataset)

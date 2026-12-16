@@ -1,0 +1,79 @@
+---
+title: Read results with the SDK
+headline: Read results with the SDK | Opik Documentation
+og:title: Read results with the SDK - Opik
+og:description: Read the scores and items of an experiment from the Python and TypeScript SDKs
+og:site_name: Opik Documentation
+---
+
+Read the results of an experiment in your own code, for example to check a score in CI or to build a report.
+
+## Aggregate the scores of an evaluation
+
+The `evaluate` function returns an `EvaluationResult` object that contains the evaluation results.
+You can create aggregated statistics for each metric by calling its `aggregate_evaluation_scores` method:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+    evaluation = evaluate(
+        experiment_name="My experiment",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+    )
+
+    # Retrieve and print the aggregated scores statistics (mean, min, max, std) per metric
+    scores = evaluation.aggregate_evaluation_scores()
+    for metric_name, statistics in scores.aggregated_scores.items():
+        print(f"{metric_name}: {statistics}")
+
+    ```
+
+</CodeBlocks>
+
+Aggregated statistics can help analyze evaluation results and are useful for comparing the
+performance of different models or different versions of the same model, for example.
+
+## Read a logged experiment
+
+You can access all the experiments logged to the platform from the SDK with the
+`get experiment by name` methods:
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" wordWrap
+    import { Opik } from "opik";
+
+    const client = new Opik({
+        apiKey: "your-api-key",
+        apiUrl: "https://www.comet.com/opik/api",
+        projectName: "your-project-name",
+        workspaceName: "your-workspace-name",
+    });
+    const experiments = await client.getExperimentsByName("My experiment");
+
+    // Access the first experiment content
+    const items = await experiments[0].getItems();
+    console.log(items);
+    ```
+
+    ```python title="Python" language="python" wordWrap
+    import opik
+
+    # Get the experiment
+    opik_client = opik.Opik()
+    experiments = opik_client.get_experiments_by_name("My experiment")
+
+    # Access the first experiment content
+    items = experiments[0].get_items()
+    print(items)
+    ```
+
+</CodeBlocks>
+
+
+````
+
+## Next steps
+
+- [Export experiment results](/evaluation/export-experiment-results): Download an experiment as a CSV file
+- [Track a test case across experiments](/evaluation/test-case-history): Follow one item through every experiment

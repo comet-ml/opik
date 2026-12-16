@@ -1,0 +1,645 @@
+---
+title: Score agents
+headline: Score agents | Opik Documentation
+og:title: Score agents - Opik
+og:description: Score the trajectory of your agent, compute experiment-level scores and add new scores to an experiment that has already run
+og:site_name: Opik Documentation
+---
+
+Metrics give a score to each output when a benchmark runs. This page shows how to score the steps that your agent takes, how to add scores for the whole experiment, and how to add scores after the experiment has run.
+
+<Note>
+  Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project.
+</Note>
+
+- [Score agent trajectories](#score-agent-trajectories)
+- [Compute experiment-level scores](#compute-experiment-level-scores)
+- [Add scores to an existing experiment](#add-scores-to-an-existing-experiment)
+
+## Score agent trajectories
+
+To score an agent, checking the final output is not enough. You also need to score the
+**trajectory**: the steps your agent takes to reach an answer, including tool selection, reasoning
+chains and intermediate decisions.
+
+Agent trajectory evaluation helps you catch tool selection errors, identify inefficient reasoning
+paths, and optimize agent behavior before it reaches production.
+
+<Frame>
+  <img
+  src="/img/evaluation/agent_trajectory.png"
+  alt="Agent trajectory showing multiple steps and tool calls"
+  caption="Agent trajectory showing multiple steps and tool calls"
+  />
+</Frame>
+
+
+### Prerequisites
+
+Before evaluating agent trajectories, you need:
+
+1. **Opik SDK installed and configured** — See [Quickstart](/quickstart) for setup
+2. **Agent with observability enabled** — Your agent must be instrumented with Opik tracing
+3. **Test dataset** — Examples with expected agent behavior
+
+If your agent isn't traced yet, see [Log Traces](/tracing/advanced/log_traces) to add observability first.
+
+#### Installing the Opik SDK
+
+To install the Opik Python SDK you can run the following command:
+
+```bash wordWrap
+pip install opik
+```
+
+Then you can configure the SDK by running the following command:
+
+```bash wordWrap
+opik configure
+```
+
+This will prompt you for your API key and workspace or your instance URL if you are self-hosting.
+
+#### Adding observability to your agent
+
+In order to be able to evaluate the agent's trajectory, you need to add tracing to your agent. This
+will allow us to capture the agent's trajectory and evaluate it.
+
+<CodeBlocks>
+    ```python title="LangChain" language="python" {2,4,22} maxLines=25 wordWrap
+    from langchain.agents import create_agent
+    from opik.integrations.langchain import OpikTracer
+
+    opik_tracer = OpikTracer()
+
+    def get_weather(city: str) -> str:
+        """Get weather for a given city."""
+        return f"It's always sunny in {city}!"
+
+    agent = create_agent(
+        model="openai:gpt-4o",
+        tools=[get_weather],
+        system_prompt="You are a helpful assistant"
+    )
+
+    # Run the agent
+    agent.invoke(
+        {"messages": [{
+            "role": "user",
+            "content": "what is the weather in sf"
+        }]},
+        config={"callbacks": [opik_tracer]}
+    )
+    ```
+
+    ```python title="OpenAI" language="python" {4,5,7,24,29} maxLines=25 wordWrap
+    import json
+    import openai
+
+    from opik import track
+    from opik.integrations.openai import track_openai
+
+    openai_client = track_openai(openai.OpenAI())
+
+    # Define tools
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get weather for a given city.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                }
+            }
+        }
+    ]
+
+    @track(type="tool")
+    def get_weather(city: str) -> str:
+        """Get weather for a given city."""
+        return f"It's always sunny in {city}!"
+
+    @track
+    def agent_with_tools(user_input: str):
+        messages = [{"role": "user", "content": user_input}]
+
+        while True:
+            response = openai_client.chat.completions.create(
+                model="gpt-4o",
+                messages=messages,
+                tools=tools,
+                tool_choice="auto"
+            )
+
+            if response.choices[0].finish_reason == "tool_calls":
+                messages.append(response.choices[0].message)
+
+                for tool_call in response.choices[0].message.tool_calls:    
+                    tool_name = tool_call.function.name
+                    tool_args = json.loads(tool_call.function.arguments)
+                    tool_result = get_weather(tool_args["city"])
+                    user_input = f"The weather in {tool_args['city']} is {tool_result}"
+
+                    messages.append({
+                        "role": "tool",
+                        "content": tool_result,
+                        "tool_call_id": tool_call.id
+                    })
+            else:
+                break
+            
+        return messages
+    ```
+</CodeBlocks>
+
+<Tip>
+If you're using specific agent frameworks like CrewAI, LangGraph, or OpenAI Agents, check our
+[integrations](/integrations/overview) for framework-specific setup instructions.
+</Tip>
+
+### Evaluating your agent's trajectory
+
+In order to evaluate the agent's trajectory, we will need to create a dataset, define an evaluation
+metric and then run the evaluation.
+
+#### Creating a dataset
+
+We are going to create a dataset with a set of user questions and some expected tools that the
+agent should be calling:
+
+```python wordWrap
+from opik import Opik
+
+client = Opik()
+dataset = client.get_or_create_dataset(name="agent_tool_selection", project_name="my-project")
+dataset.insert([
+    {
+        "input": "What is 25 * 17?",
+        "expected_tool": []
+    },
+    {
+        "input": "What is the weather in SF?",
+        "expected_tool": ["get_weather"]
+    },
+    {
+        "input": "What is the weather in NY?",
+        "expected_tool": ["get_weather"]
+    }
+])
+```
+
+<Tip>
+The format of dataset items is very flexible, you can include any fields you want in each item.
+</Tip>
+
+#### Defining the evaluation metric
+
+In this task, we are going to measure `Strict Tool Adherence` which measures the agent's adherence
+to the expected tools in the same order as they are expected.
+
+The key to this metric is the use of the optional `task_span` parameter, this is available for all
+custom metrics and can be used to access the agent's trajectory:
+
+<CodeBlocks>
+    ```python title="Strict Tool Adherence Metric" maxLines=1000 wordWrap
+    from opik.evaluation.metrics import BaseMetric, score_result
+    from opik.message_processing.emulation.models import SpanModel
+    from typing import List
+
+    class StrictToolAdherenceMetric(BaseMetric):
+        def __init__(self, name: str = "strict_tool_adherence"):
+            self.name = name
+
+        def find_tools(self, task_span):
+            """Find all tool spans in the SpanModel hierarchy."""
+            tools_used = []
+            
+            def extract_tools_from_spans(spans):
+                """Recursively extract tools from spans list."""
+                for span in spans:
+                    # Check if this span is a tool
+                    if span.type == "tool" and span.name:
+                        tools_used.append(span.name)
+                    
+                    # Recursively check nested spans
+                    if span.spans:
+                        extract_tools_from_spans(span.spans)
+            
+            # Start the recursive search from the top level spans
+            if task_span.spans:
+                extract_tools_from_spans(task_span.spans)
+            
+            return tools_used
+
+        def score(self, task_span: SpanModel,
+                  expected_tool: List[str], **kwargs):
+            # Find tool calls in trajectory
+            tool_used = self.find_tools(task_span)
+
+            if tool_used == expected_tool:
+                return score_result.ScoreResult(
+                    value=1.0,
+                    name=self.name,
+                    reason=f"Correct: used {tool_used}"
+                )
+            else:
+                return score_result.ScoreResult(
+                    value=0.0,
+                    name=self.name,
+                    reason=f"Used {tool_used}, expected {expected_tool}"
+                )
+                
+    ```
+
+    ```python title="Tool Adherence Metric" maxLines=1000 wordWrap
+    from opik.evaluation.metrics import BaseMetric, score_result
+    from opik.message_processing.emulation.models import SpanModel
+    from typing import List
+
+    class ToolAdherenceMetric(BaseMetric):
+        def __init__(self, name: str = "tool_adherence"):
+            self.name = name
+
+        def find_tools(self, task_span):
+            """Recursively find all tool spans in the SpanModel hierarchy."""
+            tools_used = []
+            
+            def extract_tools_from_spans(spans):
+                """Recursively extract tools from spans list."""
+                for span in spans:
+                    # Check if this span is a tool
+                    if span.type == "tool" and span.name:
+                        tools_used.append(span.name)
+                    
+                    # Recursively check nested spans
+                    if span.spans:
+                        extract_tools_from_spans(span.spans)
+            
+            # Start the recursive search from the task_span's spans
+            if task_span.spans:
+                extract_tools_from_spans(task_span.spans)
+            
+            return tools_used
+
+        def score(self, task_span: SpanModel,
+                  expected_tool: List[str], **kwargs):
+            # Find tool calls in trajectory
+            tool_used = self.find_tools(task_span)
+
+            if set(tool_used) == set(expected_tool):
+                return score_result.ScoreResult(
+                    value=1.0,
+                    name=self.name,
+                    reason=f"Correct: used {tool_used}"
+                )
+            else:
+                return score_result.ScoreResult(
+                    value=0.0,
+                    name=self.name,
+                    reason=f"Used {tool_used}, expected {expected_tool}"
+                )
+    ```
+</CodeBlocks>
+
+#### Running the evaluation
+
+Let's define our evaluation task that will run our agent and return the assistant's response:
+
+<CodeBlocks>
+    ```python title="LangChain" maxLines=1000 wordWrap
+    def evaluation_task(dataset_item: dict) -> dict:
+        res = agent.invoke(
+            {"messages": [{
+                "role": "user",
+                "content": dataset_item["input"]
+            }]},
+            config={"callbacks": [opik_tracer]}
+        )
+        
+        return {"output": res['messages'][-1].content}
+    ```
+
+    ```python title="OpenAI" maxLines=1000 wordWrap
+    def evaluation_task(dataset_item: dict) -> dict:
+        res = agent_with_tools(dataset_item["input"])
+        return {"output": messages[-1]['content']}
+    ```
+</CodeBlocks>
+
+Now that we have our dataset and metric, we can run the evaluation:
+
+```python title="Running the evaluation" maxLines=1000 wordWrap
+from opik.evaluation import evaluate
+
+# Run the evaluation
+experiment = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[StrictToolAdherenceMetric()],
+    project_name="my-project"
+)
+```
+
+#### Analyzing the results
+
+The Opik experiment dashboard provides a rich set of tools to help you analyze the results of the
+trajectory evaluation.
+
+You can see the results of the evaluation in the Opik UI:
+
+<Frame caption="Experiment results showing tool selection scores">
+    <video
+        src="/img/evaluation/agent_trajectory_4k.mp4"
+        autoPlay
+        muted
+        loop
+        preload="auto"
+        controls
+        playsInline
+        style={{ width: '100%', height: 'auto' }}
+    />
+</Frame>
+
+<Tip>
+If you click on a specific test case row, you can view the full trajectory of the agent's execution
+using the `Trace` button.
+</Tip>
+
+## Compute experiment-level scores
+
+In addition to per-item metrics, you can compute experiment-level aggregate metrics that are calculated across all test results. These experiment scores are displayed in the Opik UI alongside feedback scores and can be used for sorting and filtering experiments.
+
+Experiment scores are computed after all test results are collected. You define experiment score functions that take a list of `TestResult` objects and return a list of `ScoreResult` objects representing aggregate metrics.
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from typing import List
+from opik.evaluation import evaluate, test_result
+from opik.evaluation.metrics import Hallucination, score_result
+
+# Define an experiment score function
+def compute_hallucination_max(
+    test_results: List[test_result.TestResult],
+) -> List[score_result.ScoreResult]:
+    """Compute the maximum hallucination score across all test results."""
+    hallucination_scores = [
+        result.score_results[0].value 
+        for result in test_results 
+        if result.score_results and len(result.score_results) > 0
+    ]
+    
+    if not hallucination_scores:
+        return []
+    
+    return [
+        score_result.ScoreResult(
+            name="hallucination_metric (max)",
+            value=max(hallucination_scores),
+            reason=f"Maximum hallucination score across {len(hallucination_scores)} test cases"
+        )
+    ]
+
+# Run evaluation with experiment scores
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[Hallucination()],
+    experiment_scoring_functions=[compute_hallucination_max],
+    experiment_name="My experiment"
+)
+
+# Access experiment scores from the result
+print(f"Experiment scores: {evaluation.experiment_scores}")
+```
+
+</CodeBlocks>
+
+<Tip>
+Experiment scores are displayed in the Opik UI in the experiments table alongside feedback scores. They can be used for sorting and filtering experiments, making it easy to compare experiments based on aggregate metrics.
+</Tip>
+
+You can define multiple experiment score functions to compute different aggregate metrics:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from typing import List
+from opik.evaluation import evaluate, test_result
+from opik.evaluation.metrics import Equals, score_result
+
+def compute_accuracy_stats(
+    test_results: List[test_result.TestResult],
+) -> List[score_result.ScoreResult]:
+    """Compute accuracy statistics across all test results."""
+    accuracy_scores = [
+        result.score_results[0].value 
+        for result in test_results 
+        if result.score_results and len(result.score_results) > 0
+    ]
+    
+    if not accuracy_scores:
+        return []
+    
+    return [
+        score_result.ScoreResult(
+            name="accuracy (mean)",
+            value=sum(accuracy_scores) / len(accuracy_scores),
+            reason=f"Mean accuracy across {len(accuracy_scores)} test cases"
+        ),
+        score_result.ScoreResult(
+            name="accuracy (min)",
+            value=min(accuracy_scores),
+            reason=f"Minimum accuracy across {len(accuracy_scores)} test cases"
+        ),
+        score_result.ScoreResult(
+            name="accuracy (max)",
+            value=max(accuracy_scores),
+            reason=f"Maximum accuracy across {len(accuracy_scores)} test cases"
+        ),
+    ]
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[Equals()],
+    experiment_scoring_functions=[compute_accuracy_stats],
+    experiment_name="My experiment"
+)
+```
+
+</CodeBlocks>
+
+<Warning>
+Experiment score functions receive all test results after evaluation completes. Make sure your functions handle edge cases like empty test results or missing score values gracefully.
+</Warning>
+
+### Measuring flakiness across trials
+
+LLM applications don't always give the same answer twice. To see how stable a metric is, run each dataset item several times with `trial_count` and add the built-in `flakiness` experiment score function:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import consistency
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[Equals()],
+    trial_count=5,  # run every dataset item 5 times
+    experiment_scoring_functions=[
+        consistency.flakiness(metric_name="equals_metric", threshold=0.5)
+    ],
+    experiment_name="My experiment"
+)
+```
+
+</CodeBlocks>
+
+The arguments are:
+
+- `metric_name`: the name of the score to check. This is the name the metric logs, which is not always its class name: `Equals()` logs `equals_metric`.
+- `threshold` (default `0.5`): a score at or above it counts as a pass, and a score below it as a fail.
+
+It returns two experiment scores:
+
+- `<metric_name>_flaky_item_rate`: the share of dataset items that passed in some trials and failed in others. `0.0` means every item got the same pass or fail result in every trial; `0.25` means a quarter of the items flipped.
+- `<metric_name>_trial_std`: for each item, the standard deviation of the score across its trials, averaged over the items. It shows how much scores move between trials even when they stay on the same side of the threshold.
+
+Failed and non-finite scores are left out, and items with fewer than two usable trials are skipped. If a metric returns several scores with the same name in one trial, that trial counts once, with their mean.
+
+<Note>
+`flakiness` needs `trial_count` of 2 or more. If no item has two usable trials to compare, or no score is named `metric_name`, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment. A run with no test results at all (for example, an empty dataset) produces no experiment scores and no warning.
+</Note>
+
+Only the name and value of each experiment score are logged to the experiment. The details are kept in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `flaky_items`, `skipped_items` and `threshold`:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+for score in evaluation.experiment_scores:
+    print(score.name, score.value, score.metadata)
+```
+
+</CodeBlocks>
+
+<Tip>
+  You can also compute experiment-level scores for an experiment that has already run. See [Add scores to an existing experiment](/evaluation/score-agents#add-scores-to-an-existing-experiment).
+</Tip>
+
+## Add scores to an existing experiment
+
+You can add new scores to an experiment that has already run, without running your application again. Each experiment item links a dataset item to the trace of its run, and the scores of that trace show in the experiment.
+
+### Score with metrics
+
+Use `evaluate_experiment` to run new metrics on the outputs that the experiment already logged:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik import evaluate_experiment
+from opik.evaluation.metrics import Hallucination, Moderation
+
+evaluate_experiment(
+    experiment_name="My experiment",
+    scoring_metrics=[Hallucination(), Moderation()],
+    project_name="my-project",
+)
+```
+</CodeBlocks>
+
+- The metrics receive the dataset item and the task output that the experiment logged. Use `scoring_key_mapping` if the keys do not match the arguments of the metric.
+- A metric with the same name as an existing score replaces the value of that score.
+- Pass `experiment_scoring_functions` to also compute [experiment-level scores](/evaluation/score-agents#compute-experiment-level-scores).
+- Pass `experiment_id` instead of `experiment_name` when more than one experiment has the same name.
+- Items whose task did not complete have no output, so they are not scored.
+- Metrics that use `task_span` are skipped with a warning, because no task runs. Use `evaluate` to compute them.
+
+### Log scores you computed yourself
+
+To add scores from another source, such as human labels or an external tool, read the experiment items and log a feedback score on the trace of each item:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+import opik
+
+def score_output(output: dict) -> float:
+    # Replace with your own scoring logic
+    return float(len(str(output.get("output", ""))))
+
+client = opik.Opik()
+experiment = client.get_experiment_by_name("My experiment", project_name="my-project")
+
+scores = [
+    {
+        "id": item.trace_id,
+        "name": "answer_length",
+        "value": score_output(item.evaluation_task_output or {}),
+        "project_name": "my-project",
+    }
+    for item in experiment.get_items(max_results=None)
+]
+
+client.log_traces_feedback_scores(scores=scores)
+client.flush()
+```
+
+```typescript title="TypeScript" language="typescript" wordWrap
+import { Opik } from "opik";
+
+// Replace with your own scoring logic
+const scoreOutput = (output: unknown): number => JSON.stringify(output ?? "").length;
+
+const client = new Opik();
+const experiment = await client.getExperiment("My experiment", "my-project");
+const items = await experiment.getItems();
+
+client.logTracesFeedbackScores(
+  items.map((item) => ({
+    id: item.traceId,
+    name: "answer_length",
+    value: scoreOutput(item.evaluationTaskOutput),
+    projectName: "my-project",
+  }))
+);
+await client.flush();
+```
+</CodeBlocks>
+
+### Change the experiment name or configuration
+
+You can change the name and the configuration of an experiment from the UI or the SDKs. The configuration is a JSON object, for example the model, the temperature and the prompt template that the experiment used.
+
+In the UI, open the **Experiments** page, click the **...** menu of the experiment and select **Edit**.
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+import opik
+
+client = opik.Opik()
+
+client.update_experiment(
+    id="experiment-id",
+    name="Updated experiment name",
+    experiment_config={"model": "gpt-4o", "temperature": 0.7},
+)
+```
+
+```typescript title="TypeScript" language="typescript" wordWrap
+import { Opik } from "opik";
+
+const client = new Opik();
+
+await client.updateExperiment("experiment-id", {
+  name: "Updated experiment name",
+  experimentConfig: { model: "gpt-4o", temperature: 0.7 },
+});
+```
+</CodeBlocks>
+
+## Next steps
+
+- [Task span metrics](/evaluation/metrics/task_span_metrics): Score the spans inside each trace for advanced trajectory analysis
+- [Compare experiments](/evaluation/compare-experiments): Compare the scores of two or more experiments
+- [Read results with the SDK](/evaluation/read-experiment-results): Read the scores of an experiment in your code

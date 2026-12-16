@@ -16,7 +16,7 @@ metadata:
   twitter:site: "@CometML"
 
 announcement:
-  message: "New! Write simple unit tests and let Opik debug your agents for you. <a href=\"https://www.comet.com/docs/opik/evaluation/advanced/building-test-suites\" rel=\"nofollow\" target=\"_blank\">Here's how</a>"
+  message: "New! Write simple unit tests and let Opik debug your agents for you. <a href=\"https://www.comet.com/docs/opik/evaluation/create-test-suite\" rel=\"nofollow\" target=\"_blank\">Here's how</a>"
 
 title: Opik Documentation
 favicon: img/logo.svg
@@ -411,152 +411,164 @@ navigation:
           - page: Overview
             path: ./docs-v2/evaluation/overview.mdx
             slug: overview
-          - page: Getting started
+          - page: Quickstart
             path: ./docs-v2/evaluation/getting-started.mdx
             slug: getting-started
-          - page: Concepts
-            path: ./docs-v2/evaluation/concepts.mdx
-            slug: concepts
-          - page: Evaluate multi-turn agents
-            path: ./docs-v2/evaluation/evaluate_multi_turn_agents.mdx
-            slug: evaluate_multi_turn_agents
-          - page: Annotation Queues
-            path: ./docs-v2/evaluation/annotation_queues.mdx
-            slug: annotation_queues
-          - section: Advanced
-            slug: /advanced
-            contents:
-              - page: Building Test Suites
-                path: ./docs-v2/evaluation/building_evaluation_suites.mdx
-                slug: building-test-suites
-              - page: Datasets & Experiments
-                path: ./docs-v2/evaluation/advanced/evaluate_your_llm.mdx
-                slug: evaluate_your_llm
-              - page: Resume an interrupted evaluation
-                path: ./docs-v2/evaluation/advanced/resume_evaluations.mdx
-                slug: resume_evaluations
-              - page: Manage datasets
-                path: ./docs-v2/evaluation/advanced/manage_datasets.mdx
-                slug: manage_datasets
-              - page: Sync test suites from a file
-                path: ./docs-v2/evaluation/advanced/sync_test_suites.mdx
-                slug: sync_test_suites
-              - page: Evaluate agent trajectories
-                path: ./docs-v2/evaluation/advanced/evaluate_agent_trajectory.mdx
-                slug: evaluate_agent_trajectory
-              - page: Manually logging experiments
-                path: ./docs-v2/evaluation/advanced/log_experiments_with_rest_api.mdx
-                slug: log_experiments_with_rest_api
-              - page: Exporting experiment results
-                path: ./docs-v2/evaluation/advanced/export_experiment_results.mdx
-                slug: export_experiment_results
-              - page: Fetching a test case's history
-                path: ./docs-v2/evaluation/advanced/test_case_history.mdx
-                slug: test_case_history
-          - section: Metrics
-            slug: /metrics
+          - section: Testing agents for regressions
+            skip-slug: true
             contents:
               - page: Overview
-                path: ./docs-v2/evaluation/metrics/overview.mdx
-                slug: overview
-              - page: Heuristic metrics
-                path: ./docs-v2/evaluation/metrics/heuristic_metrics.mdx
-                slug: heuristic_metrics
-              - page: Hallucination
-                path: ./docs-v2/evaluation/metrics/hallucination.mdx
-                slug: hallucination
-              - page: LLM Juries
-                path: ./docs-v2/evaluation/metrics/llm_juries.mdx
-                slug: llm_juries
-              - page: G-Eval
-                path: ./docs-v2/evaluation/metrics/g_eval.mdx
-                slug: g_eval
-              - page: Conversation-level GEval
-                path: ./docs-v2/evaluation/metrics/g_eval_conversation_metrics.mdx
-                slug: g_eval_conversation_metrics
-              - page: Compliance risk
-                path: ./docs-v2/evaluation/metrics/compliance_risk.mdx
-                slug: compliance_risk
-              - page: Prompt uncertainty
-                path: ./docs-v2/evaluation/metrics/prompt_diagnostics.mdx
-                slug: prompt_diagnostics
-              - page: Moderation
-                path: ./docs-v2/evaluation/metrics/moderation.mdx
-                slug: moderation
-              - page: Meaning Match
-                path: ./docs-v2/evaluation/metrics/meaning_match.mdx
-                slug: meaning_match
-              - page: Usefulness
-                path: ./docs-v2/evaluation/metrics/usefulness.mdx
-                slug: usefulness
-              - page: Summarization consistency
-                path: ./docs-v2/evaluation/metrics/summarization_consistency.mdx
-                slug: summarization_consistency
-              - page: Summarization coherence
-                path: ./docs-v2/evaluation/metrics/summarization_coherence.mdx
-                slug: summarization_coherence
-              - page: Dialogue helpfulness
-                path: ./docs-v2/evaluation/metrics/dialogue_helpfulness.mdx
-                slug: dialogue_helpfulness
-              - page: Answer relevance
-                path: ./docs-v2/evaluation/metrics/answer_relevance.mdx
-                slug: answer_relevance
-              - page: Context precision
-                path: ./docs-v2/evaluation/metrics/context_precision.mdx
-                slug: context_precision
-              - page: Context recall
-                path: ./docs-v2/evaluation/metrics/context_recall.mdx
-                slug: context_recall
-              - page: Trajectory accuracy
-                path: ./docs-v2/evaluation/metrics/trajectory_accuracy.mdx
-                slug: trajectory_accuracy
-              - page: Agent task completion
-                path: ./docs-v2/evaluation/metrics/agent_task_completion.mdx
-                slug: agent_task_completion
-              - page: Agent tool correctness
-                path: ./docs-v2/evaluation/metrics/agent_tool_correctness.mdx
-                slug: agent_tool_correctness
-              - page: Conversational metrics
-                path: ./docs-v2/evaluation/metrics/conversation_threads_metrics.mdx
-                slug: conversation_threads_metrics
-              - page: Custom model
-                path: ./docs-v2/evaluation/metrics/custom_model.mdx
-                slug: custom_model
-              - page: Advanced configuration
-                path: ./docs-v2/evaluation/metrics/advanced_configuration.mdx
-                slug: advanced_configuration
-              - page: Custom metric
-                path: ./docs-v2/evaluation/metrics/custom_metric.mdx
-                slug: custom_metric
-              - page: Custom conversation metric
-                path: ./docs-v2/evaluation/metrics/custom_conversation_metric.mdx
-                slug: custom_conversation_metric
-              - page: Structured Output Compliance
-                path: ./docs-v2/evaluation/metrics/structure_output_compliance.mdx
-                slug: structure_output_compliance
-              - page: Task span metrics
-                path: ./docs-v2/evaluation/metrics/task_span_metrics.mdx
-                slug: task_span_metrics
-          - section: Tutorials
+                path: ./docs-v2/evaluation/regression-testing/overview.mdx
+                slug: regression-testing
+              - page: Create a test suite
+                path: ./docs-v2/evaluation/regression-testing/create-test-suite.mdx
+                slug: create-test-suite
+              - page: Write assertions
+                path: ./docs-v2/evaluation/regression-testing/write-assertions.mdx
+                slug: write-assertions
+              - page: Run a test suite
+                path: ./docs-v2/evaluation/regression-testing/run-test-suite.mdx
+                slug: run-test-suite
+              - page: Test multi-turn conversations
+                path: ./docs-v2/evaluation/evaluate_multi_turn_agents.mdx
+                slug: evaluate_multi_turn_agents
+              - page: Keep test suites in your repository
+                path: ./docs-v2/evaluation/regression-testing/sync-test-suites.mdx
+                slug: sync-test-suites
+          - section: Benchmarking agents
+            skip-slug: true
+            contents:
+              - page: Overview
+                path: ./docs-v2/evaluation/benchmarking/overview.mdx
+                slug: benchmarking
+              - page: Prepare a dataset
+                path: ./docs-v2/evaluation/benchmarking/prepare-dataset.mdx
+                slug: prepare-dataset
+              - page: Run a benchmark
+                path: ./docs-v2/evaluation/benchmarking/run-benchmark.mdx
+                slug: run-benchmark
+              - page: Score agents
+                path: ./docs-v2/evaluation/benchmarking/score-agents.mdx
+                slug: score-agents
+              - page: Write a custom LLM judge
+                path: ./docs-v2/evaluation/custom_llm_judge_metrics.mdx
+                slug: custom_llm_judge_metrics
+              - page: Align a judge with human scores
+                path: ./docs-v2/evaluation/judge_alignment.mdx
+                slug: judge_alignment
+              - section: Metrics
+                slug: /metrics
+                contents:
+                  - page: Overview
+                    path: ./docs-v2/evaluation/metrics/overview.mdx
+                    slug: overview
+                  - page: Heuristic metrics
+                    path: ./docs-v2/evaluation/metrics/heuristic_metrics.mdx
+                    slug: heuristic_metrics
+                  - page: Hallucination
+                    path: ./docs-v2/evaluation/metrics/hallucination.mdx
+                    slug: hallucination
+                  - page: LLM Juries
+                    path: ./docs-v2/evaluation/metrics/llm_juries.mdx
+                    slug: llm_juries
+                  - page: G-Eval
+                    path: ./docs-v2/evaluation/metrics/g_eval.mdx
+                    slug: g_eval
+                  - page: Conversation-level GEval
+                    path: ./docs-v2/evaluation/metrics/g_eval_conversation_metrics.mdx
+                    slug: g_eval_conversation_metrics
+                  - page: Compliance risk
+                    path: ./docs-v2/evaluation/metrics/compliance_risk.mdx
+                    slug: compliance_risk
+                  - page: Prompt uncertainty
+                    path: ./docs-v2/evaluation/metrics/prompt_diagnostics.mdx
+                    slug: prompt_diagnostics
+                  - page: Moderation
+                    path: ./docs-v2/evaluation/metrics/moderation.mdx
+                    slug: moderation
+                  - page: Meaning Match
+                    path: ./docs-v2/evaluation/metrics/meaning_match.mdx
+                    slug: meaning_match
+                  - page: Usefulness
+                    path: ./docs-v2/evaluation/metrics/usefulness.mdx
+                    slug: usefulness
+                  - page: Summarization consistency
+                    path: ./docs-v2/evaluation/metrics/summarization_consistency.mdx
+                    slug: summarization_consistency
+                  - page: Summarization coherence
+                    path: ./docs-v2/evaluation/metrics/summarization_coherence.mdx
+                    slug: summarization_coherence
+                  - page: Dialogue helpfulness
+                    path: ./docs-v2/evaluation/metrics/dialogue_helpfulness.mdx
+                    slug: dialogue_helpfulness
+                  - page: Answer relevance
+                    path: ./docs-v2/evaluation/metrics/answer_relevance.mdx
+                    slug: answer_relevance
+                  - page: Context precision
+                    path: ./docs-v2/evaluation/metrics/context_precision.mdx
+                    slug: context_precision
+                  - page: Context recall
+                    path: ./docs-v2/evaluation/metrics/context_recall.mdx
+                    slug: context_recall
+                  - page: Trajectory accuracy
+                    path: ./docs-v2/evaluation/metrics/trajectory_accuracy.mdx
+                    slug: trajectory_accuracy
+                  - page: Agent task completion
+                    path: ./docs-v2/evaluation/metrics/agent_task_completion.mdx
+                    slug: agent_task_completion
+                  - page: Agent tool correctness
+                    path: ./docs-v2/evaluation/metrics/agent_tool_correctness.mdx
+                    slug: agent_tool_correctness
+                  - page: Conversational metrics
+                    path: ./docs-v2/evaluation/metrics/conversation_threads_metrics.mdx
+                    slug: conversation_threads_metrics
+                  - page: Custom model
+                    path: ./docs-v2/evaluation/metrics/custom_model.mdx
+                    slug: custom_model
+                  - page: Advanced configuration
+                    path: ./docs-v2/evaluation/metrics/advanced_configuration.mdx
+                    slug: advanced_configuration
+                  - page: Custom metric
+                    path: ./docs-v2/evaluation/metrics/custom_metric.mdx
+                    slug: custom_metric
+                  - page: Custom conversation metric
+                    path: ./docs-v2/evaluation/metrics/custom_conversation_metric.mdx
+                    slug: custom_conversation_metric
+                  - page: Structured Output Compliance
+                    path: ./docs-v2/evaluation/metrics/structure_output_compliance.mdx
+                    slug: structure_output_compliance
+                  - page: Task span metrics
+                    path: ./docs-v2/evaluation/metrics/task_span_metrics.mdx
+                    slug: task_span_metrics
+          - section: Analyze results
+            skip-slug: true
+            contents:
+              - page: Compare experiments
+                path: ./docs-v2/evaluation/results/compare-experiments.mdx
+                slug: compare-experiments
+              - page: Read results with the SDK
+                path: ./docs-v2/evaluation/results/read-experiment-results.mdx
+                slug: read-experiment-results
+              - page: Export experiment results
+                path: ./docs-v2/evaluation/results/export-experiment-results.mdx
+                slug: export-experiment-results
+              - page: Track a test case across experiments
+                path: ./docs-v2/evaluation/results/test-case-history.mdx
+                slug: test-case-history
+          - section: Review with humans
+            skip-slug: true
+            contents:
+              - page: Review results in annotation queues
+                path: ./docs-v2/evaluation/annotation_queues.mdx
+                slug: annotation_queues
+          - section: Cookbooks
             skip-slug: true
             collapsed: true
             contents:
-              - page: Defining and evaluating custom LLM-as-a-judge metrics
-                path: ./docs-v2/evaluation/custom_llm_judge_metrics.mdx
-                slug: custom_llm_judge_metrics
-              - page: Aligning judge metrics with human scores
-                path: ./docs-v2/evaluation/judge_alignment.mdx
-                slug: judge_alignment
-              - page: Best practices for evaluating agents
-                path: ./docs-v2/evaluation/evaluate_agents.mdx
-                slug: evaluate_agents
-              - page: Evaluate threads
-                path: ./docs-v2/evaluation/evaluate_threads.mdx
-                slug: evaluate_threads
-              - page: Cookbook - Evaluate hallucination metric
+              - page: Evaluate the hallucination metric
                 path: ./docs-v2/evaluation/evaluate_hallucination_metric.mdx
                 slug: evaluate_hallucination_metric
-              - page: Cookbook - Evaluate moderation metric
+              - page: Evaluate the moderation metric
                 path: ./docs-v2/evaluation/evaluate_moderation_metric.mdx
                 slug: evaluate_moderation_metric
       - section: Guardrails
@@ -1831,16 +1843,16 @@ redirects:
 
   # Opik University was dropped in Opik 2 — each lesson goes to its topic page.
   - source: "/docs/opik/v1/opik-university/evaluation/concepts-overview"
-    destination: "/docs/opik/evaluation/concepts"
+    destination: "/docs/opik/evaluation/overview"
     permanent: true
   - source: "/docs/opik/v1/opik-university/evaluation/create-datasets"
-    destination: "/docs/opik/evaluation/advanced/manage_datasets"
+    destination: "/docs/opik/evaluation/prepare-dataset#create-a-dataset"
     permanent: true
   - source: "/docs/opik/v1/opik-university/evaluation/define-metrics"
     destination: "/docs/opik/evaluation/metrics/overview"
     permanent: true
   - source: "/docs/opik/v1/opik-university/evaluation/evaluate-llm-app"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/run-benchmark#run-an-experiment"
     permanent: true
   - source: "/docs/opik/v1/opik-university/evaluation/evaluation-ui-workflow"
     destination: "/docs/opik/evaluation/getting-started"
@@ -1870,7 +1882,7 @@ redirects:
     destination: "/docs/opik/development/prompt-playground"
     permanent: true
   - source: "/docs/opik/v1/opik-university/testing/pytest-integration"
-    destination: "/docs/opik/evaluation/advanced/building-test-suites"
+    destination: "/docs/opik/evaluation/create-test-suite"
     permanent: true
   - source: "/docs/opik/v1/opik-university/:slug*"
     destination: "/docs/opik/quickstart"
@@ -1903,7 +1915,7 @@ redirects:
     destination: "/docs/opik/evaluation/annotation_queues"
     permanent: true
   - source: "/docs/opik/v1/evaluation/evaluate_agent_trajectory"
-    destination: "/docs/opik/evaluation/advanced/evaluate_agent_trajectory"
+    destination: "/docs/opik/evaluation/score-agents#score-agent-trajectories"
     permanent: true
   - source: "/docs/opik/v1/evaluation/evaluate_multi_turn_agents"
     destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
@@ -1915,16 +1927,16 @@ redirects:
     destination: "/docs/opik/evaluation/getting-started"
     permanent: true
   - source: "/docs/opik/v1/evaluation/evaluate_your_llm"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/run-benchmark#run-an-experiment"
     permanent: true
   - source: "/docs/opik/v1/evaluation/log_experiments_with_rest_api"
-    destination: "/docs/opik/evaluation/advanced/log_experiments_with_rest_api"
+    destination: "/docs/opik/evaluation/run-benchmark#log-experiments-you-ran-outside-opik"
     permanent: true
   - source: "/docs/opik/v1/evaluation/manage_datasets"
-    destination: "/docs/opik/evaluation/advanced/manage_datasets"
+    destination: "/docs/opik/evaluation/prepare-dataset#create-a-dataset"
     permanent: true
   - source: "/docs/opik/v1/evaluation/update_existing_experiment"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/score-agents#add-scores-to-an-existing-experiment"
     permanent: true
 
   # Production pages were split across new sections.
@@ -2129,7 +2141,7 @@ redirects:
     destination: "/docs/opik/evaluation/annotation_queues"
     permanent: true
   - source: "/docs/opik/evaluation/evaluate_agent_trajectory"
-    destination: "/docs/opik/evaluation/advanced/evaluate_agent_trajectory"
+    destination: "/docs/opik/evaluation/score-agents#score-agent-trajectories"
     permanent: true
   - source: "/docs/opik/evaluation/advanced/evaluate_multi_turn_agents"
     destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
@@ -2141,29 +2153,29 @@ redirects:
     destination: "/docs/opik/evaluation/getting-started"
     permanent: true
   - source: "/docs/opik/evaluation/evaluate_your_llm"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/run-benchmark#run-an-experiment"
     permanent: true
   - source: "/docs/opik/evaluation/log_experiments_with_rest_api"
-    destination: "/docs/opik/evaluation/advanced/log_experiments_with_rest_api"
+    destination: "/docs/opik/evaluation/run-benchmark#log-experiments-you-ran-outside-opik"
     permanent: true
   - source: "/docs/opik/evaluation/manage_datasets"
-    destination: "/docs/opik/evaluation/advanced/manage_datasets"
+    destination: "/docs/opik/evaluation/prepare-dataset#create-a-dataset"
     permanent: true
   - source: "/docs/opik/evaluation/update_existing_experiment"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/score-agents#add-scores-to-an-existing-experiment"
     permanent: true
 
   - source: "/docs/opik/opik-university/evaluation/concepts-overview"
-    destination: "/docs/opik/evaluation/concepts"
+    destination: "/docs/opik/evaluation/overview"
     permanent: true
   - source: "/docs/opik/opik-university/evaluation/create-datasets"
-    destination: "/docs/opik/evaluation/advanced/manage_datasets"
+    destination: "/docs/opik/evaluation/prepare-dataset#create-a-dataset"
     permanent: true
   - source: "/docs/opik/opik-university/evaluation/define-metrics"
     destination: "/docs/opik/evaluation/metrics/overview"
     permanent: true
   - source: "/docs/opik/opik-university/evaluation/evaluate-llm-app"
-    destination: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/run-benchmark#run-an-experiment"
     permanent: true
   - source: "/docs/opik/opik-university/evaluation/evaluation-ui-workflow"
     destination: "/docs/opik/evaluation/getting-started"
@@ -2193,7 +2205,7 @@ redirects:
     destination: "/docs/opik/development/prompt-playground"
     permanent: true
   - source: "/docs/opik/opik-university/testing/pytest-integration"
-    destination: "/docs/opik/evaluation/advanced/building-test-suites"
+    destination: "/docs/opik/evaluation/create-test-suite"
     permanent: true
 
   - source: "/docs/opik/production/alerts"
@@ -2292,4 +2304,40 @@ redirects:
     permanent: true
   - source: "/docs/opik/roadmap"
     destination: "/docs/opik/"
+    permanent: true
+
+  # Evaluation pages reorganized by use case.
+  - source: "/docs/opik/evaluation/evaluate_agents"
+    destination: "/docs/opik/evaluation/score-agents"
+  - source: "/docs/opik/evaluation/evaluate_threads"
+    destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
+  - source: "/docs/opik/evaluation/concepts"
+    destination: "/docs/opik/evaluation/overview"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/building-test-suites"
+    destination: "/docs/opik/evaluation/create-test-suite"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/evaluate_your_llm"
+    destination: "/docs/opik/evaluation/run-benchmark#run-an-experiment"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/resume_evaluations"
+    destination: "/docs/opik/evaluation/run-benchmark#resume-an-interrupted-evaluation"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/manage_datasets"
+    destination: "/docs/opik/evaluation/prepare-dataset#create-a-dataset"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/sync_test_suites"
+    destination: "/docs/opik/evaluation/sync-test-suites"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/evaluate_agent_trajectory"
+    destination: "/docs/opik/evaluation/score-agents#score-agent-trajectories"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/log_experiments_with_rest_api"
+    destination: "/docs/opik/evaluation/run-benchmark#log-experiments-you-ran-outside-opik"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/export_experiment_results"
+    destination: "/docs/opik/evaluation/export-experiment-results"
+    permanent: true
+  - source: "/docs/opik/evaluation/advanced/test_case_history"
+    destination: "/docs/opik/evaluation/test-case-history"
     permanent: true
