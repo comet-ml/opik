@@ -607,6 +607,44 @@ describe("CostCenterTab", () => {
       ).toBeEnabled();
     });
 
+    it("shows a dated name an organization row prices as that row, in the table and the drawer", () => {
+      const mini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "openai",
+        kind: "fixed" as const,
+        input_price: "0.3",
+      };
+      const datedMini = defaultEntry(
+        "gpt-4o-mini-2024-07-18",
+        "openai",
+        GPT_4O_MINI_BUILT_IN,
+      );
+      catalogState.current = catalogOf(
+        3,
+        [overrideEntry(mini, GPT_4O_MINI_BUILT_IN, { input_price: "0.3" })],
+        [
+          {
+            ...datedMini,
+            prices: { ...datedMini.prices, input_price: "0.3" },
+            priced_by: { model: "gpt-4o-mini", provider: "openai" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+
+      expect(rowOf("gpt-4o-mini-2024-07-18")).toHaveTextContent(
+        "Your row gpt-4o-mini",
+      );
+      expect(rowOf("gpt-4o-mini-2024-07-18")).not.toHaveTextContent("Opik");
+
+      openRow("gpt-4o-mini-2024-07-18");
+      expect(
+        within(screen.getByRole("dialog")).getAllByText("Your row gpt-4o-mini")
+          .length,
+      ).toBeGreaterThan(0);
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
       catalogState.current = catalogOf(3, [
         ...CATALOG.entries.slice(0, 3),

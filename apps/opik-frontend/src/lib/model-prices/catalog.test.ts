@@ -11,6 +11,8 @@ import {
   findBuiltIn,
   matchingNames,
   organizationListOf,
+  priceFromTypeOf,
+  pricedByLabelOf,
   providersOf,
   soleProviderOf,
   sortCatalog,
@@ -524,6 +526,32 @@ describe("filtering and sorting the catalog", () => {
     expect(
       models(filterCatalog(priced, { filters: [is("type", "Default")] })),
     ).toEqual(["gpt-4o-mini"]);
+  });
+
+  it("lists and filters a default one of the organization's rows prices as that row's type", () => {
+    const priced = catalogEntriesOf([
+      apiEntry({
+        model: "gpt-4o-mini",
+        provider: "openai",
+        type: "override",
+        row: { model: "gpt-4o-mini", provider: "openai", kind: "fixed" },
+      }),
+      {
+        ...defaultOf("gpt-4o-mini-2024-07-18", "openai"),
+        priced_by: { model: "gpt-4o-mini", provider: "openai" },
+      },
+      defaultOf("gpt-4o", "openai"),
+    ]);
+
+    expect(priced[1].pricedByType).toBe("override");
+    expect(priceFromTypeOf(priced[1])).toBe("override");
+    expect(pricedByLabelOf(priced[1].pricedBy!)).toBe("Your row gpt-4o-mini");
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Your price")] })),
+    ).toEqual(["gpt-4o-mini", "gpt-4o-mini-2024-07-18"]);
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Opik")] })),
+    ).toEqual(["gpt-4o"]);
   });
 
   it("treats two values of one filter as either, and different filters as both", () => {

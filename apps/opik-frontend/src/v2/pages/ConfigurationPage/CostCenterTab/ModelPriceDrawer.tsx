@@ -49,6 +49,7 @@ import {
   PriceField,
   blockingWarnings,
   describeFarFromSavedRate,
+  priceFromTypeOf,
   byFieldKey,
   canonicalFieldKey,
   canonicalPrice,
@@ -1196,8 +1197,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       >
         {!isNew && (
           <PriceFromTag
-            type={type}
-            label={priceFromLabelOf({ type, row: loaded.row })}
+            type={priceFromTypeOf({
+              type,
+              pricedBy,
+              pricedByType: entry?.pricedByType,
+            })}
+            label={priceFromLabelOf({ type, row: loaded.row, pricedBy })}
             tooltip={typeDescriptionOf({
               type,
               pricedBy,
@@ -1218,7 +1223,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        <span>{`Price from ${priceFromLabelOf({ type, row: loaded.row })}`}</span>
+        <span>{`Price from ${priceFromLabelOf({ type, row: loaded.row, pricedBy })}`}</span>
         , <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">

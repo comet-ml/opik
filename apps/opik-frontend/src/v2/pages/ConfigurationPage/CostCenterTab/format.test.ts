@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PROVIDERS } from "@/constants/providers";
 import { PROVIDER_TYPE } from "@/types/providers";
 import { CatalogType } from "@/lib/model-prices";
-import { providerIconOf, typeDescriptionOf } from "./format";
+import { priceFromLabelOf, providerIconOf, typeDescriptionOf } from "./format";
 
 describe("providerIconOf", () => {
   it("uses the provider's own icon", () => {
@@ -66,5 +66,27 @@ describe("typeDescriptionOf", () => {
     expect(
       typeDescriptionOf({ type: "shared" as CatalogType }),
     ).toBeUndefined();
+  });
+});
+
+describe("priceFromLabelOf", () => {
+  it("names the row that prices a default, an alias's target, or the type", () => {
+    expect(
+      priceFromLabelOf({
+        type: "default",
+        pricedBy: { model: "gpt-4o-mini", provider: "openai" },
+      }),
+    ).toBe("Your row gpt-4o-mini");
+    expect(
+      priceFromLabelOf({
+        type: "alias",
+        row: {
+          model: "ours",
+          kind: "alias",
+          alias_of: { model: "gpt-4o-mini" },
+        },
+      }),
+    ).toBe("gpt-4o-mini");
+    expect(priceFromLabelOf({ type: "default" })).toBe("Opik");
   });
 });

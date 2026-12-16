@@ -4,6 +4,7 @@ import {
   catalogTypeLabel,
   describePricedBy,
   isCatalogType,
+  pricedByLabelOf,
 } from "@/lib/model-prices";
 import { formatPrice } from "@/shared/CostBreakdown/format";
 import { PROVIDERS } from "@/constants/providers";
@@ -39,8 +40,13 @@ type PriceFromOf = Pick<CatalogEntry, "type" | "pricedBy" | "builtIn" | "row">;
 const aliasTargetOf = ({ row }: Pick<CatalogEntry, "row">) =>
   row?.kind === "alias" ? row.alias_of?.model : undefined;
 
-export const priceFromLabelOf = (entry: Pick<CatalogEntry, "type" | "row">) =>
-  aliasTargetOf(entry) || catalogTypeLabel(entry.type);
+export const priceFromLabelOf = (
+  entry: Pick<CatalogEntry, "type" | "row" | "pricedBy">,
+) =>
+  aliasTargetOf(entry) ||
+  (entry.pricedBy
+    ? pricedByLabelOf(entry.pricedBy)
+    : catalogTypeLabel(entry.type));
 
 export const typeDescriptionOf = (entry: PriceFromOf) => {
   if (entry.pricedBy) return describePricedBy(entry.pricedBy);

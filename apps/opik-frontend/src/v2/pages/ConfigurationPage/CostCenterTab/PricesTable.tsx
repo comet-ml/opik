@@ -38,6 +38,7 @@ import {
   PriceField,
   describeAliasTarget,
   describeRatePer,
+  priceFromTypeOf,
 } from "@/lib/model-prices";
 import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
 import { priceFromLabelOf, typeDescriptionOf } from "./format";
@@ -53,7 +54,7 @@ const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
       tableMetadata={context.table.options.meta}
     >
       <PriceFromTag
-        type={entry.type}
+        type={priceFromTypeOf(entry)}
         label={priceFromLabelOf(entry)}
         tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}

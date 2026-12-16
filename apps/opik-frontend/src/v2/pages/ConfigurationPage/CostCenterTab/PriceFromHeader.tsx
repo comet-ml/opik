@@ -23,13 +23,18 @@ const LEGEND: { type: CatalogType; label?: string; meaning: string }[] = [
     label: "gpt-4o-mini",
     meaning: "This name uses that model's prices",
   },
+  {
+    type: "override",
+    label: "Your row gpt-4o",
+    meaning: "Your row for that model prices this name too, like a dated one",
+  },
 ];
 
 const PriceFromLegend: React.FC = () => (
   // One column as wide as the widest tag, so every tag is that width and no wider.
   <div className="grid grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-2 py-1">
     {LEGEND.map(({ type, label, meaning }) => (
-      <React.Fragment key={type}>
+      <React.Fragment key={meaning}>
         <PriceFromTag
           type={type}
           label={label ?? catalogTypeLabel(type)}

@@ -66,6 +66,8 @@ export interface CatalogEntry {
   prices: Partial<Record<PriceField, string>>;
   aliasPrices?: Partial<Record<PriceField, string>>;
   pricedBy?: ModelPriceRowRef;
+  // The type of the row that prices this default, which the page shows it as.
+  pricedByType?: CatalogType;
   shadowsBuiltIn?: boolean;
   lastUpdatedAt?: string;
 }
@@ -180,10 +182,18 @@ export const catalogEntriesOf = (
     };
   });
   const builtInOfRow = builtInLookup(builtInsOf(catalog));
+  const rowTypes = new Map(
+    catalog.flatMap((entry) =>
+      entry.row ? [[identityOf(entry.row), entry.type] as const] : [],
+    ),
+  );
   catalog.forEach((entry) => {
     if (entry.row?.kind === "alias" && builtInOfRow(entry.row)) {
       entry.shadowsBuiltIn = true;
     }
+    const pricedByType =
+      entry.pricedBy && rowTypes.get(identityOf(entry.pricedBy));
+    if (pricedByType) entry.pricedByType = pricedByType;
   });
   return catalog;
 };
@@ -258,6 +268,15 @@ export const ANY_PROVIDER_LABEL = "Any provider";
 export const describePricedBy = ({ model, provider }: ModelPriceRowRef) =>
   `Priced by your row ${model} (${provider || ANY_PROVIDER_LABEL})`;
 
+export const pricedByLabelOf = ({ model }: ModelPriceRowRef) =>
+  `Your row ${model}`;
+
+// A default one of the organization's rows prices is listed, and filtered, as that row's type.
+export const priceFromTypeOf = (
+  entry: Pick<CatalogEntry, "type" | "pricedBy" | "pricedByType">,
+): CatalogType =>
+  entry.pricedBy && entry.pricedByType ? entry.pricedByType : entry.type;
+
 // A default whose spans one of the organization's rows prices counts as not
 // default: it shows the organization's rates.
 const isPlainDefault = (entry: CatalogEntry) =>
@@ -299,7 +318,7 @@ const PRICE_FILTER_FIELDS: Record<string, PriceField> = {
 
 const textOf = (entry: CatalogEntry, field: string): string | undefined => {
   if (field === "provider") return entry.provider;
-  if (field === "type") return entry.type;
+  if (field === "type") return priceFromTypeOf(entry);
   return undefined;
 };
 
