@@ -4994,8 +4994,22 @@ describe("CostCenterTab", () => {
       expect(formula).toHaveTextContent("+N2·$12.51,000");
     });
 
-    it("scrolls the cost formula only sideways", () => {
+    it("wraps the cost formula's terms onto more lines, and scrolls only sideways", () => {
       withRates();
+      const loaded = shownList();
+      catalogState.current = catalogOfList({
+        ...loaded,
+        rows: [
+          {
+            ...loaded.rows[0],
+            custom_rates: [
+              { field_key: "audio_input_tokens", rate: "40" },
+              { field_key: "web_search_requests", rate: "10" },
+            ],
+          },
+          ...loaded.rows.slice(1),
+        ],
+      });
       renderTab(ADMIN);
 
       openRow("gpt-4o");
@@ -5003,10 +5017,17 @@ describe("CostCenterTab", () => {
         screen.getByRole("button", { name: "How the cost is calculated" }),
       );
 
-      expect(screen.getByTestId("price-formula-scroll")).toHaveClass(
+      const formula = screen.getByTestId("price-formula-scroll");
+      expect(formula).toHaveClass(
+        "flex-wrap",
         "overflow-x-auto",
         "overflow-y-hidden",
       );
+      expect(
+        within(formula)
+          .getAllByTestId("price-formula-term")
+          .map((term) => term.textContent),
+      ).toEqual(["+N1·$401,000,000", "+N2·$101,000"]);
     });
 
     it("leaves custom rates out of the cost formula while they are off", () => {

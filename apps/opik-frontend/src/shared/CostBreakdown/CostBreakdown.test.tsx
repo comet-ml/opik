@@ -461,7 +461,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.queryByText(/may not add up/)).toBeNull();
   });
 
-  it("keeps a long custom rate label on one line and shows it in full on hover", async () => {
+  it("wraps a long custom rate label instead of cutting it, keeping the numbers on one line", () => {
     const label =
       "Seconds of long-form audio the provider transcribed and diarized, billed apart from the tokens";
     resolve.mockReturnValue({
@@ -478,15 +478,13 @@ describe("custom rates in the cost breakdown", () => {
     );
 
     const shown = screen.getByText(label);
-    expect(shown).toHaveClass("truncate");
+    expect(shown).not.toHaveClass("truncate");
+    expect(shown).toHaveClass("whitespace-normal", "break-words");
     expect(shown.parentElement).toHaveClass(
       "grid-cols-[minmax(0,1fr)_auto_auto_auto]",
       "whitespace-nowrap",
     );
-    fireEvent.pointerMove(shown, { pointerType: "mouse" });
-    expect(
-      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
-    ).toHaveTextContent(label);
+    expect(screen.getByText("Video seconds")).not.toHaveClass("truncate");
   });
 
   it("keeps audio tokens in the token lines and adds a custom rate on top", () => {

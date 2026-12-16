@@ -100,59 +100,57 @@ const PriceFormula: React.FC<PriceFormulaProps> = ({
       icon={<Lightbulb className="size-3.5 shrink-0" />}
       contentTestId="price-formula"
     >
-      {/* A long formula, e.g. one term per custom rate, scrolls rather than running out of the box. MathML lays out a
-          few pixels taller than its box, which would add a vertical scrollbar even to a formula that fits. */}
+      {/* Each term is its own math element in a wrapping row, since MathML doesn't break a line: a formula with a term
+          per custom rate would otherwise run out of the box. MathML lays out a few pixels taller than its box, which
+          would add a vertical scrollbar even to a formula that fits. */}
       <div
-        className="comet-custom-scrollbar overflow-x-auto overflow-y-hidden"
+        className="comet-custom-scrollbar flex flex-wrap items-center gap-x-1 gap-y-2 overflow-x-auto overflow-y-hidden text-sm text-foreground"
         data-testid="price-formula-scroll"
       >
-        <math
-          display="block"
-          className="w-max min-w-full text-sm text-foreground"
-        >
-          <mrow>
-            <mtext>cost</mtext>
-            <mo>=</mo>
-            {terms.length > 0 && (
-              <mfrac>
-                <mrow>
-                  {terms.map(({ sub, price }, index) => (
-                    <React.Fragment key={sub}>
-                      {index > 0 && <mo>+</mo>}
-                      <Variable letter="T" sub={sub} />
-                      <mo>·</mo>
-                      <mn>{formatPrice(price)}</mn>
-                    </React.Fragment>
-                  ))}
-                </mrow>
-                <mn>1,000,000</mn>
-              </mfrac>
-            )}
-            {!terms.length && !rateTerms.length && <mn>$0</mn>}
-            {rateTerms.map(({ field, sub, rate }, index) => {
-              const product = (
-                <>
-                  <Variable letter="N" sub={sub} />
-                  <mo>·</mo>
-                  <mn>{formatExactPrice(rate)}</mn>
-                </>
-              );
-              return (
-                <React.Fragment key={field.field_key}>
-                  {(terms.length > 0 || index > 0) && <mo>+</mo>}
-                  {field.rate_per === 1 ? (
-                    product
-                  ) : (
-                    <mfrac>
-                      <mrow>{product}</mrow>
-                      <mn>{field.rate_per.toLocaleString("en-US")}</mn>
-                    </mfrac>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </mrow>
+        <math>
+          <mtext>cost</mtext>
+          <mo>=</mo>
+          {terms.length > 0 && (
+            <mfrac>
+              <mrow>
+                {terms.map(({ sub, price }, index) => (
+                  <React.Fragment key={sub}>
+                    {index > 0 && <mo>+</mo>}
+                    <Variable letter="T" sub={sub} />
+                    <mo>·</mo>
+                    <mn>{formatPrice(price)}</mn>
+                  </React.Fragment>
+                ))}
+              </mrow>
+              <mn>1,000,000</mn>
+            </mfrac>
+          )}
+          {!terms.length && !rateTerms.length && <mn>$0</mn>}
         </math>
+        {rateTerms.map(({ field, sub, rate }, index) => {
+          const product = (
+            <>
+              <Variable letter="N" sub={sub} />
+              <mo>·</mo>
+              <mn>{formatExactPrice(rate)}</mn>
+            </>
+          );
+          return (
+            <React.Fragment key={field.field_key}>
+              <math data-testid="price-formula-term">
+                {(terms.length > 0 || index > 0) && <mo>+</mo>}
+                {field.rate_per === 1 ? (
+                  product
+                ) : (
+                  <mfrac>
+                    <mrow>{product}</mrow>
+                    <mn>{field.rate_per.toLocaleString("en-US")}</mn>
+                  </mfrac>
+                )}
+              </math>
+            </React.Fragment>
+          );
+        })}
       </div>
       <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1">
         {terms.map(({ field, sub, tokens, source }) => (

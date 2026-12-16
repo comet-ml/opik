@@ -10,12 +10,14 @@ import {
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { CostNote } from "./CostCard";
 import { formatExactPrice, formatPrice, formatTokens } from "./format";
 
 const LINES_GRID =
   "comet-body-xs grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 whitespace-nowrap tabular-nums";
+
+// The label column takes what the numbers leave, so a long label wraps there instead of being cut.
+const LABEL = "whitespace-normal break-words";
 
 const rateOf = (line: CostLine) => formatPrice(line.ratePerMillion) ?? "$0";
 
@@ -51,7 +53,7 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
           <span className="text-right text-muted-slate">Cost</span>
           {lines.map((line) => (
             <React.Fragment key={line.name}>
-              <span className="truncate">{COST_LINE_LABELS[line.name]}</span>
+              <span className={LABEL}>{COST_LINE_LABELS[line.name]}</span>
               <span className="text-right">{formatTokens(line.tokens)}</span>
               <span className="text-right">
                 {rateOf(line)}
@@ -74,9 +76,7 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
           <span className="text-right text-muted-slate">Cost</span>
           {units.map((unit) => (
             <React.Fragment key={unit.fieldKey}>
-              <TooltipWrapper content={unit.label}>
-                <span className="truncate">{unit.label}</span>
-              </TooltipWrapper>
+              <span className={LABEL}>{unit.label}</span>
               <span className="text-right">
                 {describeAmount(unit.amount, unit.unit)}
               </span>
