@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.READ_ONLY;
 
@@ -122,12 +123,16 @@ class TopicsAnalytics {
     }
 
     private static void inBackground(UUID runId, Runnable task) {
-        Schedulers.boundedElastic().schedule(() -> {
-            try {
-                task.run();
-            } catch (Exception exception) {
-                log.warn("Topics analytics event not sent, run '{}'", runId, exception);
-            }
-        });
+        try {
+            Schedulers.boundedElastic().schedule(() -> {
+                try {
+                    task.run();
+                } catch (Exception exception) {
+                    log.warn("Topics analytics event not sent, run '{}'", runId, exception);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            log.warn("Topics analytics event not scheduled, run '{}'", runId, exception);
+        }
     }
 }
