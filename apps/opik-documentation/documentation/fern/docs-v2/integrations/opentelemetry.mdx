@@ -123,6 +123,38 @@ OpenAIInstrumentor().instrument()
   the GRPC exporter you will face errors.
 </Warning>
 
+### Logging an LLM call you make yourself
+
+When no instrumentation covers your client, set the input and the output on the span yourself. Put the chat messages
+in an `input` and an `output` attribute, as a JSON object with a `messages` list. Opik stores the object as the input
+and the output of the span, so the Messages view shows the conversation, and the `thread_id` attribute groups the
+turns into a thread. This example calls a model through OpenRouter's OpenAI-compatible API:
+
+```python wordWrap
+import json
+
+from openai import OpenAI
+from opentelemetry import trace
+
+tracer = trace.get_tracer("my-app")
+client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key="<your-openrouter-api-key>")
+
+
+def answer(conversation_id: str, messages: list[dict]) -> str:
+    with tracer.start_as_current_span("llm_call") as span:
+        span.set_attribute("thread_id", conversation_id)
+        span.set_attribute("input", json.dumps({"messages": messages}))
+
+        response = client.chat.completions.create(model="openai/gpt-4o-mini", messages=messages)
+        reply = response.choices[0].message.content
+
+        span.set_attribute("output", json.dumps({"messages": [{"role": "assistant", "content": reply}]}))
+        return reply
+```
+
+An `input` or `output` value that is a JSON object becomes the input or the output itself. Any other value, such as
+plain text or a JSON list, is stored under an `input` or `output` key.
+
 ## How Opik builds traces from spans
 
 OpenTelemetry sends spans only. Opik creates a trace from the root span of each OpenTelemetry trace: the span that has
@@ -155,13 +187,13 @@ smolagents, LiveKit and Langfuse.
 
 | Opik field | GenAI | OpenInference | Opik general |
 | --- | --- | --- | --- |
-| Input | `gen_ai.prompt`, `gen_ai.input.*`, `gen_ai.system_instructions`, `gen_ai.request.*`, `gen_ai.tool.call.arguments` | `input.value` | `input`, `input.*` |
-| Output | `gen_ai.completion`, `gen_ai.output.*`, `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.tool.call.result` | `output.value` | `output`, `output.*` |
+| Input | `gen_ai.prompt`, `gen_ai.prompt.variables`, `gen_ai.input.*` (except `gen_ai.input.messages_ref`), `gen_ai.system_instructions`, `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.memory.query.text` | `input.value` | `input`, `input.*` |
+| Output | `gen_ai.completion`, `gen_ai.output.*` (except `gen_ai.output.messages_ref` and `gen_ai.output.type`), `gen_ai.tool.call.result`, `gen_ai.retrieval.documents`, `gen_ai.memory.records` | `output.value` | `output`, `output.*` |
 | Model | `gen_ai.request.model`, `gen_ai.response.model` | `llm.model_name` | |
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.temperature`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.operation.name`, `gen_ai.agent.*`, `gen_ai.tool.*`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
+| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -169,7 +201,14 @@ smolagents, LiveKit and Langfuse.
 Some other rules apply:
 
 - A more specific attribute has priority over a prefix. For example, `gen_ai.request.model` sets the model, and the
-  other `gen_ai.request.*` attributes go to the input.
+  other `gen_ai.request.*` attributes go to the metadata.
+- In the metadata, `gen_ai.request.*`, `gen_ai.response`, `gen_ai.response.*`, `gen_ai.retrieval.*`, `gen_ai.memory.*`,
+  `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.token.*`, the `*_ref` attributes and the other
+  exact `gen_ai.*` keys keep their full name as the key, for example `gen_ai.request.max_tokens`. `gen_ai.tool.*`,
+  `gen_ai.agent.*` and `gen_ai.cost.*` are stored without the prefix, for example `gen_ai.tool.name` as `name`.
+- A bare `gen_ai.response` attribute is stored whole in the metadata under `gen_ai.response`.
+- The `*_ref` attributes are URIs that point to content stored outside the span, so Opik stores them in the metadata
+  and keeps the input and output for the content itself.
 - `gen_ai.usage.cost` and `gen_ai.usage.cost.amount` set the span's estimated cost. `gen_ai.usage.cost.currency` and
   `gen_ai.usage.cost.source` are stored in metadata. Opik doesn't convert currencies: estimated cost is displayed and
   aggregated as USD, whatever currency is reported.
@@ -181,8 +220,10 @@ Some other rules apply:
 - Opik sets the span type to `llm` when the span has a GenAI or OpenInference model or token usage attribute. Opik sets
   the span type to `tool` when the span has `gen_ai.tool.call.arguments` or `gen_ai.tool.call.result`.
 - A well-known `gen_ai.operation.name` takes precedence over that: `chat`, `text_completion`, `generate_content` and
-  `embeddings` set the span type to `llm`, `execute_tool` sets it to `tool`, and `invoke_agent`, `create_agent`,
-  `invoke_workflow` and `retrieval` set it to `general`. Other values keep the inferred type.
+  `embeddings` and `realtime_inference` set the span type to `llm`, `execute_tool` sets it to `tool`, and
+  `invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`, `plan`, `retrieval`, `fetch_response`,
+  `user_speech`, `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`,
+  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
 - Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
@@ -275,6 +316,22 @@ key as it is stored, quote it in brackets:
 | Opik query language in the SDKs | `metadata."['service.name']" = "checkout"` |
 
 The filter icon next to a metadata value in the UI already uses this form.
+
+### Span links
+
+A span link points to a span that is related to the span without being its parent, often in another trace. For
+example, a span that starts a new trace for each request can link to the trace of the incoming request. Opik stores
+the links of each span in its metadata under `opentelemetry.links`, in the order the span lists them. The root span
+passes them to the trace. Each link has these keys:
+
+| Key | Value |
+| --- | --- |
+| `trace_id` | The trace id of the linked span, as lowercase hex |
+| `span_id` | The span id of the linked span, as lowercase hex |
+| `trace_state` | The W3C trace state of the link, only when it has one |
+| `attributes` | The attributes of the link, only when it has some |
+
+A link doesn't change the parent or the trace of the span in Opik.
 
 ### Routing spans to a project
 
@@ -488,7 +545,7 @@ for each invocation, as shown in [Troubleshooting](#troubleshooting).
 
 
     def invoke(payload: dict) -> str:
-        # Keep a link to the incoming trace, so that other backends can still connect the two traces
+        # Keep a link to the incoming trace: Opik stores it in the span metadata, and other backends can connect the two traces
         incoming = trace.get_current_span().get_span_context()
         links = [Link(incoming)] if incoming.is_valid else []
 

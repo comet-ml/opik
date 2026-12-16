@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from unittest.mock import Mock, patch
 
@@ -62,22 +64,20 @@ class TestTrajectoryAccuracy:
         assert result.name == trajectory_metric.name
 
     @pytest.mark.parametrize(
-        "content",
-        [
-            '{"score": true, "explanation": "The agent achieved its goal."}',
-            '{"score": 0.8, "explanation": null}',
-            '{"score": 0.8, "explanation": {"reason": "some progress"}}',
-        ],
+        "explanation", [None, {"reason": "some progress"}, "", "   "]
     )
-    def test_score__invalid_verdict_types__raises_metric_computation_error(
-        self, trajectory_metric, mock_model, content
+    def test_score__invalid_explanation__raises_metric_computation_error(
+        self, trajectory_metric, mock_model, explanation
     ):
         mock_model.generate_chat_completion.return_value = {
             "role": "assistant",
-            "content": content,
+            "content": json.dumps({"score": 0.8, "explanation": explanation}),
         }
 
-        with pytest.raises(exceptions.MetricComputationError):
+        with pytest.raises(
+            exceptions.MetricComputationError,
+            match="Explanation must be a non-empty string",
+        ):
             trajectory_metric.score(
                 goal="Find something", trajectory=[], final_result="Found nothing"
             )

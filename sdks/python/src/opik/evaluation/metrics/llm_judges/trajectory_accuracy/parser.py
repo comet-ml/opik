@@ -10,10 +10,7 @@ def parse_evaluation_response(
     try:
         parsed_content = parsing_helpers.extract_json_content_or_raise(content)
 
-        raw_score = parsed_content["score"]
-        if isinstance(raw_score, bool):
-            raise ValueError("Score must be numeric, not boolean")
-        score = float(raw_score)
+        score = parsing_helpers.read_judge_score(parsed_content["score"])
         explanation = parsed_content["explanation"]
 
         if not (0.0 <= score <= 1.0):

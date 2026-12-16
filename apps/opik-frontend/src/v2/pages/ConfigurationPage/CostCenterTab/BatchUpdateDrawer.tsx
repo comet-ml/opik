@@ -22,12 +22,15 @@ import {
   describeBatchProblem,
   describeReplaceResult,
   describeRowLimit,
+  fieldsOf,
   isInformational,
   isOnRowOutside,
   parsePriceUpload,
   PRICE_FIELDS,
   priceColumnOf,
   summarizeBatch,
+  toEditableField,
+  CUSTOM_RATES_KEY,
   upsertMany,
   warningsOfUpload,
 } from "@/lib/model-prices";
@@ -129,6 +132,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const theme = useCodemirrorTheme({ editable: true });
 
   const hasText = Boolean(text.trim());
+  const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
     {
       condition: hasText,
@@ -177,11 +181,21 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
 
   const previewChanges = async () => {
     setSaveFailure(undefined);
-    const upload = parsePriceUpload(text);
-    const { request, positions, changedPositions, duplicates } = upsertMany(
-      list,
-      upload.rows,
+    const upload = parsePriceUpload(
+      text,
+      customRatesEnabled ? fieldsOf(list) : undefined,
     );
+    const batch = upsertMany(list, upload.rows);
+    const { positions, changedPositions, duplicates } = batch;
+    // A rate on a usage key with no field yet comes with that field; the request's fields are the whole list.
+    const request = upload.newFields?.length
+      ? {
+          ...batch.request,
+          fields: [...(list.fields ?? []), ...upload.newFields].map(
+            toEditableField,
+          ),
+        }
+      : batch.request;
     const rowLimit = describeRowLimit(list, request);
     const problems = [
       ...upload.errors,
@@ -242,7 +256,11 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   };
 
   const described = preview
-    ? describeReplaceResult(preview.result, builtInLookup(builtIns))
+    ? describeReplaceResult(
+        preview.result,
+        builtInLookup(builtIns),
+        fieldsOf(list),
+      )
     : undefined;
   const changeCount = described
     ? described.created.length + described.updated.length
@@ -323,11 +341,23 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       JSON: LiteLLM format, keyed by model name, prices per
                       token
                     </p>
-                    <FormatKeys keys={JSON_KEYS} />
+                    <FormatKeys
+                      keys={
+                        customRatesEnabled
+                          ? [...JSON_KEYS, CUSTOM_RATES_KEY]
+                          : JSON_KEYS
+                      }
+                    />
                   </div>
                   <div className="space-y-1">
                     <p>CSV: one row per model, prices per 1M tokens</p>
-                    <FormatKeys keys={CSV_COLUMNS} />
+                    <FormatKeys
+                      keys={
+                        customRatesEnabled
+                          ? [...CSV_COLUMNS, CUSTOM_RATES_KEY]
+                          : CSV_COLUMNS
+                      }
+                    />
                   </div>
                   <ul className="list-disc space-y-1 pl-4">
                     <li>Files from Export (CSV or JSON) work as they are.</li>
@@ -340,6 +370,24 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       In a CSV, an empty cell clears that value and a missing
                       column keeps it. Default rows are skipped.
                     </li>
+                    {customRatesEnabled && (
+                      <li>
+                        Custom rates are keyed by usage key. In a LiteLLM file
+                        they&apos;re per one unit, like its token prices:{" "}
+                        <code>
+                          &quot;custom_rates&quot;: {"{"}
+                          &quot;web_search_requests&quot;: 0.01{"}"}
+                        </code>{" "}
+                        is $0.01 per request. In a CSV, a cell like{" "}
+                        <code>
+                          web_search_requests=10/1000; image_count=0.04
+                        </code>{" "}
+                        is in dollars per the number after the slash (
+                        <code>rate_per</code> in Export&apos;s JSON), or per the
+                        unit its field is quoted in. A key with no field yet
+                        adds one.
+                      </li>
+                    )}
                   </ul>
                 </div>
               </ExpandableHint>
@@ -381,6 +429,12 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       ))}
                       {described.updated.map((line, i) => (
                         <li key={`u${i}`}>Changed {line}</li>
+                      ))}
+                      {described.fieldsCreated.map((line, i) => (
+                        <li key={`f${i}`}>Added {line}</li>
+                      ))}
+                      {described.fieldsDeleted.map((line, i) => (
+                        <li key={`d${i}`}>Removed {line}</li>
                       ))}
                       {notes.map((note, i) => (
                         <li key={`n${i}`}>{note}</li>

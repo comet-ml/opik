@@ -35,6 +35,7 @@ export const ProblemCode: core.serialization.Schema<serializers.ProblemCode.Raw,
         "no_base",
         "priced_per_unit",
         "price_out_of_range",
+        "far_from_saved",
         "not_a_list",
         "custom_rates_disabled",
         "too_many_rates",
@@ -84,6 +85,7 @@ export declare namespace ProblemCode {
         | "no_base"
         | "priced_per_unit"
         | "price_out_of_range"
+        | "far_from_saved"
         | "not_a_list"
         | "custom_rates_disabled"
         | "too_many_rates"

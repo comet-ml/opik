@@ -1,7 +1,10 @@
 import copy
+import traceback
 from typing import Any, Dict, List, Optional
 
+import pydantic
 import pytest
+from langchain_core import runnables
 from langchain_core.language_models import fake, llms
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools import tool
@@ -521,6 +524,154 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
     assert result == expected, (
         f"Expected {expected!r}, got {result!r} for input: {error_traceback[:120]}"
     )
+
+
+@pytest.mark.parametrize(
+    "error_traceback, expected",
+    [
+        (
+            "ValueError('boom')Traceback (most recent call last):\n  ...",
+            "ValueError",
+        ),
+        ("RateLimitError('Error code: 429')", "RateLimitError"),
+        ("GeneratorExit()Traceback (most recent call last):\n  ...", "GeneratorExit"),
+        # Custom __repr__: the name comes from the traceback's exception line
+        (
+            "1 validation error for Model\nx\n  Input should be a valid integer"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n'
+            "    Model(x='a')\n\n"
+            "pydantic_core._pydantic_core.ValidationError: 1 validation error for Model\n"
+            "x\n  Input should be a valid integer",
+            "ValidationError",
+        ),
+        # A repr that names another class: the traceback's exception line wins
+        (
+            "Wrapper('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.ActualError: x",
+            "ActualError",
+        ),
+        # A class defined inside a function
+        (
+            "LocalError('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.handler.<locals>.LocalError: x",
+            "LocalError",
+        ),
+        # Chained exception: the last section is the one that was raised
+        (
+            "ValueError('lookup failed')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in lookup\n\n'
+            "KeyError: 'k'\n\n\n"
+            "The above exception was the direct cause of the following exception:\n\n\n"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 5, in lookup\n\n'
+            "ValueError: lookup failed",
+            "ValueError",
+        ),
+        (
+            "TypeError('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in lookup\n\n'
+            "KeyError: 'k'\n\n\n"
+            "During handling of the above exception, another exception occurred:\n\n\n"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 5, in lookup\n\n'
+            "TypeError: x",
+            "TypeError",
+        ),
+        # A message that embeds a formatted traceback: the raised class wins
+        (
+            'RuntimeError("tool failed:\\nTraceback (most recent call last):\\n...")'
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 7, in run_tool\n\n'
+            "RuntimeError: tool failed:\n"
+            "Traceback (most recent call last):\n"
+            '  File "app.py", line 3, in run_tool\n'
+            "KeyError: 'k'",
+            "RuntimeError",
+        ),
+        ("Ärger('x')", "Ärger"),
+        (
+            "<custom repr>Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.Ärger: x",
+            "Ärger",
+        ),
+        ("<custom repr>", "Exception"),
+        ("", "Exception"),
+    ],
+)
+def test_get_exception_type(error_traceback: str, expected: str):
+    assert run_parse_helpers.get_exception_type(error_traceback) == expected
+
+
+def test_opik_tracer__invocation_raises__exception_type_logged(fake_backend):
+    chain = PromptTemplate(input_variables=["n"], template="About {n}.") | _RaisingLLM()
+
+    tracer = OpikTracer()
+    with pytest.raises(RuntimeError):
+        chain.invoke({"n": "1"}, config={"callbacks": [tracer]})
+    tracer.flush()
+
+    trace_tree = fake_backend.trace_trees[0]
+    llm_span = trace_tree.spans[-1]
+    assert trace_tree.error_info["exception_type"] == "RuntimeError"
+    assert llm_span.error_info["exception_type"] == "RuntimeError"
+
+
+class _Answer(pydantic.BaseModel):
+    score: int
+
+
+def _raise_validation_error(text: str) -> None:
+    _Answer(score=text)
+
+
+def _raise_chained_error(text: str) -> None:
+    try:
+        raise KeyError(text)
+    except KeyError as error:
+        raise ValueError("lookup failed") from error
+
+
+def _raise_error_with_traceback_in_message(text: str) -> None:
+    try:
+        {}[text]
+    except KeyError:
+        details = traceback.format_exc()
+    raise RuntimeError(f"tool failed:\n{details}")
+
+
+@pytest.mark.parametrize(
+    "raising_function, expected_exception, expected_type",
+    [
+        # Custom __repr__ that does not start with the class name
+        (_raise_validation_error, pydantic.ValidationError, "ValidationError"),
+        # Chained exception: the type of the last traceback section
+        (_raise_chained_error, ValueError, "ValueError"),
+        # A traceback embedded in the message: the raised class wins
+        (_raise_error_with_traceback_in_message, RuntimeError, "RuntimeError"),
+    ],
+)
+def test_opik_tracer__runnable_raises__exception_type_logged(
+    fake_backend, raising_function, expected_exception, expected_type
+):
+    chain = runnables.RunnableLambda(lambda text: text) | runnables.RunnableLambda(
+        raising_function
+    )
+
+    tracer = OpikTracer()
+    with pytest.raises(expected_exception):
+        chain.invoke("missing", config={"callbacks": [tracer]})
+    tracer.flush()
+
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == expected_type
+    [raising_span] = [
+        span for span in trace_tree.spans if span.name == raising_function.__name__
+    ]
+    assert raising_span.error_info["exception_type"] == expected_type
 
 
 class _RunDictRecorder(BaseTracer):
