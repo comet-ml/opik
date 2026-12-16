@@ -6,7 +6,7 @@ import {
   billedListVersionOf,
   costsMatch,
   groupSpanCosts,
-  hasCustomRates,
+  hasUnitRates,
   parseCostVersion,
   priceBilledGroup,
   sharedCostVersionOf,
@@ -54,9 +54,10 @@ const ModelGroupDetails: React.FC<ModelGroupDetailsProps> = ({ group }) => {
     costVersion,
     { enabled: Boolean(group.model) },
   );
-  // Custom rates charge each span for its own usage, so the spans are priced one by one only when the row has them.
+  // A rate billed outside the token cost charges each span for its own usage, so the spans are priced one by one only
+  // when the row has one.
   const needsSpanPrices = [today, billed].some(
-    (resolution) => resolution && hasCustomRates(resolution),
+    (resolution) => resolution && hasUnitRates(resolution),
   );
   const spanRequests = useMemo(
     () =>

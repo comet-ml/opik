@@ -1,17 +1,5 @@
 import type { PricedFieldUnit } from "./types";
 
-const UNIT_NAMES: Record<PricedFieldUnit, [string, string]> = {
-  second: ["second", "seconds"],
-  millisecond: ["millisecond", "milliseconds"],
-  minute: ["minute", "minutes"],
-  character: ["character", "characters"],
-  image: ["image", "images"],
-  frame: ["frame", "frames"],
-  request: ["request", "requests"],
-  token: ["token", "tokens"],
-  unit: ["unit", "units"],
-};
-
 export const PRICED_FIELD_UNITS: PricedFieldUnit[] = [
   "second",
   "millisecond",
@@ -23,6 +11,18 @@ export const PRICED_FIELD_UNITS: PricedFieldUnit[] = [
   "token",
   "unit",
 ];
+
+const UNIT_NAMES: Record<PricedFieldUnit, [string, string]> = {
+  second: ["second", "seconds"],
+  millisecond: ["millisecond", "milliseconds"],
+  minute: ["minute", "minutes"],
+  character: ["character", "characters"],
+  image: ["image", "images"],
+  frame: ["frame", "frames"],
+  request: ["request", "requests"],
+  token: ["token", "tokens"],
+  unit: ["unit", "units"],
+};
 
 // A unit the backend added after this screen was built still reads, as its own name.
 export const unitName = (unit: string, count: number) => {
