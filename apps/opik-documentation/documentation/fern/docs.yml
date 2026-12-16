@@ -970,6 +970,9 @@ navigation:
               - page: agentgateway
                 path: ./docs-v2/integrations/agentgateway.mdx
                 slug: agentgateway
+              - page: AISIX
+                path: ./docs-v2/integrations/aisix.mdx
+                slug: aisix
               - page: AISuite
                 path: ./docs-v2/integrations/aisuite.mdx
                 slug: aisuite
