@@ -1,4 +1,5 @@
 import copy
+import traceback
 from typing import Any, Dict, List, Optional
 
 import pydantic
@@ -558,6 +559,38 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
             "mypackage.handler.<locals>.LocalError: x",
             "LocalError",
         ),
+        # Chained exception: the last section is the one that was raised
+        (
+            "ValueError('lookup failed')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in lookup\n\n'
+            "KeyError: 'k'\n\n\n"
+            "The above exception was the direct cause of the following exception:\n\n\n"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 5, in lookup\n\n'
+            "ValueError: lookup failed",
+            "ValueError",
+        ),
+        (
+            "TypeError('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in lookup\n\n'
+            "KeyError: 'k'\n\n\n"
+            "During handling of the above exception, another exception occurred:\n\n\n"
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 5, in lookup\n\n'
+            "TypeError: x",
+            "TypeError",
+        ),
+        # A message that embeds a formatted traceback: the raised class wins
+        (
+            'RuntimeError("tool failed:\\nTraceback (most recent call last):\\n...")'
+            "Traceback (most recent call last):\n\n"
+            '  File "app.py", line 7, in run_tool\n\n'
+            "RuntimeError: tool failed:\n"
+            "Traceback (most recent call last):\n"
+            '  File "app.py", line 3, in run_tool\n'
+            "KeyError: 'k'",
+            "RuntimeError",
+        ),
         ("Ärger('x')", "Ärger"),
         (
             "<custom repr>Traceback (most recent call last):\n\n"
@@ -587,18 +620,58 @@ def test_opik_tracer__invocation_raises__exception_type_logged(fake_backend):
     assert llm_span.error_info["exception_type"] == "RuntimeError"
 
 
-def test_opik_tracer__pydantic_validation_fails__exception_type_logged(fake_backend):
-    class Answer(pydantic.BaseModel):
-        score: int
+class _Answer(pydantic.BaseModel):
+    score: int
+
+
+def _raise_validation_error(text: str) -> None:
+    _Answer(score=text)
+
+
+def _raise_chained_error(text: str) -> None:
+    try:
+        raise KeyError(text)
+    except KeyError as error:
+        raise ValueError("lookup failed") from error
+
+
+def _raise_error_with_traceback_in_message(text: str) -> None:
+    try:
+        {}[text]
+    except KeyError:
+        details = traceback.format_exc()
+    raise RuntimeError(f"tool failed:\n{details}")
+
+
+@pytest.mark.parametrize(
+    "raising_function, expected_exception, expected_type",
+    [
+        # Custom __repr__ that does not start with the class name
+        (_raise_validation_error, pydantic.ValidationError, "ValidationError"),
+        # Chained exception: the type of the last traceback section
+        (_raise_chained_error, ValueError, "ValueError"),
+        # A message that embeds a formatted traceback: the raised class, not the embedded one
+        (_raise_error_with_traceback_in_message, RuntimeError, "RuntimeError"),
+    ],
+)
+def test_opik_tracer__runnable_raises__exception_type_logged(
+    fake_backend, raising_function, expected_exception, expected_type
+):
+    chain = runnables.RunnableLambda(lambda text: text) | runnables.RunnableLambda(
+        raising_function
+    )
 
     tracer = OpikTracer()
-    with pytest.raises(pydantic.ValidationError):
-        runnables.RunnableLambda(lambda text: Answer(score=text)).invoke(
-            "not a number", config={"callbacks": [tracer]}
-        )
+    with pytest.raises(expected_exception):
+        chain.invoke("missing", config={"callbacks": [tracer]})
     tracer.flush()
 
-    assert fake_backend.trace_trees[0].error_info["exception_type"] == "ValidationError"
+    trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.error_info["exception_type"] == expected_type
+    [raising_span] = [
+        span for span in trace_tree.spans if span.name == raising_function.__name__
+    ]
+    assert raising_span.error_info["exception_type"] == expected_type
 
 
 class _RunDictRecorder(BaseTracer):

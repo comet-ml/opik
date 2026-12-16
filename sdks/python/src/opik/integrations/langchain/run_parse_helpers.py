@@ -241,23 +241,32 @@ def is_langgraph_parent_command(error_traceback: str) -> bool:
     )
 
 
+_TRACEBACK_HEADER = "Traceback (most recent call last):\n"
+_CHAINED_EXCEPTION_SEPARATOR = re.compile(
+    r"^(?:The above exception was the direct cause of the following exception:"
+    r"|During handling of the above exception, another exception occurred:)$",
+    re.MULTILINE,
+)
+
+
 def get_exception_type(error_traceback: str) -> str:
     """
     Get the exception class name from a run's error string.
 
     LangChain stores a run's error as ``repr(error)`` followed by the traceback,
     e.g. ``ValueError('boom')Traceback ...``. The name is taken from the first
-    unindented line of the last traceback section (``module.Name: message``),
-    which Python writes from the real class, so a custom ``__repr__`` (such as
-    pydantic's ``ValidationError``) does not matter. Without that line, the
-    name is the text of the repr before the first ``(``. Falls back to
-    ``"Exception"`` when neither is found.
+    unindented line after the first traceback header of the last section
+    (``module.Name: message``), which Python writes from the real class, so a
+    custom ``__repr__`` (such as pydantic's ``ValidationError``) does not matter.
+    Sections are split at the lines Python writes between chained exceptions,
+    so a traceback quoted in the raised exception's message is not read as the
+    raised one. Otherwise, the name is the identifier that starts the repr,
+    when ``(`` follows it. Falls back to ``"Exception"`` when neither is found.
     """
-    _, separator, last_traceback = error_traceback.rpartition(
-        "Traceback (most recent call last):"
-    )
-    if separator:
-        for line in last_traceback.splitlines():
+    final_section = _CHAINED_EXCEPTION_SEPARATOR.split(error_traceback)[-1]
+    _, header, frames = final_section.partition(_TRACEBACK_HEADER)
+    if header:
+        for line in frames.splitlines():
             if line and not line[0].isspace():
                 # e.g. "module.func.<locals>.Name: message" -> "Name"
                 name = line.split(":", 1)[0].rsplit(".", 1)[-1]
