@@ -3,6 +3,15 @@ metrics
 
 Opik includes a number of pre-built metrics to help you evaluate your LLM application.
 
+The LLM-as-a-judge metrics (``Hallucination``, ``Moderation``, ``AnswerRelevance``, ``GEval`` and
+the others listed below) call an LLM through LiteLLM, which the SDK ships as the optional
+``evaluation`` extra. Install it before using them::
+
+   pip install "opik[evaluation]"
+
+The heuristic metrics (``Equals``, ``Contains``, ``LevenshteinRatio``, ``RegexMatch`` and so on)
+need no extra.
+
 Each metric can be called as a standalone function using the `score` method::
 
    from opik.evaluation.metrics import Hallucination

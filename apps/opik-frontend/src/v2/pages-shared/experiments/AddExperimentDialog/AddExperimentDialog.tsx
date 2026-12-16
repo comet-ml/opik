@@ -21,7 +21,11 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/ui/button";
 import ExplainerDescription from "@/shared/ExplainerDescription/ExplainerDescription";
 import { useIsPhone } from "@/hooks/useIsPhone";
-import { INSTALL_SDK_SECTION_TITLE } from "@/constants/shared";
+import {
+  INSTALL_SDK_SECTION_TITLE,
+  PIP_INSTALL_OPIK_COMMAND,
+  PIP_INSTALL_OPIK_EVALUATION_COMMAND,
+} from "@/constants/shared";
 import { usePermissions } from "@/contexts/PermissionsContext";
 
 export enum EVALUATOR_MODEL {
@@ -232,6 +236,15 @@ const AddExperimentDialog: React.FunctionComponent<
     : ALL_EVALUATOR_OPTIONS.map((o) => o.value).filter((v) =>
         models.includes(v),
       );
+
+  // LLM judges reach their model through LiteLLM, which the SDK ships as the optional
+  // `evaluation` extra. A test suite carries its own evaluators, and its assertions build
+  // an LLM judge when the SDK creates the suite object, so it needs the extra too.
+  const needsEvaluationExtra =
+    isTestSuite ||
+    effectiveModels.some((model) =>
+      LLM_JUDGES_MODELS_OPTIONS.some((option) => option.value === model),
+    );
 
   const importString =
     effectiveModels.length > 0
@@ -542,7 +555,14 @@ eval_results = evaluate(
                 autoFocus={!isPhonePortrait}
               />
             </div>
-            <InstallOpikSection title={INSTALL_SDK_SECTION_TITLE} />
+            <InstallOpikSection
+              title={INSTALL_SDK_SECTION_TITLE}
+              command={
+                needsEvaluationExtra
+                  ? PIP_INSTALL_OPIK_EVALUATION_COMMAND
+                  : PIP_INSTALL_OPIK_COMMAND
+              }
+            />
             {renderExperimentCodeSection()}
           </div>
           {renderSidebarSection()}

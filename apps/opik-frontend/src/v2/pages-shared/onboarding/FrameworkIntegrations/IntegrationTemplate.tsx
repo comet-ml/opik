@@ -18,6 +18,7 @@ type IntegrationTemplateProps = {
   withLineHighlights?: boolean;
   onRunCodeCallback?: () => void;
   projectName?: string;
+  installCommand?: string;
 };
 
 const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
@@ -28,6 +29,7 @@ const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
   withLineHighlights,
   onRunCodeCallback,
   projectName,
+  installCommand,
 }) => {
   const workspaceName = useAppStore((state) => state.activeWorkspaceName);
   const { isPhonePortrait } = useIsPhone();
@@ -99,7 +101,10 @@ const IntegrationTemplate: React.FC<IntegrationTemplateProps> = ({
 
   return (
     <div className="flex flex-col gap-6 md:rounded-md md:border md:bg-background md:p-6">
-      <InstallOpikSection title={INSTALL_OPIK_SECTION_TITLE} />
+      <InstallOpikSection
+        title={INSTALL_OPIK_SECTION_TITLE}
+        command={installCommand}
+      />
       {renderRunCodeSection()}
     </div>
   );

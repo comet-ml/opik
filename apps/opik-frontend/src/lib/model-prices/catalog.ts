@@ -26,6 +26,8 @@ export const CATALOG_TYPES: CatalogType[] = [
   "alias",
 ];
 
+// How a price file names each type. An upload reads these back, so they stay as files already have them; the page
+// says it in plainer words.
 export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
   default: "Default",
   override: "Override",
@@ -36,15 +38,22 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
 export const isCatalogType = (type: string): type is CatalogType =>
   Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
 
+export const PRICE_FROM_LABELS: Record<CatalogType, string> = {
+  default: "Opik",
+  override: "Your price",
+  custom: "Your model",
+  alias: "Same as another model",
+};
+
 // The catalog comes from the backend, which can be newer than this page, so a
 // type it adds later still gets a name.
 export const catalogTypeLabel = (type: string): string =>
   isCatalogType(type)
-    ? CATALOG_TYPE_LABELS[type]
+    ? PRICE_FROM_LABELS[type]
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Not default";
+export const NOT_DEFAULT_LABEL = "Your organization's";
 
 export interface CatalogEntry {
   key: string;
@@ -185,10 +194,61 @@ export const catalogEntriesOf = (
 export const organizationListOf = ({
   version,
   entries,
+  fields,
+  built_in_fields,
+  custom_rates_enabled,
 }: ModelPriceCatalog): ModelPriceList => ({
   version,
   rows: entries.flatMap(({ row }) => (row ? [row] : [])),
+  fields,
+  built_in_fields,
+  custom_rates_enabled,
 });
+
+export interface AppliedRate {
+  rate: string;
+  viaAlias: boolean;
+}
+
+// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
+// alias those of its target, so the rate is looked up there rather than on the entry's own row.
+export const appliedRateLookup = (entries: CatalogEntry[]) => {
+  const priced = entries.filter((entry) => entry.row?.kind !== "alias");
+  const byIdentity = new Map(priced.map((entry) => [identityOf(entry), entry]));
+  // An alias that leaves the target's provider to the span falls back, as the backend's resolveAliasTarget does, to the
+  // one provider pricing the target under its exact name when the span's provider doesn't price it.
+  const targetOf = (
+    entry: CatalogEntry,
+    target: NonNullable<ModelPriceRow["alias_of"]>,
+  ) => {
+    const named = byIdentity.get(
+      identityOf({
+        model: target.model,
+        provider: target.provider || entry.provider,
+      }),
+    );
+    if (named || target.provider) return named;
+    const pricing = priced.filter(
+      (candidate) => candidate.model === target.model,
+    );
+    return pricing.length === 1 ? pricing[0] : undefined;
+  };
+  const ratesOf = (entry?: CatalogEntry) => {
+    if (entry?.row) return entry.row.custom_rates ?? [];
+    if (entry?.pricedBy) {
+      return (
+        byIdentity.get(identityOf(entry.pricedBy))?.row?.custom_rates ?? []
+      );
+    }
+    return [];
+  };
+  return (entry: CatalogEntry, fieldKey: string): AppliedRate | undefined => {
+    const target = entry.row?.kind === "alias" ? entry.row.alias_of : undefined;
+    const rates = target ? ratesOf(targetOf(entry, target)) : ratesOf(entry);
+    const rate = rates.find((applied) => applied.field_key === fieldKey)?.rate;
+    return rate === undefined ? undefined : { rate, viaAlias: Boolean(target) };
+  };
+};
 
 export const extraFields = (entry: CatalogEntry): PriceField[] =>
   CACHE_FIELDS.filter((field) => entry.prices[field]);
@@ -219,12 +279,17 @@ export interface CatalogFilter {
   filters?: CatalogFieldFilter[];
 }
 
+// Filters saved in a link or a browser can name a type by any label it has had, and the names the page shows now.
 const TYPE_BY_LABEL: Record<string, string> = {
   default: "default",
   override: "override",
   custom: "custom",
   alias: "alias",
+  "not default": NOT_DEFAULT_TYPE,
   [NOT_DEFAULT_LABEL.toLowerCase()]: NOT_DEFAULT_TYPE,
+  ...Object.fromEntries(
+    CATALOG_TYPES.map((type) => [PRICE_FROM_LABELS[type].toLowerCase(), type]),
+  ),
 };
 
 const PRICE_FILTER_FIELDS: Record<string, PriceField> = {

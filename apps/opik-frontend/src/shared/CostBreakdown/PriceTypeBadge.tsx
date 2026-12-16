@@ -1,12 +1,11 @@
 import React from "react";
 import { describePriceType, PriceTypeTag } from "@/lib/model-prices";
-import { Tag, TagProps } from "@/ui/tag";
-import { TYPE_TAG_VARIANT, typeTagVariantOf } from "./format";
+import { TagProps } from "@/ui/tag";
+import PriceFromTag from "./PriceFromTag";
 
-const variantOf = (tag: PriceTypeTag): TagProps["variant"] => {
-  if (tag.kind === "catalog") return typeTagVariantOf(tag.type);
-  if (tag.kind === "alias") return TYPE_TAG_VARIANT.custom;
-  return "default";
+const typeOf = (tag: PriceTypeTag) => {
+  if (tag.kind === "catalog") return tag.type;
+  return tag.kind === "alias" ? "alias" : "none";
 };
 
 type PriceTypeBadgeProps = {
@@ -20,9 +19,13 @@ const PriceTypeBadge: React.FC<PriceTypeBadgeProps> = ({
 }) => {
   if (!tag) return null;
   return (
-    <Tag variant={variantOf(tag)} size={size} className="max-w-40 shrink-0">
-      {describePriceType(tag)}
-    </Tag>
+    <PriceFromTag
+      type={typeOf(tag)}
+      label={describePriceType(tag)}
+      size={size}
+      variant={tag.kind === "none" ? "default" : undefined}
+      className="max-w-40 shrink-0"
+    />
   );
 };
 

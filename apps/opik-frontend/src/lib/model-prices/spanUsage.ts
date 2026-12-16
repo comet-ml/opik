@@ -373,6 +373,8 @@ interface OpenAiCounts {
   completionName: string;
   reasoningTokens: number;
   audioCompletionTokens: number;
+  // gpt-image-1 reports its image tokens under its own details keys
+  imageTokens?: number;
   textPromptTokens: number | null;
   textPromptName: string;
   textCompletionTokens: number | null;
@@ -410,7 +412,9 @@ const openAiBuckets = (variant: VariantInput, counts: OpenAiCounts) => {
   ) {
     hints.push("audio");
   }
-  if (modalities.includes("image")) hints.push("image");
+  if (modalities.includes("image") || (counts.imageTokens ?? 0) > 0) {
+    hints.push("image");
+  }
   if (counts.reasoningTokens > 0) hints.push("reasoning");
   if (counts.writes.oneHour > 0) hints.push("one_hour_cache_write");
   if (promptTokens > SMALLEST_PROMPT_TIER) hints.push("long_prompt");
@@ -546,6 +550,9 @@ const OPENAI_VARIANTS: InputVariant[] = [
           "reasoning_tokens",
         ),
         audioCompletionTokens: keys.get("output_tokens_details.audio_tokens"),
+        imageTokens:
+          keys.get("input_tokens_details.image_tokens") +
+          keys.get("output_tokens_details.image_tokens"),
         textPromptTokens: keys.find("input_tokens_details.text_tokens"),
         textPromptName: "input_tokens_details.text_tokens",
         textCompletionTokens: keys.find("output_tokens_details.text_tokens"),
