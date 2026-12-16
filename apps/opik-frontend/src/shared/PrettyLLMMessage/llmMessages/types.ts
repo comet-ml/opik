@@ -15,6 +15,7 @@ export type LLMMessageFormat =
   | "langchain"
   | "anthropic"
   | "google"
+  | "bedrock"
   | "playground";
 
 // Detection result
