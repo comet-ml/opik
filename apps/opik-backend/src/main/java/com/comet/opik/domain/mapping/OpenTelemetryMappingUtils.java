@@ -56,7 +56,8 @@ public class OpenTelemetryMappingUtils {
                             try {
                                 jsonNode = JsonUtils.getJsonNodeFromWholeString(jsonNode.asText());
                             } catch (UncheckedIOException e) {
-                                log.warn("Failed to parse nested JSON string for key {}: {}. Using as plain text.",
+                                log.warn(
+                                        "Failed to parse nested JSON string, using as plain text for key '{}', error type '{}'",
                                         key, e.getCause().getClass().getSimpleName());
                                 node.put(key, jsonNode.asText());
                                 return;
@@ -64,7 +65,7 @@ public class OpenTelemetryMappingUtils {
                         }
                         node.set(key, jsonNode);
                     } catch (UncheckedIOException e) {
-                        log.warn("Failed to parse JSON string for key {}: {}. Using as plain text.", key,
+                        log.warn("Failed to parse JSON string, using as plain text for key '{}', error type '{}'", key,
                                 e.getCause().getClass().getSimpleName());
                         node.put(key, stringValue);
                     }
@@ -278,7 +279,8 @@ public class OpenTelemetryMappingUtils {
                             return tags;
                         }
                     } catch (UncheckedIOException e) {
-                        log.debug("Failed to parse JSON array for tags: {}. Treating as comma-separated string.",
+                        log.debug(
+                                "Failed to parse JSON array for tags, treating as comma-separated string, error type '{}'",
                                 e.getCause().getClass().getSimpleName());
                     }
                 }
