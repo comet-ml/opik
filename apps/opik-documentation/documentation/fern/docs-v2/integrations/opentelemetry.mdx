@@ -214,12 +214,13 @@ Opik reads the span events of the
 
 | Event | Becomes |
 | --- | --- |
-| `gen_ai.evaluation.result` | A feedback score on the span. `gen_ai.evaluation.name` is the score name, `gen_ai.evaluation.score.value` its value, `gen_ai.evaluation.score.label` its category and `gen_ai.evaluation.explanation` its reason. |
+| `gen_ai.evaluation.result` | A feedback score on the span, or on its trace for a root span. `gen_ai.evaluation.name` is the score name, `gen_ai.evaluation.score.value` its value, `gen_ai.evaluation.score.label` its category and `gen_ai.evaluation.explanation` its reason. |
 | `gen_ai.client.inference.operation.details` | The input, output and metadata of the span. Its attributes, such as `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` and `gen_ai.tool.definitions`, map like the span attributes in the table above. |
 | `gen_ai.client.inference.exception`, `gen_ai.client.operation.exception`, `gen_ai.client.embeddings.exception`, `gen_ai.client.invoke_agent.exception`, `gen_ai.execute_tool.exception`, `gen_ai.client.fetch_response.exception`, `gen_ai.invoke_agent.exception` | The error of the span, like an `exception` event: `exception.type` (or `error.type`), `exception.message` and `exception.stacktrace`. |
 
 - The `gen_ai.evaluation.*` attributes set on a span also become a feedback score on that span, and stay in its
   metadata.
+- A root span becomes its trace, so its evaluations become feedback scores on the trace instead of the span.
 - Evaluation events also stay in the span events, with their `gen_ai.response.id` and time.
 - A feedback score needs a name and a finite numeric value in the feedback score range. An evaluation with only a label,
   or with a value that is not a number, makes no score.

@@ -98,6 +98,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -2925,7 +2926,7 @@ class OpenTelemetryResourceTest {
                     .containsExactly(expectedSpan);
         }
 
-        Stream<Arguments> genAiEvaluationBecomesSpanFeedbackScore() {
+        Stream<Arguments> genAiEvaluationOfRootSpanBecomesTraceFeedbackScore() {
             var name = RandomStringUtils.secure().nextAlphanumeric(10);
             // At most 9 decimals, the precision feedback scores are stored with
             var value = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
@@ -3007,8 +3008,8 @@ class OpenTelemetryResourceTest {
 
         @ParameterizedTest(name = "{0}")
         @MethodSource
-        @DisplayName("a GenAI evaluation, as an event or as span attributes, becomes a feedback score on the span and the event stays raw")
-        void genAiEvaluationBecomesSpanFeedbackScore(String description, List<KeyValue> attributes,
+        @DisplayName("a GenAI evaluation of a root span, as an event or as span attributes, becomes a feedback score on its trace and the event stays raw")
+        void genAiEvaluationOfRootSpanBecomesTraceFeedbackScore(String description, List<KeyValue> attributes,
                 List<Span.Event> events, Map<String, Object> attributesMetadata, FeedbackScore expectedScore) {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
@@ -3026,16 +3027,16 @@ class OpenTelemetryResourceTest {
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .metadata(asStoredJson(metadata))
-                    .feedbackScores(List.of(expectedScore))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
             SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            assertTrace(workspaceName, okApikey, expectedTraceOf(expectedSpan, List.of(expectedScore)));
         }
 
         @Test
-        @DisplayName("the evaluations of one batch spanning two projects score the spans in their own project")
+        @DisplayName("the root span evaluations of one batch spanning two projects score the traces in their own project")
         void genAiEvaluationsOfABatchSpanningTwoProjects() {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
@@ -3062,16 +3063,16 @@ class OpenTelemetryResourceTest {
                 var opikTraceId = opikTraceIdOf(otelSpan);
                 var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                         .metadata(rawEventsMetadata(otelSpan.getEventsList()))
-                        .feedbackScores(List.of(FeedbackScore.builder()
-                                .name(evaluation.getFirst().getValue().getStringValue())
-                                .value(BigDecimal.valueOf(evaluation.get(1).getValue().getDoubleValue()))
-                                .source(ScoreSource.SDK)
-                                .build()))
                         .build();
 
                 var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                         okApikey).content();
                 SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+                assertTrace(workspaceName, okApikey, expectedTraceOf(expectedSpan, List.of(FeedbackScore.builder()
+                        .name(evaluation.getFirst().getValue().getStringValue())
+                        .value(BigDecimal.valueOf(evaluation.get(1).getValue().getDoubleValue()))
+                        .source(ScoreSource.SDK)
+                        .build())));
             });
         }
 
@@ -3103,16 +3104,61 @@ class OpenTelemetryResourceTest {
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .metadata(rawEventsMetadata(otelSpan.getEventsList()))
+                    .build();
+
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            assertTrace(workspaceName, okApikey, expectedTraceOf(expectedSpan, List.of(FeedbackScore.builder()
+                    .name(name)
+                    .value(BigDecimal.valueOf(lastValue))
+                    .source(ScoreSource.SDK)
+                    .build())));
+        }
+
+        @Test
+        @DisplayName("a GenAI evaluation of a child span stays a feedback score on that span")
+        void genAiEvaluationOfChildSpanStaysSpanFeedbackScore() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            var value = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+            var rootAndChild = rootAndChild();
+            var root = rootAndChild.getFirst();
+            var child = rootAndChild.getLast().toBuilder()
+                    .addEvents(event("gen_ai.evaluation.result", List.of(
+                            attribute("gen_ai.evaluation.name", name),
+                            doubleAttribute("gen_ai.evaluation.score.value", value))))
+                    .build();
+            var beforeExport = Instant.now();
+            sendBatch(Entity.entity(exportRequest(List.of(root, child)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var expectedRoot = withAssertionTimes(expectedTopLevelSpan(root, opikTraceId), beforeExport).build();
+            var expectedChild = withAssertionTimes(expectedTopLevelSpan(child, opikTraceId), beforeExport)
+                    // Span ids derive from the trace's start, not the span's
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(child.getSpanId().toByteArray(),
+                            Duration.ofNanos(root.getStartTimeUnixNano()).toMillis()))
+                    .parentSpanId(expectedRoot.id())
+                    .metadata(rawEventsMetadata(child.getEventsList()))
                     .feedbackScores(List.of(FeedbackScore.builder()
                             .name(name)
-                            .value(BigDecimal.valueOf(lastValue))
+                            .value(BigDecimal.valueOf(value))
                             .source(ScoreSource.SDK)
                             .build()))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
-            SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            // The endpoint returns the highest id first
+            var expectedSpans = Stream.of(expectedChild, expectedRoot)
+                    .sorted(Comparator.comparing(com.comet.opik.api.Span::id).reversed())
+                    .toList();
+            SpanAssertions.assertSpan(actualSpans, expectedSpans, USER);
+            assertTrace(workspaceName, okApikey, expectedTraceOf(expectedRoot, null));
         }
 
         Stream<Arguments> genAiEvaluationWithoutScoreIsKeptRaw() {
@@ -3313,7 +3359,7 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
-        @DisplayName("the evaluation of a span in a workspace allowed the wider id window is stored with the span")
+        @DisplayName("the evaluation of a root span in a workspace allowed the wider id window is stored with its trace")
         void genAiEvaluationOfABypassWorkspaceSpan() {
             String workspaceName = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -3337,16 +3383,16 @@ class OpenTelemetryResourceTest {
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .metadata(rawEventsMetadata(otelSpan.getEventsList()))
-                    .feedbackScores(List.of(FeedbackScore.builder()
-                            .name(name)
-                            .value(BigDecimal.valueOf(value))
-                            .source(ScoreSource.SDK)
-                            .build()))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     apiKey).content();
             SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            assertTrace(workspaceName, apiKey, expectedTraceOf(expectedSpan, List.of(FeedbackScore.builder()
+                    .name(name)
+                    .value(BigDecimal.valueOf(value))
+                    .source(ScoreSource.SDK)
+                    .build())));
         }
 
         private List<Map<String, Object>> textMessages(String role) {
@@ -3473,6 +3519,32 @@ class OpenTelemetryResourceTest {
                     .lastUpdatedAt(beforeExport)
                     .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(span.startTime(),
                             span.endTime()));
+        }
+
+        private Trace expectedTraceOf(com.comet.opik.api.Span rootSpan, List<FeedbackScore> feedbackScores) {
+            return Trace.builder()
+                    .id(rootSpan.traceId())
+                    .name(rootSpan.name())
+                    .startTime(rootSpan.startTime())
+                    .endTime(rootSpan.endTime())
+                    .duration(rootSpan.duration())
+                    .input(rootSpan.input())
+                    .output(rootSpan.output())
+                    .metadata(rootSpan.metadata())
+                    .tags(rootSpan.tags())
+                    .errorInfo(rootSpan.errorInfo())
+                    .source(Source.SDK)
+                    .environment(rootSpan.environment())
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .createdAt(rootSpan.createdAt())
+                    .lastUpdatedAt(rootSpan.lastUpdatedAt())
+                    .feedbackScores(feedbackScores)
+                    .build();
+        }
+
+        private void assertTrace(String workspaceName, String apiKey, Trace expectedTrace) {
+            var actualTrace = traceResourceClient.getById(expectedTrace.id(), workspaceName, apiKey);
+            TraceAssertions.assertTraces(List.of(actualTrace), List.of(expectedTrace), USER);
         }
 
         private Span.Event event(String name, List<KeyValue> attributes) {

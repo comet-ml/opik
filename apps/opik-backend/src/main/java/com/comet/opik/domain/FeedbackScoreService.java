@@ -53,10 +53,11 @@ public interface FeedbackScoreService {
     Mono<Void> scoreBatchOfSpans(List<FeedbackScoreBatchItem> scores);
 
     /**
-     * Stores the scores on spans of the given project, which the caller resolved in the request's workspace: the
-     * score items' project names are ignored. A score of the same span, name and author replaces the previous one.
+     * Stores the scores on spans or traces of the given project, which the caller resolved in the request's
+     * workspace: the score items' project names are ignored. A score of the same entity, name and author replaces the
+     * previous one.
      */
-    Mono<Void> scoreBatchOfProjectSpans(UUID projectId, List<FeedbackScoreBatchItem> scores);
+    Mono<Void> scoreBatchOfProject(EntityType entityType, UUID projectId, List<FeedbackScoreBatchItem> scores);
     Mono<Void> scoreBatchOfTraces(List<FeedbackScoreBatchItem> scores);
 
     Mono<Void> deleteSpanScore(UUID id, DeleteFeedbackScore score);
@@ -159,7 +160,8 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
     }
 
     @Override
-    public Mono<Void> scoreBatchOfProjectSpans(@NonNull UUID projectId, @NonNull List<FeedbackScoreBatchItem> scores) {
+    public Mono<Void> scoreBatchOfProject(@NonNull EntityType entityType, @NonNull UUID projectId,
+            @NonNull List<FeedbackScoreBatchItem> scores) {
         if (scores.isEmpty()) {
             return Mono.empty();
         }
@@ -168,16 +170,17 @@ class FeedbackScoreServiceImpl implements FeedbackScoreService {
             String userName = ctx.get(RequestContext.USER_NAME);
             var projectScores = scores.stream()
                     .map(score -> {
-                        idGenerator.validateIdNotInFuture(score.id(), EntityType.SPAN.getType(), workspaceId);
+                        idGenerator.validateIdNotInFuture(score.id(), entityType.getType(), workspaceId);
                         return score.toBuilder().projectId(projectId).build();
                     })
                     .toList();
             Set<UUID> entityIds = projectScores.stream().map(FeedbackScoreBatchItem::id).collect(Collectors.toSet());
+            Set<String> scoreNames = feedbackScoreNames(projectScores);
 
             return getAuthor()
-                    .flatMap(author -> saveScores(EntityType.SPAN, projectScores, author))
-                    .doOnSuccess(__ -> eventBus.post(
-                            new FeedbackScoresCreated(entityIds, EntityType.SPAN, workspaceId, userName, projectId)))
+                    .flatMap(author -> saveScores(entityType, projectScores, author))
+                    .doOnSuccess(__ -> eventBus.post(new FeedbackScoresCreated(entityIds, entityType, workspaceId,
+                            userName, projectId, scoreNames)))
                     .then();
         });
     }
