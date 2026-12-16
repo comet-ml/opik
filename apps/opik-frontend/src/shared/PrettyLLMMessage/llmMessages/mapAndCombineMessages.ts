@@ -3,15 +3,25 @@ import { getFormat } from "./providers/registry";
 import {
   LLMMessageDescriptor,
   LLMMapperResult,
+  LLMMessageFormat,
   LLMMessageFormatDetectionResult,
 } from "./types";
 
 export function mapAndCombineMessages(
   input: unknown,
   output: unknown,
+  formatHint?: LLMMessageFormat,
 ): LLMMapperResult {
-  const inputDetection = detectLLMMessages(input, { fieldType: "input" });
-  const outputDetection = detectLLMMessages(output, { fieldType: "output" });
+  const inputDetection = detectLLMMessages(
+    input,
+    { fieldType: "input" },
+    formatHint,
+  );
+  const outputDetection = detectLLMMessages(
+    output,
+    { fieldType: "output" },
+    formatHint,
+  );
 
   const inputResult = mapForDetection(input, inputDetection, "input");
   const outputResult = mapForDetection(output, outputDetection, "output");

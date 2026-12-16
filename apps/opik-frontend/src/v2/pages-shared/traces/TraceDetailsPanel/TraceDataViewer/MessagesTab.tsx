@@ -13,6 +13,7 @@ import {
   mapAndCombineMessages,
   LLMMessageDescriptor,
   LLMBlockDescriptor,
+  LLMMessageFormat,
 } from "@/shared/PrettyLLMMessage/llmMessages";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
@@ -31,6 +32,7 @@ const TOGGLE_SUPPRESS_MS = 300; // ignore scroll adjustments after expand/collap
 type MessagesTabProps = {
   transformedInput: object;
   transformedOutput: object;
+  formatHint?: LLMMessageFormat;
   media: UnifiedMediaItem[];
   isLoading: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
@@ -52,13 +54,15 @@ function renderContentBlocks(message: LLMMessageDescriptor) {
 const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
   transformedInput,
   transformedOutput,
+  formatHint,
   media,
   isLoading,
   scrollContainerRef,
 }) => {
   const { messages: combinedMessages, usage } = useMemo(
-    () => mapAndCombineMessages(transformedInput, transformedOutput),
-    [transformedInput, transformedOutput],
+    () =>
+      mapAndCombineMessages(transformedInput, transformedOutput, formatHint),
+    [transformedInput, transformedOutput, formatHint],
   );
 
   const allMessageIds = useMemo(

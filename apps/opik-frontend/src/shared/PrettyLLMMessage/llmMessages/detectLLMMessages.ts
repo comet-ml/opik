@@ -10,7 +10,9 @@ import { getFormat, getAllFormats } from "./providers/registry";
  *
  * @param data - The raw trace/span input or output data
  * @param prettifyConfig - Configuration indicating if this is input or output
- * @param formatHint - Optional format string hint from the span
+ * @param formatHint - Optional format to try first, usually derived from the
+ *   span's provider (see getFormatHintForProvider). The hinted detector gets it
+ *   in its config, so it may accept shapes too generic to claim without it.
  * @returns Detection result with supported flag and detected format
  */
 export const detectLLMMessages = (
@@ -29,7 +31,10 @@ export const detectLLMMessages = (
   // If format hint provided, try that first
   if (formatHint) {
     const format = getFormat(formatHint as LLMMessageFormat);
-    if (format && format.detector(data, prettifyConfig)) {
+    if (
+      format &&
+      format.detector(data, { ...prettifyConfig, formatHint: format.name })
+    ) {
       return {
         supported: true,
         format: format.name,
@@ -41,6 +46,7 @@ export const detectLLMMessages = (
   // Auto-detect by trying all formats
   const formats = getAllFormats();
   for (const format of formats) {
+    if (format.name === formatHint) continue;
     if (format.detector(data, prettifyConfig)) {
       return {
         supported: true,

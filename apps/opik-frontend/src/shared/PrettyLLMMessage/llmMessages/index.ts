@@ -1,5 +1,6 @@
 export { detectLLMMessages } from "./detectLLMMessages";
 export { mapAndCombineMessages } from "./mapAndCombineMessages";
+export { getFormatHintForProvider } from "./providerFormatHint";
 
 export type {
   LLMMessageFormat,

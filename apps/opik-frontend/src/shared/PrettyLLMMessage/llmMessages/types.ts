@@ -69,10 +69,18 @@ export interface LLMMapperResult {
   usage?: PrettyLLMMessageUsageProps["usage"];
 }
 
+// Detector configuration. `formatHint` is set when the span's provider points
+// to this format, so a detector can accept a shape that is too generic to
+// claim on its own.
+export interface FormatDetectorConfig {
+  fieldType?: "input" | "output";
+  formatHint?: LLMMessageFormat;
+}
+
 // Format detector contract
 export type FormatDetector = (
   data: unknown,
-  prettifyConfig?: { fieldType?: "input" | "output" },
+  prettifyConfig?: FormatDetectorConfig,
 ) => boolean;
 
 // Format mapper contract

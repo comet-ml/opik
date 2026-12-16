@@ -227,7 +227,15 @@ export const getPlaygroundMessagesFromInput = (
   const messages = convertLLMMessagesToPlaygroundMessages(
     readInputMessages(input),
   );
-  const systemText = messages.length > 0 ? getTopLevelSystemText(input) : "";
+  // The Anthropic mapper already turns the top-level system into a message;
+  // other formats leave it out, so it is added here.
+  const hasSystemMessage = messages.some(
+    ({ role }) => role === LLM_MESSAGE_ROLE.system,
+  );
+  const systemText =
+    messages.length > 0 && !hasSystemMessage
+      ? getTopLevelSystemText(input)
+      : "";
 
   return systemText
     ? [{ role: LLM_MESSAGE_ROLE.system, content: systemText }, ...messages]
