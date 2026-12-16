@@ -551,6 +551,13 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
             "mypackage.ActualError: x",
             "ActualError",
         ),
+        # A class defined inside a function
+        (
+            "LocalError('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.handler.<locals>.LocalError: x",
+            "LocalError",
+        ),
         ("Ärger('x')", "Ärger"),
         (
             "<custom repr>Traceback (most recent call last):\n\n"

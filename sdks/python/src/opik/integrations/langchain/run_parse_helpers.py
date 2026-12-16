@@ -259,9 +259,10 @@ def get_exception_type(error_traceback: str) -> str:
     if separator:
         for line in last_traceback.splitlines():
             if line and not line[0].isspace():
-                match = re.match(r"[^\W\d][\w.]*", line)
-                if match:
-                    return match.group(0).rsplit(".", 1)[-1]
+                # e.g. "module.func.<locals>.Name: message" -> "Name"
+                name = line.split(":", 1)[0].rsplit(".", 1)[-1]
+                if name.isidentifier():
+                    return name
                 break
 
     match = re.match(r"[^\W\d]\w*(?=\()", error_traceback)
