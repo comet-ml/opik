@@ -650,7 +650,7 @@ def _raise_error_with_traceback_in_message(text: str) -> None:
         (_raise_validation_error, pydantic.ValidationError, "ValidationError"),
         # Chained exception: the type of the last traceback section
         (_raise_chained_error, ValueError, "ValueError"),
-        # A message that embeds a formatted traceback: the raised class, not the embedded one
+        # A traceback embedded in the message: the raised class wins
         (_raise_error_with_traceback_in_message, RuntimeError, "RuntimeError"),
     ],
 )
