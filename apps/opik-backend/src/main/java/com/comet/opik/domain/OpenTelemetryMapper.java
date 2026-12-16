@@ -411,7 +411,8 @@ public class OpenTelemetryMapper {
                 extractToJsonColumn(node, ruleKey, value);
             }
         } catch (UncheckedIOException e) {
-            log.warn("Failed to parse JSON, falling back to text for key '{}'", key, e);
+            log.warn("Failed to parse JSON, falling back to text for key '{}', error type '{}'", key,
+                    e.getCause().getClass().getSimpleName());
             extractToJsonColumn(node, ruleKey, value);
         }
     }
