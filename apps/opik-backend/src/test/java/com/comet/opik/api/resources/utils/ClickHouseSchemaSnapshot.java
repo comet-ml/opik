@@ -9,6 +9,7 @@ import liquibase.Liquibase;
 import liquibase.ext.clickhouse.database.ClickHouseDatabase;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.awaitility.core.ConditionTimeoutException;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 
 import java.io.File;
@@ -17,8 +18,10 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -31,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Stream;
@@ -72,15 +76,16 @@ public class ClickHouseSchemaSnapshot {
     /** Created after the tables they read from or write to, and after those tables got their rows. */
     private static final Set<String> LATE_ENGINES = Set.of("Distributed", "Dictionary", "View", "MaterializedView");
     /**
-     * A stalled server fails the setup in about a minute, not at the CI job timeout. A statement waits as long as on
+     * A stalled server fails the setup in under two minutes, not at the CI job timeout. A statement waits as long as on
      * the Liquibase JDBC path; no statement of a saved schema comes near it.
      */
     private static final Duration STATEMENT_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration CANCEL_TIMEOUT = Duration.ofSeconds(10);
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     /** Outside the snapshot directory: runs with different directories can still share a reused server. */
     private static final Path LOCK_DIRECTORY = Path.of(System.getProperty("java.io.tmpdir"),
             "opik-test-clickhouse-locks");
-    /** A run stopped while it holds the lock (a breakpoint, a suspended process) does not stop the others for good. */
+    /** A run stopped while it holds the lock (a breakpoint, a suspended process) fails the others, not hangs them. */
     private static final Duration LOCK_WAIT = Duration.ofMinutes(5);
     private static final ConcurrentMap<String, Object> SERVER_MONITORS = new ConcurrentHashMap<>();
 
@@ -96,12 +101,13 @@ public class ClickHouseSchemaSnapshot {
 
     /**
      * {@link #migrate(ClickHouseContainer, Runnable)} with the snapshot in {@code file}, holding the lock of the server
-     * against the other threads and JVMs. Without the lock, the changelog runs and no snapshot is read or saved.
+     * against the other threads and JVMs. When the lock file cannot be created, the changelog runs and no snapshot is
+     * read or saved; when another run holds the lock for longer than {@link #LOCK_WAIT}, the setup fails.
      */
     public static void migrate(ClickHouseContainer container, Path file, Runnable changelog) {
-        String server = "opik-test-clickhouse-%s-%d".formatted(container.getHost(), container.getMappedPort(8123));
+        String server = "%s-%d".formatted(container.getHost(), container.getMappedPort(8123));
         synchronized (SERVER_MONITORS.computeIfAbsent(server, name -> new Object())) {
-            try (FileChannel lock = lock(LOCK_DIRECTORY.resolve(server + ".lock"))) {
+            try (FileChannel lock = lock(LOCK_DIRECTORY.resolve("opik-test-clickhouse-%s.lock".formatted(server)))) {
                 if (lock != null && isEmpty(container)) {
                     migrateEmpty(container, file, changelog);
                 } else {
@@ -113,32 +119,55 @@ public class ClickHouseSchemaSnapshot {
         }
     }
 
-    /** Null when the lock cannot be taken within {@link #LOCK_WAIT}. Closing the channel releases it. */
+    /**
+     * Null when the lock file cannot be created or locked. Throws when another run holds the lock for longer than
+     * {@link #LOCK_WAIT}. Closing the channel releases the lock.
+     */
     private static FileChannel lock(Path lockFile) {
+        FileChannel channel;
         try {
             Files.createDirectories(lockFile.getParent());
-            FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-            try {
-                long deadline = System.nanoTime() + LOCK_WAIT.toNanos();
-                while (channel.tryLock() == null) {
-                    if (System.nanoTime() > deadline) {
-                        throw new IOException("Another run held the lock for longer than '%s'".formatted(LOCK_WAIT));
-                    }
-                    Thread.sleep(200);
-                }
-                return channel;
-            } catch (IOException | RuntimeException exception) {
-                channel.close();
-                throw exception;
-            } catch (InterruptedException exception) {
-                channel.close();
-                Thread.currentThread().interrupt();
-                throw new IOException(exception);
-            }
+            channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         } catch (IOException exception) {
-            log.warn("Could not lock the ClickHouse server, running the changelog without the saved schema, file '{}'",
+            log.warn("Could not create the ClickHouse server lock, migrating without the saved schema, file '{}'",
                     lockFile, exception);
             return null;
+        }
+        try {
+            // Same thread: an interrupt during tryLock would close the channel
+            await().atMost(LOCK_WAIT).pollInSameThread().pollInterval(Duration.ofMillis(200))
+                    .until(() -> tryLock(channel));
+            return channel;
+        } catch (ConditionTimeoutException exception) {
+            close(channel);
+            throw new IllegalStateException(
+                    "Another run held the ClickHouse server lock for longer than '%s', file '%s'"
+                            .formatted(LOCK_WAIT, lockFile),
+                    exception);
+        } catch (UncheckedIOException exception) {
+            close(channel);
+            log.warn("Could not lock the ClickHouse server, migrating without the saved schema, file '{}'", lockFile,
+                    exception);
+            return null;
+        } catch (RuntimeException exception) {
+            close(channel);
+            throw exception;
+        }
+    }
+
+    private static boolean tryLock(FileChannel channel) {
+        try {
+            return channel.tryLock() != null;
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    private static void close(FileChannel channel) {
+        try {
+            channel.close();
+        } catch (IOException exception) {
+            log.warn("Could not close the ClickHouse server lock", exception);
         }
     }
 
@@ -281,13 +310,37 @@ public class ClickHouseSchemaSnapshot {
     }
 
     private static String run(ClickHouseContainer container, String statement) {
+        String queryId = UUID.randomUUID().toString();
+        try {
+            return send(container, statement, "query_id=%s".formatted(queryId), STATEMENT_TIMEOUT);
+        } catch (UncheckedIOException exception) {
+            if (exception.getCause() instanceof HttpTimeoutException
+                    && !(exception.getCause() instanceof HttpConnectTimeoutException)) {
+                cancel(container, queryId, exception);
+            }
+            throw exception;
+        }
+    }
+
+    /** A statement that timed out keeps running on the server: stop it before anything else touches the tables. */
+    private static void cancel(ClickHouseContainer container, String queryId, RuntimeException timeout) {
+        try {
+            send(container, "KILL QUERY WHERE query_id = {query_id:String} SYNC",
+                    "param_query_id=%s".formatted(queryId), CANCEL_TIMEOUT);
+        } catch (RuntimeException exception) {
+            timeout.addSuppressed(exception);
+        }
+    }
+
+    private static String send(ClickHouseContainer container, String statement, String parameters,
+            Duration timeout) {
         // The timeout ends at the response headers: wait_end_of_query=1 holds them until the statement ends
         var request = HttpRequest
-                .newBuilder(URI.create("http://%s:%d/?wait_end_of_query=1"
-                        .formatted(container.getHost(), container.getMappedPort(8123))))
+                .newBuilder(URI.create("http://%s:%d/?wait_end_of_query=1&%s"
+                        .formatted(container.getHost(), container.getMappedPort(8123), parameters)))
                 .header("X-ClickHouse-User", container.getUsername())
                 .header("X-ClickHouse-Key", container.getPassword())
-                .timeout(STATEMENT_TIMEOUT)
+                .timeout(timeout)
                 .POST(HttpRequest.BodyPublishers.ofString(statement, StandardCharsets.UTF_8))
                 .build();
         try {

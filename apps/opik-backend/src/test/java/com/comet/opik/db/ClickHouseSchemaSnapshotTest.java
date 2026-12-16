@@ -43,6 +43,7 @@ class ClickHouseSchemaSnapshotTest {
 
     private static final String DATABASES = "('default', '%s')".formatted(DATABASE_NAME);
 
+    /** {@code -- next statement} separates the statements of a snapshot file; it is not run as SQL. */
     private static final String SMALL_SNAPSHOT = """
             CREATE DATABASE opik
             -- next statement
