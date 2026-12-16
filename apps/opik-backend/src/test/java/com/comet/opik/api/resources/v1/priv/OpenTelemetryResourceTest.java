@@ -1152,6 +1152,67 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("input and output attributes holding chat messages land at the top level, with the thread id")
+        void inputAndOutputMessageAttributesLandAtTheTopLevel() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var threadId = UUID.randomUUID().toString();
+            // The shape a client logs around an OpenAI-compatible call, such as one to OpenRouter
+            var input = JsonUtils.createObjectNode();
+            input.putArray("messages")
+                    .add(JsonUtils.createObjectNode().put("role", "system")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .add(JsonUtils.createObjectNode().put("role", "user")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(20)));
+            var output = JsonUtils.createObjectNode();
+            output.putArray("messages")
+                    .add(JsonUtils.createObjectNode().put("role", "assistant")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(40)));
+
+            var root = rootAndChild().getFirst().toBuilder()
+                    .addAttributes(attribute("input", input.toString()))
+                    .addAttributes(attribute("output", output.toString()))
+                    .addAttributes(attribute("thread_id", threadId))
+                    .build();
+            sendProtobufTraces(List.of(root), projectName, workspaceName, okApikey, true, null);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var expectedSpan = OpenTelemetryMapper.toOpikSpan(root, OpenTelemetryMapper.extractOpikIdAttributes(root),
+                    opikTraceId, null).toBuilder()
+                    .input(input)
+                    .output(output)
+                    .environment("")
+                    .build();
+            assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey)
+                    .content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(List.of(expectedSpan));
+
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(expectedSpan.name())
+                    .startTime(expectedSpan.startTime())
+                    .endTime(expectedSpan.endTime())
+                    .input(input)
+                    .output(output)
+                    .metadata(expectedSpan.metadata())
+                    .tags(expectedSpan.tags())
+                    .errorInfo(expectedSpan.errorInfo())
+                    .threadId(threadId)
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            assertThat(traceResourceClient.getById(opikTraceId, workspaceName, okApikey))
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
+        }
+
+        @Test
         @DisplayName("test gen_ai.conversation.id maps to threadId in OpenTelemetry")
         void testGenAiConversationIdSupport() {
             String workspaceName = UUID.randomUUID().toString();
