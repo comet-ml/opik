@@ -3,7 +3,9 @@ package com.comet.opik.domain;
 import com.comet.opik.api.AssertionResultBatchItem;
 import com.comet.opik.api.AssertionStatus;
 import com.comet.opik.api.FeedbackScoreItem;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.template.TemplateUtils;
 import com.google.common.base.Preconditions;
 import com.google.inject.ImplementedBy;
@@ -51,6 +53,10 @@ class AssertionResultDAOImpl implements AssertionResultDAO {
                 source,
                 created_by,
                 last_updated_by
+                <if(internal_scores)>
+                , verdict_origin, evaluation_version_id, evaluation_fingerprint, expected_assertions,
+                  trial_experiment_id, trial_dataset_item_id, trial_ordinal, trial_runs, trial_pass_threshold
+                <endif>
             )
             SETTINGS log_comment = '<log_comment>'
             FORMAT Values
@@ -66,6 +72,12 @@ class AssertionResultDAOImpl implements AssertionResultDAO {
                          :source<item.index>,
                          :user_name,
                          :user_name
+                         <if(internal_scores)>
+                         , :verdict_origin<item.index>, :evaluation_version_id<item.index>,
+                           :evaluation_fingerprint<item.index>, :expected_assertions<item.index>,
+                           :trial_experiment_id<item.index>, :trial_dataset_item_id<item.index>,
+                           :trial_ordinal<item.index>, :trial_runs<item.index>, :trial_pass_threshold<item.index>
+                         <endif>
                      )
                      <if(item.hasNext)>
                         ,
@@ -89,6 +101,7 @@ class AssertionResultDAOImpl implements AssertionResultDAO {
                     assertionScores.size());
             var template = TemplateUtils.getBatchSql(BULK_INSERT_ASSERTION_RESULT, assertionScores.size());
             template.add("log_comment", logComment);
+            template.add("internal_scores", true);
 
             var statement = connection.createStatement(template.render());
 
@@ -148,7 +161,28 @@ class AssertionResultDAOImpl implements AssertionResultDAO {
                             : AssertionStatus.FAILED.getValue())
                     .bind("source" + i, item.source().getValue())
                     .bind("reason" + i, StringUtils.stripToEmpty(item.reason()));
+            var evaluation = item instanceof FeedbackScoreBatchItem batchItem
+                    ? batchItem.assertionEvaluation()
+                    : null;
+            bindEvaluation(statement, i, evaluation);
         }
+    }
+
+    private void bindEvaluation(Statement statement, int index, AssertionEvaluation evaluation) {
+        var origin = evaluation == null ? AssertionVerdictOrigin.UNKNOWN : evaluation.origin();
+        var context = evaluation == null ? null : evaluation.context();
+        var trial = context == null ? null : context.trial();
+        statement.bind("verdict_origin" + index, origin.getValue())
+                .bind("evaluation_version_id" + index, context == null ? "" : context.versionId().toString())
+                .bind("evaluation_fingerprint" + index,
+                        evaluation == null ? "" : StringUtils.defaultString(evaluation.fingerprint()))
+                .bind("expected_assertions" + index,
+                        context == null ? "" : JsonUtils.writeValueAsString(context.expectedAssertions()))
+                .bind("trial_experiment_id" + index, trial == null ? "" : trial.experimentId().toString())
+                .bind("trial_dataset_item_id" + index, trial == null ? "" : trial.datasetItemId().toString())
+                .bind("trial_ordinal" + index, trial == null ? -1 : trial.ordinal())
+                .bind("trial_runs" + index, trial == null ? 0 : trial.policy().runsPerItem())
+                .bind("trial_pass_threshold" + index, trial == null ? 0 : trial.policy().passThreshold());
     }
 
     private void bindAssertionResultParameters(EntityType entityType, List<AssertionResultBatchItem> items,

@@ -1,4 +1,5 @@
 import {
+  ExperimentPairRequest,
   getCompareExperimentsList,
   UseCompareExperimentsListResponse,
 } from "@/api/datasets/useCompareExperimentsList";
@@ -28,6 +29,7 @@ type GetAllCompareExperimentsItemsParams = {
   workspaceName: string;
   datasetId: string;
   experimentsIds: string[];
+  pair?: ExperimentPairRequest;
   search?: string;
   filters?: Filters;
   sorting?: Sorting;

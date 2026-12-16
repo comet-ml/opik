@@ -23,6 +23,7 @@ public class TracesCreated extends BaseEvent {
     private final @Nullable String workspaceName;
     private final @Nullable String cipxDeviceId;
     private final @NonNull Mono<String> organizationId;
+    private final @Nullable TestSuiteTrial testSuiteTrial;
 
     public TracesCreated(@NonNull List<Trace> traces, @NonNull String workspaceId, @NonNull String userName) {
         this(traces, workspaceId, userName, null);
@@ -35,16 +36,18 @@ public class TracesCreated extends BaseEvent {
 
     public TracesCreated(@NonNull List<Trace> traces, @NonNull String workspaceId, @NonNull String userName,
             @Nullable String workspaceName, @Nullable String cipxDeviceId) {
-        this(traces, workspaceId, userName, workspaceName, cipxDeviceId, null);
+        this(traces, workspaceId, userName, workspaceName, cipxDeviceId, null, null);
     }
 
     @Builder(toBuilder = true)
     private TracesCreated(@NonNull List<Trace> traces, @NonNull String workspaceId, @NonNull String userName,
-            @Nullable String workspaceName, @Nullable String cipxDeviceId, @Nullable Mono<String> organizationId) {
+            @Nullable String workspaceName, @Nullable String cipxDeviceId, @Nullable Mono<String> organizationId,
+            @Nullable TestSuiteTrial testSuiteTrial) {
         super(workspaceId, userName);
         this.traces = traces;
         this.workspaceName = workspaceName;
         this.cipxDeviceId = cipxDeviceId;
+        this.testSuiteTrial = testSuiteTrial;
         this.organizationId = organizationId == null ? Mono.empty() : organizationId;
     }
 

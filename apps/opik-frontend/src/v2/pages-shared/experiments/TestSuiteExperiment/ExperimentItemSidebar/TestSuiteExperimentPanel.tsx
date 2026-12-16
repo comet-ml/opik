@@ -14,7 +14,9 @@ import { useToast } from "@/ui/use-toast";
 import { Experiment, ExperimentsCompare } from "@/types/datasets";
 import { OnChangeFn, COLUMN_TYPE } from "@/types/shared";
 import useDatasetItemById from "@/api/datasets/useDatasetItemById";
-import useCompareExperimentsList from "@/api/datasets/useCompareExperimentsList";
+import useCompareExperimentsList, {
+  ExperimentPairRequest,
+} from "@/api/datasets/useCompareExperimentsList";
 import useAppStore from "@/store/AppStore";
 import ExperimentItemContent from "./ExperimentItemContent";
 
@@ -23,6 +25,7 @@ type TestSuiteExperimentPanelProps = {
   experimentsCompare?: ExperimentsCompare;
   experimentsIds: string[];
   experiments?: Experiment[];
+  pair?: ExperimentPairRequest;
   datasetId: string;
   openTrace: OnChangeFn<string>;
   hasPreviousRow?: boolean;
@@ -40,6 +43,7 @@ export const TestSuiteExperimentPanel: React.FC<
   experimentsIds,
   experiments,
   datasetId,
+  pair,
   openTrace,
   hasPreviousRow,
   hasNextRow,
@@ -55,6 +59,7 @@ export const TestSuiteExperimentPanel: React.FC<
       workspaceName,
       datasetId,
       experimentsIds,
+      pair,
       filters: [
         {
           id: "",
@@ -69,7 +74,7 @@ export const TestSuiteExperimentPanel: React.FC<
       size: 1,
     },
     {
-      placeholderData: keepPreviousData,
+      placeholderData: pair ? undefined : keepPreviousData,
       enabled: Boolean(experimentsCompareId) && Boolean(datasetId),
     },
   );
@@ -92,12 +97,16 @@ export const TestSuiteExperimentPanel: React.FC<
     },
     {
       placeholderData: keepPreviousData,
-      enabled: Boolean(datasetItemId),
+      enabled: !pair && Boolean(datasetItemId),
     },
   );
 
-  const data = datasetItem?.data || activeExperimentsCompare?.data;
-  const description = datasetItem?.description;
+  const data = pair
+    ? activeExperimentsCompare?.data
+    : datasetItem?.data || activeExperimentsCompare?.data;
+  const description = pair
+    ? activeExperimentsCompare?.description
+    : datasetItem?.description;
 
   const copyClickHandler = useCallback(() => {
     if (activeExperimentsCompare?.id) {

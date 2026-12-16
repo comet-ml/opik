@@ -17,6 +17,7 @@ import com.comet.opik.api.PromptVersion;
 import com.comet.opik.api.TemplateStructure;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.events.ExperimentItemToProcess;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.filter.DatasetItemFilter;
 import com.comet.opik.api.resources.v1.events.TestSuiteEvaluatorMapper;
 import com.comet.opik.domain.llm.ChatCompletionService;
@@ -101,18 +102,39 @@ public class ExperimentExecutionService {
                     ? request.projectName()
                     : experimentExecutionConfig.getDefaultProjectName();
 
-            return requireDatasetItems(request)
-                    .then(validatePrompts(request, workspaceId))
-                    .then(Mono.zip(
-                            fetchRunSourceReactive(request.datasetId(), request.versionHash()),
-                            resolveDataset(request.datasetId())))
+            return resolveDataset(request.datasetId())
+                    .flatMap(dataset -> {
+                        boolean hasPinnedVersion = request.datasetVersionId() != null || request.versionHash() != null;
+                        if (!featureFlags.isDatasetVersioningEnabled() || hasPinnedVersion) {
+                            return Mono.zip(fetchRunSourceReactive(request), Mono.just(dataset));
+                        }
+
+                        return datasetItemService.ensureDatasetMigrated(dataset.id(), workspaceId)
+                                .then(Mono.zip(fetchRunSourceReactive(request), Mono.just(dataset)));
+                    })
+                    .flatMap(tuple -> {
+                        boolean versioningEnabled = featureFlags.isDatasetVersioningEnabled();
+                        boolean hasPinnedVersion = request.datasetVersionId() != null || request.versionHash() != null;
+                        RunSource runSource = tuple.getT1();
+                        if (versioningEnabled && !hasPinnedVersion
+                                && (runSource.versionId() == null || runSource.versionHash() == null)) {
+                            return Mono.error(new BadRequestException(
+                                    "Dataset '%s' has no version to pin for experiment execution"
+                                            .formatted(tuple.getT2().name())));
+                        }
+                        return requireDatasetItems(tuple.getT2().name(), runSource.versionHash())
+                                .then(validatePrompts(request, workspaceId))
+                                .thenReturn(tuple);
+                    })
                     .flatMap(tuple -> {
                         ExecutionPolicy datasetExecutionPolicy = tuple.getT1().executionPolicy();
                         String versionHash = tuple.getT1().versionHash();
+                        UUID versionId = tuple.getT1().versionId();
                         var dataset = tuple.getT2();
                         boolean testSuite = dataset.type() == DatasetType.TEST_SUITE;
                         String datasetName = dataset.name();
-                        var plannedExperiments = planExperiments(request, projectName, testSuite, datasetName);
+                        var plannedExperiments = planExperiments(request, projectName, testSuite, datasetName,
+                                versionId);
                         return resolveOpikPromptsByVariant(request)
                                 .flatMap(opikPromptsByVariant -> {
                                     List<UUID> experimentIds = plannedExperiments.stream()
@@ -129,7 +151,7 @@ public class ExperimentExecutionService {
 
                                     return streamDatasetItems(request, datasetName, filters, versionHash)
                                             .flatMapIterable(item -> buildMessages(
-                                                    item, request, versionHash, experimentIds,
+                                                    item, request, versionHash, versionId, experimentIds,
                                                     datasetExecutionPolicy, projectName, workspaceId,
                                                     workspaceName, userName, batchId,
                                                     opikPromptsByVariant, testSuite))
@@ -267,7 +289,7 @@ public class ExperimentExecutionService {
     }
 
     private List<Experiment> planExperiments(ExperimentExecutionRequest request, String projectName,
-            boolean testSuite, String datasetName) {
+            boolean testSuite, String datasetName, UUID versionId) {
         return IntStream.range(0, request.prompts().size())
                 .mapToObj(i -> {
                     var prompt = request.prompts().get(i);
@@ -284,7 +306,7 @@ public class ExperimentExecutionService {
                             .id(experimentId)
                             .name(prompt.experimentName())
                             .datasetName(datasetName)
-                            .datasetVersionId(request.datasetVersionId())
+                            .datasetVersionId(versionId)
                             .projectId(request.projectId())
                             .projectName(projectName)
                             .metadata(metadata)
@@ -358,10 +380,10 @@ public class ExperimentExecutionService {
                 messageRenderer.buildChatCompletionRequest(prompt, prompt.messages()), workspaceId)));
     }
 
-    private Mono<Void> requireDatasetItems(ExperimentExecutionRequest request) {
+    private Mono<Void> requireDatasetItems(String datasetName, String versionHash) {
         var firstItemRequest = DatasetItemStreamRequest.builder()
-                .datasetName(request.datasetName())
-                .datasetVersion(request.versionHash())
+                .datasetName(datasetName)
+                .datasetVersion(versionHash)
                 .steamLimit(1)
                 .build();
         return datasetItemService.getItems(firstItemRequest, List.of())
@@ -369,7 +391,7 @@ public class ExperimentExecutionService {
                 .filter(Boolean::booleanValue)
                 .switchIfEmpty(Mono.error(() -> new BadRequestException(
                         "Dataset '%s' has no items in the selected version. Add items to it before running an experiment"
-                                .formatted(request.datasetName()))))
+                                .formatted(datasetName))))
                 .then();
     }
 
@@ -378,16 +400,15 @@ public class ExperimentExecutionService {
      * read: a request that pins no version is answered with the latest, rather than taking the policy
      * from the latest and then letting the items page from whatever the dataset holds at the time -
      * which lets the two disagree, and lets the items change between pages. A dataset with no version
-     * at all is answered with neither, and streams live as before.
+     * has no pinned source; the caller rejects it when versioning is enabled and keeps live streaming when it is off.
      */
-    private record RunSource(ExecutionPolicy executionPolicy, String versionHash) {
+    private record RunSource(ExecutionPolicy executionPolicy, String versionHash, UUID versionId) {
     }
 
-    private Mono<RunSource> fetchRunSourceReactive(UUID datasetId, String versionHash) {
+    private Mono<RunSource> fetchRunSourceReactive(ExperimentExecutionRequest request) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            return Mono.fromCallable(() -> fetchRunSource(datasetId, versionHash, workspaceId))
-                    .subscribeOn(Schedulers.boundedElastic());
+            return Offload.blocking(() -> fetchRunSource(request, workspaceId));
         });
     }
 
@@ -397,16 +418,27 @@ public class ExperimentExecutionService {
      * reports its pass rate against thresholds nobody chose. Null is still a valid answer — it means
      * the version carries no policy — but it has to come from the version, not from an error.
      */
-    private RunSource fetchRunSource(UUID datasetId, String versionHash, String workspaceId) {
-        if (versionHash != null) {
-            var versionId = datasetVersionService.resolveVersionId(workspaceId, datasetId, versionHash);
+    private RunSource fetchRunSource(ExperimentExecutionRequest request, String workspaceId) {
+        UUID datasetId = request.datasetId();
+        UUID versionId = request.datasetVersionId();
+        if (request.versionHash() != null) {
+            var resolvedId = datasetVersionService.resolveVersionId(workspaceId, datasetId, request.versionHash());
+            if (versionId != null && !versionId.equals(resolvedId)) {
+                throw new BadRequestException("dataset_version_id and version_hash select different versions");
+            }
+            versionId = resolvedId;
+        }
+        if (versionId != null) {
             var version = datasetVersionService.getVersionById(workspaceId, datasetId, versionId);
-            return new RunSource(version.executionPolicy(), versionHash);
+            return new RunSource(version.executionPolicy(), version.versionHash(), versionId);
         }
         return datasetVersionService.getLatestVersion(datasetId, workspaceId)
-                .map(version -> new RunSource(version.executionPolicy(),
-                        featureFlags.isDatasetVersioningEnabled() ? version.versionHash() : null))
-                .orElseGet(() -> new RunSource(null, null));
+                .map(version -> {
+                    boolean versioned = featureFlags.isDatasetVersioningEnabled();
+                    return new RunSource(version.executionPolicy(), versioned ? version.versionHash() : null,
+                            versioned ? version.id() : null);
+                })
+                .orElseGet(() -> new RunSource(null, null, null));
     }
 
     /**
@@ -647,6 +679,7 @@ public class ExperimentExecutionService {
             DatasetItem item,
             ExperimentExecutionRequest request,
             String versionHash,
+            UUID versionId,
             List<UUID> experimentIds,
             ExecutionPolicy datasetExecutionPolicy,
             String projectName,
@@ -659,6 +692,11 @@ public class ExperimentExecutionService {
 
         int runsPerItem = getEffectiveRunsPerItem(item.executionPolicy(), datasetExecutionPolicy);
         var messages = new ArrayList<ExperimentItemToProcess>();
+        var policy = item.executionPolicy() != null ? item.executionPolicy() : datasetExecutionPolicy;
+        var trialPolicy = ExecutionPolicy.builder()
+                .runsPerItem(runsPerItem)
+                .passThreshold(policy == null ? 1 : policy.passThreshold())
+                .build();
 
         for (int run = 0; run < runsPerItem; run++) {
             for (int promptIdx = 0; promptIdx < request.prompts().size(); promptIdx++) {
@@ -680,6 +718,15 @@ public class ExperimentExecutionService {
                         .allExperimentIds(experimentIds)
                         .opikPrompts(opikPrompts)
                         .testSuite(testSuite)
+                        .trial(testSuite && versionHash != null && versionId != null
+                                ? TestSuiteTrial.builder()
+                                        .experimentId(experimentId)
+                                        .datasetItemId(item.id())
+                                        .versionId(versionId)
+                                        .ordinal(run)
+                                        .policy(trialPolicy)
+                                        .build()
+                                : null)
                         .selectedRuleIds(request.selectedRuleIds())
                         .build());
             }

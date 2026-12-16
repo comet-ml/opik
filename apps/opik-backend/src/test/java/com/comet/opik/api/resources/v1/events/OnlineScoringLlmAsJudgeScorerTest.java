@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
@@ -10,6 +11,8 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudg
 import com.comet.opik.api.evaluators.LlmAsJudgeModelApi;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
+import com.comet.opik.api.events.TestSuiteEvaluation;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.resources.v1.events.tools.GetTraceSpansTool;
 import com.comet.opik.api.resources.v1.events.tools.MediaCategory;
@@ -18,6 +21,7 @@ import com.comet.opik.api.resources.v1.events.tools.ReadTool;
 import com.comet.opik.api.resources.v1.events.tools.ToolRegistry;
 import com.comet.opik.api.resources.v1.events.tools.TraceCompressor;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
+import com.comet.opik.domain.AssertionVerdictOrigin;
 import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
@@ -56,6 +60,7 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
@@ -1334,6 +1339,41 @@ class OnlineScoringLlmAsJudgeScorerTest {
             ArgumentCaptor<LlmAsJudgeModelParameters> captor = ArgumentCaptor.forClass(LlmAsJudgeModelParameters.class);
             verify(aiProxyService, times(times)).scoreTrace(any(), captor.capture(), any());
             return captor.getAllValues().stream().map(LlmAsJudgeModelParameters::name).toList();
+        }
+
+        @Test
+        void recognizesACompleteBooleanVerdictInsideAFencedResponse() {
+            var message = suiteMessage(List.of());
+            var versionId = UUID.randomUUID();
+            var context = TestSuiteEvaluation.builder()
+                    .trial(TestSuiteTrial.builder().experimentId(message.experimentId())
+                            .datasetItemId(UUID.randomUUID()).versionId(versionId)
+                            .policy(ExecutionPolicy.DEFAULT).build())
+                    .versionId(versionId)
+                    .expectedAssertions(List.of("Is polite", "Is short"))
+                    .build();
+            stubJudgeRouting();
+            when(llmProviderFactory.getResolvedModelInfo("judge-a"))
+                    .thenReturn(new LlmProviderFactory.ResolvedModelInfo("judge-a", "openai"));
+            when(aiProxyService.scoreTrace(any(), any(), any())).thenReturn(ChatResponse.builder()
+                    .aiMessage(AiMessage.aiMessage("Here is the result:\n```json\n%s```".formatted(SUITE_RESPONSE)))
+                    .finishReason(FinishReason.STOP)
+                    .build());
+            when(feedbackScoreService.scoreBatchOfTraces(any())).thenReturn(Mono.empty());
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(message.toBuilder().evaluation(context).build()).block();
+
+            var captured = ArgumentCaptor.<List<FeedbackScoreBatchItem>>captor();
+            verify(feedbackScoreService).scoreBatchOfTraces(captured.capture());
+            assertThat(captured.getValue()).hasSize(2).allSatisfy(score -> {
+                assertThat(score.assertionEvaluation().origin()).isEqualTo(AssertionVerdictOrigin.EVALUATED);
+                assertThat(score.assertionEvaluation().context()).isEqualTo(context);
+                var serializedScore = JsonUtils.valueToTree(score);
+                assertThat(serializedScore.path("name").asText()).isEqualTo(score.name());
+                assertThat(serializedScore.has("assertion_evaluation")).isFalse();
+                assertThat(serializedScore.has("assertionEvaluation")).isFalse();
+            });
         }
 
         @Test

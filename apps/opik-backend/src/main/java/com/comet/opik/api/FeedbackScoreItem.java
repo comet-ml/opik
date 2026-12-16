@@ -1,5 +1,6 @@
 package com.comet.opik.api;
 
+import com.comet.opik.domain.AssertionEvaluation;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -76,6 +77,9 @@ public abstract sealed class FeedbackScoreItem {
 
         // entity (trace or span) id
         @NotNull private UUID id;
+
+        @Getter(onMethod_ = {@JsonIgnore})
+        private AssertionEvaluation assertionEvaluation;
 
         @ConstructorProperties({"projectName", "projectId", "name", "categoryName", "value", "reason", "source",
                 "author", "sourceQueueId", "id"})
