@@ -1,4 +1,6 @@
 import isArray from "lodash/isArray";
+import isNumber from "lodash/isNumber";
+import isPlainObject from "lodash/isPlainObject";
 import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
 import {
@@ -6,8 +8,59 @@ import {
   isBackendAttachmentPlaceholder,
 } from "@/lib/images";
 import { MessageRole } from "@/shared/PrettyLLMMessage/types";
-import { LLMBlockDescriptor } from "../types";
+import {
+  LLMBlockDescriptor,
+  LLMMapperResult,
+  LLMMessageDescriptor,
+} from "../types";
 import { isPlaceholder } from "../utils";
+
+export type Json = Record<string, unknown>;
+
+export const isJson = (value: unknown): value is Json => isPlainObject(value);
+
+// Calls the input or the output reader for a JSON object, `none` for anything else.
+export const byFieldType =
+  <T>(input: (data: Json) => T, output: (data: Json) => T, none: T) =>
+  (data: unknown, prettifyConfig?: { fieldType?: "input" | "output" }): T => {
+    if (!isJson(data)) return none;
+    if (prettifyConfig?.fieldType === "input") return input(data);
+    if (prettifyConfig?.fieldType === "output") return output(data);
+    return none;
+  };
+
+export type Turn = Omit<LLMMessageDescriptor, "id">;
+
+// Numbers the turns as messages, leaving out a system turn with nothing in it.
+export const toMessages = (
+  prefix: string,
+  turns: Turn[],
+): LLMMessageDescriptor[] =>
+  turns
+    .filter((turn) => turn.role !== "system" || turn.blocks.length > 0)
+    .map((turn, index) => ({ ...turn, id: `${prefix}-${index}` }));
+
+export const withFinishReason = (turn: Turn, finishReason: unknown): Turn =>
+  isString(finishReason) ? { ...turn, finishReason } : turn;
+
+export const tokenUsage = (
+  prompt: unknown,
+  completion: unknown,
+  total?: unknown,
+): LLMMapperResult["usage"] => {
+  if (!isNumber(prompt) && !isNumber(completion) && !isNumber(total)) {
+    return undefined;
+  }
+  const promptTokens = isNumber(prompt) ? prompt : undefined;
+  const completionTokens = isNumber(completion) ? completion : undefined;
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: isNumber(total)
+      ? total
+      : (promptTokens ?? 0) + (completionTokens ?? 0),
+  };
+};
 
 export const textBlock = (
   text: string,
@@ -23,6 +76,14 @@ export const codeBlock = (code: string, label: string): LLMBlockDescriptor => ({
   component: PrettyLLMMessage.CodeBlock,
   props: { code, label },
 });
+
+// A named call (tool use, function call) shown as its JSON arguments.
+export const callBlock = (
+  name: unknown,
+  args: unknown,
+  fallbackName: string,
+): LLMBlockDescriptor =>
+  codeBlock(formatJson(args ?? {}), isString(name) ? name : fallbackName);
 
 export const formatJson = (value: unknown): string => {
   if (!isString(value)) return JSON.stringify(value, null, 2);

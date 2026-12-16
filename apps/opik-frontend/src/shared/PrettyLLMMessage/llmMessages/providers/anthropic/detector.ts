@@ -2,6 +2,7 @@ import isArray from "lodash/isArray";
 import isPlainObject from "lodash/isPlainObject";
 import isString from "lodash/isString";
 import { FormatDetector } from "../../types";
+import { byFieldType } from "../blocks";
 
 // Block types no other format uses. A plain text conversation reads the same in the OpenAI format, so only these
 // (or a top-level system prompt) claim a request as Anthropic.
@@ -95,12 +96,8 @@ export const hasAnthropicOutputFormat = (data: unknown): boolean => {
  * Detects Anthropic Messages API requests (`messages` with content blocks, a top-level `system`) and responses
  * (`content` blocks, as the Opik SDK logs them, or the whole message).
  */
-export const detectAnthropicFormat: FormatDetector = (data, prettifyConfig) => {
-  if (prettifyConfig?.fieldType === "input") {
-    return hasAnthropicInputFormat(data);
-  }
-  if (prettifyConfig?.fieldType === "output") {
-    return hasAnthropicOutputFormat(data);
-  }
-  return false;
-};
+export const detectAnthropicFormat: FormatDetector = byFieldType(
+  hasAnthropicInputFormat,
+  hasAnthropicOutputFormat,
+  false,
+);

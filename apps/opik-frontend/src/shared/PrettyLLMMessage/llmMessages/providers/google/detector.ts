@@ -2,6 +2,7 @@ import isArray from "lodash/isArray";
 import isPlainObject from "lodash/isPlainObject";
 import isString from "lodash/isString";
 import { FormatDetector } from "../../types";
+import { byFieldType } from "../blocks";
 
 // Part fields in both the Python SDK's snake_case and the REST and JS SDKs' camelCase.
 const GEMINI_PART_KEYS = [
@@ -74,12 +75,8 @@ export const hasGeminiOutputFormat = (data: unknown): boolean => {
 /**
  * Detects Gemini generateContent requests (`contents`) and responses (`candidates`), in snake_case or camelCase.
  */
-export const detectGoogleFormat: FormatDetector = (data, prettifyConfig) => {
-  if (prettifyConfig?.fieldType === "input") {
-    return hasGeminiInputFormat(data);
-  }
-  if (prettifyConfig?.fieldType === "output") {
-    return hasGeminiOutputFormat(data);
-  }
-  return false;
-};
+export const detectGoogleFormat: FormatDetector = byFieldType(
+  hasGeminiInputFormat,
+  hasGeminiOutputFormat,
+  false,
+);

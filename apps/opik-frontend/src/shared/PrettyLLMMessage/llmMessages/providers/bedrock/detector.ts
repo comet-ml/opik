@@ -1,6 +1,7 @@
 import isArray from "lodash/isArray";
 import isPlainObject from "lodash/isPlainObject";
 import { FormatDetector } from "../../types";
+import { byFieldType } from "../blocks";
 
 // Converse content blocks carry no `type`: the single key names the block.
 const BEDROCK_BLOCK_KEYS = [
@@ -57,12 +58,8 @@ export const hasBedrockOutputFormat = (data: unknown): boolean => {
 /**
  * Detects Bedrock Converse requests (`messages` with untyped content blocks) and responses (`output.message`).
  */
-export const detectBedrockFormat: FormatDetector = (data, prettifyConfig) => {
-  if (prettifyConfig?.fieldType === "input") {
-    return hasBedrockInputFormat(data);
-  }
-  if (prettifyConfig?.fieldType === "output") {
-    return hasBedrockOutputFormat(data);
-  }
-  return false;
-};
+export const detectBedrockFormat: FormatDetector = byFieldType(
+  hasBedrockInputFormat,
+  hasBedrockOutputFormat,
+  false,
+);

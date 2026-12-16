@@ -27,17 +27,6 @@ const OPENAI_ENVELOPE_KEYS = [
   "service_tier",
 ];
 
-const ANTHROPIC_ENVELOPE_KEYS = ["id", "type", "role", "model"];
-
-const GEMINI_ENVELOPE_KEYS = [
-  "model_version",
-  "modelVersion",
-  "response_id",
-  "responseId",
-  "create_time",
-  "createTime",
-];
-
 // Only the keys each mapper actually renders are treated as shown, so anything
 // else a task returns (e.g. a LangGraph state's final `output` beside its
 // `messages`) is reported as hidden.
@@ -59,7 +48,10 @@ const getUnrenderedOutput = (
       "stop_reason",
       "stop_sequence",
       "usage",
-      ...ANTHROPIC_ENVELOPE_KEYS,
+      "id",
+      "type",
+      "role",
+      "model",
     ]);
   }
 
@@ -68,7 +60,12 @@ const getUnrenderedOutput = (
       "candidates",
       "usage_metadata",
       "usageMetadata",
-      ...GEMINI_ENVELOPE_KEYS,
+      "model_version",
+      "modelVersion",
+      "response_id",
+      "responseId",
+      "create_time",
+      "createTime",
     ]);
   }
 
