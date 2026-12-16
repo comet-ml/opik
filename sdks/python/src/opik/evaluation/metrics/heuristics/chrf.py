@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import collections
 import math
 import numbers
-import re
-from collections import Counter
+import string
 from typing import Any, Callable, Optional, Sequence, Union
 
 from opik.evaluation.metrics.base_metric import BaseMetric
@@ -44,17 +44,29 @@ def _effective_char_order(
     return max(1, min(char_order, shortest))
 
 
-def _ngram_counts(sequence: Sequence[str], order: int) -> Counter:
-    return Counter(
+def _ngram_counts(
+    sequence: Sequence[str], order: int
+) -> collections.Counter[tuple[str, ...]]:
+    return collections.Counter(
         tuple(sequence[index : index + order])
         for index in range(len(sequence) - order + 1)
     )
 
 
-def _word_tokens(text: str) -> list:
-    # chrF++ word n-grams are counted over punctuation-separated tokens, the
-    # tokenisation sacrebleu uses: "France." is the two tokens "France" and ".".
-    return re.findall(r"\w+|[^\w\s]", text)
+def _word_tokens(text: str) -> list[str]:
+    # sacrebleu's chrF++ tokenisation: split on whitespace, then split one
+    # punctuation character off the end of a word, or else off its start.
+    # "France." is the two tokens "France" and ".", while "don't" and
+    # "state-of-the-art" stay single tokens.
+    tokens: list[str] = []
+    for word in text.split():
+        if len(word) > 1 and word[-1] in string.punctuation:
+            tokens += [word[:-1], word[-1]]
+        elif len(word) > 1 and word[0] in string.punctuation:
+            tokens += [word[0], word[1:]]
+        else:
+            tokens.append(word)
+    return tokens
 
 
 def _chrf_plus_plus(
@@ -67,8 +79,8 @@ def _chrf_plus_plus(
 ) -> float:
     # chrF++ averages precision and recall over the character n-gram orders
     # and the word n-gram orders together, then combines the averages with
-    # the F-beta formula. Orders neither side can produce are left out, for
-    # the same reason _effective_char_order clamps the character orders:
+    # the F-beta formula. Only orders both sides can produce are averaged,
+    # for the same reason _effective_char_order clamps the character orders:
     # otherwise identical short strings would score below 1.0.
     if ignore_whitespace:
         candidate_chars = [char for char in candidate if not char.isspace()]
@@ -102,9 +114,7 @@ def _chrf_plus_plus(
     for order in range(1, effective_char_order + 1):
         add_order(candidate_chars, reference_chars, order)
 
-    effective_word_order = min(
-        word_order, len(candidate_words), len(reference_words)
-    )
+    effective_word_order = min(word_order, len(candidate_words), len(reference_words))
     for order in range(1, effective_word_order + 1):
         add_order(candidate_words, reference_words, order)
 
@@ -114,10 +124,7 @@ def _chrf_plus_plus(
         return 0.0
     beta_squared = beta**2
     return float(
-        (1 + beta_squared)
-        * precision
-        * recall
-        / (beta_squared * precision + recall)
+        (1 + beta_squared) * precision * recall / (beta_squared * precision + recall)
     )
 
 
@@ -137,6 +144,8 @@ class ChrF(BaseMetric):
     References:
       - Popović, "chrF: character n-gram F-score for automatic MT evaluation" (WMT 2015)
         https://aclanthology.org/W15-3049/
+      - Popović, "chrF++: words helping character n-grams" (WMT 2017)
+        https://aclanthology.org/W17-4770/
       - NLTK chrf_score module documentation
         https://www.nltk.org/api/nltk.translate.chrf_score.html
       - Hugging Face Evaluate: chrF metric overview
@@ -243,9 +252,7 @@ class ChrF(BaseMetric):
         if chrf_fn is not None:
             self._chrf_fn = chrf_fn
         elif self._word_order > 0:
-            # chrF++: NLTK only counts character n-grams, so a positive
-            # word_order used to be stored and silently ignored, returning a
-            # plain chrF score labelled as chrF++. Score it here instead.
+            # NLTK only counts character n-grams, so chrF++ is computed here.
             def _compute_chrf_plus_plus(
                 candidate: Sequence[str], references: Sequence[str]
             ) -> float:
