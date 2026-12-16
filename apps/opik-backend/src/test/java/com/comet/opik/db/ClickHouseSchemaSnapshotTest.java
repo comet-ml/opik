@@ -3,6 +3,7 @@ package com.comet.opik.db;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClickHouseSchemaSnapshot;
 import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.utils.template.TemplateUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -41,8 +42,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClickHouseSchemaSnapshotTest {
 
-    private static final String DATABASES = "('default', '%s')".formatted(DATABASE_NAME);
-
     /** {@code -- next statement} separates the statements of a snapshot file; it is not run as SQL. */
     private static final String SMALL_SNAPSHOT = """
             CREATE DATABASE opik
@@ -57,8 +56,9 @@ class ClickHouseSchemaSnapshotTest {
      */
     private static final List<String> SCHEMA_QUERIES = List.of("""
             SELECT database, name, engine, engine_full, create_table_query, as_select, comment
-            FROM system.tables WHERE database IN %s AND NOT startsWith(name, '.inner') ORDER BY database, name
-            """.formatted(DATABASES), """
+            FROM system.tables WHERE database IN (<databases:{database | '<database>'}; separator=", ">)
+            AND NOT startsWith(name, '.inner') ORDER BY database, name
+            """, """
             SELECT name, engine FROM system.databases
             WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') ORDER BY name
             """, """
@@ -126,8 +126,9 @@ class ClickHouseSchemaSnapshotTest {
                         """.formatted(DATABASE_NAME),
                 "CREATE TABLE default.DATABASECHANGELOGLOCK (ID Int64, LOCKED UInt8) ENGINE = MergeTree ORDER BY ID"));
 
-        assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN %s ORDER BY ALL"
-                .formatted(DATABASES)))
+        assertThat(query(emptied, TemplateUtils.newST(
+                "SELECT database, name FROM system.tables WHERE database IN (<databases:{database | '<database>'}; separator=\", \">) ORDER BY ALL")
+                .add("databases", ClickHouseSchemaSnapshot.databases(emptied)).render()))
                 .containsExactly("default\tDATABASECHANGELOGLOCK", "%s\treplayed".formatted(DATABASE_NAME));
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
     }
@@ -212,13 +213,17 @@ class ClickHouseSchemaSnapshotTest {
 
     private static List<String> describe(ClickHouseContainer server) throws SQLException {
         List<String> description = new ArrayList<>();
+        List<String> databases = ClickHouseSchemaSnapshot.databases(server);
         for (String query : SCHEMA_QUERIES) {
-            description.addAll(query(server, query));
+            description.addAll(query(server, TemplateUtils.newST(query).add("databases", databases).render()));
         }
-        for (String table : query(server, """
-                SELECT concat('`', database, '`.`', name, '`') FROM system.tables
-                WHERE database IN %s AND NOT startsWith(name, '.inner')
-                ORDER BY database, name""".formatted(DATABASES))) {
+        for (String table : query(server,
+                TemplateUtils
+                        .newST("""
+                                SELECT concat('`', database, '`.`', name, '`') FROM system.tables
+                                WHERE database IN (<databases:{database | '<database>'}; separator=", ">) AND NOT startsWith(name, '.inner')
+                                ORDER BY database, name""")
+                        .add("databases", databases).render())) {
             description.add(table);
             description.addAll(query(server, "SELECT * FROM %s ORDER BY ALL".formatted(table)));
         }

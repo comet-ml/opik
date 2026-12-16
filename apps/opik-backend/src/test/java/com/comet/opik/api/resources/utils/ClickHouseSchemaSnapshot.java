@@ -237,12 +237,13 @@ public class ClickHouseSchemaSnapshot {
 
     /** Drops what the saved schema created, so the changelog replays on an empty server. */
     private static void emptyServer(ClickHouseContainer container) {
-        run(container, "DROP DATABASE IF EXISTS `%s` SYNC"
-                .formatted(ClickHouseContainerUtils.changelogDatabaseName(container)));
+        run(container, TemplateUtils.newST("DROP DATABASE IF EXISTS `<database>` SYNC")
+                .add("database", ClickHouseContainerUtils.changelogDatabaseName(container)).render());
         for (JsonNode table : jsonRows(container, """
                 SELECT name FROM system.tables WHERE database = 'default'
                 FORMAT JSONEachRow""")) {
-            run(container, "DROP TABLE IF EXISTS `default`.`%s` SYNC".formatted(table.get("name").asText()));
+            run(container, TemplateUtils.newST("DROP TABLE IF EXISTS `default`.`<table>` SYNC")
+                    .add("table", table.get("name").asText()).render());
         }
         if (!isEmpty(container)) {
             throw new IllegalStateException(
@@ -275,39 +276,45 @@ public class ClickHouseSchemaSnapshot {
         List<String> tables = new ArrayList<>();
         List<String> rows = new ArrayList<>();
         List<String> late = new ArrayList<>();
-        tables.add(run(container, "SHOW CREATE DATABASE `%s` FORMAT TabSeparatedRaw"
-                .formatted(ClickHouseContainerUtils.changelogDatabaseName(container)))
+        tables.add(run(container, TemplateUtils.newST("SHOW CREATE DATABASE `<database>` FORMAT TabSeparatedRaw")
+                .add("database", ClickHouseContainerUtils.changelogDatabaseName(container)).render())
                 .strip()
                 .replaceFirst("^CREATE DATABASE", "CREATE DATABASE IF NOT EXISTS"));
         // An inner table of a materialized view is created again with its view
-        for (JsonNode table : jsonRows(container, """
+        for (JsonNode table : jsonRows(container, TemplateUtils.newST("""
                 SELECT database, name, engine, create_table_query FROM system.tables
-                WHERE database IN %s AND NOT startsWith(name, '.inner')
+                WHERE database IN (<databases:{database | '<database>'}; separator=", ">)
+                AND NOT startsWith(name, '.inner')
                 ORDER BY database, name
-                FORMAT JSONEachRow""".formatted(databases(container)))) {
+                FORMAT JSONEachRow""").add("databases", databases(container)).render())) {
             String createQuery = table.get("create_table_query").asText();
             if (LATE_ENGINES.contains(table.get("engine").asText())) {
                 late.add(createQuery);
                 continue;
             }
             tables.add(createQuery);
-            String name = "`%s`.`%s`".formatted(table.get("database").asText(), table.get("name").asText());
-            String data = run(container, "SELECT * FROM %s FORMAT JSONEachRow".formatted(name));
+            String database = table.get("database").asText();
+            String name = table.get("name").asText();
+            String data = run(container, TemplateUtils.newST("SELECT * FROM `<database>`.`<table>` FORMAT JSONEachRow")
+                    .add("database", database).add("table", name).render());
             if (!data.isBlank()) {
-                rows.add("INSERT INTO %s FORMAT JSONEachRow\n%s".formatted(name, data.strip()));
+                rows.add(TemplateUtils.newST("INSERT INTO `<database>`.`<table>` FORMAT JSONEachRow\n<rows>")
+                        .add("database", database).add("table", name).add("rows", data.strip()).render());
             }
         }
         return Stream.of(tables, rows, late).flatMap(List::stream).toList();
     }
 
     private static boolean isEmpty(ClickHouseContainer container) {
-        return "0".equals(run(container,
-                "SELECT count() FROM system.tables WHERE database IN %s".formatted(databases(container))).strip());
+        return "0".equals(run(container, TemplateUtils.newST("""
+                SELECT count() FROM system.tables
+                WHERE database IN (<databases:{database | '<database>'}; separator=", ">)""")
+                .add("databases", databases(container)).render()).strip());
     }
 
     /** The database of the Liquibase ledger and the one the changelog builds. */
-    private static String databases(ClickHouseContainer container) {
-        return "('default', '%s')".formatted(ClickHouseContainerUtils.changelogDatabaseName(container));
+    public static List<String> databases(ClickHouseContainer container) {
+        return List.of("default", ClickHouseContainerUtils.changelogDatabaseName(container));
     }
 
     /**
