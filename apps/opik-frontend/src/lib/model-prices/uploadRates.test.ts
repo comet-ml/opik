@@ -21,6 +21,14 @@ const AUDIO: ModelPriceFieldDef = {
 
 const FIELDS = [AUDIO, WEB_SEARCH];
 
+const VIDEO_PER_MINUTE: ModelPriceFieldDef = {
+  field_key: "video_duration_seconds",
+  label: "Video seconds",
+  category: "video",
+  unit: "second",
+  rate_per: 60,
+};
+
 const CSV_HEADER = "model,provider,type,input_price_per_1m,custom_rates";
 
 describe("readUploadedRates", () => {
@@ -234,20 +242,22 @@ describe("custom rates in an upload", () => {
           input_cost_per_token: 0.000001,
           custom_rates: {
             web_search_requests: 0.01,
-            audio_input_tokens: 0.00004,
+            audio_input_tokens: 1.25e-11,
+            video_duration_seconds: 0.07,
             web_fetch_requests: 0.002,
           },
         },
         "search-bot": { custom_rates: "web_search_requests=8/1000" },
       }),
-      FIELDS,
+      [...FIELDS, VIDEO_PER_MINUTE],
     );
 
     expect(upload.errors).toEqual([]);
     expect(upload.rows.map((row) => row.custom_rates)).toEqual([
       [
         { field_key: "web_search_requests", rate: "10" },
-        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "audio_input_tokens", rate: "0.0000125" },
+        { field_key: "video_duration_seconds", rate: "4.2" },
         { field_key: "web_fetch_requests", rate: "0.002" },
       ],
       [{ field_key: "web_search_requests", rate: "8" }],
@@ -259,12 +269,15 @@ describe("custom rates in an upload", () => {
     expect(
       parsePriceUpload(
         JSON.stringify({
-          "gpt-5": { custom_rates: { audio_input_tokens: 2 } },
+          "gpt-5": {
+            custom_rates: { audio_input_tokens: 2, web_fetch_requests: 1e-12 },
+          },
         }),
         FIELDS,
       ).errors,
     ).toEqual([
       "gpt-5: audio_input_tokens is $2,000,000 per 1M tok, as a LiteLLM file's rates are per one unit. At most 1,000,000.",
+      "gpt-5: web_fetch_requests is $0.000000000001 per request, as a LiteLLM file's rates are per one unit. At most 10 decimals.",
     ]);
   });
 

@@ -33,12 +33,14 @@ export const shiftDecimalLeft = (digits: string, places: number) => {
   return canonicalPrice(`${head}.${tail}`);
 };
 
-export const shiftDecimalRight = (digits: string, places: number) => {
+// Whole numbers in BigInt, so the product is exact: as floats, 0.07 * 3 is 0.21000000000000002.
+export const multipliedBy = (digits: string, factor: number) => {
   const [integer, fraction = ""] = digits.split(".");
-  const padded = fraction.padEnd(places, "0");
-  return canonicalPrice(
-    `${integer}${padded.slice(0, places)}.${padded.slice(places)}`,
-  );
+  const product = (BigInt(integer + fraction) * BigInt(factor))
+    .toString()
+    .padStart(fraction.length + 1, "0");
+  const point = product.length - fraction.length;
+  return canonicalPrice(`${product.slice(0, point)}.${product.slice(point)}`);
 };
 
 export const isPriceEdited = (

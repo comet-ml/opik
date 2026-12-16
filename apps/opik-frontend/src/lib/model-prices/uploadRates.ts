@@ -1,5 +1,5 @@
 import type { ModelPriceFieldDef, ModelPriceRow } from "./types";
-import { canonicalPrice, shiftDecimalRight } from "./rows";
+import { canonicalPrice, multipliedBy } from "./rows";
 import {
   MAX_RATE_PER,
   MAX_RATES_PER_ROW,
@@ -59,19 +59,29 @@ const textOf = (value: unknown) =>
       ? withoutExponent(value.trim())
       : undefined;
 
+// A tiny rate per one token can have more decimals than a rate may, and a large one per second can exceed the most it
+// may be, so a rate per one unit is held to those only once it's quoted per its field's unit.
+const LIMITS_CHECKED_ONCE_QUOTED = ["too_many_decimals", "price_too_high"];
+
 const checkRate = (
   key: string,
   rate: unknown,
   per: unknown,
   errors: string[],
+  isPerUnit: boolean,
 ): UploadedRate | undefined => {
   if (!key) {
     errors.push("a custom rate has no usage key");
     return undefined;
   }
   const text = textOf(rate);
+  const isQuotedLater = isPerUnit && per === undefined;
   const problem = validateRate(text);
-  if (problem || text === undefined) {
+  if (
+    (problem &&
+      !(isQuotedLater && LIMITS_CHECKED_ONCE_QUOTED.includes(problem.code))) ||
+    text === undefined
+  ) {
     errors.push(
       `${key}: ${problem?.message ?? "Type a plain number, like 0.01"}`,
     );
@@ -82,6 +92,9 @@ const checkRate = (
       `${key} must be above 0. Leave it out if this model doesn't charge for it`,
     );
     return undefined;
+  }
+  if (isQuotedLater) {
+    return { field_key: key, rate: canonicalPrice(text), isPerUnit: true };
   }
   if (per === undefined) return { field_key: key, rate: canonicalPrice(text) };
   const quotedPer = Number(textOf(per));
@@ -101,11 +114,15 @@ const checkRate = (
 };
 
 // As Export writes them: "web_search_requests=10/1000; image_count=0.04" in a CSV cell, a list of
-// { field_key, rate } in JSON rows, or an object of rates keyed by usage key.
-export const readUploadedRates = (value: unknown): ReadRates => {
+// { field_key, rate } in JSON rows, or an object of rates keyed by usage key. isPerUnit reads a rate that doesn't say
+// what it's quoted per as per one unit, as a LiteLLM file prices everything.
+export const readUploadedRates = (
+  value: unknown,
+  isPerUnit = false,
+): ReadRates => {
   const errors: string[] = [];
   const read = (key: string, rate: unknown, per?: unknown): UploadedRate[] => {
-    const checked = checkRate(key.trim(), rate, per, errors);
+    const checked = checkRate(key.trim(), rate, per, errors, isPerUnit);
     return checked ? [checked] : [];
   };
   let rates: UploadedRate[] = [];
@@ -148,25 +165,12 @@ export const readUploadedRates = (value: unknown): ReadRates => {
 const describePer = (per: number, field: ModelPriceFieldDef) =>
   describeRatePer(per, field.unit);
 
-const QUOTED_RATE_SIGNIFICANT_DIGITS = 12;
-
-const isPowerOfTen = (value: number) => /^10*$/.test(String(value));
-
-// Float math turns 0.07 * 3 into 0.21000000000000002, so a unit count that isn't a power of ten rounds the product.
-const quotedRateOf = (perUnit: string, ratePer: number) =>
-  isPowerOfTen(ratePer)
-    ? shiftDecimalRight(perUnit, String(ratePer).length - 1)
-    : canonicalPrice(
-        withoutExponent(
-          String(
-            Number(
-              (Number(perUnit) * ratePer).toPrecision(
-                QUOTED_RATE_SIGNIFICANT_DIGITS,
-              ),
-            ),
-          ),
-        ),
-      );
+const describeQuotedRate = (rate: string) => {
+  const [integer, fraction] = rate.split(".");
+  return `$${Number(integer).toLocaleString("en-US")}${
+    fraction ? `.${fraction}` : ""
+  }`;
+};
 
 // Keys are matched to the organization's fields as the backend matches them; a key with no field becomes a new one,
 // read from its name and quoted per what the file says, saved with the prices.
@@ -213,16 +217,14 @@ export const resolveUploadedRates = (
         }
       }
       if (!rate.isPerUnit || !field) return { field_key: key, rate: rate.rate };
-      const quoted = quotedRateOf(rate.rate, field.rate_per);
-      const tooHigh = validateRate(quoted);
-      if (tooHigh) {
+      const quoted = multipliedBy(rate.rate, field.rate_per);
+      const outOfRange = validateRate(quoted);
+      if (outOfRange) {
         errors.push(
-          `${where}: ${key} is $${Number(quoted).toLocaleString(
-            "en-US",
-          )} per ${describePer(
+          `${where}: ${key} is ${describeQuotedRate(quoted)} per ${describePer(
             field.rate_per,
             field,
-          )}, as a LiteLLM file's rates are per one unit. ${tooHigh.message}.`,
+          )}, as a LiteLLM file's rates are per one unit. ${outOfRange.message}.`,
         );
       }
       return { field_key: key, rate: quoted };

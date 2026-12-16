@@ -288,21 +288,14 @@ export const parseLiteLlmUpload = (
     }
     // A model left without custom_rates keeps its saved rates.
     if (entry[CUSTOM_RATES_KEY] !== undefined) {
-      const read = readUploadedRates(entry[CUSTOM_RATES_KEY]);
+      const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
       if (!fields) {
         skippedRates ||= read.rates.length > 0 || read.errors.length > 0;
       } else if (read.errors.length) {
         read.errors.forEach((error) => errors.push(`${model}: ${error}.`));
         return;
       } else {
-        // LiteLLM prices everything per one unit, so a rate that doesn't say what it's quoted per is read the same way.
-        rated.push({
-          row,
-          where: model,
-          rates: read.rates.map((rate) =>
-            rate.per === undefined ? { ...rate, isPerUnit: true } : rate,
-          ),
-        });
+        rated.push({ row, where: model, rates: read.rates });
         priced ||= read.rates.length > 0;
       }
     }

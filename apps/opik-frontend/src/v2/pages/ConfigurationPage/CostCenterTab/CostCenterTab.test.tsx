@@ -5696,7 +5696,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByText("File format"));
       expect(screen.getByTestId("batch-update-format")).toHaveTextContent(
-        'Custom rates are keyed by usage key. In JSON they\'re per one unit, like the token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request.',
+        'Custom rates are keyed by usage key. In a LiteLLM file they\'re per one unit, like its token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request. In a CSV, a cell like web_search_requests=10/1000; image_count=0.04 is in dollars per the number after the slash (rate_per in Export\'s JSON), or per the unit its field is quoted in.',
       );
       fireEvent.change(screen.getByRole("textbox"), {
         target: {

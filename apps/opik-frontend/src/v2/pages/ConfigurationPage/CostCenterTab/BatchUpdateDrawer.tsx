@@ -372,8 +372,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                     </li>
                     {customRatesEnabled && (
                       <li>
-                        Custom rates are keyed by usage key. In JSON
-                        they&apos;re per one unit, like the token prices:{" "}
+                        Custom rates are keyed by usage key. In a LiteLLM file
+                        they&apos;re per one unit, like its token prices:{" "}
                         <code>
                           &quot;custom_rates&quot;: {"{"}
                           &quot;web_search_requests&quot;: 0.01{"}"}
@@ -382,7 +382,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                         <code>
                           web_search_requests=10/1000; image_count=0.04
                         </code>{" "}
-                        is in dollars per the number after the slash, or per the
+                        is in dollars per the number after the slash (
+                        <code>rate_per</code> in Export&apos;s JSON), or per the
                         unit its field is quoted in. A key with no field yet
                         adds one.
                       </li>
