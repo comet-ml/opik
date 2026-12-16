@@ -111,9 +111,12 @@ export const codeBlock = (code: string, label: string): LLMBlockDescriptor => ({
   props: { code, label },
 });
 
-// The model's reasoning, kept apart from the answer and left out of Open in Playground, which copies text blocks.
-export const thinkingBlock = (text: string): LLMBlockDescriptor =>
-  codeBlock(text, "Thinking");
+// The model's reasoning, collapsed under the answer and left out of Open in Playground, which copies text blocks.
+export const thinkingBlock = (text: string): LLMBlockDescriptor => ({
+  blockType: "thinking",
+  component: PrettyLLMMessage.ThinkingBlock,
+  props: { text },
+});
 
 // A named call (tool use, function call) shown as its JSON arguments.
 export const callBlock = (

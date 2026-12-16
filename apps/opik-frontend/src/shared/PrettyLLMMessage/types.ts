@@ -54,6 +54,11 @@ export interface PrettyLLMMessageCodeBlockProps {
   className?: string;
 }
 
+export interface PrettyLLMMessageThinkingBlockProps {
+  text: string;
+  className?: string;
+}
+
 export interface PrettyLLMMessageAudioPlayerBlockProps {
   audios: Array<{ url: string; name: string }>;
   className?: string;
