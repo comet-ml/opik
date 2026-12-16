@@ -148,7 +148,7 @@ jobs:
             # prefix hashes only the shared inputs: migrations, server config files, container, migration and snapshot code,
             # and the pom (Liquibase versions; any dependency bump starts a new cache, on purpose). Shapes set in test
             # classes, or a group that gained classes, are still saved: a job saves whenever its tests wrote a file it did
-            # not restore.
+            # not restore, or replaced a restored file that failed to load.
             - name: Compute the ClickHouse schema cache prefix
               id: schema-cache
               shell: bash
@@ -172,7 +172,7 @@ jobs:
                 SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: |
                 mkdir -p "$SCHEMA_SNAPSHOT_DIR"
-                find "$SCHEMA_SNAPSHOT_DIR" -maxdepth 1 -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
+                (cd "$SCHEMA_SNAPSHOT_DIR" && find . -maxdepth 1 -name '*.sql' -exec sha256sum {} + | sort) > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
 
             - name: Run ${{ matrix.name }}
               env:
@@ -204,10 +204,11 @@ jobs:
               env:
                 SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: |
-                find "$SCHEMA_SNAPSHOT_DIR" -maxdepth 1 -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/clickhouse-schema-after.txt"
+                # Checksums, not names: a restored file that failed to load is replaced under the same name.
+                (cd "$SCHEMA_SNAPSHOT_DIR" && find . -maxdepth 1 -name '*.sql' -exec sha256sum {} + | sort) > "$RUNNER_TEMP/clickhouse-schema-after.txt"
                 new_files="$(comm -13 "$RUNNER_TEMP/clickhouse-schema-restored.txt" "$RUNNER_TEMP/clickhouse-schema-after.txt")"
                 if [[ -n "$new_files" ]]; then
-                  echo "New snapshots: $new_files"
+                  echo "New or replaced snapshots: $new_files"
                   echo "save=true" >> "$GITHUB_OUTPUT"
                 fi
 
