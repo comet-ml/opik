@@ -123,6 +123,38 @@ OpenAIInstrumentor().instrument()
   the GRPC exporter you will face errors.
 </Warning>
 
+### Logging an LLM call you make yourself
+
+When no instrumentation covers your client, set the input and the output on the span yourself. Put the chat messages
+in an `input` and an `output` attribute, as a JSON object with a `messages` list. Opik stores the object as the input
+and the output of the span, so the Messages view shows the conversation, and the `thread_id` attribute groups the
+turns into a thread. This example calls a model through OpenRouter's OpenAI-compatible API:
+
+```python wordWrap
+import json
+
+from openai import OpenAI
+from opentelemetry import trace
+
+tracer = trace.get_tracer("my-app")
+client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key="<your-openrouter-api-key>")
+
+
+def answer(conversation_id: str, messages: list[dict]) -> str:
+    with tracer.start_as_current_span("llm_call") as span:
+        span.set_attribute("thread_id", conversation_id)
+        span.set_attribute("input", json.dumps({"messages": messages}))
+
+        response = client.chat.completions.create(model="openai/gpt-4o-mini", messages=messages)
+        reply = response.choices[0].message.content
+
+        span.set_attribute("output", json.dumps({"messages": [{"role": "assistant", "content": reply}]}))
+        return reply
+```
+
+An `input` or `output` value that is a JSON object becomes the input or the output itself. Any other value, such as
+plain text or a JSON list, is stored under an `input` or `output` key.
+
 ## How Opik builds traces from spans
 
 OpenTelemetry sends spans only. Opik creates a trace from the root span of each OpenTelemetry trace: the span that has

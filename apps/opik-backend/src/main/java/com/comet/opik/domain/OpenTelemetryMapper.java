@@ -408,7 +408,7 @@ public class OpenTelemetryMapper {
             return;
         }
         try {
-            var jsonNode = JsonUtils.getJsonNodeFromString(stringValue);
+            var jsonNode = JsonUtils.getJsonNodeFromWholeString(stringValue);
             if (jsonNode.isObject()) {
                 jsonNode.fields()
                         .forEachRemaining(entry -> {
@@ -420,7 +420,8 @@ public class OpenTelemetryMapper {
                 extractToJsonColumn(node, ruleKey, value);
             }
         } catch (UncheckedIOException e) {
-            log.warn("Failed to parse JSON, falling back to text for key '{}'", key, e);
+            log.warn("Failed to parse JSON, falling back to text for key '{}', error type '{}'", key,
+                    e.getCause().getClass().getSimpleName());
             extractToJsonColumn(node, ruleKey, value);
         }
     }
