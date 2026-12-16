@@ -982,9 +982,14 @@ class WorkspacesResourceTest {
             assertThat(sumValues(actual.results())).isEqualTo(spans.size() * TOKENS_PER_SPAN);
         }
 
+        /**
+         * Nanoseconds into an empty bucket: on its start, under a millisecond, one millisecond, a second less one
+         * millisecond, and the bucket's last millisecond. The bucket the end falls in is always returned, the next one
+         * never.
+         */
         @ParameterizedTest
-        @ValueSource(longs = {1, 999})
-        void spanTokenUsage_whenWindowEndsInsideAnEmptyBucket_returnsThatBucket(long millisIntoBucket) {
+        @ValueSource(longs = {0, 500_000, 1_000_000, 999_000_000, 3_599_999_000_000L})
+        void spanTokenUsage_whenWindowEndsInsideAnEmptyBucket_returnsThatBucket(long nanosIntoBucket) {
             var workspaceName = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
             mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
@@ -999,34 +1004,12 @@ class WorkspacesResourceTest {
 
             var actual = workspaceResourceClient.getWorkspaceSpanMetric(
                     spanRequest(MetricType.SPAN_TOKEN_USAGE, null, spansBucket,
-                            emptyBucket.plusMillis(millisIntoBucket), null),
+                            emptyBucket.plusNanos(nanosIntoBucket), null),
                     apiKey, workspaceName);
 
             var expected = Map.of(usageKey, Map.of(
                     spansBucket.toString(), (double) TOKENS_PER_SPAN,
                     emptyBucket.toString(), 0d));
-            assertThat(seriesFromWorkspace(actual.results())).isEqualTo(expected);
-        }
-
-        @Test
-        void spanTokenUsage_whenWindowEndsOnABucketStart_leavesThatBucketOut() {
-            var workspaceName = UUID.randomUUID().toString();
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
-
-            var projectName = RandomStringUtils.secure().nextAlphabetic(10);
-            projectResourceClient.createProject(projectName, apiKey, workspaceName);
-
-            var bucketAtEnd = Instant.now().truncatedTo(ChronoUnit.HOURS).minus(Duration.ofHours(1));
-            var spansBucket = bucketAtEnd.minus(Duration.ofHours(1));
-            var usageKey = "completion_tokens";
-            createSpansWithUsage(projectName, apiKey, workspaceName, spansBucket, usageKey, List.of("openai"));
-
-            var actual = workspaceResourceClient.getWorkspaceSpanMetric(
-                    spanRequest(MetricType.SPAN_TOKEN_USAGE, null, spansBucket, bucketAtEnd, null),
-                    apiKey, workspaceName);
-
-            var expected = Map.of(usageKey, Map.of(spansBucket.toString(), (double) TOKENS_PER_SPAN));
             assertThat(seriesFromWorkspace(actual.results())).isEqualTo(expected);
         }
 

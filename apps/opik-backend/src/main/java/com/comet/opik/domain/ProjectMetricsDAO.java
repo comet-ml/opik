@@ -45,9 +45,9 @@ import java.util.stream.Stream;
 import static com.comet.opik.api.metrics.BreakdownQueryBuilder.getBreakdownGroupExpression;
 import static com.comet.opik.domain.SpanMetricsQueries.SPAN_FILTERED_PREFIX;
 import static com.comet.opik.domain.SpanMetricsQueries.TOKEN_USAGE_NAMES;
+import static com.comet.opik.domain.SpanMetricsQueries.bucket;
 import static com.comet.opik.domain.SpanMetricsQueries.fillFrameEnd;
-import static com.comet.opik.domain.SpanMetricsQueries.fillTo;
-import static com.comet.opik.domain.SpanMetricsQueries.pinBucket;
+import static com.comet.opik.domain.SpanMetricsQueries.fillFrom;
 import static com.comet.opik.infrastructure.FilterUtils.getSTWithLogComment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.endSegment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.startSegment;
@@ -1738,15 +1738,12 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
             if (isTotal) {
                 template.add("bucket", "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_from_time)), 0, 'UTC')");
             } else {
-                var fillTo = fillTo(request.uuidToTime() != null);
                 template.add("step", intervalToSql(request.interval()))
                         .add("fill_to", fillFrameEnd(request.uuidToTime() != null))
-                        .add("bucket", pinBucket(
-                                "toStartOfInterval(least(%s, %s), %s)".formatted(getTimeField(request.metricType()),
-                                        fillTo, intervalToSql(request.interval()))))
-                        .add("fill_from", pinBucket(
-                                "toStartOfInterval(UUIDv7ToDateTime(toUUID(:uuid_from_time)), %s)"
-                                        .formatted(intervalToSql(request.interval()))));
+                        .add("bucket",
+                                bucket(getTimeField(request.metricType()), request.uuidToTime() != null,
+                                        intervalToSql(request.interval())))
+                        .add("fill_from", fillFrom(intervalToSql(request.interval())));
             }
 
             // Add breakdown group expression if breakdown is enabled

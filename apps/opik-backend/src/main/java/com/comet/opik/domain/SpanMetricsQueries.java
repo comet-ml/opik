@@ -1,5 +1,7 @@
 package com.comet.opik.domain;
 
+import org.stringtemplate.v4.ST;
+
 /**
  * Shared ClickHouse query fragments for span-based metrics. The span-filtering CTE (feedback-score dedup + span
  * filters) is identical for per-project ({@link ProjectMetricsDAO}) and workspace-level ({@link WorkspaceMetricsDAO})
@@ -178,40 +180,43 @@ final class SpanMetricsQueries {
             """;
 
     /**
-     * The clamp on each bucketed time: the requested end, else now, cut to the second. Without a requested end the
-     * id-range has no upper bound, so far-future ids are read; clamping them to now counts them in the latest bucket,
-     * and keeps {@code toStartOfInterval} inside the narrow types it would otherwise wrap.
-     */
-    static String fillTo(boolean hasEnd) {
-        return hasEnd
-                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)), 0, 'UTC')"
-                : "toDateTime64(now64(0, 'UTC'), 0, 'UTC')";
-    }
-
-    /**
-     * The end of the fill frame: the requested end, else now, rounded up to the whole second from its millisecond.
-     * {@code WITH FILL} leaves its {@code TO} bound out, so an end cut down to the second drops the bucket the window
-     * ends in when the end is less than a second into it. An end exactly on a bucket start still leaves that bucket
-     * out.
-     */
-    static String fillFrameEnd(boolean hasEnd) {
-        return hasEnd
-                ? "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)) + toIntervalMillisecond(999), 0, 'UTC')"
-                : "toDateTime64(now64(3, 'UTC') + toIntervalMillisecond(999), 0, 'UTC')";
-    }
-
-    /**
-     * Pins a {@code WITH FILL} time expression to {@code DateTime64(0, 'UTC')}, so {@code bucket},
-     * {@code fill_from} and the {@code TO} clause of {@link #fillFrameEnd} share one width: ClickHouse rejects a
-     * {@code WITH FILL} whose three disagree (code 475). Every interval needs it, because {@code toStartOfInterval}
-     * returns a {@code Date} for a week and a {@code DateTime} for a day or hour.
+     * Each time is clamped to the requested end, else now, cut to the second. Without a requested end the id-range has
+     * no upper bound, so far-future ids are read; clamping them to now counts them in the latest bucket, and keeps
+     * {@code toStartOfInterval} inside the narrow types it would otherwise wrap.
      * <p>
-     * It makes the fill frame width-consistent, not the bucket <em>value</em> honest: {@code toStartOfInterval}
-     * narrows internally, so a far-future id still buckets into a wrapped week and no outer cast recovers it. That
-     * needs {@code enable_extended_results_for_datetime_functions}. With a requested end it cannot happen, since the
-     * id-range then excludes far-future rows before bucketing.
+     * {@code bucket} and {@code fill_from} are pinned to {@code DateTime64(0, 'UTC')}, the width of
+     * {@link #FILL_FRAME_END}: ClickHouse rejects a {@code WITH FILL} whose three disagree (code 475), and
+     * {@code toStartOfInterval} returns a {@code Date} for a week and a {@code DateTime} for a day or hour. That makes
+     * the fill frame width-consistent, not the bucket value honest: {@code toStartOfInterval} narrows internally, so a
+     * far-future id still buckets into a wrapped week. With a requested end it cannot happen, since the id-range then
+     * excludes far-future rows before bucketing.
      */
-    static String pinBucket(String stmt) {
-        return "toDateTime64(%s, 0, 'UTC')".formatted(stmt);
+    private static final String BUCKET = """
+            toDateTime64(toStartOfInterval(least(<time>,
+                <if(has_end)>toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_to_time)), 0, 'UTC')
+                <else>toDateTime64(now64(0, 'UTC'), 0, 'UTC')<endif>), <step>), 0, 'UTC')""";
+
+    private static final String FILL_FROM = """
+            toDateTime64(toStartOfInterval(UUIDv7ToDateTime(toUUID(:uuid_from_time)), <step>), 0, 'UTC')""";
+
+    /**
+     * The {@code WITH FILL} {@code TO} bound, which ClickHouse leaves out: the millisecond of the requested end, else
+     * now, plus one second, cut to the second. The id-range keeps every id in the end's millisecond, so the bucket
+     * that millisecond falls in is always returned, empty or not, and the next bucket never is.
+     */
+    private static final String FILL_FRAME_END = """
+            toDateTime64(<if(has_end)>UUIDv7ToDateTime(toUUID(:uuid_to_time))<else>now64(3, 'UTC')<endif>
+                + toIntervalSecond(1), 0, 'UTC')""";
+
+    static String bucket(String timeField, boolean hasEnd, String step) {
+        return new ST(BUCKET).add("time", timeField).add("has_end", hasEnd).add("step", step).render();
+    }
+
+    static String fillFrom(String step) {
+        return new ST(FILL_FROM).add("step", step).render();
+    }
+
+    static String fillFrameEnd(boolean hasEnd) {
+        return new ST(FILL_FRAME_END).add("has_end", hasEnd).render();
     }
 }

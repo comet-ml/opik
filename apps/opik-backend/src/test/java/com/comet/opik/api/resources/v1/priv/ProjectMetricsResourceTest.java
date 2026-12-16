@@ -2295,7 +2295,7 @@ class ProjectMetricsResourceTest {
         private void getAndAssertUntilMinus1(UUID projectId, TimeInterval interval, Instant marker,
                 Map<Integer, Long> countsByBucketsBack) {
             getAndAssertUntil(projectId, interval, marker, subtract(marker, TIME_BUCKET_1, interval),
-                    TIME_BUCKET_1 + 1, countsByBucketsBack);
+                    TIME_BUCKET_1, countsByBucketsBack);
         }
 
         private void getAndAssertUntil(UUID projectId, TimeInterval interval, Instant marker, Instant windowEnd,

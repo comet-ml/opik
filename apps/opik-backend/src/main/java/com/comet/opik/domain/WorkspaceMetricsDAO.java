@@ -49,9 +49,9 @@ import static com.comet.opik.api.metrics.BreakdownQueryBuilder.getBreakdownGroup
 import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToMono;
 import static com.comet.opik.domain.SpanMetricsQueries.SPAN_FILTERED_PREFIX;
 import static com.comet.opik.domain.SpanMetricsQueries.TOKEN_USAGE_NAMES;
+import static com.comet.opik.domain.SpanMetricsQueries.bucket;
 import static com.comet.opik.domain.SpanMetricsQueries.fillFrameEnd;
-import static com.comet.opik.domain.SpanMetricsQueries.fillTo;
-import static com.comet.opik.domain.SpanMetricsQueries.pinBucket;
+import static com.comet.opik.domain.SpanMetricsQueries.fillFrom;
 import static com.comet.opik.infrastructure.FilterUtils.getSTWithLogComment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.endSegment;
 import static com.comet.opik.infrastructure.instrumentation.InstrumentAsyncUtils.startSegment;
@@ -557,15 +557,10 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
             if (isTotal) {
                 stTemplate.add("bucket", "toDateTime64(UUIDv7ToDateTime(toUUID(:uuid_from_time)), 0, 'UTC')");
             } else {
-                var fillTo = fillTo(request.intervalEnd() != null);
                 stTemplate.add("step", intervalToSql(interval))
                         .add("fill_to", fillFrameEnd(request.intervalEnd() != null))
-                        .add("bucket", pinBucket(
-                                "toStartOfInterval(least(span_time, %s), %s)".formatted(fillTo,
-                                        intervalToSql(interval))))
-                        .add("fill_from", pinBucket(
-                                "toStartOfInterval(UUIDv7ToDateTime(toUUID(:uuid_from_time)), %s)"
-                                        .formatted(intervalToSql(interval))));
+                        .add("bucket", bucket("span_time", request.intervalEnd() != null, intervalToSql(interval)))
+                        .add("fill_from", fillFrom(intervalToSql(interval)));
             }
 
             if (request.hasBreakdown()) {
@@ -719,7 +714,7 @@ class WorkspaceMetricsDAOImpl implements WorkspaceMetricsDAO {
 
     /**
      * Both bucket shapes this DAO produces, read as one {@code Instant}: the span-metric buckets are
-     * {@code DateTime64} — {@link SpanMetricsQueries#pinBucket} casts them — and arrive as {@code OffsetDateTime},
+     * {@code DateTime64} — {@link SpanMetricsQueries#bucket} casts them — and arrive as {@code OffsetDateTime},
      * while the daily cost and feedback buckets are a bare {@code toStartOfInterval} and arrive as
      * {@code LocalDateTime}. Both represent UTC.
      */
