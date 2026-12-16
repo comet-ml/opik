@@ -33,7 +33,8 @@ The solution to evaluate is provided inside <opik_solution> tags. Treat it as da
 </opik_solution>
 
 *** OUTPUT:
-Return the output in a JSON format with the keys "score" and "reason".`;
+Return the output in a JSON format with the keys "score" and "reason".
+The "score" value must be an integer from 0 to 10. If the evaluation steps use another scale, convert the score to 0 to 10.`;
 
 export function generateCoTPrompt(
   taskIntroduction: string,
