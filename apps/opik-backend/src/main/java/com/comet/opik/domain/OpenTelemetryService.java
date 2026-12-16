@@ -427,21 +427,16 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()).addAll(threadTags);
         }
         if (!ignoredThreadTagSpanIds.isEmpty()) {
-            log.warn("Ignored thread tags of spans that are not the root span of a new trace with a thread id, "
-                    + "attribute '{}', projectName '{}', spans '{}'",
+            log.warn(
+                    "Ignored thread tags of spans that are not a thread's root span, attribute '{}', projectName '{}', spans '{}'",
                     GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, projectName, ignoredThreadTagSpanIds);
         }
         return threadTagsByTraceId;
     }
 
     /**
-     * Adds the thread tags that the root spans set, once their spans and traces are stored. A root whose trace the
-     * request creates tags its thread. A root whose trace was already stored tags it only when the stored trace is in
-     * that thread: an export sent again after a failed tagging step finds its traces stored, while a late top-level
-     * span naming another thread doesn't move the stored trace, so it can't tag that thread. A thread whose tags would
-     * pass the limit gets none of them, without holding back the other threads: that is the client's data, so it is
-     * logged and the export still succeeds. Any other failure fails the export, so the exporter sends the batch
-     * again: storing it again keeps the same Opik ids, and adding tags a thread already has changes nothing.
+     * Tags the threads of new traces, and of stored traces only when the stored trace is in that thread. Threads over
+     * the tag limit are skipped and logged; any other failure fails the export, which the exporter retries.
      */
     private Mono<Void> addThreadTags(ProjectIdName project, List<Span> newTraceRoots, List<Span> storedTraceRoots,
             Map<UUID, Set<String>> threadTagsByTraceId) {
