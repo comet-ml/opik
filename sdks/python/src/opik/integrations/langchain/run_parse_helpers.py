@@ -246,25 +246,26 @@ def get_exception_type(error_traceback: str) -> str:
     Get the exception class name from a run's error string.
 
     LangChain stores a run's error as ``repr(error)`` followed by the traceback,
-    e.g. ``ValueError('boom')Traceback ...``, so the name is the text before the
-    first ``(``. An exception class with a custom ``__repr__``, such as pydantic's
-    ``ValidationError``, is named by the first unindented line of the last
-    traceback section instead (``module.Name: message``). Falls back to
+    e.g. ``ValueError('boom')Traceback ...``. The name is taken from the first
+    unindented line of the last traceback section (``module.Name: message``),
+    which Python writes from the real class, so a custom ``__repr__`` (such as
+    pydantic's ``ValidationError``) does not matter. Without that line, the
+    name is the text of the repr before the first ``(``. Falls back to
     ``"Exception"`` when neither is found.
     """
-    match = re.match(r"[A-Za-z_]\w*(?=\()", error_traceback)
-    if match:
-        return match.group(0)
-
-    _, _, last_traceback = error_traceback.rpartition(
+    _, separator, last_traceback = error_traceback.rpartition(
         "Traceback (most recent call last):"
     )
-    for line in last_traceback.splitlines():
-        if line and not line[0].isspace():
-            match = re.match(r"[A-Za-z_][\w.]*", line)
-            return match.group(0).rsplit(".", 1)[-1] if match else "Exception"
+    if separator:
+        for line in last_traceback.splitlines():
+            if line and not line[0].isspace():
+                match = re.match(r"[^\W\d][\w.]*", line)
+                if match:
+                    return match.group(0).rsplit(".", 1)[-1]
+                break
 
-    return "Exception"
+    match = re.match(r"[^\W\d]\w*(?=\()", error_traceback)
+    return match.group(0) if match else "Exception"
 
 
 def extract_resume_value_from_command(obj: Any) -> Optional[str]:

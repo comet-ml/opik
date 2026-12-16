@@ -544,6 +544,20 @@ def test_is_langgraph_parent_command(error_traceback: str, expected: bool):
             "x\n  Input should be a valid integer",
             "ValidationError",
         ),
+        # A repr that names another class: the traceback's exception line wins
+        (
+            "Wrapper('x')Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.ActualError: x",
+            "ActualError",
+        ),
+        ("Ärger('x')", "Ärger"),
+        (
+            "<custom repr>Traceback (most recent call last):\n\n"
+            '  File "app.py", line 3, in <module>\n\n'
+            "mypackage.Ärger: x",
+            "Ärger",
+        ),
         ("<custom repr>", "Exception"),
         ("", "Exception"),
     ],
