@@ -65,7 +65,8 @@ public class QueuesConfig {
      */
     @JsonIgnore
     @AssertTrue(message = "queues: failureTtl must be at least jobTimeout, for the defaults and every queue") public boolean isFailureTtlAtLeastJobTimeout() {
-        if (defaultFailureTtl == null || defaultJobTimeout == null) {
+        // Left to @NotNull to report.
+        if (defaultFailureTtl == null || defaultJobTimeout == null || queues == null) {
             return true;
         }
         return Stream.concat(Stream.of(resolve(null)), queues.values().stream().map(this::resolve))
