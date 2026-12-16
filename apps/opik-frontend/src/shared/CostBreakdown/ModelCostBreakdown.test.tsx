@@ -160,9 +160,7 @@ describe("ModelCostBreakdown work on a thread", () => {
 
     fireEvent.click(await screen.findByText("gpt-4.1-mini"));
     expect(
-      await screen.findByText(
-        "Prices used when these spans ran. Still current.",
-      ),
+      await screen.findByText("These spans ran at today's prices."),
     ).toBeTruthy();
     rerender();
     rerender();
