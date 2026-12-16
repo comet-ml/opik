@@ -159,14 +159,13 @@ Once the items have been inserted, you can view them in the Opik UI:
 You can also insert items from a JSONL file:
 
 <CodeBlocks>
-  ```python title="Python" language="python" wordWrap
-  import opik
+```python title="Python" language="python" wordWrap
+import opik
 
-  client = opik.Opik()
-  dataset = client.get_or_create_dataset(name="My dataset", project_name="my-project")
+client = opik.Opik()
+dataset = client.get_or_create_dataset(name="My dataset", project_name="my-project")
 
 dataset.read_jsonl_from_file("path/to/file.jsonl")
-
 ```
 </CodeBlocks>
 

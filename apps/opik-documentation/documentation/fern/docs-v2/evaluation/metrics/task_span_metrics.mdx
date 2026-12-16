@@ -332,7 +332,7 @@ openai_client = track_openai(openai.OpenAI())
 
 @track
 def research_topic(topic: str) -> str:
-"""Main research function that creates nested spans."""
+    """Main research function that creates nested spans."""
 
     # This will create a nested span for gathering context
     context = gather_context(topic)
@@ -345,43 +345,45 @@ def research_topic(topic: str) -> str:
 
     return summary
 
+
 @track
 def gather_context(topic: str) -> str:
-"""Gather background context - creates its own span."""
-response = openai_client.chat.completions.create(
-model="gpt-5.6-terra",
-messages=[{
-"role": "user",
-"content": f"Provide background context about: {topic}"
-}]
-)
-return response.choices[0].message.content
+    """Gather background context - creates its own span."""
+    response = openai_client.chat.completions.create(
+        model="gpt-5.6-terra",
+        messages=[{
+            "role": "user",
+            "content": f"Provide background context about: {topic}"
+        }]
+    )
+    return response.choices[0].message.content
+
 
 @track
 def analyze_information(context: str, topic: str) -> str:
-"""Analyze the gathered information - creates its own span."""
-response = openai_client.chat.completions.create(
-model="gpt-5.6-terra",
-messages=[{
-"role": "user",
-"content": f"Analyze this context about {topic}: {context}"
-}]
-)
-return response.choices[0].message.content
+    """Analyze the gathered information - creates its own span."""
+    response = openai_client.chat.completions.create(
+        model="gpt-5.6-terra",
+        messages=[{
+            "role": "user",
+            "content": f"Analyze this context about {topic}: {context}"
+        }]
+    )
+    return response.choices[0].message.content
+
 
 @track
 def generate_summary(analysis: str, topic: str) -> str:
-"""Generate final summary - creates its own span."""
-response = openai_client.chat.completions.create(
-model="gpt-5.6-terra",
-messages=[{
-"role": "user",
-"content": f"Create a summary for {topic} based on: {analysis}"
-}]
-)
-return response.choices[0].message.content
-
-````
+    """Generate final summary - creates its own span."""
+    response = openai_client.chat.completions.create(
+        model="gpt-5.6-terra",
+        messages=[{
+            "role": "user",
+            "content": f"Create a summary for {topic} based on: {analysis}"
+        }]
+    )
+    return response.choices[0].message.content
+```
 </CodeBlocks>
 
 When you call `research_topic("artificial intelligence")`, Opik will create a hierarchy of spans:

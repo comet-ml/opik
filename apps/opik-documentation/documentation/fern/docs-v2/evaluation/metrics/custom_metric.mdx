@@ -391,8 +391,11 @@ You can use your custom scoring functions alongside built-in metrics:
 
 <CodeBlocks>
 ```python title="Python" language="python" wordWrap
+import opik
 from opik import evaluate
 from opik.evaluation.metrics import Hallucination
+
+opik_client = opik.Opik()
 
 # Create dataset
 dataset = opik_client.create_dataset("custom_evaluation_dataset", project_name="my-project")
