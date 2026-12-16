@@ -8,4 +8,6 @@ export interface CustomModelPriceResolveRequest {
     provider?: string;
     /** A span's usage, with the keys an SDK sends; empty prices nothing */
     usage?: Record<string, number>;
+    /** Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list */
+    listVersion?: number;
 }

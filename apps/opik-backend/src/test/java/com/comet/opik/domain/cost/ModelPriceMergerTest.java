@@ -87,14 +87,24 @@ class ModelPriceMergerTest {
         var baseInput = randomRate();
         var baseOutput = randomRate();
         var baseCacheWrite = randomRate();
+        var baseCacheRead = randomRate();
         var inputAudioRatio = randomRatio();
+        var inputImageRatio = randomRatio();
+        var outputImageRatio = randomRatio();
+        var cacheReadAudioRatio = randomRatio();
+        var cacheReadImageRatio = randomRatio();
         var outputReasoningRatio = randomRatio();
         var outputAudioRatio = randomRatio();
         var oneHourWriteRatio = randomRatio();
         var base = ModelPrice.defaultBuilder()
                 .inputPrice(baseInput)
                 .inputAudioTokenPrice(baseInput.multiply(inputAudioRatio))
+                .inputImageTokenPrice(baseInput.multiply(inputImageRatio))
                 .outputPrice(baseOutput)
+                .outputImageTokenPrice(baseOutput.multiply(outputImageRatio))
+                .cacheReadInputTokenPrice(baseCacheRead)
+                .cacheReadInputAudioTokenPrice(baseCacheRead.multiply(cacheReadAudioRatio))
+                .cacheReadInputImageTokenPrice(baseCacheRead.multiply(cacheReadImageRatio))
                 .outputReasoningTokenPrice(baseOutput.multiply(outputReasoningRatio))
                 .outputAudioTokenPrice(baseOutput.multiply(outputAudioRatio))
                 .cacheCreationInputTokenPrice(baseCacheWrite)
@@ -104,7 +114,9 @@ class ModelPriceMergerTest {
         var inputPerMillion = randomPerMillion();
         var outputPerMillion = randomPerMillion();
         var cacheWritePerMillion = randomPerMillion();
+        var cacheReadPerMillion = randomPerMillion();
         var row = fixedRow()
+                .cacheReadPerMillion(cacheReadPerMillion)
                 .inputPerMillion(inputPerMillion)
                 .outputPerMillion(outputPerMillion)
                 .cacheWritePerMillion(cacheWritePerMillion)
@@ -112,15 +124,29 @@ class ModelPriceMergerTest {
         var input = perToken(inputPerMillion);
         var output = perToken(outputPerMillion);
         var cacheWrite = perToken(cacheWritePerMillion);
+        var cacheRead = perToken(cacheReadPerMillion);
+
+        var expected = base.toBuilder()
+                .inputPrice(input)
+                .inputAudioTokenPrice(input.multiply(inputAudioRatio))
+                .inputImageTokenPrice(input.multiply(inputImageRatio))
+                .outputPrice(output)
+                .outputReasoningTokenPrice(output.multiply(outputReasoningRatio))
+                .outputAudioTokenPrice(output.multiply(outputAudioRatio))
+                .outputImageTokenPrice(output.multiply(outputImageRatio))
+                .cacheReadInputTokenPrice(cacheRead)
+                .cacheReadInputAudioTokenPrice(cacheRead.multiply(cacheReadAudioRatio))
+                .cacheReadInputImageTokenPrice(cacheRead.multiply(cacheReadImageRatio))
+                .cacheCreationInputTokenPrice(cacheWrite)
+                .cacheCreationInputTokenPriceAbove1hr(cacheWrite.multiply(oneHourWriteRatio))
+                .build();
 
         ModelPrice merged = ModelPriceMerger.merge(base, row);
 
-        assertThat(merged.inputAudioTokenPrice()).isEqualByComparingTo(input.multiply(inputAudioRatio));
-        assertThat(merged.outputReasoningTokenPrice()).isEqualByComparingTo(output.multiply(outputReasoningRatio));
-        assertThat(merged.outputAudioTokenPrice()).isEqualByComparingTo(output.multiply(outputAudioRatio));
-        assertThat(merged.cacheCreationInputTokenPrice()).isEqualByComparingTo(cacheWrite);
-        assertThat(merged.cacheCreationInputTokenPriceAbove1hr())
-                .isEqualByComparingTo(cacheWrite.multiply(oneHourWriteRatio));
+        assertThat(merged)
+                .usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(expected);
     }
 
     @Test
@@ -211,6 +237,32 @@ class ModelPriceMergerTest {
 
         // 600 × $40/1M + 200 × $8/1M; the text tokens have no price.
         assertThat(merged.calculator().apply(merged, usage)).isEqualByComparingTo("0.0256");
+    }
+
+    @Test
+    void rateOnAFieldSavedOnABilledTokenKeyPricesNothing() {
+        var imageTokens = pricedField("image.output_tokens", PricedFieldUnit.TOKEN);
+        var webSearches = pricedField("web_search_requests", PricedFieldUnit.REQUEST);
+        var imageRate = CustomRate.builder().fieldKey(imageTokens.fieldKey()).rate(randomPerMillion()).build();
+        var webSearchRate = CustomRate.builder().fieldKey(webSearches.fieldKey()).rate(randomPerMillion()).build();
+        var row = fixedRow().customRates(List.of(imageRate, webSearchRate)).build();
+        var layers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(10), 1, List.of(row),
+                List.of(imageTokens, webSearches));
+
+        ModelPrice merged = ModelPriceMerger.merge(ModelPrice.empty(), row, layers);
+
+        // Opik bills image tokens itself, so a field saved on them before that would bill them twice
+        assertThat(merged.unitRates()).containsExactly(webSearches.unitRate(webSearchRate));
+    }
+
+    private static ModelPriceField pricedField(String fieldKey, PricedFieldUnit unit) {
+        return ModelPriceField.builder()
+                .fieldKey(fieldKey)
+                .label(RandomStringUtils.secure().nextAlphanumeric(10))
+                .category(PricedFieldCategory.OTHER)
+                .unit(unit)
+                .ratePer(1)
+                .build();
     }
 
     @Test

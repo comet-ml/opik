@@ -1377,6 +1377,126 @@ def test_llama_index__concurrent_pipelines__thread_safe(
     assert len(trace_ids) == 3
 
 
+def _patch_llama_settings(monkeypatch, callback_handler, llm=None, embed_model=None):
+    monkeypatch.setattr(
+        Settings, "_callback_manager", CallbackManager([callback_handler])
+    )
+    monkeypatch.setattr(Settings, "_transformations", None)
+    if llm is not None:
+        monkeypatch.setattr(Settings, "_llm", llm)
+    if embed_model is not None:
+        monkeypatch.setattr(Settings, "_embed_model", embed_model)
+
+
+def _assert_event_outputs_released(handler):
+    assert handler._map_event_id_to_output == {}
+    assert handler._map_root_id_to_event_ids == {}
+
+
+@pytest.mark.parametrize("skip_index_construction_trace", [False, True])
+def test_llama_index__repeated_queries__event_outputs_are_released(
+    fake_backend, monkeypatch, skip_index_construction_trace
+):
+    """A long-lived handler keeps an event's output only until its trace ends."""
+    from llama_index.core import Document, VectorStoreIndex
+    from llama_index.core.embeddings import MockEmbedding
+    from llama_index.core.llms import MockLLM
+
+    opik_callback_handler = LlamaIndexCallbackHandler(
+        skip_index_construction_trace=skip_index_construction_trace
+    )
+    _patch_llama_settings(
+        monkeypatch,
+        opik_callback_handler,
+        llm=MockLLM(max_tokens=4),
+        embed_model=MockEmbedding(embed_dim=8),
+    )
+
+    index = VectorStoreIndex.from_documents([Document(text="Paul Graham essays.")])
+    query_engine = index.as_query_engine()
+    responses = [query_engine.query(f"Question {i}?") for i in range(3)]
+
+    opik_callback_handler.flush()
+
+    query_traces = [t for t in fake_backend.trace_trees if t.name == "query"]
+    assert len(query_traces) == 3
+    for trace_tree, response in zip(query_traces, responses):
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert str(response) in str(trace_tree.output)
+
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+def test_llama_index__trace_without_events__root_is_released(fake_backend, monkeypatch):
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+
+    for _ in range(3):
+        with Settings.callback_manager.as_trace("query"):
+            pass
+
+    opik_callback_handler.flush()
+
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+def test_llama_index__stream_chat__event_outputs_are_released(
+    fake_backend, monkeypatch
+):
+    """A streamed call ends its last event after end_trace; that output is not kept."""
+    from llama_index.core.llms import ChatMessage, MockLLM
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler, llm=MockLLM(max_tokens=4))
+
+    for i in range(3):
+        stream = Settings.llm.stream_chat([ChatMessage(role="user", content=f"Hi {i}")])
+        _ = list(stream)
+
+    opik_callback_handler.flush()
+
+    assert len(fake_backend.trace_trees) == 3
+    for trace_tree in fake_backend.trace_trees:
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert trace_tree.output == {
+            "output": ANY_DICT.containing({"text": "text text text"})
+        }
+
+    assert opik_callback_handler._pending_root_output_updates == {}
+    _assert_event_outputs_released(opik_callback_handler)
+
+
+@pytest.mark.asyncio
+async def test_llama_index__simple_chat_engine_astream_chat__event_outputs_are_released(
+    fake_backend, monkeypatch
+):
+    """The engine writes the answer to the chat history in a task created inside the
+    trace; its LLM event ends after the trace, with the ended root in its context."""
+    from llama_index.core.chat_engine import SimpleChatEngine
+    from llama_index.core.llms import MockLLM
+
+    opik_callback_handler = LlamaIndexCallbackHandler()
+    _patch_llama_settings(monkeypatch, opik_callback_handler)
+    llm = MockLLM(max_tokens=4, callback_manager=Settings.callback_manager)
+
+    engine = SimpleChatEngine.from_defaults(llm=llm)
+    for i in range(5):
+        response = await engine.astream_chat(f"Hi {i}")
+        history_task = response.awrite_response_to_history_task
+        async for _ in response.async_response_gen():
+            pass
+        await history_task
+
+    opik_callback_handler.flush()
+
+    assert len(fake_backend.trace_trees) == 5
+    for trace_tree in fake_backend.trace_trees:
+        assert trace_tree.output == {"output": ANY_BUT_NONE}
+        assert "text" in str(trace_tree.output)
+    assert opik_callback_handler._pending_root_output_updates == {}
+    _assert_event_outputs_released(opik_callback_handler)
+
+
 def test_llama_index__settings_llm_cannot_be_resolved__user_call_succeeds(
     fake_backend, monkeypatch
 ):

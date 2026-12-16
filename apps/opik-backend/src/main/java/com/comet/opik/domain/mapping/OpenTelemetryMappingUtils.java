@@ -51,21 +51,22 @@ public class OpenTelemetryMappingUtils {
                 if (stringValue.startsWith("\"") || stringValue.startsWith("[")
                         || stringValue.startsWith("{")) {
                     try {
-                        var jsonNode = JsonUtils.getJsonNodeFromString(stringValue);
+                        var jsonNode = JsonUtils.getJsonNodeFromWholeString(stringValue);
                         if (jsonNode.isTextual()) {
                             try {
-                                jsonNode = JsonUtils.getJsonNodeFromString(jsonNode.asText());
+                                jsonNode = JsonUtils.getJsonNodeFromWholeString(jsonNode.asText());
                             } catch (UncheckedIOException e) {
-                                log.warn("Failed to parse nested JSON string for key {}: {}. Using as plain text.",
-                                        key, e.getMessage());
+                                log.warn(
+                                        "Failed to parse nested JSON string, using as plain text for key '{}', error type '{}'",
+                                        key, e.getCause().getClass().getSimpleName());
                                 node.put(key, jsonNode.asText());
                                 return;
                             }
                         }
                         node.set(key, jsonNode);
                     } catch (UncheckedIOException e) {
-                        log.warn("Failed to parse JSON string for key {}: {}. Using as plain text.", key,
-                                e.getMessage());
+                        log.warn("Failed to parse JSON string, using as plain text for key '{}', error type '{}'", key,
+                                e.getCause().getClass().getSimpleName());
                         node.put(key, stringValue);
                     }
                 } else {
@@ -112,9 +113,9 @@ public class OpenTelemetryMappingUtils {
     /**
      * Computes the storage key for an attribute under a mapping rule.
      * <p>
-     * For exact-match rules the original key is returned unchanged. For prefix rules the
-     * prefix is stripped and any leading dot on the suffix is removed. The suffix may be
-     * empty, in which case the caller should typically merge the value into the enclosing object.
+     * For exact-match rules, and prefix rules that keep the key, the original key is returned unchanged. For other
+     * prefix rules the prefix is stripped and any leading dot on the suffix is removed. The suffix may be empty, in
+     * which case the caller should typically merge the value into the enclosing object.
      * If a prefix rule does not actually match the key (key shorter than the prefix, or the
      * stripped suffix does not start with a dot when the prefix lacks one), the original
      * key is returned unchanged.
@@ -124,7 +125,7 @@ public class OpenTelemetryMappingUtils {
      * @return the storage key to use, never {@code null}
      */
     public static String storageKey(@NonNull OpenTelemetryMappingRule rule, @NonNull String key) {
-        if (!rule.isPrefix()) {
+        if (!rule.isPrefix() || rule.isKeepKey()) {
             return key;
         }
 
@@ -264,7 +265,7 @@ public class OpenTelemetryMappingUtils {
                 // Check if it's a JSON array string
                 if (stringValue.startsWith("[") && stringValue.endsWith("]")) {
                     try {
-                        JsonNode arrayNode = JsonUtils.getJsonNodeFromString(stringValue);
+                        JsonNode arrayNode = JsonUtils.getJsonNodeFromWholeString(stringValue);
                         if (arrayNode.isArray()) {
                             List<String> tags = new ArrayList<>();
                             arrayNode.forEach(node -> {
@@ -278,8 +279,9 @@ public class OpenTelemetryMappingUtils {
                             return tags;
                         }
                     } catch (UncheckedIOException e) {
-                        log.debug("Failed to parse JSON array for tags: {}. Treating as comma-separated string.",
-                                e.getMessage());
+                        log.debug(
+                                "Failed to parse JSON array for tags, treating as comma-separated string, error type '{}'",
+                                e.getCause().getClass().getSimpleName());
                     }
                 }
 

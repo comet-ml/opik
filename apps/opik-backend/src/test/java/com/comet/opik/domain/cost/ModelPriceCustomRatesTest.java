@@ -1,6 +1,12 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
+import com.comet.opik.api.modelprice.CustomModelPriceRate;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
+import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
@@ -63,6 +69,13 @@ class ModelPriceCustomRatesTest {
                 .lastUpdatedAt(NOW)
                 .lastUpdatedBy("admin")
                 .build();
+    }
+
+    private static CustomModelPriceCatalogEntry rowEntryOf(CustomModelPriceCatalog catalog, String model) {
+        return catalog.entries().stream()
+                .filter(entry -> entry.model().equals(model) && entry.row() != null)
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test
@@ -168,6 +181,50 @@ class ModelPriceCustomRatesTest {
     }
 
     @Test
+    void catalogListsARowTheToggleSetsAsideAsTheDefaultItsSpansPay() {
+        var ratesOnly = stored(fixed("gpt-4o", null, rate("web_search_requests", "10")));
+        var rows = ModelPriceRows.builder()
+                .version(3)
+                .rows(List.of(ratesOnly))
+                .fields(List.of(storedField(WEB_SEARCHES)))
+                .build();
+        var gpt4oRates = CustomModelPriceRates.builder()
+                .inputPrice("2.5")
+                .outputPrice("10")
+                .cacheReadPrice("1.25")
+                .build();
+        var listedRow = CustomModelPriceRow.builder()
+                .id(ratesOnly.id())
+                .model("gpt-4o")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(CustomModelPriceRate.builder().fieldKey("web_search_requests").rate("10").build()))
+                .createdAt(NOW)
+                .createdBy("admin")
+                .lastUpdatedAt(NOW)
+                .lastUpdatedBy("admin")
+                .build();
+        var override = CustomModelPriceCatalogEntry.builder()
+                .model("gpt-4o")
+                .provider("openai")
+                .type(CustomModelPriceCatalogType.OVERRIDE)
+                .mode("chat")
+                .builtIn(gpt4oRates)
+                .prices(gpt4oRates)
+                .row(listedRow)
+                .build();
+
+        var on = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, true), "gpt-4o");
+        var off = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, false), "gpt-4o");
+
+        assertThat(on).isEqualTo(override);
+        assertThat(off).isEqualTo(override.toBuilder()
+                .type(CustomModelPriceCatalogType.DEFAULT)
+                .row(listedRow.toBuilder().customRates(null).build())
+                .build());
+    }
+
+    @Test
     void explanationListsWhatEachRateAdded() {
         var layers = PriceLayers.of(ORGANIZATION_ID, 3,
                 List.of(fixed("gpt-5-mini", "1", rate("web_search_requests", "10"))), List.of(WEB_SEARCHES));
@@ -246,6 +303,126 @@ class ModelPriceCustomRatesTest {
                 .amount(8)
                 .cost("0.4")
                 .build());
+    }
+
+    @Test
+    void videoSecondsOnAVideoModelGetALineSoTheCardAddsUp() {
+        var sora = CustomModelPrice.builder()
+                .modelName("sora-2")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(rate("video_duration_seconds", "0.20")))
+                .build();
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("sora-2")
+                .provider("openai")
+                .usage(Map.of("video_duration_seconds", 8))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request, PriceLayers.of(ORGANIZATION_ID, 3, List.of(sora),
+                List.of()));
+
+        // 8 seconds at $0.20 instead of the built-in $0.10, and no token cost.
+        assertThat(resolution.cost()).isEqualTo("1.6");
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey("video_duration_seconds")
+                .label("Video seconds")
+                .unit("second")
+                .rate("0.2")
+                .ratePer(1)
+                .amount(8)
+                .cost("1.6")
+                .build());
+        assertThat(resolution.match().type()).isEqualTo(CustomModelPriceCatalogType.OVERRIDE);
+    }
+
+    @Test
+    void inputCharactersOnASpeechModelGetALineQuotedPerMillion() {
+        var tts = CustomModelPrice.builder()
+                .modelName("tts-1")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(rate("input_characters", "20"), rate("web_search_requests", "10")))
+                .build();
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("tts-1")
+                .provider("openai")
+                .usage(Map.of("input_characters", 1_000, "web_search_requests", 3))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request,
+                PriceLayers.of(ORGANIZATION_ID, 3, List.of(tts), List.of(WEB_SEARCHES)));
+
+        // 1,000 characters at $20 per 1M, plus 3 searches at $10 per 1K.
+        assertThat(resolution.cost()).isEqualTo("0.05");
+        assertThat(resolution.unitLines()).containsExactly(
+                CustomModelPriceUnitLine.builder()
+                        .fieldKey("input_characters")
+                        .label("Input characters")
+                        .unit("character")
+                        .rate("20")
+                        .ratePer(1_000_000)
+                        .amount(1_000)
+                        .cost("0.02")
+                        .build(),
+                CustomModelPriceUnitLine.builder()
+                        .fieldKey("web_search_requests")
+                        .label("Web searches")
+                        .unit("request")
+                        .rate("10")
+                        .ratePer(1000)
+                        .amount(3)
+                        .cost("0.03")
+                        .build());
+    }
+
+    @Test
+    void videoModelAtItsBuiltInRateGetsNoLine() {
+        var sora = CustomModelPrice.builder()
+                .modelName("sora-2")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.FIXED)
+                .customRates(List.of(rate("web_search_requests", "10")))
+                .build();
+        var request = CustomModelPriceResolveRequest.builder()
+                .model("sora-2")
+                .provider("openai")
+                .usage(Map.of("video_duration_seconds", 8))
+                .build();
+
+        var resolution = ModelPriceExplainer.explain(request,
+                PriceLayers.of(ORGANIZATION_ID, 3, List.of(sora), List.of(WEB_SEARCHES)));
+
+        assertThat(resolution.cost()).isEqualTo("0.8");
+        assertThat(resolution.unitLines()).isNull();
+    }
+
+    @Test
+    void customModelRowIsCustomAndAnAliasIsAnAlias() {
+        var custom = fixed("acme-chat", "1", rate("web_search_requests", "10"));
+        var alias = CustomModelPrice.builder()
+                .modelName("acme-alias")
+                .provider("openai")
+                .kind(CustomModelPrice.Kind.ALIAS)
+                .aliasModelName("acme-chat")
+                .aliasProvider("openai")
+                .build();
+        var layers = PriceLayers.of(ORGANIZATION_ID, 3, List.of(custom, alias), List.of(WEB_SEARCHES));
+
+        var customMatch = ModelPriceExplainer.explain(
+                CustomModelPriceResolveRequest.builder().model("acme-chat").provider("openai").build(), layers)
+                .match();
+        var aliasMatch = ModelPriceExplainer.explain(
+                CustomModelPriceResolveRequest.builder().model("acme-alias").provider("openai").build(), layers)
+                .match();
+        var builtInMatch = ModelPriceExplainer.explain(
+                CustomModelPriceResolveRequest.builder().model("gpt-5-mini").provider("openai").build(), layers)
+                .match();
+
+        assertThat(customMatch.type()).isEqualTo(CustomModelPriceCatalogType.CUSTOM);
+        assertThat(aliasMatch.type()).isEqualTo(CustomModelPriceCatalogType.ALIAS);
+        assertThat(builtInMatch.row()).isNull();
+        assertThat(builtInMatch.type()).isNull();
     }
 
     @Test

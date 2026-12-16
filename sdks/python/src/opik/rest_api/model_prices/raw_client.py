@@ -310,6 +310,7 @@ class RawModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[CustomModelPriceResolution]:
         """
@@ -323,6 +324,9 @@ class RawModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -339,6 +343,7 @@ class RawModelPricesClient:
                 "model": model,
                 "provider": provider,
                 "usage": usage,
+                "list_version": list_version,
             },
             headers={
                 "content-type": "application/json",
@@ -718,6 +723,7 @@ class AsyncRawModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[CustomModelPriceResolution]:
         """
@@ -731,6 +737,9 @@ class AsyncRawModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -747,6 +756,7 @@ class AsyncRawModelPricesClient:
                 "model": model,
                 "provider": provider,
                 "usage": usage,
+                "list_version": list_version,
             },
             headers={
                 "content-type": "application/json",

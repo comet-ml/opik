@@ -1,4 +1,9 @@
-import type { ModelPriceAliasOf, ModelPriceRow, PriceField } from "./types";
+import type {
+  ModelPriceAliasOf,
+  ModelPriceFieldDef,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { PRICE_FIELDS } from "./types";
 import { canonicalPrice, isDecimal } from "./rows";
 import {
@@ -8,6 +13,14 @@ import {
 } from "./catalog";
 import { SPANS_OWN_PROVIDER_SUFFIX } from "./describe";
 import { LiteLlmUpload, parseLiteLlmUpload } from "./litellm";
+import {
+  CUSTOM_RATES_KEY,
+  RatedUpload,
+  SKIPPED_RATES_NOTE,
+  readUploadedRates,
+  resolveUploadedRates,
+  withoutExponent,
+} from "./uploadRates";
 
 // Reads back what describeAliasTarget writes into an export's priced_like column.
 const aliasTargetOf = (text: string): ModelPriceAliasOf => {
@@ -35,23 +48,6 @@ const unescapeCsvFormula = (value: string) =>
 
 const cell = (record: Record<string, string>, key: string) =>
   (record[key] ?? "").trim();
-
-const EXPONENT = /^(-?)(\d+)(?:\.(\d*))?[eE]([+-]?\d+)$/;
-const MAX_EXPONENT = 30;
-
-// Excel saves a small number like 0.0000001 as 1E-07. The digits are moved as text, so none are lost to floats.
-const withoutExponent = (text: string) => {
-  const match = EXPONENT.exec(text);
-  if (!match || Math.abs(Number(match[4])) > MAX_EXPONENT) return text;
-  const [, sign, integer, fraction = "", exponent] = match;
-  const digits = integer + fraction;
-  const point = integer.length + Number(exponent);
-  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
-  if (point >= digits.length) {
-    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
-  }
-  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
-};
 
 // An upload is merged into the saved row, so an empty cell has to clear the saved value: otherwise exporting,
 // emptying a price or note and uploading again changes nothing. A column the file leaves out keeps it.
@@ -83,6 +79,10 @@ export const PRICE_FILE_COLUMNS = [
   "note",
   "last_updated_at",
 ];
+
+// Only an export with custom rates on writes it. With them off, the upload reads it just to say the rates aren't
+// imported, as the backend refuses rates then.
+const CUSTOM_RATES_COLUMN = CUSTOM_RATES_KEY;
 
 const MAX_TYPO_DISTANCE = 2;
 
@@ -125,7 +125,12 @@ const describeUnknownColumns = (
   noun: "column" | "field",
 ): string[] => {
   const guesses = uniq(
-    names.filter((name) => name && !PRICE_FILE_COLUMNS.includes(name)),
+    names.filter(
+      (name) =>
+        name &&
+        name !== CUSTOM_RATES_COLUMN &&
+        !PRICE_FILE_COLUMNS.includes(name),
+    ),
   ).map((name) => ({ name, column: closestColumn(name) }));
   const suggested = guesses.flatMap(({ name, column }) =>
     column ? [`Unknown ${noun} "${name}". Did you mean "${column}"?`] : [],
@@ -203,7 +208,10 @@ const readCsv = (text: string): { records: CsvRecord[]; isClosed: boolean } => {
   };
 };
 
-export const parsePriceCsv = (text: string): LiteLlmUpload => {
+export const parsePriceCsv = (
+  text: string,
+  fields?: ModelPriceFieldDef[],
+): LiteLlmUpload => {
   const { records: csv, isClosed } = readCsv(text);
   if (!isClosed) {
     return {
@@ -226,7 +234,15 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
       columns.map((name, i) => [name, unescapeCsvFormula(values[i] ?? "")]),
     ),
   );
-  const upload = parseRecords(records, (index) => `Line ${lines[index].line}`);
+  const upload = parseRecords(
+    records,
+    (index) => `Line ${lines[index].line}`,
+    (index) =>
+      CUSTOM_RATES_COLUMN in records[index]
+        ? records[index][CUSTOM_RATES_COLUMN]
+        : undefined,
+    fields,
+  );
   return {
     ...upload,
     errors: [
@@ -237,13 +253,19 @@ export const parsePriceCsv = (text: string): LiteLlmUpload => {
   };
 };
 
+// ratesOf gives a row's rates as the file has them, or undefined when the file leaves them out, which keeps the saved
+// ones. Rates are read only when fields are given, that is with custom rates on.
 const parseRecords = (
   records: Record<string, string>[],
   lineOf: (index: number) => string,
+  ratesOf: (index: number) => unknown,
+  fields?: ModelPriceFieldDef[],
 ): LiteLlmUpload => {
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
+  const rated: RatedUpload[] = [];
   let skippedDefaults = 0;
+  let skippedRates = false;
   records.forEach((record, index) => {
     const model = cell(record, "model");
     if (!model) {
@@ -258,6 +280,18 @@ const parseRecords = (
     const note = cell(record, "note") || cleared(record, "note");
     const pricedLike = cell(record, "priced_like");
     if (pricedLike) {
+      const fileRates = ratesOf(index);
+      const aliasRates =
+        fields && fileRates !== undefined
+          ? readUploadedRates(fileRates)
+          : undefined;
+      if (aliasRates?.rates.length || aliasRates?.errors.length) {
+        errors.push(
+          `${lineOf(index)} (${model}): an alias bills like the model it's priced like, so it can't have custom rates.`,
+        );
+        return;
+      }
+      if (!fields && cell(record, CUSTOM_RATES_COLUMN)) skippedRates = true;
       rows.push({
         model,
         provider,
@@ -272,6 +306,18 @@ const parseRecords = (
     const row: ModelPriceRow = { model, provider, kind: "fixed" };
     let priced = false;
     let invalid = false;
+    let hasRates = false;
+    const fileRates = ratesOf(index);
+    if (fields && fileRates !== undefined) {
+      const read = readUploadedRates(fileRates);
+      read.errors.forEach((error) => errors.push(`${where}: ${error}.`));
+      invalid = read.errors.length > 0;
+      hasRates = read.rates.length > 0;
+      rated.push({ row, where, rates: read.rates });
+    } else if (cell(record, CUSTOM_RATES_COLUMN)) {
+      hasRates = true;
+      skippedRates = true;
+    }
     PRICE_FIELDS.forEach((field) => {
       const column = priceColumnOf(field);
       const raw = cell(record, column);
@@ -293,16 +339,27 @@ const parseRecords = (
     });
     if (note !== undefined) row.note = note;
     if (invalid) return;
-    if (priced) {
+    // A row with only custom rates still goes through, so a saved model keeps its rates when the file comes back.
+    if (priced || hasRates) {
       rows.push(row);
     } else {
       errors.push(`${where}: no price columns found.`);
     }
   });
+  const resolved = fields
+    ? resolveUploadedRates(
+        rated.filter(({ row }) => rows.includes(row)),
+        fields,
+      )
+    : undefined;
   return {
     rows,
-    errors,
-    notes: skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : [],
+    errors: [...errors, ...(resolved?.errors ?? [])],
+    notes: [
+      ...(skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : []),
+      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
+    ],
+    newFields: resolved?.newFields ?? [],
   };
 };
 
@@ -310,7 +367,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 // Export as JSON writes the same rows as Export as CSV, as an array of objects.
-const parseExportedJson = (text: string): LiteLlmUpload => {
+const parseExportedJson = (
+  text: string,
+  fields?: ModelPriceFieldDef[],
+): LiteLlmUpload => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -328,7 +388,8 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
       ],
     };
   }
-  const records = parsed.map((record) =>
+  const objects: Record<string, unknown>[] = parsed;
+  const records = objects.map((record) =>
     Object.fromEntries(
       Object.entries(record).map(([name, value]) => [
         name.trim(),
@@ -336,7 +397,15 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
       ]),
     ),
   );
-  const upload = parseRecords(records, (index) => `Row ${index + 1}`);
+  const upload = parseRecords(
+    records,
+    (index) => `Row ${index + 1}`,
+    (index) =>
+      Object.entries(objects[index]).find(
+        ([name]) => name.trim() === CUSTOM_RATES_COLUMN,
+      )?.[1],
+    fields,
+  );
   return {
     ...upload,
     errors: [
@@ -346,9 +415,12 @@ const parseExportedJson = (text: string): LiteLlmUpload => {
   };
 };
 
-export const parsePriceUpload = (text: string): LiteLlmUpload => {
+export const parsePriceUpload = (
+  text: string,
+  fields?: ModelPriceFieldDef[],
+): LiteLlmUpload => {
   const start = text.trimStart();
-  if (start.startsWith("{")) return parseLiteLlmUpload(text);
-  if (start.startsWith("[")) return parseExportedJson(text);
-  return parsePriceCsv(text);
+  if (start.startsWith("{")) return parseLiteLlmUpload(text, fields);
+  if (start.startsWith("[")) return parseExportedJson(text, fields);
+  return parsePriceCsv(text, fields);
 };

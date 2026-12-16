@@ -9,6 +9,8 @@ import {
   ModelPriceReplaceResult,
   SAVE_ERROR_MESSAGES,
   classifySaveError,
+  organizationListOf,
+  withUnratedFieldsDropped,
 } from "@/lib/model-prices";
 
 export type SaveOutcome =
@@ -31,9 +33,17 @@ export const failureMessageOf = (outcome: SaveOutcome) =>
     ? outcome.message
     : undefined;
 
-const useSaveModelPrices = ({ toastFailures = true } = {}) => {
+type SaveOptions = {
+  toastFailures?: boolean;
+  subject?: string;
+};
+
+const useSaveModelPrices = ({
+  toastFailures = true,
+  subject = "Prices",
+}: SaveOptions = {}) => {
   const { toast } = useToast();
-  const { refetch } = useModelPriceCatalog();
+  const { data: catalog, refetch } = useModelPriceCatalog();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
 
   const send = useCallback(
@@ -41,8 +51,13 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
       request: ModelPriceReplace,
       dryRun: boolean,
     ): Promise<SaveOutcome> => {
+      // A caller that sends fields decides them itself, and may match the backend's problems to them by place.
+      const sent =
+        catalog && !request.fields
+          ? withUnratedFieldsDropped(request, organizationListOf(catalog))
+          : request;
       try {
-        const result = await mutateAsync({ request, dryRun });
+        const result = await mutateAsync({ request: sent, dryRun });
         if (result.saved) {
           toast({ description: SAVED_MESSAGE });
           return { kind: "saved", result };
@@ -63,7 +78,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
             : SAVE_ERROR_MESSAGES[failure.kind];
         if (toastFailures) {
           toast({
-            title: SAVE_FAILURE_TITLE,
+            title: `${subject} not saved`,
             description: message,
             variant: "destructive",
           });
@@ -74,7 +89,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
         };
       }
     },
-    [mutateAsync, refetch, toast, toastFailures],
+    [catalog, mutateAsync, refetch, toast, toastFailures, subject],
   );
 
   return { send, isSaving: isPending };

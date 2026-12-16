@@ -631,6 +631,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "inference-net/schematron-v2-turbo",
     },
     {
+      value: PROVIDER_MODEL_TYPE.JUICE_JUICE_1,
+      label: "juice/juice-1",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.KT_MIDM_K_3_0_PRO,
       label: "kt/midm-k-3.0-pro",
     },
@@ -1296,6 +1300,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "qwen/qwen3.8-flash",
     },
     {
+      value: PROVIDER_MODEL_TYPE.QWEN_QWEN3_8_FLASH_NEXT,
+      label: "qwen/qwen3.8-flash-next",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.QWEN_QWEN3_8_MAX_0902,
       label: "qwen/qwen3.8-max-0902",
     },
@@ -1374,6 +1382,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_SUMMARIZE,
       label: "scaledown/summarize",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FAST_FREE,
+      label: "scaledown/toolcall-fast:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FREE,
@@ -2076,6 +2088,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.GOOGLE_GEMMA_4_31B_IT_BATCH,
     PROVIDER_MODEL_TYPE.GOOGLE_LYRIA_3_CLIP_PREVIEW,
     PROVIDER_MODEL_TYPE.GOOGLE_LYRIA_3_PRO_PREVIEW,
+    PROVIDER_MODEL_TYPE.GOOGLE_LYRIA_4,
     PROVIDER_MODEL_TYPE.IBM_GRANITE_GRANITE_4_0_H_MICRO,
     PROVIDER_MODEL_TYPE.IBM_GRANITE_GRANITE_4_1_8B,
     PROVIDER_MODEL_TYPE.INCEPTION_MERCURY,
