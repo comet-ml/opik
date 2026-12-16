@@ -399,7 +399,7 @@ public class OpenTelemetryMapper {
             return;
         }
         try {
-            var jsonNode = JsonUtils.getJsonNodeFromString(stringValue);
+            var jsonNode = JsonUtils.getJsonNodeFromWholeString(stringValue);
             if (jsonNode.isObject()) {
                 jsonNode.fields()
                         .forEachRemaining(entry -> {
