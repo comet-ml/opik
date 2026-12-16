@@ -90,6 +90,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1158,7 +1159,7 @@ class OpenTelemetryResourceTest {
             mockTargetWorkspace(okApikey, workspaceName);
 
             var projectName = "project-" + UUID.randomUUID();
-            var threadId = UUID.randomUUID().toString();
+            var threadId = RandomStringUtils.secure().nextAlphanumeric(20);
             // The shape a client logs around an OpenAI-compatible call, such as one to OpenRouter
             var input = JsonUtils.createObjectNode();
             input.putArray("messages")
@@ -1171,7 +1172,16 @@ class OpenTelemetryResourceTest {
                     .add(JsonUtils.createObjectNode().put("role", "assistant")
                             .put("content", RandomStringUtils.secure().nextAlphanumeric(40)));
 
-            var root = rootAndChild().getFirst().toBuilder()
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            var startTime = Instant.ofEpochMilli(System.currentTimeMillis() - 1_000);
+            var endTime = startTime.plusMillis(500);
+            var otelSpanId = RandomUtils.insecure().randomBytes(8);
+            var root = Span.newBuilder()
+                    .setName(name)
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(otelSpanId))
+                    .setStartTimeUnixNano(startTime.toEpochMilli() * 1_000_000L)
+                    .setEndTimeUnixNano(endTime.toEpochMilli() * 1_000_000L)
                     .addAttributes(attribute("input", input.toString()))
                     .addAttributes(attribute("output", output.toString()))
                     .addAttributes(attribute("thread_id", threadId))
@@ -1179,10 +1189,18 @@ class OpenTelemetryResourceTest {
             sendProtobufTraces(List.of(root), projectName, workspaceName, okApikey, true, null);
 
             var opikTraceId = opikTraceIdOf(root);
-            var expectedSpan = OpenTelemetryMapper.toOpikSpan(root, OpenTelemetryMapper.extractOpikIdAttributes(root),
-                    opikTraceId, null).toBuilder()
+            var metadata = JsonUtils.createObjectNode().put("thread_id", threadId);
+            var expectedSpan = com.comet.opik.api.Span.builder()
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpanId, startTime.toEpochMilli()))
+                    .traceId(opikTraceId)
+                    .name(name)
+                    .type(SpanType.general)
+                    .source(Source.SDK)
+                    .startTime(startTime)
+                    .endTime(endTime)
                     .input(input)
                     .output(output)
+                    .metadata(metadata)
                     .environment("")
                     .build();
             assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey)
@@ -1193,22 +1211,24 @@ class OpenTelemetryResourceTest {
 
             var expectedTrace = Trace.builder()
                     .id(opikTraceId)
-                    .name(expectedSpan.name())
-                    .startTime(expectedSpan.startTime())
-                    .endTime(expectedSpan.endTime())
+                    .name(name)
+                    .startTime(startTime)
+                    .endTime(endTime)
                     .input(input)
                     .output(output)
-                    .metadata(expectedSpan.metadata())
-                    .tags(expectedSpan.tags())
-                    .errorInfo(expectedSpan.errorInfo())
+                    .metadata(metadata)
                     .threadId(threadId)
                     .source(Source.SDK)
                     .environment("")
                     .visibilityMode(VisibilityMode.DEFAULT)
                     .build();
+            // The shared ignore list skips threadId, which this test is about
+            var ignoredTraceFields = Arrays.stream(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .filter(field -> !"threadId".equals(field))
+                    .toArray(String[]::new);
             assertThat(traceResourceClient.getById(opikTraceId, workspaceName, okApikey))
                     .usingRecursiveComparison()
-                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .ignoringFields(ignoredTraceFields)
                     .isEqualTo(expectedTrace);
         }
 
