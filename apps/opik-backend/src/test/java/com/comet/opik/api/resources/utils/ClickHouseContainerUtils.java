@@ -180,18 +180,12 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (ForkDatabases.isSharedByForks(this)) {
-                ForkDatabases.locked(super::doStart);
-            } else {
-                super.doStart();
-            }
+            ForkDatabases.startLockedIfShared(this, super::doStart);
         }
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isSharedByForks(this)) {
-                super.stop();
-            }
+            ForkDatabases.stopUnlessShared(this, super::stop);
         }
     }
 
@@ -203,18 +197,12 @@ public class ClickHouseContainerUtils {
 
         @Override
         protected void doStart() {
-            if (ForkDatabases.isSharedByForks(this)) {
-                ForkDatabases.locked(super::doStart);
-            } else {
-                super.doStart();
-            }
+            ForkDatabases.startLockedIfShared(this, super::doStart);
         }
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isSharedByForks(this)) {
-                super.stop();
-            }
+            ForkDatabases.stopUnlessShared(this, super::stop);
         }
     }
 }

@@ -60,15 +60,13 @@ public class MySQLContainerUtils {
 
         @Override
         protected void doStart() {
-            if (!ForkDatabases.isSharedByForks(this)) {
+            ForkDatabases.startLockedIfShared(this, () -> {
                 super.doStart();
-                return;
-            }
-            ForkDatabases.locked(() -> {
-                super.doStart();
-                createForkDatabase();
+                if (ForkDatabases.isSharedByForks(this)) {
+                    createForkDatabase();
+                    forkDatabaseCreated = true;
+                }
             });
-            forkDatabaseCreated = true;
         }
 
         /** The user of the tests only has rights on the database the server was created with. */
@@ -108,9 +106,7 @@ public class MySQLContainerUtils {
 
         @Override
         public void stop() {
-            if (!ForkDatabases.isSharedByForks(this)) {
-                super.stop();
-            }
+            ForkDatabases.stopUnlessShared(this, super::stop);
         }
     }
 }

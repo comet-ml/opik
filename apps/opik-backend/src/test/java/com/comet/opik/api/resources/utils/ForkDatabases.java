@@ -73,6 +73,22 @@ public class ForkDatabases {
         return ENABLED && container.isShouldBeReused();
     }
 
+    /** Starts a server the test JVMs share under their lock, so only one of them creates it. */
+    static void startLockedIfShared(GenericContainer<?> container, Runnable start) {
+        if (isSharedByForks(container)) {
+            locked(start);
+        } else {
+            start.run();
+        }
+    }
+
+    /** Never stops a server the test JVMs share: another JVM may still use it. */
+    static void stopUnlessShared(GenericContainer<?> container, Runnable stop) {
+        if (!isSharedByForks(container)) {
+            stop.run();
+        }
+    }
+
     /** The value of the label that gives this JVM its own container of a kind that is not shared. */
     public static String forkLabel() {
         return FORK_SUFFIX;
