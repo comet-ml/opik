@@ -214,6 +214,22 @@ describe("getPlaygroundMessagesFromInput", () => {
       ]);
     });
 
+    it("reads a Bedrock Converse system prompt and text blocks once", () => {
+      const input = {
+        system: [{ text: "You are a pirate." }],
+        messages: [
+          { role: "user", content: [{ text: "Hi" }] },
+          { role: "assistant", content: [{ text: "Ahoy!" }] },
+        ],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        { role: "system", content: "You are a pirate." },
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "Ahoy!" },
+      ]);
+    });
+
     it("ignores a system prompt when there are no messages", () => {
       expect(getPlaygroundMessagesFromInput({ system: "Hi" })).toEqual([]);
     });

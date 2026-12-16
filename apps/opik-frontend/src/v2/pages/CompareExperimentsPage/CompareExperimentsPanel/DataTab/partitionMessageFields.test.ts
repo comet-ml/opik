@@ -30,6 +30,21 @@ describe("partitionMessageFields", () => {
     });
   });
 
+  describe("several conversation columns", () => {
+    it("keeps a conversation column of another format as data instead of dropping it", () => {
+      const contents = [{ role: "user", parts: [{ text: "Hi from Gemini" }] }];
+      const { messageData, remainingData } = partitionMessageFields({
+        messages: [{ role: "user", content: [{ text: "Hi from Bedrock" }] }],
+        contents,
+      });
+
+      expect(messageData).toEqual({
+        messages: [{ role: "user", content: [{ text: "Hi from Bedrock" }] }],
+      });
+      expect(remainingData).toEqual({ contents });
+    });
+  });
+
   describe("single-sided selections", () => {
     it("reports no message data for plain columns", () => {
       const data = { question: "How do I cancel?", expected: "Full refund" };
