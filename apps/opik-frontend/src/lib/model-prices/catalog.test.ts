@@ -4,6 +4,7 @@ import {
   builtInsOf,
   catalogEntriesOf,
   catalogTypeLabel,
+  copySourceLookup,
   describePricedBy,
   effectivePrices,
   extraFields,
@@ -1291,5 +1292,53 @@ describe("appliedRateLookup", () => {
     ]);
 
     expect(lookup(ALIAS, "web_search_requests")).toBeUndefined();
+  });
+
+  describe("copySourceLookup", () => {
+    const priced = (
+      model: string,
+      provider: string,
+      prices: Partial<Record<PriceField, string>>,
+      row?: Partial<ModelPriceRow>,
+    ): CatalogEntry => ({ ...entry(model, provider, row), prices });
+
+    it("copies the prices and custom rates of the model on the named provider, or on the one provider pricing it", () => {
+      const copyOf = copySourceLookup([
+        ALIAS,
+        priced(
+          "acme-llm",
+          "vllm",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+        priced("gpt-4o", "openai", { input_price: "2.5", output_price: "10" }),
+        priced("gpt-4o", "azure", { input_price: "2.75" }),
+      ]);
+
+      expect(copyOf({ model: "acme-llm", provider: "" }, "")).toEqual({
+        prices: { input_price: "1" },
+        rates: SEARCHES,
+      });
+      expect(copyOf({ model: "GPT-4o", provider: "OpenAI" }, "")).toEqual({
+        prices: { input_price: "2.5", output_price: "10" },
+        rates: [],
+      });
+      expect(copyOf({ model: "gpt-4o", provider: "" }, "azure")).toEqual({
+        prices: { input_price: "2.75" },
+        rates: [],
+      });
+    });
+
+    it("finds nothing for an alias, a name no provider prices alone, or no name", () => {
+      const copyOf = copySourceLookup([
+        ALIAS,
+        priced("gpt-4o", "openai", { input_price: "2.5" }),
+        priced("gpt-4o", "azure", { input_price: "2.75" }),
+      ]);
+
+      expect(copyOf({ model: "team-llm", provider: "" }, "")).toBeUndefined();
+      expect(copyOf({ model: "gpt-4o", provider: "" }, "")).toBeUndefined();
+      expect(copyOf({ model: " ", provider: "openai" }, "")).toBeUndefined();
+    });
   });
 });

@@ -1736,7 +1736,7 @@ describe("CostCenterTab", () => {
       });
       act(() => alias.focus());
       fireEvent.click(alias);
-      const onProvider = screen.getByLabelText("On provider");
+      const onProvider = screen.getByLabelText("Copy from Provider");
       act(() => onProvider.focus());
 
       expect(
@@ -1985,7 +1985,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const onProvider = screen.getByLabelText("On provider");
+      const onProvider = screen.getByLabelText("Copy from Provider");
       expect(onProvider).toHaveAttribute("placeholder", "Span's own provider");
       fireEvent.focus(onProvider);
       expect(
@@ -2139,14 +2139,14 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.click(
         await screen.findByRole("option", { name: "gpt-4o-mini" }),
       );
 
       expect(pricedLike).toHaveValue("gpt-4o-mini");
-      expect(screen.getByLabelText("On provider")).toHaveValue("");
+      expect(screen.getByLabelText("Copy from Provider")).toHaveValue("");
     });
 
     it("says an unlisted alias target is checked for a price", async () => {
@@ -2156,7 +2156,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.keyDown(pricedLike, { key: "z" });
       fireEvent.change(pricedLike, { target: { value: "zzz-unknown" } });
@@ -2175,7 +2175,7 @@ describe("CostCenterTab", () => {
       fireEvent.click(
         screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       expect(
         await screen.findByRole("option", { name: "gpt-4o" }),
@@ -2184,7 +2184,7 @@ describe("CostCenterTab", () => {
         screen.getByRole("option", { name: "claude-sonnet-4-5" }),
       ).toBeInTheDocument();
 
-      const onProvider = screen.getByLabelText("On provider");
+      const onProvider = screen.getByLabelText("Copy from Provider");
       fireEvent.focus(onProvider);
       fireEvent.click(await screen.findByRole("option", { name: "anthropic" }));
       fireEvent.focus(pricedLike);
@@ -2213,7 +2213,7 @@ describe("CostCenterTab", () => {
         screen.queryByText("Not in the list. Will be saved as a custom model."),
       ).toBeNull();
 
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       expect(
         await screen.findByRole("option", { name: "gpt-4o" }),
@@ -2253,7 +2253,7 @@ describe("CostCenterTab", () => {
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "team-gpt" },
       });
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
       fireEvent.click(screen.getByRole("button", { name: "Add model" }));
@@ -2266,6 +2266,175 @@ describe("CostCenterTab", () => {
           alias_of: { model: "gpt-4o", provider: "" },
         }),
       );
+    });
+
+    describe("copying another model", () => {
+      const startCopy = async (name: string, provider?: string) => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+        if (provider) {
+          fireEvent.focus(screen.getByLabelText("Provider"));
+          fireEvent.click(
+            await screen.findByRole("option", { name: provider }),
+          );
+        }
+        fireEvent.click(
+          screen.getByRole("radio", { name: "Copy from existing model" }),
+        );
+        typeModelName(name);
+      };
+      const pickSource = async (model: string, provider?: string) => {
+        if (provider) {
+          fireEvent.focus(screen.getByLabelText("Copy from Provider"));
+          fireEvent.click(
+            await screen.findByRole("option", { name: provider }),
+          );
+        }
+        const source = screen.getByLabelText("Copy from Model");
+        fireEvent.focus(source);
+        fireEvent.click(await screen.findByRole("option", { name: model }));
+        fireEvent.blur(source);
+      };
+
+      it("shows the picked model's prices and saves an alias while they are left as they are", async () => {
+        await startCopy("team-gpt");
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+
+        await pickSource("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+        expect(priceInput("Output")).toHaveValue("10");
+        expect(priceInput("Cache read")).toHaveValue("1.25");
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        const saved = sentRows().find(
+          (row: { model: string }) => row.model === "team-gpt",
+        );
+        expect(saved).toEqual({
+          model: "team-gpt",
+          provider: "",
+          kind: "alias",
+          alias_of: { model: "gpt-4o", provider: "" },
+        });
+      });
+
+      it("saves an edited copy as an override when Opik prices the name", async () => {
+        await startCopy("gpt-4o-mini", "openai");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        const saved = sentRows().find(
+          (row: { model: string }) => row.model === "gpt-4o-mini",
+        );
+        expect(saved).toMatchObject({
+          provider: "openai",
+          kind: "fixed",
+          input_price: "1.5",
+          output_price: "10",
+        });
+        expect(saved).not.toHaveProperty("alias_of");
+      });
+
+      it("saves an edited copy as a custom model when Opik has no price for the name", async () => {
+        await startCopy("acme-finetune-v3");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find(
+            (row: { model: string }) => row.model === "acme-finetune-v3",
+          ),
+        ).toEqual({
+          model: "acme-finetune-v3",
+          provider: "",
+          kind: "fixed",
+          input_price: "2",
+          output_price: "12",
+          cache_read_price: "1.25",
+        });
+      });
+
+      it("fills in the prices again when another model is picked", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Input"), { target: { value: "5" } });
+
+        const source = screen.getByLabelText("Copy from Model");
+        fireEvent.keyDown(source, { key: "-" });
+        fireEvent.change(source, { target: { value: "gpt-4o-mini" } });
+        fireEvent.click(
+          await screen.findByRole("option", { name: "gpt-4o-mini" }),
+        );
+        expect(priceInput("Input")).toHaveValue("0.15");
+        expect(priceInput("Output")).toHaveValue("0.6");
+        expect(
+          screen.queryByRole("textbox", {
+            name: "Cache read price per 1M tokens",
+          }),
+        ).toBeNull();
+      });
+
+      it("clears the model to copy and its prices as soon as the provider to copy from changes", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        expect(priceInput("Input")).toHaveValue("2");
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        fireEvent.keyDown(sourceProvider, { key: "a" });
+        fireEvent.change(sourceProvider, { target: { value: "anthropic" } });
+        fireEvent.click(
+          await screen.findByRole("option", { name: "anthropic" }),
+        );
+
+        expect(sourceProvider).toHaveValue("anthropic");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("");
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+        expect(screen.queryByText(/Neither the built-in prices/)).toBeNull();
+      });
+
+      it("opens an alias with the prices it follows, and saves an edit to them as the model's own", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        openRow("team-model");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue(
+          "claude-sonnet-4-5",
+        );
+        expect(priceInput("Input")).toHaveValue("3");
+        expect(priceInput("Output")).toHaveValue("15");
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeDisabled();
+
+        fireEvent.change(priceInput("Output"), { target: { value: "14" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find(
+            (row: { model: string }) => row.model === "team-model",
+          ),
+        ).toEqual({
+          model: "team-model",
+          provider: "gateway",
+          kind: "fixed",
+          input_price: "3",
+          output_price: "14",
+        });
+      });
     });
 
     it("suggests known providers and keeps a typed custom one", async () => {
@@ -3461,7 +3630,7 @@ describe("CostCenterTab", () => {
         ]);
         view.rerender(tabTree(ADMIN));
 
-        expect(screen.getByLabelText("Priced like")).toHaveValue("gpt-4.1");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4.1");
         expect(
           screen.getByRole("button", { name: /Delete model/ }),
         ).toBeVisible();

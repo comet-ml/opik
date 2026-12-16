@@ -32,6 +32,7 @@ import {
   builtInsOf,
   appliedRateLookup,
   catalogEntriesOf,
+  copySourceLookup,
   filterCatalog,
   replaceOne,
   errorsForRow,
@@ -167,6 +168,7 @@ const CostCenterTab: React.FC = () => {
         .map(({ model, provider }) => ({ model, provider })),
     [catalog],
   );
+  const copySourceOf = useMemo(() => copySourceLookup(catalog), [catalog]);
   const namedProviders = useMemo(
     () => providerOptions.filter((name) => name !== ANY_PROVIDER_LABEL),
     [providerOptions],
@@ -561,6 +563,7 @@ const CostCenterTab: React.FC = () => {
           builtIns={builtIns}
           providers={namedProviders}
           pricedModels={pricedModels}
+          copySourceOf={copySourceOf}
           canEdit={canEdit}
           isPinned={drawerEntry ? isPinned(drawerEntry) : false}
           onTogglePin={drawerEntry ? () => togglePin(drawerEntry) : undefined}

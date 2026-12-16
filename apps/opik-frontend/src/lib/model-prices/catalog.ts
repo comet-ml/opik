@@ -4,6 +4,7 @@ import type {
   ModelPriceCatalog,
   ModelPriceCatalogEntry,
   ModelPriceList,
+  ModelPriceRate,
   ModelPriceRates,
   ModelPriceRow,
   ModelPriceRowRef,
@@ -249,21 +250,18 @@ export interface AppliedRate {
   viaAlias: boolean;
 }
 
-// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
-// alias those of its target, so the rate is looked up there rather than on the entry's own row.
-export const appliedRateLookup = (entries: CatalogEntry[]) => {
+type AliasTarget = NonNullable<ModelPriceRow["alias_of"]>;
+
+const pricedLookup = (entries: CatalogEntry[]) => {
   const priced = entries.filter((entry) => entry.row?.kind !== "alias");
   const byIdentity = new Map(priced.map((entry) => [identityOf(entry), entry]));
   // An alias that leaves the target's provider to the span falls back, as the backend's resolveAliasTarget does, to the
   // one provider pricing the target under its exact name when the span's provider doesn't price it.
-  const targetOf = (
-    entry: CatalogEntry,
-    target: NonNullable<ModelPriceRow["alias_of"]>,
-  ) => {
+  const targetOf = (provider: string, target: AliasTarget) => {
     const named = byIdentity.get(
       identityOf({
         model: target.model,
-        provider: target.provider || entry.provider,
+        provider: target.provider || provider,
       }),
     );
     if (named || target.provider) return named;
@@ -272,7 +270,7 @@ export const appliedRateLookup = (entries: CatalogEntry[]) => {
     );
     return pricing.length === 1 ? pricing[0] : undefined;
   };
-  const ratesOf = (entry?: CatalogEntry) => {
+  const ratesOf = (entry?: CatalogEntry): ModelPriceRate[] => {
     if (entry?.row) return entry.row.custom_rates ?? [];
     if (entry?.pricedBy) {
       return (
@@ -281,11 +279,39 @@ export const appliedRateLookup = (entries: CatalogEntry[]) => {
     }
     return [];
   };
+  return { targetOf, ratesOf };
+};
+
+// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
+// alias those of its target, so the rate is looked up there rather than on the entry's own row.
+export const appliedRateLookup = (entries: CatalogEntry[]) => {
+  const { targetOf, ratesOf } = pricedLookup(entries);
   return (entry: CatalogEntry, fieldKey: string): AppliedRate | undefined => {
     const target = entry.row?.kind === "alias" ? entry.row.alias_of : undefined;
-    const rates = target ? ratesOf(targetOf(entry, target)) : ratesOf(entry);
+    const rates = target
+      ? ratesOf(targetOf(entry.provider, target))
+      : ratesOf(entry);
     const rate = rates.find((applied) => applied.field_key === fieldKey)?.rate;
     return rate === undefined ? undefined : { rate, viaAlias: Boolean(target) };
+  };
+};
+
+export interface CopySource {
+  prices: Partial<Record<PriceField, string>>;
+  rates: ModelPriceRate[];
+}
+
+export type CopySourceOf = (
+  target: AliasTarget,
+  provider: string,
+) => CopySource | undefined;
+
+// The prices a model on the given provider would bill as an alias of the target: the ones a copy of it starts from.
+export const copySourceLookup = (entries: CatalogEntry[]): CopySourceOf => {
+  const { targetOf, ratesOf } = pricedLookup(entries);
+  return (target, provider) => {
+    const source = target.model.trim() ? targetOf(provider, target) : undefined;
+    return source && { prices: source.prices, rates: ratesOf(source) };
   };
 };
 

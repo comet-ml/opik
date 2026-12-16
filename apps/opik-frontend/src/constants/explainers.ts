@@ -323,7 +323,7 @@ export const EXPLAINERS_MAP: Record<EXPLAINER_ID, Explainer> = {
   [EXPLAINER_ID.what_is_a_model_alias]: {
     id: EXPLAINER_ID.what_is_a_model_alias,
     description:
-      "Uses another model's price, so a renamed or fine-tuned model is billed like the model it points to.",
+      "Fills in another model's prices. Left as they are, they follow that model's; change any and they're this model's own.",
   },
   [EXPLAINER_ID.what_does_the_test_suite_do_here]: {
     id: EXPLAINER_ID.what_does_the_test_suite_do_here,
