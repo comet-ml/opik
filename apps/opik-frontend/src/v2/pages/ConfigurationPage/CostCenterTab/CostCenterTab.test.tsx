@@ -3676,6 +3676,27 @@ describe("CostCenterTab", () => {
       expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     });
 
+    it("stops guarding the price drawer once an edit is undone, and closes it without asking", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Contract rate, renewed" },
+      });
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(true);
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2.00" } });
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Contract rate " },
+      });
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText("Discard your changes?")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    });
+
     it("never guards a drawer its viewer cannot save", () => {
       renderTab();
 
@@ -3717,6 +3738,12 @@ describe("CostCenterTab", () => {
       },
     });
 
+    const pasteAndPreview = (value: string) => {
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    };
+
     it("previews the upload merged into the list, then saves it", async () => {
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
         ...replaceResult(dryRun),
@@ -3746,11 +3773,157 @@ describe("CostCenterTab", () => {
         note: "Contract rate",
       });
 
-      fireEvent.click(screen.getByRole("button", { name: "Save 2 changes" }));
+      const save = screen.getByRole("button", { name: "Save 2 changes" });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
 
       await waitFor(() =>
         expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false),
       );
+    });
+
+    describe("Preview and Save", () => {
+      const previewed = () =>
+        mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+          ...replaceResult(dryRun),
+          created: [request.rows[3]],
+          updated: [{ before: LIST.rows[0], after: request.rows[0] }],
+        }));
+      const savesSent = () =>
+        mutateAsync.mock.calls.filter(([call]) => !call.dryRun).length;
+
+      it("keeps Save a button of its own, off until a preview has changes", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeDisabled();
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: UPLOAD },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        await screen.findByTestId("batch-preview");
+        expect(
+          screen.getByRole("button", { name: "Preview changes" }),
+        ).toBeEnabled();
+        expect(
+          screen.getByRole("button", { name: "Save 2 changes" }),
+        ).toBeInTheDocument();
+      });
+
+      it("doesn't save on a second click of Preview, nor on Save right after the preview shows", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByTestId("batch-preview");
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+        await screen.findByTestId("batch-preview");
+        const save = screen.getByRole("button", { name: "Save 2 changes" });
+        expect(save).toBeDisabled();
+        fireEvent.click(save);
+
+        expect(savesSent()).toBe(0);
+        await waitFor(() => expect(save).toBeEnabled());
+        expect(savesSent()).toBe(0);
+      });
+
+      it("previews the text as it is when Preview is clicked", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByTestId("batch-preview");
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: "model,provider,input_price_per_1m\nfresh,acme,1" },
+        });
+        expect(screen.queryByTestId("batch-preview")).toBeNull();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        await screen.findByTestId("batch-preview");
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "fresh",
+          provider: "acme",
+          input_price: "1",
+        });
+      });
+
+      it("drops a preview of text that changed while it was loading", async () => {
+        let answer: (value: unknown) => void = () => {};
+        mutateAsync.mockImplementation(
+          ({ dryRun }) =>
+            new Promise((resolve) => {
+              answer = () => resolve(replaceResult(dryRun));
+            }),
+        );
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: `${UPLOAD} ` },
+        });
+        await act(async () => answer(undefined));
+
+        expect(screen.queryByTestId("batch-preview")).toBeNull();
+      });
+
+      it("scrolls the preview and the errors into view", async () => {
+        const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview("{ not json");
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: UPLOAD },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        const preview = await screen.findByTestId("batch-preview");
+        await waitFor(() =>
+          expect(scrollIntoView.mock.contexts.at(-1)).toContain(preview),
+        );
+        scrollIntoView.mockRestore();
+      });
+
+      it("shows the preview above the file format help", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        const preview = await screen.findByTestId("batch-preview");
+        const help = screen.getByRole("button", { name: "File format" });
+
+        expect(
+          preview.compareDocumentPosition(help) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      });
+
+      it("closes without asking when the preview says nothing would change", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByRole("button", { name: "Nothing to save" });
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(screen.queryByText("Discard this update?")).toBeNull();
+        expect(screen.queryByText("Batch update prices")).toBeNull();
+      });
     });
 
     it("lists the keys of each file format and four short tips", () => {
@@ -3985,12 +4158,6 @@ describe("CostCenterTab", () => {
       expect(screen.queryByText(/-g --all/)).toBeNull();
       expect(screen.queryByText(/custom price fields/)).toBeNull();
     });
-
-    const pasteAndPreview = (value: string) => {
-      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
-      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
-      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
-    };
 
     it("leaves out the warnings of uploaded rows that stay as saved", async () => {
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({

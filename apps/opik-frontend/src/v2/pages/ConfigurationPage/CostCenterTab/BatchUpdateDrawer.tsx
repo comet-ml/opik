@@ -1,4 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { EditorView } from "@codemirror/view";
 import { jsonLanguage } from "@codemirror/lang-json";
 import { Sheet, SheetContent, SheetDescription, SheetTopBar } from "@/ui/sheet";
@@ -105,6 +111,9 @@ const SKILL_STEPS = [
   "Preview, confirmation, and results stay in your agent.",
 ];
 
+// Long enough for the second click of a double click on Preview to land on a disabled Save.
+const SAVE_DELAY_MS = 700;
+
 type Preview = {
   request: ModelPriceReplace;
   result: ModelPriceReplaceResult;
@@ -128,14 +137,32 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
+  const [isSaveReady, setIsSaveReady] = useState(false);
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
+  const textRef = useRef("");
+  const previewRun = useRef(0);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const hasText = Boolean(text.trim());
   const customRatesEnabled = Boolean(list.custom_rates_enabled);
+
+  const described = preview
+    ? describeReplaceResult(
+        preview.result,
+        builtInLookup(builtIns),
+        fieldsOf(list),
+      )
+    : undefined;
+  const changeCount = described
+    ? described.created.length + described.updated.length
+    : 0;
+  const isNothingToSave = Boolean(preview) && !changeCount;
+  const hasUnsavedUpdate = hasText && !isNothingToSave;
+
   const { DialogComponent: discardDialog, confirmLeave } = useNavigationBlocker(
     {
-      condition: hasText,
+      condition: hasUnsavedUpdate,
       title: "Discard this update?",
       description: "The prices you pasted or uploaded here aren't saved yet.",
       confirmText: "Discard",
@@ -145,15 +172,37 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     },
   );
 
-  const requestClose = () => (hasText ? confirmLeave() : setOpen(false));
+  const requestClose = () =>
+    hasUnsavedUpdate ? confirmLeave() : setOpen(false);
 
   const changeText = useCallback((value: string) => {
+    textRef.current = value;
+    previewRun.current += 1;
     setText(value);
     setParseErrors([]);
     setServerErrors([]);
     setSaveFailure(undefined);
     setPreview(undefined);
   }, []);
+
+  useEffect(() => {
+    setIsSaveReady(false);
+    if (!preview) return;
+    const timer = setTimeout(() => setIsSaveReady(true), SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [preview]);
+
+  const hasResults = Boolean(
+    preview || parseErrors.length || serverErrors.length || saveFailure,
+  );
+  useEffect(() => {
+    if (!hasResults) return;
+    resultsRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [hasResults, preview, parseErrors, serverErrors, saveFailure]);
+
   const isJson = /^\s*[[{]/.test(text);
   // CodeMirror reconfigures the editor whenever extensions, basicSetup or
   // onChange is a new object, so these stay the same between keystrokes.
@@ -180,9 +229,13 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   };
 
   const previewChanges = async () => {
+    const run = (previewRun.current += 1);
     setSaveFailure(undefined);
+    setParseErrors([]);
+    setServerErrors([]);
+    setPreview(undefined);
     const upload = parsePriceUpload(
-      text,
+      textRef.current,
       customRatesEnabled ? fieldsOf(list) : undefined,
     );
     const batch = upsertMany(list, upload.rows);
@@ -207,12 +260,14 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
       return;
     }
     const outcome = await send(request, true);
+    if (run !== previewRun.current) return;
     if (outcome.kind === "previewed") {
       const warnings = warningsOfUpload(
         outcome.result.warnings,
         await savedWarningsFor(outcome.result.warnings, changedPositions),
         changedPositions,
       );
+      if (run !== previewRun.current) return;
       const describeProblem = (problem: ModelPriceProblem) =>
         describeBatchProblem(problem, request.rows);
       setPreview({
@@ -237,7 +292,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   };
 
   const save = async () => {
-    if (!preview) return;
+    if (!preview || !isSaveReady) return;
     setSaveFailure(undefined);
     const outcome = await send(preview.request, false);
     if (outcome.kind === "saved") {
@@ -255,16 +310,6 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     }
   };
 
-  const described = preview
-    ? describeReplaceResult(
-        preview.result,
-        builtInLookup(builtIns),
-        fieldsOf(list),
-      )
-    : undefined;
-  const changeCount = described
-    ? described.created.length + described.updated.length
-    : 0;
   const unchangedCount = preview
     ? Math.max(0, preview.uploaded - changeCount)
     : 0;
@@ -274,6 +319,11 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const notes = preview
     ? [...preview.notes, ...(changeCount ? preview.nameNotes : [])]
     : [];
+  const saveLabel = !preview
+    ? "Save changes"
+    : changeCount
+      ? `Save ${changeCount} ${changeCount === 1 ? "change" : "changes"}`
+      : "Nothing to save";
   const summary = described
     ? summarizeBatch({
         added: described.created.length,
@@ -331,6 +381,74 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
+              {hasResults && (
+                <div ref={resultsRef} className="space-y-3">
+                  {parseErrors.length > 0 && (
+                    <Alert variant="destructive" size="sm">
+                      <AlertDescription size="sm">
+                        <ul className="space-y-1">
+                          {parseErrors.map((error, i) => (
+                            <li key={i}>{error}</li>
+                          ))}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {saveFailure && (
+                    <Alert variant="destructive" size="sm">
+                      <AlertTitle size="sm">{SAVE_FAILURE_TITLE}</AlertTitle>
+                      <AlertDescription size="sm">
+                        {saveFailure}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {serverErrors.length > 0 && (
+                    <Alert variant="destructive" size="sm">
+                      <AlertDescription size="sm">
+                        <ul className="space-y-1">
+                          {serverErrors.map((error, i) => (
+                            <li key={i}>{error}</li>
+                          ))}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {described && preview && (
+                    <Alert
+                      variant="callout"
+                      size="sm"
+                      data-testid="batch-preview"
+                    >
+                      <AlertTitle size="sm">{summary}</AlertTitle>
+                      <AlertDescription size="sm">
+                        <ul className="list-disc space-y-1 pl-5">
+                          {described.created.map((line, i) => (
+                            <li key={`c${i}`}>Added {line}</li>
+                          ))}
+                          {described.updated.map((line, i) => (
+                            <li key={`u${i}`}>Changed {line}</li>
+                          ))}
+                          {described.fieldsCreated.map((line, i) => (
+                            <li key={`f${i}`}>Added {line}</li>
+                          ))}
+                          {described.fieldsDeleted.map((line, i) => (
+                            <li key={`d${i}`}>Removed {line}</li>
+                          ))}
+                          {notes.map((note, i) => (
+                            <li key={`n${i}`}>{note}</li>
+                          ))}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {preview && preview.warnings.length > 0 && (
+                    <SaveWarnings
+                      data-testid="batch-preview-warnings"
+                      warnings={preview.warnings}
+                    />
+                  )}
+                </div>
+              )}
               <ExpandableHint
                 label="File format"
                 contentTestId="batch-update-format"
@@ -391,64 +509,6 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   </ul>
                 </div>
               </ExpandableHint>
-              {parseErrors.length > 0 && (
-                <Alert variant="destructive" size="sm">
-                  <AlertDescription size="sm">
-                    <ul className="space-y-1">
-                      {parseErrors.map((error, i) => (
-                        <li key={i}>{error}</li>
-                      ))}
-                    </ul>
-                  </AlertDescription>
-                </Alert>
-              )}
-              {saveFailure && (
-                <Alert variant="destructive" size="sm">
-                  <AlertTitle size="sm">{SAVE_FAILURE_TITLE}</AlertTitle>
-                  <AlertDescription size="sm">{saveFailure}</AlertDescription>
-                </Alert>
-              )}
-              {serverErrors.length > 0 && (
-                <Alert variant="destructive" size="sm">
-                  <AlertDescription size="sm">
-                    <ul className="space-y-1">
-                      {serverErrors.map((error, i) => (
-                        <li key={i}>{error}</li>
-                      ))}
-                    </ul>
-                  </AlertDescription>
-                </Alert>
-              )}
-              {described && preview && (
-                <Alert variant="callout" size="sm" data-testid="batch-preview">
-                  <AlertTitle size="sm">{summary}</AlertTitle>
-                  <AlertDescription size="sm">
-                    <ul className="list-disc space-y-1 pl-5">
-                      {described.created.map((line, i) => (
-                        <li key={`c${i}`}>Added {line}</li>
-                      ))}
-                      {described.updated.map((line, i) => (
-                        <li key={`u${i}`}>Changed {line}</li>
-                      ))}
-                      {described.fieldsCreated.map((line, i) => (
-                        <li key={`f${i}`}>Added {line}</li>
-                      ))}
-                      {described.fieldsDeleted.map((line, i) => (
-                        <li key={`d${i}`}>Removed {line}</li>
-                      ))}
-                      {notes.map((note, i) => (
-                        <li key={`n${i}`}>{note}</li>
-                      ))}
-                    </ul>
-                  </AlertDescription>
-                </Alert>
-              )}
-              {preview && preview.warnings.length > 0 && (
-                <SaveWarnings
-                  data-testid="batch-preview-warnings"
-                  warnings={preview.warnings}
-                />
-              )}
             </TabsContent>
             <TabsContent value="skill" className="mt-4 space-y-4">
               <p className="comet-body-xs text-muted-slate">
@@ -506,28 +566,25 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
           <Button size="sm" variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          {tab === "upload" &&
-            (preview ? (
+          {tab === "upload" && (
+            <>
               <Button
                 size="sm"
-                onClick={save}
-                disabled={isSaving || !changeCount}
-              >
-                {changeCount
-                  ? `Save ${changeCount} ${
-                      changeCount === 1 ? "change" : "changes"
-                    }`
-                  : "Nothing to save"}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
+                variant={preview ? "outline" : "default"}
                 onClick={previewChanges}
                 disabled={isSaving || !hasText}
               >
                 Preview changes
               </Button>
-            ))}
+              <Button
+                size="sm"
+                onClick={save}
+                disabled={isSaving || !changeCount || !isSaveReady}
+              >
+                {saveLabel}
+              </Button>
+            </>
+          )}
         </div>
       </SheetContent>
       {discardDialog}

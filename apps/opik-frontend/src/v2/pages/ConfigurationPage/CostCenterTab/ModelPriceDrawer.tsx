@@ -286,6 +286,43 @@ const TYPE_TOGGLE_ON: Partial<Record<CatalogType, string>> = {
     "data-[state=on]:bg-[var(--tag-blue-bg)] data-[state=on]:text-[var(--tag-blue-text)] hover:data-[state=on]:bg-[var(--tag-blue-bg)] active:data-[state=on]:bg-[var(--tag-blue-bg)]",
 };
 
+type Draft = {
+  model: string;
+  provider: string;
+  kind: ModelPriceRow["kind"];
+  aliasModel: string;
+  aliasProvider: string;
+  note: string;
+  lines: Line[];
+  rateLines: RateLine[];
+  fieldEdits: Record<string, FieldEdit>;
+};
+
+// One comparable string, so an edit that is typed and then undone doesn't count as unsaved.
+const draftKeyOf = (draft: Draft) =>
+  JSON.stringify({
+    model: draft.model.trim(),
+    provider: draft.provider.trim(),
+    kind: draft.kind,
+    alias:
+      draft.kind === "alias"
+        ? [draft.aliasModel.trim(), draft.aliasProvider.trim()]
+        : [],
+    note: draft.note.trim(),
+    prices: draft.lines
+      .map((line) => `${line.field}=${canonicalPrice(line.value)}`)
+      .filter((price) => !price.endsWith("="))
+      .sort(),
+    rates: draft.rateLines
+      .filter((line) => line.rate.trim())
+      .map(
+        (line) =>
+          `${canonicalFieldKey(line.fieldKey).toLowerCase()}=${canonicalPrice(line.rate)}`,
+      )
+      .sort(),
+    fieldEdits: draft.fieldEdits,
+  });
+
 const NEW_FIELD_OPTION = "new";
 const PRICE_OPTION = "price:";
 const FIELD_OPTION = "field:";
@@ -507,6 +544,22 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ? overrideFields(builtIn, values, loaded.row)
     : values;
 
+  const draftKey = draftKeyOf({
+    model,
+    provider,
+    kind,
+    aliasModel,
+    aliasProvider,
+    note,
+    lines,
+    rateLines,
+    fieldEdits,
+  });
+  // Unknown once someone else's save is merged in: then any edit counts as unsaved.
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | undefined>(
+    draftKey,
+  );
+
   const identity = entry ? identityOf(entry.row ?? entry) : undefined;
   // A default has no row of its own. Only an override saved for it later is its row; an alias with the same name is
   // a separate entry and must not be pulled in here.
@@ -559,6 +612,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       })),
     );
     setLoaded({ row: latestRow, values: theirs });
+    setLoadedDraftKey(undefined);
     setChangedElsewhere({ version: list.version, removed: !latestRow });
     setProblems([]);
     setWarnings([]);
@@ -607,7 +661,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setIsDirty(true);
   };
 
-  const hasUnsavedChanges = isDirty && canEdit;
+  const hasUnsavedChanges = isDirty && canEdit && draftKey !== loadedDraftKey;
   // Names what changed, as EM does: the prices (rates among them), the note, both, or something else.
   const discardMessage = () => {
     const saved = loaded.row;
