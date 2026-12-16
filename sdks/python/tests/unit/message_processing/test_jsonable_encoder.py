@@ -85,6 +85,22 @@ def test_jsonable_encoder__repeated_objects_in_list():
     assert all("Cyclic reference" not in str(item) for item in encoded)
 
 
+@pytest.mark.parametrize("container_type", [dict, list])
+def test_jsonable_encoder__self_referencing_container__cycle_detected(container_type):
+    container = container_type()
+    if isinstance(container, dict):
+        container["self"] = container
+    else:
+        container.append(container)
+
+    encoded = jsonable_encoder.encode(container)
+    cycle_marker = encoded["self"] if isinstance(encoded, dict) else encoded[0]
+
+    assert cycle_marker.startswith(
+        f"<Cyclic reference to {container_type.__name__}"
+    )
+
+
 @pytest.mark.parametrize(
     "obj",
     [
