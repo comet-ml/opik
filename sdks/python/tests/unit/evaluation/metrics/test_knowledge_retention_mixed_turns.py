@@ -174,6 +174,8 @@ def test_knowledge_retention__turns_without_fact_words__do_not_use_up_the_window
         ("Since May we have been vegan.", {"since", "been", "vegan"}),
         ("Last May we moved to Lisbon.", {"last", "moved", "lisbon"}),
         ("On 3 May I fly to Lisbon.", {"lisbon"}),
+        ("On 3rd May I fly to Lisbon.", {"lisbon"}),
+        ("After May we moved to Lisbon.", {"after", "moved", "lisbon"}),
         ("For my trip to Lisbon, can you suggest hotels?", {"trip", "lisbon"}),
         ("Peanuts make me sick, can you avoid them?", {"peanuts", "make", "sick"}),
         ("I'm vegan, may I have a menu?", {"vegan"}),

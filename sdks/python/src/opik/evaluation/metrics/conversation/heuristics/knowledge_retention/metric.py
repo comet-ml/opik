@@ -64,11 +64,15 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSE_BOUNDARY = re.compile(r"[,;]\s+")
 
 # "May" is a month as well as a request word, so it only marks a request right
-# before "I" or "we" ("May I ...", "So may we ..."), and not after a number or a
-# date word ("3 May I fly ...", "In May I moved ...").
+# before "I" or "we" ("May I ...", "So may we ..."), and not after a number, an
+# ordinal or a date word ("3rd May I fly ...", "In May I moved ...").
 _AMBIGUOUS_REQUEST_KEYWORDS = {"may"}
+_DAY_NUMBER = re.compile(r"\d+(?:st|nd|rd|th)?")
 _FIRST_PERSON = {"i", "we"}
 _DATE_LEAD_WORDS = {
+    "after",
+    "around",
+    "before",
     "in",
     "since",
     "last",
@@ -89,8 +93,7 @@ _DATE_LEAD_WORDS = {
 # A clause before a request is kept only when it says something about the user
 # ("I'm vegan, ...", "My budget is 50 dollars, ..."), so an open-ended lead-in
 # ("If possible, ...", "When you get a chance, ...") is not kept as a fact.
-_USER_WORDS = {
-    "i",
+_USER_WORDS = _FIRST_PERSON | {
     "im",
     "ive",
     "id",
@@ -98,7 +101,6 @@ _USER_WORDS = {
     "my",
     "mine",
     "myself",
-    "we",
     "weve",
     "us",
     "our",
@@ -346,4 +348,4 @@ def _is_request_word(tokens: List[str], index: int) -> bool:
     if index + 1 >= len(tokens) or tokens[index + 1] not in _FIRST_PERSON:
         return False
     previous = tokens[index - 1] if index > 0 else ""
-    return previous not in _DATE_LEAD_WORDS and not previous.isdigit()
+    return previous not in _DATE_LEAD_WORDS and not _DAY_NUMBER.fullmatch(previous)
