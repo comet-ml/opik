@@ -4,12 +4,14 @@ import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.evaluation.LlmUsageExtractor;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
@@ -18,6 +20,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -154,7 +157,7 @@ class BudgetGuardTest {
         var response = responseWith(100_000, 0);
 
         try (var costService = mockStatic(CostService.class)) {
-            costService.when(() -> CostService.price(any(), any(), any(), any(), any()))
+            costService.when(() -> CostService.price(any(), any(), any(), any(), any(), any()))
                     .thenThrow(new RuntimeException("pricing failure"));
 
             assertThat(guard.track(Mono.just(response)).block()).isSameAs(response);
@@ -162,6 +165,21 @@ class BudgetGuardTest {
 
         assertThat(guard.spentUsd()).isEqualByComparingTo("0");
         assertThat(guard.shouldWrapUp()).isFalse();
+    }
+
+    @Test
+    void trackPricesEachCallAsASpendLimitLookup() {
+        var layers = organizationPricingGpt4oAt1And10();
+        var guard = BudgetGuard.create(new BigDecimal("100"), "gpt-4o", factoryFor("gpt-4o", "openai"), layers);
+        var response = responseWith(RandomUtils.secure().randomInt(1, 100_000),
+                RandomUtils.secure().randomInt(1, 100_000));
+
+        try (var costService = mockStatic(CostService.class, CALLS_REAL_METHODS)) {
+            guard.track(Mono.just(response)).block();
+
+            costService.verify(() -> CostService.price("gpt-4o", "openai", LlmUsageExtractor.toUsageMap(response),
+                    null, layers, PriceLookupCaller.SPEND_LIMIT));
+        }
     }
 
     private static PriceLayers organizationPricingGpt4oAt1And10() {

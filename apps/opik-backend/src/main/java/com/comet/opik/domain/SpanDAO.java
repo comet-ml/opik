@@ -13,6 +13,7 @@ import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CostVersion;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
@@ -3058,7 +3059,8 @@ public class SpanDAO {
                 : Optional.ofNullable(span.metadata())
                         .map(metadata -> metadata.get("model"))
                         .map(JsonNode::asText).orElse("");
-        var priced = CostService.price(model, span.provider(), span.usage(), span.metadata(), priceLayers);
+        var priced = CostService.price(model, span.provider(), span.usage(), span.metadata(), priceLayers,
+                PriceLookupCaller.SPAN);
         return new SpanCost(priced.cost(), CostVersion.of(priced, priceLayers, span.usage()));
     }
 
@@ -3073,7 +3075,7 @@ public class SpanDAO {
             return Optional.empty();
         }
         var priced = CostService.price(spanUpdate.model(), spanUpdate.provider(), spanUpdate.usage(),
-                spanUpdate.metadata(), priceLayers);
+                spanUpdate.metadata(), priceLayers, PriceLookupCaller.SPAN);
         var version = CostVersion.of(priced, priceLayers, spanUpdate.usage());
         if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
             return Optional.of(new SpanCost(priced.cost(), version));
