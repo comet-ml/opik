@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ModelPriceResolution } from "@/lib/model-prices";
 import {
+  AUDIO_SPAN_COST,
+  AUDIO_SPAN_USAGE,
   CUSTOM_RATES,
+  audioSliceLines,
   searchLine,
   videoLine,
 } from "@/lib/model-prices/customRates.fixture";
@@ -781,30 +784,107 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.queryByText("Custom rates")).toBeNull();
   });
 
-  it("doesn't price spans one by one when the row's rates only change token slices", () => {
-    resolve.mockReturnValue({
-      data: {
-        ...OVERRIDE,
-        match: {
-          provider: "openai",
-          name_form: "exact",
-          row: {
-            ...OVERRIDE.match!.row!,
-            custom_rates: [
-              { field_key: "audio_input_tokens", rate: "40" },
-              { field_key: "reasoning_tokens", rate: "8" },
-            ],
-          },
-        },
-      },
+  it("prices spans one by one when the row rates token slices, and takes their tokens out of the token lines", () => {
+    resolve.mockReturnValue({ data: audioPriced(), isPending: false });
+    resolveBatch.mockImplementation((requests: unknown[]) => ({
+      data: requests.map(() => audioPriced()),
       isPending: false,
-    });
-    threadOf([span]);
+      isError: false,
+    }));
+    threadOf([audioSpan, { ...audioSpan, id: "span-2" }]);
 
-    renderThread(0.0000114);
-    fireEvent.click(screen.getByText("gpt-4.1-mini"));
+    renderThread(2 * AUDIO_SPAN_COST);
+    fireEvent.click(screen.getByText("crqa-audio"));
 
-    expect(resolveBatch).not.toHaveBeenCalled();
-    expect(screen.getByText("Input")).toBeTruthy();
+    expect(resolveBatch).toHaveBeenCalled();
+    expect(screen.getByText("3,000")).toBeTruthy();
+    expect(screen.getByText("Audio input tokens")).toBeTruthy();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+});
+
+const AUDIO_ROW = {
+  model: "crqa-audio",
+  provider: "openai",
+  kind: "fixed" as const,
+  input_price: "2.5",
+  output_price: "10",
+  custom_rates: [
+    { field_key: "audio_input_tokens", rate: "40" },
+    { field_key: "audio_output_tokens", rate: "80" },
+    { field_key: "reasoning_tokens", rate: "30" },
+  ],
+};
+
+const audioPriced = (
+  unitLines: ModelPriceResolution["unit_lines"] = audioSliceLines(),
+): ModelPriceResolution => ({
+  model: "crqa-audio",
+  provider: "openai",
+  cost: String(AUDIO_SPAN_COST),
+  cost_source: "organization",
+  list_version: 6,
+  match: { provider: "openai", name_form: "exact", row: AUDIO_ROW },
+  lines: [
+    { name: "input", rate_per_million: "2.5", source: "organization" },
+    { name: "output", rate_per_million: "10", source: "organization" },
+    { name: "cache_read", rate_per_million: "0", source: "none" },
+    { name: "cache_write", rate_per_million: "0", source: "none" },
+  ],
+  unit_lines: unitLines,
+});
+
+const audioSpan = {
+  id: "span-1",
+  model: "crqa-audio",
+  provider: "openai",
+  usage: AUDIO_SPAN_USAGE,
+  total_estimated_cost: AUDIO_SPAN_COST,
+  total_estimated_cost_version: "1.1;o6",
+};
+
+describe("the organization's own audio and reasoning rates on the card", () => {
+  beforeEach(() => {
+    resolve.mockReset();
+  });
+
+  const shownRows = () => {
+    const header = screen.getByText("Rate/1M tok");
+    const cells = Array.from(header.parentElement!.children).map(
+      (cell) => cell.textContent,
+    );
+    const rows: (string | null)[][] = [];
+    for (let i = 4; i < cells.length; i += 4) rows.push(cells.slice(i, i + 4));
+    return rows;
+  };
+
+  it("shows each slice under the line it bills apart from, and the lines add up", () => {
+    resolve.mockReturnValue({ data: audioPriced(), isPending: false });
+    renderWithTooltips(<SpanCostBreakdown span={audioSpan} />);
+
+    expect(shownRows()).toEqual([
+      ["Input", "1,500", "$2.50", "$0.00375"],
+      ["Audio input tokens", "500", "$40.00", "$0.02"],
+      ["Output", "500", "$10.00", "$0.005"],
+      ["Audio output tokens", "200", "$80.00", "$0.016"],
+      ["Reasoning tokens", "300", "$30.00", "$0.009"],
+    ]);
+    expect(screen.queryByText("Custom rates")).toBeNull();
+    expect(screen.queryByText(/may not add up/)).toBeNull();
+  });
+
+  it("keeps today's lines and note when the backend sends no slice lines", () => {
+    resolve.mockReturnValue({ data: audioPriced(null), isPending: false });
+    renderWithTooltips(<SpanCostBreakdown span={audioSpan} />);
+
+    expect(shownRows()).toEqual([
+      ["Input", "2,000", "$2.50", "$0.005"],
+      ["Output", "1,000", "$10.00", "$0.01"],
+    ]);
+    expect(
+      screen.getByText(
+        "The breakdown may not add up exactly: this model may bill audio tokens or reasoning tokens at rates not shown here.",
+      ),
+    ).toBeTruthy();
   });
 });

@@ -206,14 +206,21 @@ const pricingRowOf = (resolution: Pick<ModelPriceResolution, "match">) => {
   return row?.kind === "fixed" ? row : resolution.match?.target_row;
 };
 
+// slices are the token slices billed at their own rate, whose tokens the backend took out of the input or output.
 const linesOf = (
-  tokens: Record<CostLineName, number>,
+  readTokens: Record<CostLineName, number>,
   sources: Record<CostLineName, string>,
   resolution: Pick<ModelPriceResolution, "lines" | "match">,
+  slices: UnitCostLine[] = [],
 ): CostLine[] => {
   const rates = ratesOf(resolution);
   const inputRate = rates.input ?? "0";
   const row = pricingRowOf(resolution);
+  const tokens = { ...readTokens };
+  slices.forEach((slice) => {
+    const from = tokenSliceLineOf(slice);
+    if (from) tokens[from] = Math.max(0, tokens[from] - slice.amount);
+  });
   return COST_LINE_NAMES.map((name) => {
     const isFree = Boolean(row && isFreeCache(row, PRICE_FIELD_OF[name]));
     // A provider that publishes no cache rate bills its cached tokens as plain input.
@@ -267,7 +274,7 @@ const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
 };
 
 // A rate on one of these replaces that slice's rate inside the token cost: the backend takes the slice's tokens out of
-// the text tokens they're part of, and sends no unit line for it.
+// the text tokens they're part of. A backend from before it sent unit lines for them sends none.
 const TOKEN_SLICES: Record<string, { field: PriceField; name: string }> = {
   audio_input_tokens: { field: "input_price", name: "audio" },
   audio_output_tokens: { field: "output_price", name: "audio" },
@@ -279,15 +286,21 @@ export const tokenSliceOf = (fieldKey: string) =>
     ? TOKEN_SLICES[fieldKey]
     : undefined;
 
+// The token line a slice's unit line comes out of, or undefined for a rate billed on top of the tokens.
+export const tokenSliceLineOf = (
+  unit: Pick<UnitCostLine, "fieldKey" | "unit" | "ratePer">,
+): CostLineName | undefined => {
+  const slice = tokenSliceOf(unit.fieldKey);
+  if (!slice || unit.unit !== "token" || unit.ratePer !== TOKENS_PER_RATE_UNIT)
+    return undefined;
+  return slice.field === "input_price" ? "input" : "output";
+};
+
 export const hasUnitRates = (
   resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
 ) =>
   Boolean(resolution.unit_lines?.length) ||
-  Boolean(
-    pricingRowOf(resolution)?.custom_rates?.some(
-      (rate) => !tokenSliceOf(rate.field_key),
-    ),
-  );
+  Boolean(pricingRowOf(resolution)?.custom_rates?.length);
 
 const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
@@ -351,8 +364,8 @@ export const priceSpan = (
   resolution: ModelPriceResolution,
 ): SpanBreakdown => {
   const { tokens, sources, hints } = readSpan(span);
-  const lines = linesOf(tokens, sources, resolution);
   const units = unitLinesOf(resolution);
+  const lines = linesOf(tokens, sources, resolution, units);
   const linesTotal = sumOf([
     ...lines.map((line) => line.cost),
     ...units.map((unit) => unit.cost),
@@ -514,8 +527,8 @@ export const priceGroup = (
   let today = 0;
   group.spans.forEach((span, index) => {
     const read = group.readings[index];
-    const spanLines = linesOf(read.tokens, read.sources, resolution);
     const spanUnits = unitLinesOf(spanResolutions?.[index]);
+    const spanLines = linesOf(read.tokens, read.sources, resolution, spanUnits);
     const spanToday = sumOf([
       ...spanLines.map((line) => line.cost),
       ...spanUnits.map((unit) => unit.cost),
@@ -541,9 +554,10 @@ export const priceGroup = (
     changedSpans += 1;
     if (origin.kind === "organization") fromVersions.push(origin.listVersion);
   });
+  const merged = mergeUnits(units);
   return {
-    lines: linesOf(tokens, sources, resolution),
-    units: mergeUnits(units),
+    lines: linesOf(tokens, sources, resolution, merged),
+    units: merged,
     billed: group.cost,
     today,
     changedSpans,
