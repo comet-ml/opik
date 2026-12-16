@@ -168,13 +168,23 @@ public class SpanService {
 
     @WithSpan
     public Flux<Span> getByIds(@NonNull Set<UUID> ids) {
+        return getByIds(ids, false);
+    }
+
+    /**
+     * @param stripAttachments true to keep the references of the stripped attachments instead of downloading them
+     */
+    @WithSpan
+    public Flux<Span> getByIds(@NonNull Set<UUID> ids, boolean stripAttachments) {
         if (ids.isEmpty()) {
             return Flux.empty();
         }
 
         log.info("Getting '{}' spans by IDs", ids.size());
 
-        return attachmentReinjectorService.reinjectSpans(spanDAO.getByIds(ids));
+        return stripAttachments
+                ? spanDAO.getByIds(ids)
+                : attachmentReinjectorService.reinjectSpans(spanDAO.getByIds(ids));
     }
 
     @WithSpan
@@ -243,6 +253,7 @@ public class SpanService {
 
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
             String userName = ctx.get(RequestContext.USER_NAME);
 
             return idGenerator
@@ -259,9 +270,10 @@ public class SpanService {
                                             .switchIfEmpty(
                                                     Mono.defer(() -> insertUpdate(project, spanUpdate, id)))
                                             .onErrorResume(this::handleSpanDBError)
-                                            .then()))))
-                    .doOnSuccess(__ -> eventBus.post(
-                            new SpansUpdated(Set.of(spanUpdate.traceId()), workspaceId, userName)));
+                                            .then()))
+                                    .doOnSuccess(__ -> eventBus.post(new SpansUpdated(Set.of(spanUpdate.traceId()),
+                                            Set.of(id), spanUpdate, project.id(), workspaceId, userName,
+                                            workspaceName)))));
         });
     }
 
@@ -272,6 +284,7 @@ public class SpanService {
         boolean mergeTags = Boolean.TRUE.equals(batchUpdate.mergeTags());
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
             String userName = ctx.get(RequestContext.USER_NAME);
 
             return validateSpanReferencesAsync(batchUpdate.update().traceId(),
@@ -282,7 +295,8 @@ public class SpanService {
                     .onErrorResume(TagOperations::mapTagLimitError)
                     .doOnSuccess(__ -> {
                         log.info("Completed batch update for '{}' spans", batchUpdate.ids().size());
-                        eventBus.post(new SpansUpdated(Set.of(batchUpdate.update().traceId()), workspaceId, userName));
+                        eventBus.post(new SpansUpdated(Set.of(batchUpdate.update().traceId()), batchUpdate.ids(),
+                                batchUpdate.update(), null, workspaceId, userName, workspaceName));
                     });
         });
     }

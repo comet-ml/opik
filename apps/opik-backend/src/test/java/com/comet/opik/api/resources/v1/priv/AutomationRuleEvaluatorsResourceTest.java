@@ -13,6 +13,9 @@ import com.comet.opik.api.ManualEvaluationRequest;
 import com.comet.opik.api.ProviderApiKey;
 import com.comet.opik.api.ReactServiceErrorResponse;
 import com.comet.opik.api.Source;
+import com.comet.opik.api.Span;
+import com.comet.opik.api.SpanBatchUpdate;
+import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceThread;
@@ -63,11 +66,14 @@ import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
 import com.comet.opik.api.resources.utils.resources.ManualEvaluationResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
+import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.evaluators.python.PythonEvaluatorRequest;
 import com.comet.opik.domain.evaluators.python.PythonEvaluatorResponse;
 import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
@@ -75,7 +81,9 @@ import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
@@ -86,9 +94,11 @@ import com.redis.testcontainers.RedisContainer;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.exception.HttpException;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.core.MediaType;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpHeaders;
 import org.apache.http.HttpStatus;
@@ -130,6 +140,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -139,6 +150,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.LogItem.LogLevel;
 import static com.comet.opik.api.LogItem.LogPage;
+import static com.comet.opik.api.evaluators.AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode;
 import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.answerEveryJudgeCall;
 import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.getPrimaryProjectId;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -312,7 +324,9 @@ class AutomationRuleEvaluatorsResourceTest {
                         .customConfigs(List.of(
                                 new CustomConfig("pythonEvaluator.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl() + "/pythonBackendMock"),
-                                new CustomConfig("serviceToggles.pythonEvaluatorEnabled", "true")))
+                                new CustomConfig("serviceToggles.pythonEvaluatorEnabled", "true"),
+                                // On by default in config.yml
+                                new CustomConfig("serviceToggles.spanLlmAsJudgeEnabled", "true")))
                         .build());
     }
 
@@ -2282,6 +2296,176 @@ class AutomationRuleEvaluatorsResourceTest {
                         .allSatisfy(status -> assertThat(status.updatedAt())
                                 .isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES)));
             });
+        }
+    }
+
+    @Nested
+    @DisplayName("Span rules score a span once it has ended:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class ScoreEndedSpans {
+
+        private static final String SPAN_JUDGE = """
+                {
+                  "model": { "name": "gpt-4o", "temperature": 0.3 },
+                  "messages": [ { "role": "USER", "content": "Answer: [{{answer}}]" } ],
+                  "variables": { "answer": "output.answer" },
+                  "schema": [ { "name": "Relevance", "type": "INTEGER", "description": "Relevance" } ]
+                }
+                """;
+        private static final int SCORE_WITH_ANSWER = 5;
+        private static final int SCORE_WITHOUT_ANSWER = 0;
+
+        private final List<String> prompts = new CopyOnWriteArrayList<>();
+        private SpanResourceClient spanResourceClient;
+        private String projectName;
+        private String answer;
+
+        @BeforeEach
+        void setUp(LlmProviderFactory llmProviderFactory) throws JsonProcessingException {
+            spanResourceClient = new SpanResourceClient(client, baseURI);
+            answer = RandomStringUtils.secure().nextAlphabetic(20);
+            prompts.clear();
+            Mockito.when(llmProviderFactory.getStructuredOutputStrategy(Mockito.anyString()))
+                    .thenReturn(new ToolCallingStrategy());
+            answerEveryJudgeCall(llmProviderFactory, invocation -> {
+                var prompt = invocation.getArgument(0, ChatRequest.class).messages().toString();
+                prompts.add(prompt);
+                return ChatResponse.builder()
+                        .aiMessage(AiMessage.from("{\"Relevance\":{\"score\":%d,\"reason\":\"r\"}}".formatted(
+                                prompt.contains(answer) ? SCORE_WITH_ANSWER : SCORE_WITHOUT_ANSWER)))
+                        .build();
+            });
+            projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(36));
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            evaluatorsResourceClient.createEvaluator(
+                    factory.manufacturePojo(AutomationRuleEvaluatorSpanLlmAsJudge.class).toBuilder()
+                            .code(OBJECT_MAPPER.readValue(SPAN_JUDGE, SpanLlmAsJudgeCode.class))
+                            .samplingRate(1f)
+                            .enabled(true)
+                            .filters(List.of())
+                            .projectIds(Set.of(projectId))
+                            .build(),
+                    WORKSPACE_NAME, API_KEY);
+        }
+
+        @Test
+        @DisplayName("created when it starts, then updated when it ends")
+        void spanEndedByAnUpdate__isScoredOnceOnItsOutput() {
+            var span = startedSpan();
+            var endedSpan = endedSpan(span);
+            spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+            spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
+                    .traceId(span.traceId())
+                    .projectName(projectName)
+                    .endTime(endedSpan.endTime())
+                    .output(endedSpan.output())
+                    .build(), API_KEY, WORKSPACE_NAME);
+
+            assertJudgedOnceOnTheAnswer(span.id());
+        }
+
+        @Test
+        @DisplayName("created when it starts, then sent again when it ends")
+        void spanSentAgainWhenItEnds__isScoredOnceOnItsOutput() {
+            var span = startedSpan();
+
+            spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
+            spanResourceClient.batchCreateSpans(List.of(endedSpan(span)), API_KEY, WORKSPACE_NAME);
+
+            assertJudgedOnceOnTheAnswer(span.id());
+        }
+
+        @Test
+        @DisplayName("created when it starts, then ended by a batch update")
+        void spanEndedByABatchUpdate__isScoredOnceOnItsOutput() {
+            var span = startedSpan();
+            var endedSpan = endedSpan(span);
+            spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+            spanResourceClient.batchUpdateSpans(SpanBatchUpdate.builder()
+                    .ids(Set.of(span.id()))
+                    .update(SpanUpdate.builder()
+                            .traceId(span.traceId())
+                            .endTime(endedSpan.endTime())
+                            .output(endedSpan.output())
+                            .build())
+                    .build(), API_KEY, WORKSPACE_NAME);
+
+            assertJudgedOnceOnTheAnswer(span.id());
+        }
+
+        @Test
+        @DisplayName("sent once with its output and without end_time, as in the documentation")
+        void spanSentWithItsOutputAndNoEndTime__isScoredOnceOnItsOutput() {
+            var span = endedSpan(startedSpan()).toBuilder().endTime(null).build();
+
+            spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+            assertJudgedOnceOnTheAnswer(span.id());
+        }
+
+        Stream<JsonNode> spanNotEnded__isNotScored() {
+            return Stream.of(null, NullNode.getInstance());
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a span that has not ended is not scored, even when it's updated")
+        void spanNotEnded__isNotScored(JsonNode output) {
+            var span = startedSpan().toBuilder().output(output).build();
+            spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+            spanResourceClient.updateSpan(span.id(), SpanUpdate.builder()
+                    .traceId(span.traceId())
+                    .projectName(projectName)
+                    .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                    .build(), API_KEY, WORKSPACE_NAME);
+
+            var laterSpan = endedSpan(startedSpan());
+            spanResourceClient.batchCreateSpans(List.of(laterSpan), API_KEY, WORKSPACE_NAME);
+
+            Awaitility.await().untilAsserted(
+                    () -> assertThat(scoresOf(laterSpan.id())).containsExactly(SCORE_WITH_ANSWER));
+            assertThat(scoresOf(span.id())).isEmpty();
+            assertThat(prompts).hasSize(1).allMatch(prompt -> prompt.contains(answer));
+        }
+
+        private Span startedSpan() {
+            return Span.builder()
+                    .id(generator.generate())
+                    .traceId(generator.generate())
+                    .projectName(projectName)
+                    .name("llm call")
+                    .type(SpanType.llm)
+                    .source(Source.SDK)
+                    .startTime(Instant.now())
+                    .build();
+        }
+
+        private Span endedSpan(Span span) {
+            return span.toBuilder()
+                    .endTime(Instant.now())
+                    .output(JsonUtils.valueToTree(Map.of("answer", answer)))
+                    .build();
+        }
+
+        private void assertJudgedOnceOnTheAnswer(UUID spanId) {
+            // A span sent after it, in one request: once it's scored, the judge had time for the first one too
+            var laterSpan = endedSpan(startedSpan());
+            spanResourceClient.batchCreateSpans(List.of(laterSpan), API_KEY, WORKSPACE_NAME);
+
+            Awaitility.await().untilAsserted(() -> {
+                assertThat(scoresOf(laterSpan.id())).containsExactly(SCORE_WITH_ANSWER);
+                assertThat(scoresOf(spanId)).containsExactly(SCORE_WITH_ANSWER);
+            });
+            assertThat(prompts).hasSize(2).allMatch(prompt -> prompt.contains(answer));
+        }
+
+        private List<Integer> scoresOf(UUID spanId) {
+            return ListUtils.emptyIfNull(spanResourceClient.getById(spanId, WORKSPACE_NAME, API_KEY).feedbackScores())
+                    .stream()
+                    .map(score -> score.value().intValue())
+                    .toList();
         }
     }
 
