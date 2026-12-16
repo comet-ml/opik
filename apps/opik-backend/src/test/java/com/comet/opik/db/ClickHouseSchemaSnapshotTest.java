@@ -148,7 +148,10 @@ class ClickHouseSchemaSnapshotTest {
     void twoMigrationsOfOneServerAtOnceLoadTheSnapshotOnce(@TempDir Path directory) throws Exception {
         execute(shared, "DROP DATABASE IF EXISTS opik SYNC");
         // Both migrations find the server empty before either one loads a table
-        String slowSnapshot = String.join("\n-- next statement\n", "SELECT sleep(2)", SMALL_SNAPSHOT);
+        String slowSnapshot = TemplateUtils.newST("""
+                SELECT sleep(2)
+                -- next statement
+                <snapshot>""").add("snapshot", SMALL_SNAPSHOT).render();
         Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), slowSnapshot);
         // Works on the loaded schema and on an empty server; it adds no row, so a replay leaves the table empty
         Runnable changelog = () -> execute(shared, "CREATE DATABASE IF NOT EXISTS opik",
