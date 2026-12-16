@@ -471,7 +471,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // Only a stored trace needs the per-trace create, which merges into it and answers a trace in another project
         // with a conflict. One lookup per request finds them, across the workspace: a Redis miss doesn't rule a stored
         // trace out, since the mapping is per project and the Opik id derives from the OTel one. Every root without a
-        // stored trace goes into one batch insert.
+        // stored trace goes into one batch insert, without the per-trace lock: two concurrent requests that both miss
+        // the lookup both insert the trace, and the last write wins, as on the SDK batch endpoint.
         Set<UUID> rootTraceIds = rootSpansByTraceId.stream()
                 .map(com.comet.opik.api.Span::traceId)
                 .collect(Collectors.toSet());
@@ -513,11 +514,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                     }))
                             .then();
 
-                    // A stored trace in another project fails the request before any span is written, as when traces
-                    // were all created before spans. New traces can't conflict, so their batch and the spans are
-                    // written concurrently: a span row does not need its trace row.
-                    return createOnStoredTraces.then(Mono.zip(createNewTraces.thenReturn(Boolean.TRUE), createSpans,
-                            (__, spans) -> spans));
+                    // Every trace is written before any span: a failed trace write fails the request with no span
+                    // stored, so a span never outlives a missing trace, and a stored trace in another project still
+                    // answers with a conflict before any write.
+                    return createOnStoredTraces.then(createNewTraces).then(createSpans);
                 });
     }
 
