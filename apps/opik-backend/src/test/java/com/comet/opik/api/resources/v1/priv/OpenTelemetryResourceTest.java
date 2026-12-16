@@ -3147,7 +3147,7 @@ class OpenTelemetryResourceTest {
                                 .build())
                         .containsExactly(FeedbackScore.builder()
                                 .name(evaluation.getFirst().getValue().getStringValue())
-                                .value(BigDecimal.valueOf(evaluation.get(1).getValue().getDoubleValue()))
+                                .value(BigDecimal.valueOf(evaluation.getLast().getValue().getDoubleValue()))
                                 .source(ScoreSource.SDK)
                                 .build());
             });
