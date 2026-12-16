@@ -57,28 +57,41 @@ def test_score__unequal_panel_sizes__uses_per_item_random_reference():
     assert result.value == pytest.approx(61 / 187)
 
 
-def test_score__constant_judge_on_unanimous_binary_items__scores_zero():
-    humans = [["pass", "pass"]] * 8 + [["fail", "fail"]] * 2
-    result = _metric().score(judge_labels=["pass"] * 10, human_labels=humans)
-    assert result.value == pytest.approx(0.0, abs=1e-12)
-    assert result.metadata["judge_distance"] == pytest.approx(0.2)
-
-
-def test_score__judge_contradicts_unanimous_humans__negative_score():
-    humans = [["pass", "pass"]] * 3 + [["fail", "fail"]] * 3
-    judge = ["fail"] * 3 + ["pass"] * 3
+@pytest.mark.parametrize(
+    "judge,humans,value,judge_distance",
+    [
+        pytest.param(
+            ["pass"] * 10,
+            [["pass", "pass"]] * 8 + [["fail", "fail"]] * 2,
+            0.0,
+            0.2,
+            id="constant_judge_on_unanimous_binary_items__zero",
+        ),
+        pytest.param(
+            ["fail"] * 3 + ["pass"] * 3,
+            [["pass", "pass"]] * 3 + [["fail", "fail"]] * 3,
+            -1.0,
+            1.0,
+            id="judge_contradicts_unanimous_humans__negative",
+        ),
+        # Pooled labels: 4 p and 8 f. R = 2/3, 1/3, 1/3; C = 1/2, 0, 0;
+        # D = 1/4, 0, 0. Weights 1/6, 1/3, 1/3.
+        # HCA = (1/6 * 5/12 + 2 * 1/9) / (1/36 + 2 * 1/9) = 11/9.
+        pytest.param(
+            ["p", "f", "f"],
+            [["p", "p", "p", "f"], ["f"] * 4, ["f"] * 4],
+            11 / 9,
+            1 / 12,
+            id="judge_closer_than_humans_to_each_other__above_one",
+        ),
+    ],
+)
+def test_score__hand_computed_cases__expected_value(
+    judge, humans, value, judge_distance
+):
     result = _metric().score(judge_labels=judge, human_labels=humans)
-    assert result.value == pytest.approx(-1.0)
-
-
-def test_score__judge_closer_than_humans_to_each_other__above_one():
-    # Pooled labels: 4 p and 8 f. R = 2/3, 1/3, 1/3; C = 1/2, 0, 0; D = 1/4, 0, 0.
-    # Weights 1/6, 1/3, 1/3. HCA = (1/6 * 5/12 + 2 * 1/9) / (1/36 + 2 * 1/9) = 11/9.
-    result = _metric().score(
-        judge_labels=["p", "f", "f"],
-        human_labels=[["p", "p", "p", "f"], ["f"] * 4, ["f"] * 4],
-    )
-    assert result.value == pytest.approx(11 / 9)
+    assert result.value == pytest.approx(value, abs=1e-12)
+    assert result.metadata["judge_distance"] == pytest.approx(judge_distance)
 
 
 def test_score__numpy_arrays__same_result_as_lists():
@@ -93,6 +106,18 @@ def test_score__numpy_arrays__same_result_as_lists():
     )
     assert as_arrays.value == pytest.approx(expected)
     assert as_item_arrays.value == pytest.approx(expected)
+
+
+def test_score__series_items_with_any_index__same_result_as_lists():
+    pd = pytest.importorskip("pandas")
+    judge = ["pass", "fail"] * 3
+    humans = [["pass", "pass"], ["fail", "fail"]] * 3
+    expected = _metric().score(judge_labels=judge, human_labels=humans).value
+    series = [pd.Series(h, index=["h1", "h2"]) for h in humans]
+    result = _metric().score(
+        judge_labels=pd.Series(judge, index=range(10, 16)), human_labels=series
+    )
+    assert result.value == pytest.approx(expected)
 
 
 def test_score__judge_matches_unanimous_humans__can_replace_one():
@@ -192,6 +217,9 @@ def test_init__invalid_argument__raises_value_error(kwargs, message):
         (["a", "b"], [1, 2], "one list of human"),
         ("ab", [["a", "a"], ["b", "b"]], "not strings"),
         (5, [["a", "a"]], "not strings"),
+        ({"i0": "a", "i1": "b"}, [["a", "a"], ["b", "b"]], "not strings"),
+        (["a", "b"], [{0: "a", 1: "a"}, ["b", "b"]], "one list of human"),
+        (["a", "b"], [["a", ["x"]], ["b", "b"]], "single value"),
         (["a"], [["a", "a"]], "random reference"),
         (["a", "b"], [["a", "a"], ["a", "a"]], "random reference"),
         (["a", "b"], [["a", "b"], ["b", "a"]], "random reference"),

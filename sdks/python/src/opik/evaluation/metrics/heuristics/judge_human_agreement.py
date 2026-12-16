@@ -6,6 +6,7 @@ import math
 import numbers
 import random
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any, Hashable, List, Literal, Optional, Sequence
 
 from opik.evaluation.metrics.base_metric import BaseMetric
@@ -139,7 +140,7 @@ class JudgeHumanAgreement(BaseMetric):
             human_labels: For each item, a list of the labels given by two or more
                 humans.
         """
-        self._validate(judge_labels, human_labels)
+        judge_labels, human_labels = self._validate(judge_labels, human_labels)
         distance = _nominal_distance if self._scale == "nominal" else _ordinal_distance
 
         pooled = Counter(label for humans in human_labels for label in humans)
@@ -222,15 +223,16 @@ class JudgeHumanAgreement(BaseMetric):
         self,
         judge_labels: Sequence[Hashable],
         human_labels: Sequence[Sequence[Hashable]],
-    ) -> None:
+    ) -> tuple[List[Hashable], List[List[Hashable]]]:
+        """Check the inputs and return them as plain lists, indexed by position."""
         if judge_labels is None or human_labels is None:
             raise MetricComputationError(
                 "judge_labels and human_labels are both required."
             )
         if not _is_label_list(judge_labels) or not _is_label_list(human_labels):
             raise MetricComputationError(
-                "judge_labels and human_labels must be lists or arrays, not strings "
-                "or single values. " + _SHAPE_HINT
+                "judge_labels and human_labels must be lists or arrays, not strings, "
+                "mappings or single values. " + _SHAPE_HINT
             )
         for labels in human_labels:
             if labels is None:
@@ -250,8 +252,18 @@ class JudgeHumanAgreement(BaseMetric):
             raise MetricComputationError(
                 "Every item needs at least two human labels to measure human agreement."
             )
+        judge_list: List[Hashable] = list(judge_labels)
+        human_lists: List[List[Hashable]] = [list(labels) for labels in human_labels]
+        if not all(
+            _is_hashable(label)
+            for label in judge_list + [h for hs in human_lists for h in hs]
+        ):
+            raise MetricComputationError(
+                "Each label must be a single value such as a string or a number. "
+                + _SHAPE_HINT
+            )
         if self._scale == "ordinal":
-            labels = list(judge_labels) + [h for hs in human_labels for h in hs]
+            labels = judge_list + [h for hs in human_lists for h in hs]
             if not all(_is_number(label) for label in labels):
                 raise MetricComputationError(
                     'scale="ordinal" needs numeric labels, such as ratings from 1 to 5.'
@@ -261,6 +273,7 @@ class JudgeHumanAgreement(BaseMetric):
                     'scale="ordinal" needs finite ratings; NaN or infinite values '
                     "usually mean a missing rating."
                 )
+        return judge_list, human_lists
 
 
 def _nominal_distance(a: Hashable, b: Hashable) -> float:
@@ -272,12 +285,20 @@ def _ordinal_distance(a: Any, b: Any) -> float:
 
 
 def _is_label_list(value: Any) -> bool:
-    """A list, tuple or array of labels: indexable with a length, not a string."""
+    """A list, tuple, array or Series of labels: not a string or a mapping."""
     return (
-        not isinstance(value, (str, bytes))
+        not isinstance(value, (str, bytes, Mapping))
         and hasattr(value, "__len__")
         and hasattr(value, "__getitem__")
     )
+
+
+def _is_hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
 
 
 def _is_number(value: Any) -> bool:
