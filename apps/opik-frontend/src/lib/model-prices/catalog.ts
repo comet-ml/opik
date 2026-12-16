@@ -255,29 +255,41 @@ type AliasTarget = NonNullable<ModelPriceRow["alias_of"]>;
 const pricedLookup = (entries: CatalogEntry[]) => {
   const priced = entries.filter((entry) => entry.row?.kind !== "alias");
   const byIdentity = new Map(priced.map((entry) => [identityOf(entry), entry]));
-  // An alias that leaves the target's provider to the span falls back, as the backend's resolveAliasTarget does, to the
-  // one provider pricing the target under its exact name when the span's provider doesn't price it.
+  const aliases = new Map(
+    entries
+      .filter((entry) => entry.row?.kind === "alias")
+      .map((entry) => [identityOf(entry), entry]),
+  );
+  // As the backend's resolveAliasTarget: the target on its provider, else an Any provider row of it, else, when the
+  // alias leaves the provider to the span, the one provider pricing the target under its exact name.
   const targetOf = (provider: string, target: AliasTarget) => {
-    const named = byIdentity.get(
-      identityOf({
-        model: target.model,
-        provider: target.provider || provider,
-      }),
-    );
-    if (named || target.provider) return named;
+    const found =
+      byIdentity.get(
+        identityOf({
+          model: target.model,
+          provider: target.provider || provider,
+        }),
+      ) ?? byIdentity.get(identityOf({ model: target.model, provider: "" }));
+    if (found || target.provider) return found;
     const pricing = priced.filter(
       (candidate) => candidate.model === target.model,
     );
     return pricing.length === 1 ? pricing[0] : undefined;
   };
-  const ratesOf = (entry?: CatalogEntry): ModelPriceRate[] => {
+  // The backend follows one alias at most, so a model reached through an alias bills nothing of another alias that
+  // prices it.
+  const ratesOf = (
+    entry?: CatalogEntry,
+    followsAlias = true,
+  ): ModelPriceRate[] => {
     if (entry?.row) return entry.row.custom_rates ?? [];
-    if (entry?.pricedBy) {
-      return (
-        byIdentity.get(identityOf(entry.pricedBy))?.row?.custom_rates ?? []
-      );
-    }
-    return [];
+    if (!entry?.pricedBy) return [];
+    const pricer = byIdentity.get(identityOf(entry.pricedBy));
+    if (pricer) return pricer.row?.custom_rates ?? [];
+    const alias = followsAlias
+      ? aliases.get(identityOf(entry.pricedBy))?.row?.alias_of
+      : undefined;
+    return alias ? ratesOf(targetOf(entry.provider, alias), false) : [];
   };
   return { targetOf, ratesOf };
 };
@@ -289,7 +301,7 @@ export const appliedRateLookup = (entries: CatalogEntry[]) => {
   return (entry: CatalogEntry, fieldKey: string): AppliedRate | undefined => {
     const target = entry.row?.kind === "alias" ? entry.row.alias_of : undefined;
     const rates = target
-      ? ratesOf(targetOf(entry.provider, target))
+      ? ratesOf(targetOf(entry.provider, target), false)
       : ratesOf(entry);
     const rate = rates.find((applied) => applied.field_key === fieldKey)?.rate;
     return rate === undefined ? undefined : { rate, viaAlias: Boolean(target) };
@@ -307,11 +319,15 @@ export type CopySourceOf = (
 ) => CopySource | undefined;
 
 // The prices a model on the given provider would bill as an alias of the target: the ones a copy of it starts from.
+// A target one of the organization's aliases prices bills its built-in price there, as the backend follows one alias.
 export const copySourceLookup = (entries: CatalogEntry[]): CopySourceOf => {
   const { targetOf, ratesOf } = pricedLookup(entries);
   return (target, provider) => {
     const source = target.model.trim() ? targetOf(provider, target) : undefined;
-    return source && { prices: source.prices, rates: ratesOf(source) };
+    if (!source) return undefined;
+    return source.pricedByType === "alias"
+      ? { prices: effectivePrices(source.builtIn, undefined), rates: [] }
+      : { prices: source.prices, rates: ratesOf(source, false) };
   };
 };
 

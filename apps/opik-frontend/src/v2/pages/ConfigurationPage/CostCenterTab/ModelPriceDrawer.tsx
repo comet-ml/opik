@@ -79,6 +79,7 @@ import {
   priceKeyOf,
   problemsForRow,
   rateKeyNamedIn,
+  rebasePrices,
   rebaseRates,
   rebaseValues,
   replaceOne,
@@ -224,6 +225,8 @@ const initialLines = (entry?: CatalogEntry): Line[] => {
   );
 };
 
+// Marked edited so followInheritedCache leaves them alone: a copied price is this model's own, not a built-in one to
+// keep in step with its input price.
 const copiedLinesOf = (
   prices: CopySource["prices"],
   newId: () => number,
@@ -233,11 +236,18 @@ const copiedLinesOf = (
     field,
     value: prices[field] ?? "",
     locked: true,
+    edited: true,
   }));
 
 type Copied = CopySource & { key: string };
 
 const NOTHING_COPIED: Copied = { key: "", prices: {}, rates: [] };
+
+const copyFingerprintOf = (copy: CopySource) =>
+  JSON.stringify([
+    PRICE_FIELDS.map((field) => canonicalPrice(copy.prices[field])),
+    canonicalRates(copy.rates),
+  ]);
 
 const rebaseLines = (
   lines: Line[],
@@ -569,10 +579,52 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   };
   const source =
     kind === "alias" ? copySourceFor(copyTarget, provider.trim()) : copied;
+  const rebasedRateLines = (
+    base: ModelPriceRate[],
+    theirs: ModelPriceRate[],
+  ): RateLine[] =>
+    rebaseRates(
+      base,
+      rateLines.map((line) => ({
+        id: line.id,
+        field_key: line.fieldKey,
+        rate: line.rate,
+        isTyped: line.isTyped,
+        pickedAsNew: line.pickedAsNew,
+      })),
+      theirs,
+      (rate) => ({
+        ...rate,
+        id: (nextId.current += 1),
+        isTyped: false,
+        pickedAsNew: false,
+      }),
+    ).map((rate) => ({
+      id: rate.id,
+      fieldKey: rate.field_key,
+      rate: rate.rate,
+      isTyped: rate.isTyped,
+      pickedAsNew: rate.pickedAsNew,
+    }));
   if (source.key !== copied.key) {
     setCopied(source);
     setLines(copiedLinesOf(source.prices, () => (nextId.current += 1)));
     setRateLines(rateLinesOf(source.rates, () => (nextId.current += 1)));
+  } else if (copyFingerprintOf(source) !== copyFingerprintOf(copied)) {
+    // The model copied from got new prices while the drawer was open: a price still as copied takes the new one, and
+    // an edited one stays.
+    const shown = Object.fromEntries(
+      lines.map((line) => [line.field, line.value]),
+    );
+    setCopied(source);
+    setLines(
+      rebaseLines(
+        lines,
+        rebasePrices(copied.prices, shown, source.prices),
+        () => (nextId.current += 1),
+      ).map((line) => ({ ...line, edited: true })),
+    );
+    setRateLines(rebasedRateLines(copied.rates, source.rates));
   }
   const rateKeyOf = (fieldKey: string) =>
     (
@@ -686,31 +738,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setLines((current) =>
       rebaseLines(current, merged.prices, () => (nextId.current += 1)),
     );
-    setRateLines(
-      rebaseRates(
-        ratesOf(loaded.row),
-        rateLines.map((line) => ({
-          id: line.id,
-          field_key: line.fieldKey,
-          rate: line.rate,
-          isTyped: line.isTyped,
-          pickedAsNew: line.pickedAsNew,
-        })),
-        ratesOf(latestRow),
-        (rate) => ({
-          ...rate,
-          id: (nextId.current += 1),
-          isTyped: false,
-          pickedAsNew: false,
-        }),
-      ).map((rate) => ({
-        id: rate.id,
-        fieldKey: rate.field_key,
-        rate: rate.rate,
-        isTyped: rate.isTyped,
-        pickedAsNew: rate.pickedAsNew,
-      })),
-    );
+    setRateLines(rebasedRateLines(ratesOf(loaded.row), ratesOf(latestRow)));
     setLoaded({ row: latestRow, values: theirs });
     setLoadedDraftKey(undefined);
     setChangedElsewhere({ version: list.version, removed: !latestRow });

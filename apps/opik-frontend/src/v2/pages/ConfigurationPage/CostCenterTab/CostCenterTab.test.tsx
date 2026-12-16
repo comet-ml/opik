@@ -2431,6 +2431,64 @@ describe("CostCenterTab", () => {
         expect(screen.queryByText(/Neither the built-in prices/)).toBeNull();
       });
 
+      it("keeps a copied cache price when the input is edited on a name Opik prices", async () => {
+        catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+          ...DEFAULTS,
+          defaultEntry("gpt-4.1", "openai", {
+            input_price: "2",
+            output_price: "8",
+            cache_read_price: "0.5",
+          }),
+        ]);
+        await startCopy("gpt-4.1", "openai");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "3" } });
+        fireEvent.change(priceInput("Input"), { target: { value: "3.5" } });
+
+        expect(priceInput("Cache read")).toHaveValue("1.25");
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find((row: { model: string }) => row.model === "gpt-4.1"),
+        ).toMatchObject({
+          kind: "fixed",
+          input_price: "3.5",
+          output_price: "10",
+          cache_read_price: "1.25",
+        });
+      });
+
+      it("takes the copied model's new prices while the drawer is open, keeping the ones edited", async () => {
+        const { rerender } = await (async () => {
+          mutateAsync.mockImplementation(async ({ dryRun }) =>
+            replaceResult(dryRun),
+          );
+          const view = renderTab(ADMIN);
+          fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+          fireEvent.click(
+            screen.getByRole("radio", { name: "Copy from existing model" }),
+          );
+          typeModelName("team-gpt");
+          return view;
+        })();
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+
+        catalogState.current = catalogOf(4, [
+          overrideEntry(
+            { ...LIST.rows[0], input_price: "2.2" },
+            GPT_4O_BUILT_IN,
+            { ...GPT_4O_BUILT_IN, input_price: "2.2" },
+          ),
+          ...CATALOG.entries.slice(1, 3),
+        ]);
+        rerender(tabTree(ADMIN));
+
+        expect(priceInput("Input")).toHaveValue("2.2");
+        expect(priceInput("Output")).toHaveValue("12");
+      });
+
       it("opens an alias with the prices it follows, and saves an edit to them as the model's own", async () => {
         mutateAsync.mockImplementation(async ({ dryRun }) =>
           replaceResult(dryRun),

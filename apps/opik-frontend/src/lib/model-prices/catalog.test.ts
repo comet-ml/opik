@@ -1345,6 +1345,32 @@ describe("appliedRateLookup", () => {
     expect(lookup(ALIAS, "web_search_requests")).toBeUndefined();
   });
 
+  it("finds the rate of an alias's target for a model the alias prices, and none for an alias of it", () => {
+    const pricedByAlias: CatalogEntry = {
+      ...entry("gpt-4o-mini-2024-07-18", "openai"),
+      pricedBy: { model: "gpt-4o-mini", provider: "openai" },
+    };
+    const aliasOfDated = entry("team-mini", "openai", {
+      kind: "alias",
+      alias_of: { model: "gpt-4o-mini-2024-07-18", provider: "openai" },
+    });
+    const lookup = appliedRateLookup([
+      entry("gpt-4o-mini", "openai", {
+        kind: "alias",
+        alias_of: { model: "acme-llm", provider: "vllm" },
+      }),
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+      pricedByAlias,
+      aliasOfDated,
+    ]);
+
+    expect(lookup(pricedByAlias, "web_search_requests")).toEqual({
+      rate: "10",
+      viaAlias: false,
+    });
+    expect(lookup(aliasOfDated, "web_search_requests")).toBeUndefined();
+  });
+
   describe("copySourceLookup", () => {
     const priced = (
       model: string,
@@ -1376,6 +1402,55 @@ describe("appliedRateLookup", () => {
       });
       expect(copyOf({ model: "gpt-4o", provider: "" }, "azure")).toEqual({
         prices: { input_price: "2.75" },
+        rates: [],
+      });
+    });
+
+    it("copies an Any provider row for a target on a provider it has no price of its own on", () => {
+      const copyOf = copySourceLookup([
+        priced(
+          "acme-llm",
+          "",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+      ]);
+
+      expect(copyOf({ model: "acme-llm", provider: "vllm" }, "")).toEqual({
+        prices: { input_price: "1" },
+        rates: SEARCHES,
+      });
+    });
+
+    it("copies the built-in price of a target one of the organization's aliases prices, as the backend follows one alias", () => {
+      const copyOf = copySourceLookup([
+        entry("gpt-4o-mini", "openai", {
+          kind: "alias",
+          alias_of: { model: "acme-llm", provider: "vllm" },
+        }),
+        priced(
+          "acme-llm",
+          "vllm",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+        {
+          ...priced("gpt-4o-mini-2024-07-18", "openai", { input_price: "1" }),
+          builtIn: {
+            model: "gpt-4o-mini-2024-07-18",
+            provider: "openai",
+            input_price: "0.15",
+            output_price: "0.6",
+          },
+          pricedBy: { model: "gpt-4o-mini", provider: "openai" },
+          pricedByType: "alias",
+        },
+      ]);
+
+      expect(
+        copyOf({ model: "gpt-4o-mini-2024-07-18", provider: "openai" }, ""),
+      ).toEqual({
+        prices: { input_price: "0.15", output_price: "0.6" },
         rates: [],
       });
     });

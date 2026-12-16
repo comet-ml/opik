@@ -82,19 +82,28 @@ const sameText = (left: string, right: string) => left.trim() === right.trim();
 
 // Three-way merge: a field the user edited since `base` keeps the user's value, every other field takes
 // `theirs`. Sending the drawer's values as they were would silently revert someone else's save.
+export const rebasePrices = (
+  base: DrawerValues["prices"],
+  mine: DrawerValues["prices"],
+  theirs: DrawerValues["prices"],
+): DrawerValues["prices"] => {
+  const prices: DrawerValues["prices"] = {};
+  PRICE_FIELDS.forEach((field) => {
+    const edited = isPriceEdited(base[field], mine[field]);
+    const value = edited ? mine[field] : theirs[field];
+    if (value !== undefined) {
+      prices[field] = value;
+    }
+  });
+  return prices;
+};
+
 export const rebaseValues = (
   base: DrawerValues,
   mine: DrawerValues,
   theirs: DrawerValues,
 ): DrawerValues => {
-  const prices: Partial<Record<PriceField, string>> = {};
-  PRICE_FIELDS.forEach((field) => {
-    const edited = isPriceEdited(base.prices[field], mine.prices[field]);
-    const value = edited ? mine.prices[field] : theirs.prices[field];
-    if (value !== undefined) {
-      prices[field] = value;
-    }
-  });
+  const prices = rebasePrices(base.prices, mine.prices, theirs.prices);
   return {
     kind: mine.kind !== base.kind ? mine.kind : theirs.kind,
     aliasModel: sameText(mine.aliasModel, base.aliasModel)
