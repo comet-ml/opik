@@ -8,7 +8,7 @@ to satisfy modern pytest restrictions around `pytest_plugins`.
 """
 
 import pytest
-from opik.api_objects import opik_client
+from opik.api_objects import connection_resources, opik_client
 
 # Nothing listens on port 9 here, so a request that gets past the mocks fails at
 # once on this machine instead of reaching an Opik server.
@@ -30,6 +30,14 @@ def isolate_from_real_opik_workspace(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("OPIK_API_KEY", raising=False)
     monkeypatch.delenv("OPIK_WORKSPACE", raising=False)
     monkeypatch.setenv("OPIK_URL_OVERRIDE", _UNREACHABLE_OPIK_URL)
-    opik_client.reset_global_client(end_client=False)
+    _drop_cached_opik_connections()
     yield
+    _drop_cached_opik_connections()
+
+
+def _drop_cached_opik_connections() -> None:
+    # Reset the global client and evict the shared connection bundles, so no
+    # worker, queue or HTTP pool built for one configuration is reused by the
+    # next test. No flush, so nothing is sent.
     opik_client.reset_global_client(end_client=False)
+    connection_resources.MANAGER.close_all(flush=False)
