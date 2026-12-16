@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from collections import abc
 from typing import Any, Callable, Optional, Sequence, Union
 
 from opik.evaluation.metrics.base_metric import BaseMetric
@@ -189,17 +190,41 @@ class ChrF(BaseMetric):
     def score(
         self,
         output: str,
-        reference: Union[str, Sequence[str]],
+        reference: Union[str, abc.Iterable[str]],
         **ignored_kwargs: Any,
     ) -> ScoreResult:
+        if not isinstance(output, str):
+            raise MetricComputationError(
+                f"ChrF metric requires a string 'output' argument, "
+                f"got {type(output).__name__}"
+            )
         if not output.strip():
             raise MetricComputationError("Candidate is empty (chrF metric).")
+
         if isinstance(reference, str):
             references = [reference]
+        elif isinstance(reference, (abc.Mapping, bytes, bytearray)):
+            raise MetricComputationError(
+                "ChrF metric 'reference' does not accept mappings or byte strings."
+            )
         else:
-            references = list(reference)
-        if not references or any(not ref.strip() for ref in references):
+            try:
+                references = list(reference)
+            except TypeError as error:
+                raise MetricComputationError(
+                    "ChrF metric requires 'reference' to be a string or an iterable "
+                    f"of strings, got {type(reference).__name__}"
+                ) from error
+        if not references:
             raise MetricComputationError("Reference is empty (chrF metric).")
+        for ref in references:
+            if not isinstance(ref, str):
+                raise MetricComputationError(
+                    "ChrF metric requires string 'reference' items, "
+                    f"got {type(ref).__name__}"
+                )
+            if not ref.strip():
+                raise MetricComputationError("Reference is empty (chrF metric).")
 
         if self._lowercase:
             output_text = output.lower()
