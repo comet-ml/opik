@@ -1,10 +1,13 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.FeedbackScore;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
@@ -50,6 +53,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 @ImplementedBy(OpenTelemetryServiceImpl.class)
@@ -77,6 +81,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull TraceService traceService;
     private final @NonNull SpanService spanService;
     private final @NonNull ProjectService projectService;
+    private final @NonNull FeedbackScoreService feedbackScoreService;
     private final @NonNull RedissonReactiveClient redisson;
     /** The trace id mapping's batches: a failed reactive batch drops one error per command, each logged at ERROR. */
     private final @NonNull RedissonClient redissonClient;
@@ -89,6 +94,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull TraceService traceService,
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
+            @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull RedissonReactiveClient redisson,
             @NonNull RedissonClient redissonClient) {
         this.config = config;
@@ -96,6 +102,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         this.traceService = traceService;
         this.spanService = spanService;
         this.projectService = projectService;
+        this.feedbackScoreService = feedbackScoreService;
         this.redisson = redisson;
         this.redissonClient = redissonClient;
     }
@@ -312,8 +319,16 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
             Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
-        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(
-                OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(), integrationName)));
+        var convertedSpans = OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(),
+                integrationName);
+        // The GenAI evaluations of a span become its feedback scores. A resent batch maps to the same span ids and
+        // score names, so it replaces the scores rather than adding to them. Linking below keeps the span ids.
+        var feedbackScores = IntStream.range(0, otelSpans.size())
+                .boxed()
+                .flatMap(index -> OpenTelemetryEventsMapper.extractFeedbackScores(otelSpans.get(index).span()).stream()
+                        .map(score -> toSpanScore(convertedSpans.get(index), score)))
+                .toList();
+        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans));
         var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
         // One policy for both batch inserts: a repeated insert collapses on the table key.
         var backoff = config.getInsertBackoff().toJavaDuration();
@@ -327,7 +342,28 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     .retryWhen(insertRetry);
         });
 
-        return rootSpans.isEmpty() ? createSpans : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+        Mono<Long> createAll = rootSpans.isEmpty()
+                ? createSpans
+                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+        // After the spans, not alongside them: the score events lead to span lookups (annotation queue routing). A
+        // failed score insert fails the export on purpose, so the exporter resends the batch, which stores the same
+        // spans and scores again rather than losing the scores.
+        return createAll.flatMap(storedSpans -> feedbackScores.isEmpty()
+                ? Mono.just(storedSpans)
+                : feedbackScoreService.scoreBatchOfProjectSpans(project.id(), feedbackScores)
+                        .thenReturn(storedSpans));
+    }
+
+    private static FeedbackScoreBatchItem toSpanScore(Span span, FeedbackScore score) {
+        return FeedbackScoreBatchItem.builder()
+                .id(span.id())
+                .projectName(span.projectName())
+                .name(score.name())
+                .value(score.value())
+                .categoryName(score.categoryName())
+                .reason(score.reason())
+                .source(score.source())
+                .build();
     }
 
     /**

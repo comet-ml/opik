@@ -76,6 +76,8 @@ class OpenTelemetryServiceUnitTest {
     @Mock
     private ProjectService projectService;
     @Mock
+    private FeedbackScoreService feedbackScoreService;
+    @Mock
     private RedissonReactiveClient redisson;
     @Mock
     private RedissonClient redissonClient;
@@ -111,7 +113,7 @@ class OpenTelemetryServiceUnitTest {
                 .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                redisson, redissonClient);
+                feedbackScoreService, redisson, redissonClient);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
