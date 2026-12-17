@@ -3584,6 +3584,33 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("a span with an empty OTel span id stores no otel.span_id")
+        void emptyOtelSpanIdIsNotStored() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var otelTraceId = RandomUtils.secure().randomBytes(16);
+            var start = Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MILLIS);
+            var end = start.plusSeconds(1);
+            var root = otelSpan(RandomStringUtils.secure().nextAlphanumeric(10), otelTraceId, new byte[0], null, start,
+                    end);
+
+            sendBatch(Entity.entity(exportRequest(List.of(root)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var expectedSpan = expectedTopLevelSpan(root, opikTraceId).toBuilder()
+                    .metadata(withOtelTraceId(null, root))
+                    .build();
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
         @DisplayName("an otel.trace_id or otel.span_id the span sets in its metadata wins over the stored OTel id; the resource can't set them")
         void otelIdsSetInSpanMetadataAreKept() {
             String workspaceName = UUID.randomUUID().toString();
@@ -5452,19 +5479,16 @@ class OpenTelemetryResourceTest {
             return span.toBuilder().metadata(metadata).build();
         }
 
-        /** The metadata the span is stored with: the given keys, then its OTel trace and span ids as lowercase hex. */
         private ObjectNode withOtelIds(JsonNode metadata, Span otelSpan) {
             return withOtelTraceId(metadata, otelSpan)
                     .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()));
         }
 
-        /** The metadata the trace of a root span is stored with: the given keys, then the OTel trace id as hex. */
         private ObjectNode withOtelTraceId(JsonNode metadata, Span otelSpan) {
             var expected = metadata == null ? JsonUtils.createObjectNode() : ((ObjectNode) metadata).deepCopy();
             return expected.put("otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()));
         }
 
-        /** A trace keeps its root span's metadata but the OTel span id. */
         private JsonNode withoutOtelSpanId(JsonNode rootSpanMetadata) {
             var expected = ((ObjectNode) rootSpanMetadata).deepCopy();
             expected.remove("otel.span_id");

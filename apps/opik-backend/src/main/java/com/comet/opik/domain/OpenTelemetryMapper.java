@@ -445,7 +445,7 @@ public class OpenTelemetryMapper {
     }
 
     private static void putIfAbsent(ObjectNode node, String key, String value) {
-        if (value != null && !node.has(key)) {
+        if (StringUtils.isNotEmpty(value) && !node.has(key)) {
             node.put(key, value);
         }
     }
