@@ -283,6 +283,21 @@ describe("getPlaygroundMessagesFromInput", () => {
         { role: "user", content: "Summarise the ticket" },
       ]);
     });
+    it("keeps a system message from messages after the system instructions", () => {
+      const input = {
+        messages: [
+          { role: "system", content: "Sys A" },
+          { role: "user", content: "hi" },
+        ],
+        "gen_ai.system_instructions": [{ type: "text", content: "Sys B" }],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        { role: "system", content: "Sys B" },
+        { role: "system", content: "Sys A" },
+        { role: "user", content: "hi" },
+      ]);
+    });
   });
 
   describe("tool and function messages", () => {

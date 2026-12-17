@@ -612,6 +612,7 @@ const mapOpenAIMessage = (
 const mapGenAISystemInstructions = (
   instructions: unknown,
 ): LLMMessageDescriptor | undefined => {
+  if (isString(instructions) && instructions.trim() === "") return undefined;
   // A plain string is read as one text part
   const parts = isString(instructions)
     ? [{ type: "text", content: instructions }]

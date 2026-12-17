@@ -665,6 +665,94 @@ describe("mapOpenAIMessages", () => {
         ],
       });
     });
+    it("should keep a system message from messages after the system instructions", () => {
+      const data = {
+        messages: [
+          { role: "system", content: "Sys A" },
+          { role: "user", content: "hi" },
+        ],
+        "gen_ai.system_instructions": [{ type: "text", content: "Sys B" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-system-instructions",
+            role: "system",
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Sys B",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-0",
+            role: "system",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Sys A",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-1",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: { children: "hi", role: "user", showMoreButton: true },
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it.each(["", "   "])(
+      "should skip blank string system instructions (%j)",
+      (instructions) => {
+        const data = {
+          messages: [{ role: "user", content: "hi" }],
+          "gen_ai.system_instructions": instructions,
+        };
+
+        const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+        expect(result).toEqual({
+          messages: [
+            {
+              id: "input-0",
+              role: "user",
+              label: undefined,
+              blocks: [
+                {
+                  blockType: "text",
+                  component: PrettyLLMMessage.TextBlock,
+                  props: { children: "hi", role: "user", showMoreButton: true },
+                },
+              ],
+            },
+          ],
+        });
+      },
+    );
   });
 
   describe("Edge cases", () => {
