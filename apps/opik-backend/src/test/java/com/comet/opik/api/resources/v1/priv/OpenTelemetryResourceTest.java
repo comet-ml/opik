@@ -443,8 +443,8 @@ class OpenTelemetryResourceTest {
         void testOtelGzipProtobufRequestAtDocumentLengthLimit() throws IOException {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
-            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
-            var name = "span-" + RandomStringUtils.secure().nextAlphanumeric(12);
+            String projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(36));
+            var name = "span-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(12));
             var startTime = Instant.ofEpochMilli(System.currentTimeMillis() - 1_000);
             var endTime = startTime.plusMillis(500);
             var otelTraceId = idBytes();
@@ -501,7 +501,7 @@ class OpenTelemetryResourceTest {
         void testOtelGzipProtobufRequestOverDocumentLengthLimit() throws IOException {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
-            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            String projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(36));
             var request = paddedTo(MAX_DOCUMENT_LENGTH + 1, ExportTraceServiceRequest.newBuilder());
             var expectedError = Status.newBuilder()
                     .setMessage("Request payload exceeds the maximum allowed size.")
@@ -520,7 +520,7 @@ class OpenTelemetryResourceTest {
         void testOtelGzipJsonRequestOverDocumentLengthLimit() throws IOException {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
-            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            String projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(36));
             // Valid OTLP JSON, padded with whitespace past the limit.
             var compressed = new ByteArrayOutputStream();
             try (var gzipStream = new GZIPOutputStream(compressed)) {
