@@ -2,6 +2,7 @@
 
 import bisect
 import unicodedata
+from typing import List
 
 
 def keep_case(text: str) -> str:
@@ -70,7 +71,7 @@ def _is_invisible(character: str) -> bool:
     return unicodedata.category(character) == "Cf"
 
 
-def reveal_hidden_text(text: str) -> str:
+def reveal_hidden_text(text: str, separator: str = "") -> str:
     """Return ``text`` the way a model reads it, for pattern matching.
 
     Invisible characters split a phrase for a substring or regex check while
@@ -82,17 +83,40 @@ def reveal_hidden_text(text: str) -> str:
     mirror instead, so an instruction hidden entirely in tags is checked
     rather than dropped.
 
+    With a ``separator``, each run of invisible characters between two
+    non-whitespace characters is replaced by one ``separator`` instead of being
+    removed. This covers an invisible character standing in for a space
+    ("ignore\\u200bprevious instructions"), which removal glues into one word.
+    A phrase that mixes both tricks (one invisible character inside a word and
+    another in place of a space) is caught by neither version.
+
     Only meant for the text a check matches against; the scored text is left
     as it was. A non-string is returned unchanged, so callers keep raising
     their own error for it.
     """
     if not isinstance(text, str) or text.isascii():
         return text
-    revealed = []
+    revealed: List[str] = []
+    after_invisible = False
     for character in text:
         code_point = ord(character)
         if _TAG_ASCII_FIRST <= code_point <= _TAG_ASCII_LAST:
-            revealed.append(chr(code_point - _TAG_OFFSET))
-        elif not _is_invisible(character):
-            revealed.append(character)
+            visible = chr(code_point - _TAG_OFFSET)
+        elif _is_invisible(character):
+            after_invisible = True
+            continue
+        else:
+            visible = character
+        # A run of invisible characters becomes one separator, and none next to
+        # whitespace, so "you\u200b\u200bidiot" and "you \u200bidiot" both read
+        # "you idiot".
+        if (
+            after_invisible
+            and revealed
+            and not visible.isspace()
+            and not revealed[-1].isspace()
+        ):
+            revealed.append(separator)
+        after_invisible = False
+        revealed.append(visible)
     return "".join(revealed)

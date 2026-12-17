@@ -296,15 +296,25 @@ describe("custom rates in an export", () => {
 
     json.forEach((row) => expect(row).toHaveProperty("custom_rates"));
     expect(toCsv(csv).split("\n")[0]).toBe(
-      `${HEADER_WITHOUT_RATES},custom_rates`,
+      `${HEADER_WITHOUT_RATES},custom_rates,custom_rate_units`,
     );
   });
 
-  it("writes each row's rates as the API has them to JSON, with what each is quoted per", () => {
+  it("writes each row's rates as the API has them to JSON, with what each is quoted per and its unit", () => {
     const rows = toExportRows(ratedCatalog, true, FIELDS);
     expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
-      { field_key: "web_search_requests", rate: "10.00", rate_per: 1000 },
-      { field_key: "video_duration_seconds", rate: "0.5", rate_per: 1 },
+      {
+        field_key: "web_search_requests",
+        rate: "10.00",
+        rate_per: 1000,
+        unit: "request",
+      },
+      {
+        field_key: "video_duration_seconds",
+        rate: "0.5",
+        rate_per: 1,
+        unit: "second",
+      },
     ]);
     expect(
       toExportRows(ratedCatalog, true).find((row) => row.model === "gpt-4o")!
@@ -318,16 +328,55 @@ describe("custom rates in an export", () => {
     ).toEqual([]);
   });
 
-  it("writes them to one CSV column with the units each rate is quoted per", () => {
+  it("writes them to one CSV column with the units each rate is quoted per, and their units to another", () => {
     const rows = toCsvExportRows(ratedCatalog, FIELDS, true);
-    expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toBe(
+    const gpt4o = rows.find((row) => row.model === "gpt-4o")!;
+    expect(gpt4o.custom_rates).toBe(
       "web_search_requests=10/1000; video_duration_seconds=0.5/1",
     );
-    expect(rows.find((row) => row.model === "team-model")!.custom_rates).toBe(
-      "",
+    expect(gpt4o.custom_rate_units).toBe(
+      "web_search_requests=request; video_duration_seconds=second",
     );
-    expect(toCsv(rows).split("\n")[0]).toContain(",custom_rates");
+    expect(rows.find((row) => row.model === "team-model")).toMatchObject({
+      custom_rates: "",
+      custom_rate_units: "",
+    });
+    expect(toCsv(rows).split("\n")[0]).toContain(
+      ",custom_rates,custom_rate_units",
+    );
   });
+
+  it.each([
+    [
+      "CSV",
+      () =>
+        parsePriceCsv(
+          toCsv(toCsvExportRows(ratedCatalog, FIELDS, true)),
+          FIELDS,
+        ),
+    ],
+    [
+      "JSON",
+      () =>
+        parsePriceUpload(
+          JSON.stringify(toExportRows(ratedCatalog, true, FIELDS)),
+          FIELDS,
+        ),
+    ],
+  ])(
+    "reads the %s file back, units and all, as unchanged while custom rates are on",
+    (_, upload) => {
+      const parsed = upload();
+      const { request, changedPositions } = upsertMany(RATED, parsed.rows);
+
+      expect(parsed.errors).toEqual([]);
+      expect(parsed.newFields).toEqual([]);
+      expect(changedPositions).toEqual([]);
+      request.rows.forEach((row, index) =>
+        expect(isSameRow(row, RATED.rows[index])).toBe(true),
+      );
+    },
+  );
 
   it.each([
     [

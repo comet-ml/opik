@@ -4,6 +4,8 @@ import com.comet.opik.api.Source;
 import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Instant;
@@ -40,6 +42,15 @@ public class ValidationUtils {
     public static final String MIN_FEEDBACK_SCORE_VALUE = "-999999999.999999999";
     public static final String MAX_FEEDBACK_SCORE_VALUE = "999999999.999999999";
     public static final int SCALE = 9;
+
+    /**
+     * {@code feedback_scores.value} is {@code Decimal(18, 9)} and ClickHouse silently drops extra digits rather than
+     * rejecting them, so a score with more precision is rounded half up to {@link #SCALE} digits before it's stored.
+     * Values already within scale are returned untouched, keeping their exact representation.
+     */
+    public static BigDecimal toStorableScale(BigDecimal value) {
+        return value.scale() > SCALE ? value.setScale(SCALE, RoundingMode.HALF_UP) : value;
+    }
 
     /**
      * We're using FixedString(36) to store UUIDs in Clickhouse. This isn't a nullable field, but it can be null under

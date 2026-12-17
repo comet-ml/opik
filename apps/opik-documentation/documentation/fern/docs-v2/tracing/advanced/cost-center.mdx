@@ -1,0 +1,194 @@
+---
+headline: Cost center
+og:description: Set the model prices your organization really pays, including per-unit rates like web searches, images
+  or video seconds, so Opik estimates span costs with your prices.
+og:site_name: Opik Documentation
+og:title: Cost center - Your own model prices in Opik
+title: Cost center
+---
+
+The Cost center holds the model prices Opik uses to estimate the cost of LLM spans. Opik ships public prices for
+thousands of models. In the Cost center you replace them with the prices your organization really pays, add prices for
+models Opik doesn't know, and add per-unit rates such as web searches, images or video seconds.
+
+In self-hosted Opik it is under **Configuration → Cost center**. On Comet it is in the organization's admin settings,
+under **Opik cost center**.
+
+## Who can change prices
+
+There is one price list per organization, shared by every workspace in it. Organization admins can change it.
+Everyone else sees it read-only.
+
+## Where a price comes from
+
+Each model in the table shows where its price comes from:
+
+| Price from | Meaning |
+| --- | --- |
+| **Opik** | Opik's public price for the model |
+| **Custom** | A price your organization set |
+
+A custom price can be:
+
+- **your price for a model Opik knows**. A price you leave empty uses Opik's price.
+- **a model Opik has no price for**. A price you leave empty bills nothing.
+- **a model priced like another one**. It uses the other model's prices and custom rates, and follows them when they
+  change.
+
+A model name with a date, like `gpt-4.1-2025-04-14`, uses your row for `gpt-4.1` when it has no row of its own.
+
+## How a span's cost is computed
+
+Opik prices an `llm` span from its `model`, `provider` and `usage`:
+
+- **Tokens.** Prices are shown per 1M tokens. Input and output tokens bill at their price.
+- **Cached tokens.** Cache reads and cache writes bill at their own price. When the model has none, they bill at the
+  input price.
+- **Audio and reasoning tokens.** When a model has a price for them, they are taken out of the input or output tokens
+  and billed at that price.
+- **Custom rates.** Each rate bills `amount ÷ per × rate`. For example, 3 web searches at $9 per 1K requests cost
+  3 ÷ 1,000 × $9 = $0.027.
+
+The span's cost is the sum. A trace's cost is the sum of its spans.
+
+**Worked example.** A span reports 1,000 input tokens, 100 output tokens, 2 API calls, 1 image and 3 web searches.
+The model's prices are $2.50 and $10 per 1M tokens, $0.002 per API call, $0.04 per image and $9 per 1K web searches:
+
+| Line | Amount | Rate | Cost |
+| --- | --- | --- | --- |
+| Input | 1,000 tokens | $2.50 / 1M tokens | $0.0025 |
+| Output | 100 tokens | $10.00 / 1M tokens | $0.001 |
+| API calls | 2 | $0.002 / unit | $0.004 |
+| Image count | 1 | $0.04 / image | $0.04 |
+| Web searches | 3 | $9 / 1K requests | $0.027 |
+| **Total** | | | **$0.0745** |
+
+Open a span's estimated cost in the trace view to see the same breakdown, with a link to the Cost center.
+
+<Note>
+  If your application sends its own `total_cost` for a span, Opik keeps it and doesn't estimate one.
+</Note>
+
+## When new prices apply
+
+- A saved price applies to spans logged after the save.
+- Spans logged before keep their estimated cost.
+- A span update that changes its usage, model or provider is priced again with the current prices. This is true for a
+  single span and for a batch update of spans.
+
+## Custom rates
+
+A custom rate charges for something that isn't tokens. It has two parts:
+
+- **A field**, shared by the whole organization. It names the usage key spans send, a label, a unit and the amount the
+  rate is quoted per (for example per 1 request, or per 1K requests).
+- **A rate** on each model that charges for it.
+
+Units are `second`, `millisecond`, `minute`, `character`, `image`, `frame`, `request`, `token` and `unit`. Once a model
+prices a field, the field's unit and per amount can't change.
+
+Opik has built-in fields for usage it already understands:
+
+| Field | Usage key | Quoted per |
+| --- | --- | --- |
+| Audio input tokens | `audio_input_tokens` | 1M tokens |
+| Audio output tokens | `audio_output_tokens` | 1M tokens |
+| Reasoning tokens | `reasoning_tokens` | 1M tokens |
+| Video seconds | `video_duration_seconds` | 1 second |
+| Input characters | `input_characters` | 1M characters |
+
+### Usage keys
+
+A rate charges only when the span's `usage` has its key. A rate on a key spans don't send charges nothing.
+
+- The SDK integrations log the provider's own usage under `original_usage.`. Opik reads that key first, then the key
+  without the prefix.
+- Keys match in any letter case. When a span sends both cases, the exact one wins.
+- Each provider names usage differently. For example, Anthropic reports web searches as
+  `server_tool_use.web_search_requests` and web fetches as `server_tool_use.web_fetch_requests`. The field picker
+  offers Anthropic's web search key, quoted per 1K requests.
+- OpenAI's API doesn't report web searches in a response's usage. To price them, count them in your app (for example
+  the `web_search_call` items in a Responses output) and send that count under your own key.
+
+Before you add a rate, open a real span in Opik and check the keys in its **Token usage**.
+
+To send your own amounts, add them to the span's usage:
+
+```python wordWrap
+from opik import track, opik_context
+
+@track(type="llm")
+def llm_call(input):
+  opik_context.update_current_span(
+    provider="openai",
+    model="gpt-4o",
+    usage={
+      "prompt_tokens": 1000,
+      "completion_tokens": 100,
+      "total_tokens": 1100,
+      "web_search_requests": 3,
+    },
+  )
+  return "Hello, world!"
+```
+
+## Add a model
+
+Click **Add model**, then choose one:
+
+- **Set prices**: type the prices.
+- **Copy from existing model**: pick a provider and model. Its prices and custom rates fill in, ready to edit.
+  - Saved as is, the new model stays linked: it follows the other model's prices when they change.
+  - Change any price and it saves your own prices instead. That is a custom price for a model Opik knows, or a new
+    model otherwise.
+
+## Batch update
+
+**Batch update** takes a file or pasted text, previews every change, and saves only when you confirm. Models not in
+the file keep their prices. It reads three formats:
+
+- **CSV**, with the columns Export writes: `model`, `provider`, `type`, `priced_like`, `input_price_per_1m`,
+  `output_price_per_1m`, `cache_read_price_per_1m`, `cache_write_price_per_1m`, `note`, `last_updated_at`,
+  `custom_rates` and `custom_rate_units`. Rates are `key=rate/per; key=rate/per`, like `web_search_requests=9/1000`. Units are
+  `key=unit; key=unit`, like `clip_minutes=minute`. Rows typed `Default` are skipped.
+- **JSON** as Export writes it: a list of rows, with `custom_rates` as `{ "field_key", "rate", "rate_per", "unit" }`.
+- **LiteLLM JSON**: an object of models with LiteLLM's keys (`input_cost_per_token`, `output_cost_per_token`,
+  `cache_read_input_token_cost`, `cache_creation_input_token_cost`). These keys become rates on built-in fields:
+  - `input_cost_per_character` → input characters;
+  - `output_cost_per_second` and `output_cost_per_video_per_second` → video seconds;
+  - `input_cost_per_audio_token` and `output_cost_per_audio_token` → audio tokens;
+  - `output_cost_per_reasoning_token` → reasoning tokens.
+
+  Any other cost key gets a warning in the preview, because Opik can't price it.
+
+A unit can be written in any letter case, singular or plural. It's saved singular.
+
+## Limits
+
+- 50 custom fields per organization.
+- 20 custom rates per model.
+- A rate is at most 1,000,000, with at most 10 decimals.
+- A usage key is up to 100 letters, digits and underscores, in parts joined by dots.
+
+## History and export
+
+- **History** lists every saved version of the price list, who saved it, and what changed.
+- **Export** downloads the list as CSV or JSON. Its `type` column keeps the words `Default`, `Override`, `Custom` and
+  `Alias`, so older files still upload.
+
+## Upload prices with an AI agent
+
+The `opik-price` skill reads a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), maps it to
+Opik's prices, shows a preview, and saves only after you confirm. Install it in Claude Code, Codex or Cursor:
+
+```bash
+npx skills add comet-ml/opik-skills --skill opik-price
+```
+
+The skill needs an Opik API key of an organization admin.
+
+## Next steps
+
+1. [Track costs](/tracing/advanced/cost_tracking) on spans, traces and projects, or set a span's cost yourself
+2. [Log traces](/tracing/advanced/log_traces) with the model, provider and usage Opik needs to price them
+3. [Build a dashboard](/tracing/dashboards/dashboards) to follow spending over time

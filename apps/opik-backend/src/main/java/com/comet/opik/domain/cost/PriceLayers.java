@@ -82,7 +82,7 @@ public final class PriceLayers {
         return new PriceLayers(Origin.ORGANIZATION, organizationId, listVersion, rows, fields);
     }
 
-    /** The organization's priced field for a usage key, matched exactly, as span usage keys are. */
+    /** The organization's priced field for a key, matched exactly: a row's rate names its field as it was saved. */
     @Nullable ModelPriceField field(@NonNull String fieldKey) {
         return fieldsByKey.get(fieldKey);
     }

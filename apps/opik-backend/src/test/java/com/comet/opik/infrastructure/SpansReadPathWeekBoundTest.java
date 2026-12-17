@@ -58,6 +58,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -242,6 +243,33 @@ class SpansReadPathWeekBoundTest {
         var actual = spanResourceClient.getById(span.id(), WORKSPACE_NAME, API_KEY);
         assertThat(actual.tags()).as("tags of %s (id_at %s)", span.id(), idAt).containsExactly("week-bound");
         assertThat(actual.name()).as("name of %s (id_at %s)", span.id(), idAt).isEqualTo(span.name());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("farFutureAndPastCeilingIdAts")
+    void batchUsageUpdateRepricesTheSpan(Instant idAt) {
+        // The batch reads each span's stored model to price it, so a missed read leaves the cost as it was.
+        var span = newSpan(idAt, ID_GENERATOR.generateId()).toBuilder()
+                .model("gpt-4o")
+                .provider("openai")
+                .usage(Map.of("prompt_tokens", 1_000_000, "completion_tokens", 100_000))
+                .metadata(null)
+                .totalEstimatedCost(null)
+                .build();
+        spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+        spanResourceClient.batchUpdateSpans(SpanBatchUpdate.builder()
+                .ids(Set.of(span.id()))
+                .update(SpanUpdate.builder()
+                        .traceId(span.traceId())
+                        .usage(Map.of("prompt_tokens", 1_000_000, "completion_tokens", 1_000_000))
+                        .build())
+                .build(), API_KEY, WORKSPACE_NAME);
+
+        var actual = spanResourceClient.getById(span.id(), WORKSPACE_NAME, API_KEY);
+        // gpt-4o's built-in $2.50 input and $10 output per 1M
+        assertThat(actual.totalEstimatedCost()).as("cost of %s (id_at %s)", span.id(), idAt)
+                .isEqualByComparingTo("12.5");
     }
 
     @Test

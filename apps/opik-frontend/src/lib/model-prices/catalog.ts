@@ -4,10 +4,12 @@ import type {
   ModelPriceCatalog,
   ModelPriceCatalogEntry,
   ModelPriceList,
+  ModelPriceRate,
   ModelPriceRates,
   ModelPriceRow,
   ModelPriceRowRef,
   PriceField,
+  PricedFieldUnit,
 } from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 import {
@@ -38,11 +40,13 @@ export const CATALOG_TYPE_LABELS: Record<CatalogType, string> = {
 export const isCatalogType = (type: string): type is CatalogType =>
   Object.prototype.hasOwnProperty.call(CATALOG_TYPE_LABELS, type);
 
+export const CUSTOM_LABEL = "Custom";
+
 export const PRICE_FROM_LABELS: Record<CatalogType, string> = {
   default: "Opik",
-  override: "Your price",
-  custom: "Your model",
-  alias: "Same as another model",
+  override: CUSTOM_LABEL,
+  custom: CUSTOM_LABEL,
+  alias: CUSTOM_LABEL,
 };
 
 // The catalog comes from the backend, which can be newer than this page, so a
@@ -53,7 +57,7 @@ export const catalogTypeLabel = (type: string): string =>
     : type.charAt(0).toUpperCase() + type.slice(1);
 
 export const NOT_DEFAULT_TYPE = "not_default";
-export const NOT_DEFAULT_LABEL = "Your organization's";
+export const NOT_DEFAULT_LABEL = CUSTOM_LABEL;
 
 export interface CatalogEntry {
   key: string;
@@ -66,6 +70,10 @@ export interface CatalogEntry {
   prices: Partial<Record<PriceField, string>>;
   aliasPrices?: Partial<Record<PriceField, string>>;
   pricedBy?: ModelPriceRowRef;
+  // The type of the row that prices this default, which the page shows it as.
+  pricedByType?: CatalogType;
+  // Set for a model Opik bills per second of video or per character, never by its tokens.
+  billedPer?: PricedFieldUnit;
   shadowsBuiltIn?: boolean;
   lastUpdatedAt?: string;
 }
@@ -154,6 +162,28 @@ const builtInPriceOf = (
       }
     : undefined;
 
+// The modes the backend bills with its per-second and per-character calculators, once the price file gives such a
+// price. The catalog doesn't send that price, but a built-in price of one of these with no token price has it.
+const BILLED_PER_MODE: Record<string, PricedFieldUnit> = {
+  video_generation: "second",
+  audio_speech: "character",
+};
+
+const billedPerOf = (
+  entry: ModelPriceCatalogEntry,
+): PricedFieldUnit | undefined => {
+  const unit =
+    entry.mode &&
+    Object.prototype.hasOwnProperty.call(BILLED_PER_MODE, entry.mode)
+      ? BILLED_PER_MODE[entry.mode]
+      : undefined;
+  const builtIn = entry.built_in;
+  if (!unit || !builtIn) return undefined;
+  return PRICE_FIELDS.some((field) => Number(builtIn[field]) > 0)
+    ? undefined
+    : unit;
+};
+
 export const builtInsOf = (entries: CatalogEntry[]): BuiltInPrice[] =>
   entries.flatMap((entry) => (entry.builtIn ? [entry.builtIn] : []));
 
@@ -163,6 +193,7 @@ export const catalogEntriesOf = (
   const catalog = entries.map((entry): CatalogEntry => {
     const row = entry.row ?? undefined;
     const identity = identityOf(entry);
+    const billedPer = billedPerOf(entry);
     return {
       // Keyed by model and provider, not by row, so a default that gets
       // overridden keeps its table row (and focus) instead of remounting.
@@ -176,14 +207,23 @@ export const catalogEntriesOf = (
       prices: pricesOf(entry.prices),
       ...(entry.alias_prices && { aliasPrices: pricesOf(entry.alias_prices) }),
       ...(entry.priced_by && { pricedBy: entry.priced_by }),
+      ...(billedPer && { billedPer }),
       lastUpdatedAt: row?.last_updated_at ?? row?.created_at ?? undefined,
     };
   });
   const builtInOfRow = builtInLookup(builtInsOf(catalog));
+  const rowTypes = new Map(
+    catalog.flatMap((entry) =>
+      entry.row ? [[identityOf(entry.row), entry.type] as const] : [],
+    ),
+  );
   catalog.forEach((entry) => {
     if (entry.row?.kind === "alias" && builtInOfRow(entry.row)) {
       entry.shadowsBuiltIn = true;
     }
+    const pricedByType =
+      entry.pricedBy && rowTypes.get(identityOf(entry.pricedBy));
+    if (pricedByType) entry.pricedByType = pricedByType;
   });
   return catalog;
 };
@@ -210,43 +250,87 @@ export interface AppliedRate {
   viaAlias: boolean;
 }
 
-// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
-// alias those of its target, so the rate is looked up there rather than on the entry's own row.
-export const appliedRateLookup = (entries: CatalogEntry[]) => {
+type AliasTarget = NonNullable<ModelPriceRow["alias_of"]>;
+
+const pricedLookup = (entries: CatalogEntry[]) => {
   const priced = entries.filter((entry) => entry.row?.kind !== "alias");
   const byIdentity = new Map(priced.map((entry) => [identityOf(entry), entry]));
-  // An alias that leaves the target's provider to the span falls back, as the backend's resolveAliasTarget does, to the
-  // one provider pricing the target under its exact name when the span's provider doesn't price it.
-  const targetOf = (
-    entry: CatalogEntry,
-    target: NonNullable<ModelPriceRow["alias_of"]>,
-  ) => {
-    const named = byIdentity.get(
-      identityOf({
-        model: target.model,
-        provider: target.provider || entry.provider,
-      }),
-    );
-    if (named || target.provider) return named;
+  const aliases = new Map(
+    entries
+      .filter((entry) => entry.row?.kind === "alias")
+      .map((entry) => [identityOf(entry), entry]),
+  );
+  // As the backend's resolveAliasTarget: the target on its provider, else an Any provider row of it, else, when the
+  // alias leaves the provider to the span, the one provider pricing the target under its exact name.
+  const targetOf = (provider: string, target: AliasTarget) => {
+    const found =
+      byIdentity.get(
+        identityOf({
+          model: target.model,
+          provider: target.provider || provider,
+        }),
+      ) ?? byIdentity.get(identityOf({ model: target.model, provider: "" }));
+    if (found || target.provider) return found;
     const pricing = priced.filter(
       (candidate) => candidate.model === target.model,
     );
     return pricing.length === 1 ? pricing[0] : undefined;
   };
-  const ratesOf = (entry?: CatalogEntry) => {
+  // The backend follows one alias at most, so a model reached through an alias bills nothing of another alias that
+  // prices it.
+  const ratesOf = (
+    entry?: CatalogEntry,
+    followsAlias = true,
+  ): ModelPriceRate[] => {
     if (entry?.row) return entry.row.custom_rates ?? [];
-    if (entry?.pricedBy) {
-      return (
-        byIdentity.get(identityOf(entry.pricedBy))?.row?.custom_rates ?? []
-      );
-    }
-    return [];
+    if (!entry?.pricedBy) return [];
+    const pricer = byIdentity.get(identityOf(entry.pricedBy));
+    if (pricer) return pricer.row?.custom_rates ?? [];
+    const alias = followsAlias
+      ? aliases.get(identityOf(entry.pricedBy))?.row?.alias_of
+      : undefined;
+    return alias ? ratesOf(targetOf(entry.provider, alias), false) : [];
   };
+  return { targetOf, ratesOf };
+};
+
+// A dated name, or a model an Any provider row prices, bills the custom rates of the row that prices it, and an
+// alias those of its target, so the rate is looked up there rather than on the entry's own row.
+export const appliedRateLookup = (entries: CatalogEntry[]) => {
+  const { targetOf, ratesOf } = pricedLookup(entries);
   return (entry: CatalogEntry, fieldKey: string): AppliedRate | undefined => {
     const target = entry.row?.kind === "alias" ? entry.row.alias_of : undefined;
-    const rates = target ? ratesOf(targetOf(entry, target)) : ratesOf(entry);
+    const rates = target
+      ? ratesOf(targetOf(entry.provider, target), false)
+      : ratesOf(entry);
     const rate = rates.find((applied) => applied.field_key === fieldKey)?.rate;
     return rate === undefined ? undefined : { rate, viaAlias: Boolean(target) };
+  };
+};
+
+export interface CopySource {
+  // The row the prices come from, so the same row found again, under another spelling or own provider, is one source.
+  from: string;
+  prices: Partial<Record<PriceField, string>>;
+  rates: ModelPriceRate[];
+}
+
+export type CopySourceOf = (
+  target: AliasTarget,
+  provider: string,
+) => CopySource | undefined;
+
+// The prices a model on the given provider would bill as an alias of the target: the ones a copy of it starts from.
+// A target one of the organization's aliases prices bills its built-in price there, as the backend follows one alias.
+export const copySourceLookup = (entries: CatalogEntry[]): CopySourceOf => {
+  const { targetOf, ratesOf } = pricedLookup(entries);
+  return (target, provider) => {
+    const source = target.model.trim() ? targetOf(provider, target) : undefined;
+    if (!source) return undefined;
+    const from = identityOf(source);
+    return source.pricedByType === "alias"
+      ? { from, prices: effectivePrices(source.builtIn, undefined), rates: [] }
+      : { from, prices: source.prices, rates: ratesOf(source, false) };
   };
 };
 
@@ -257,6 +341,12 @@ export const ANY_PROVIDER_LABEL = "Any provider";
 
 export const describePricedBy = ({ model, provider }: ModelPriceRowRef) =>
   `Priced by your row ${model} (${provider || ANY_PROVIDER_LABEL})`;
+
+// A default one of the organization's rows prices is listed, and filtered, as that row's type.
+export const priceFromTypeOf = (
+  entry: Pick<CatalogEntry, "type" | "pricedBy" | "pricedByType">,
+): CatalogType =>
+  entry.pricedBy && entry.pricedByType ? entry.pricedByType : entry.type;
 
 // A default whose spans one of the organization's rows prices counts as not
 // default: it shows the organization's rates.
@@ -282,14 +372,15 @@ export interface CatalogFilter {
 // Filters saved in a link or a browser can name a type by any label it has had, and the names the page shows now.
 const TYPE_BY_LABEL: Record<string, string> = {
   default: "default",
+  opik: "default",
   override: "override",
+  "your price": "override",
   custom: "custom",
+  "your model": "custom",
   alias: "alias",
+  "same as another model": "alias",
   "not default": NOT_DEFAULT_TYPE,
-  [NOT_DEFAULT_LABEL.toLowerCase()]: NOT_DEFAULT_TYPE,
-  ...Object.fromEntries(
-    CATALOG_TYPES.map((type) => [PRICE_FROM_LABELS[type].toLowerCase(), type]),
-  ),
+  "your organization's": NOT_DEFAULT_TYPE,
 };
 
 const PRICE_FILTER_FIELDS: Record<string, PriceField> = {
@@ -299,7 +390,7 @@ const PRICE_FILTER_FIELDS: Record<string, PriceField> = {
 
 const textOf = (entry: CatalogEntry, field: string): string | undefined => {
   if (field === "provider") return entry.provider;
-  if (field === "type") return entry.type;
+  if (field === "type") return priceFromTypeOf(entry);
   return undefined;
 };
 
@@ -415,12 +506,50 @@ export const filterCatalog = (
 const defaultsLast = (entry: CatalogEntry) =>
   entry.type === "default" ? 1 : 0;
 
+export const SORTABLE_PRICE_COLUMNS = Object.keys(PRICE_FILTER_FIELDS);
+
+// The price the table shows for the entry: an alias shows its target's, and a model billed per second or per
+// character none.
+const shownPriceOf = (entry: CatalogEntry, field: PriceField) => {
+  if (entry.row?.kind === "alias") return entry.aliasPrices?.[field];
+  return entry.billedPer ? undefined : entry.prices[field];
+};
+
+const byName = (left: CatalogEntry, right: CatalogEntry) =>
+  left.model.localeCompare(right.model, undefined, { sensitivity: "base" }) ||
+  left.provider.localeCompare(right.provider);
+
+const sortByPrice = (
+  entries: CatalogEntry[],
+  field: PriceField,
+  sign: number,
+): CatalogEntry[] => {
+  const priceOf = (entry: CatalogEntry) => {
+    const price = shownPriceOf(entry, field);
+    return price ? Number(price) : undefined;
+  };
+  return [...entries].sort((left, right) => {
+    const leftPrice = priceOf(left);
+    const rightPrice = priceOf(right);
+    if (leftPrice === undefined || rightPrice === undefined) {
+      return (
+        Number(leftPrice === undefined) - Number(rightPrice === undefined) ||
+        byName(left, right)
+      );
+    }
+    return sign * (leftPrice - rightPrice) || byName(left, right);
+  });
+};
+
 export const sortCatalog = (
   entries: CatalogEntry[],
   direction: "asc" | "desc",
   search?: string,
+  column = "model",
 ): CatalogEntry[] => {
   const sign = direction === "asc" ? 1 : -1;
+  const priceField = PRICE_FILTER_FIELDS[column];
+  if (priceField) return sortByPrice(entries, priceField, sign);
   const needle = (search ?? "").trim().toLowerCase();
   return [...entries].sort(
     (left, right) =>

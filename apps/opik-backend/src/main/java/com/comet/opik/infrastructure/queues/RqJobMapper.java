@@ -28,6 +28,8 @@ interface RqJobMapper {
     @Mapping(target = "enqueuedAt", source = "message.enqueuedAt", qualifiedByName = "instantToRqTimestamp")
     @Mapping(target = "description", source = "description")
     @Mapping(target = "timeout", source = "message.timeoutInSec")
+    @Mapping(target = "resultTtl", source = "message.resultTtlInSec")
+    @Mapping(target = "failureTtl", source = "message.failureTtlInSec")
     RqJobHash toHash(@NonNull QueueMessage message, @NonNull String description, @NonNull String data);
 
     /**
