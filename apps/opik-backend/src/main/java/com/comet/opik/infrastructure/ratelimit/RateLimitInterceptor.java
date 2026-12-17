@@ -11,37 +11,25 @@ import io.opentelemetry.api.metrics.Meter;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import jakarta.inject.Provider;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.HttpMethod;
 import jakarta.ws.rs.Path;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
-import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.hc.core5.http.HttpStatus;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.util.function.Tuple3;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
-import java.time.Duration;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 
 import static com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
 
 @Slf4j
 @RequiredArgsConstructor
 class RateLimitInterceptor implements MethodInterceptor {
-
-    private static final String KEY = "rate-limit:%s-%s";
 
     private static final String WORKSPACE_ID_PLACEHOLDER = ":{workspaceId}";
     private static final String API_KEY_PLACEHOLDER = ":{apiKey}";
@@ -59,9 +47,9 @@ class RateLimitInterceptor implements MethodInterceptor {
             .build();
 
     private final Provider<RequestContext> requestContext;
-    private final Provider<RateLimitService> rateLimitService;
     private final RateLimitConfig rateLimitConfig;
     private final Provider<HttpServletRequest> httpRequest;
+    private final RateLimitEnforcer rateLimitEnforcer;
 
     @Override
     public Object invoke(MethodInvocation invocation) throws Throwable {
@@ -76,22 +64,8 @@ class RateLimitInterceptor implements MethodInterceptor {
 
         RateLimited rateLimit = method.getAnnotation(RateLimited.class);
 
-        Map<String, LimitConfig> limits = new HashMap<>();
-
-        // Check if the workspace limit should be affected
-        if (rateLimit.shouldAffectWorkspaceLimit()) {
-            LimitConfig workspaceLimit = getLimitOrDefault(requestContext.get().getWorkspaceId(),
-                    rateLimitConfig.getWorkspaceLimit());
-            String key = KEY.formatted(RateLimited.WORKSPACE_EVENTS, requestContext.get().getWorkspaceId());
-            limits.put(key, workspaceLimit);
-        }
-
-        // Check events bucket
-        if (rateLimit.shouldAffectUserGeneralLimit()) {
-            LimitConfig generalLimit = rateLimitConfig.getGeneralLimit();
-            String key = KEY.formatted(RateLimited.GENERAL_EVENTS, getRateLimitPrincipal());
-            limits.put(key, generalLimit);
-        }
+        Map<String, LimitConfig> limits = rateLimitEnforcer.defaultLimits(rateLimit.shouldAffectWorkspaceLimit(),
+                rateLimit.shouldAffectUserGeneralLimit());
 
         for (var limit : rateLimit.value()) {
             String bucketName = getBucketName(limit);
@@ -112,7 +86,7 @@ class RateLimitInterceptor implements MethodInterceptor {
 
         long events = body instanceof RateEventContainer container ? container.eventCount() : 1;
 
-        verifyRateLimit(events, limits);
+        rateLimitEnforcer.verify(events, limits);
 
         // Extract HTTP route and method for metric tagging
         String httpRoute = extractHttpRoute(invocation);
@@ -127,29 +101,8 @@ class RateLimitInterceptor implements MethodInterceptor {
 
             return result;
         } finally {
-            setLimitHeaders(limits, null);
+            rateLimitEnforcer.setLimitHeaders(limits, null);
         }
-    }
-
-    /**
-     * Api key is not present in CIPX device token auth flow.
-     * Rate limiting should be bucketed by device id in that case.
-     */
-    private String getRateLimitPrincipal() {
-        String cipxDeviceId = requestContext.get().getCipxDeviceId();
-        if (StringUtils.isNoneBlank(cipxDeviceId)) {
-            return cipxDeviceId;
-        }
-        return getApiKeyDigest();
-    }
-
-    /**
-     * Bucket names carry a SHA-256 digest of the caller's credential: equal credentials still share a bucket.
-     * A caller without one keeps the bucket it had before.
-     */
-    private String getApiKeyDigest() {
-        String apiKey = requestContext.get().getApiKey();
-        return apiKey == null ? null : DigestUtils.sha256Hex(apiKey);
     }
 
     private String replaceLimitVariables(String limit) {
@@ -158,7 +111,7 @@ class RateLimitInterceptor implements MethodInterceptor {
             result = result.replace(WORKSPACE_ID_PLACEHOLDER, requestContext.get().getWorkspaceId());
         }
         if (result.contains(API_KEY_PLACEHOLDER)) {
-            result = result.replace(API_KEY_PLACEHOLDER, getApiKeyDigest());
+            result = result.replace(API_KEY_PLACEHOLDER, rateLimitEnforcer.apiKeyDigest());
         }
         if (result.contains(CLIENT_IP_PLACEHOLDER)) {
             result = result.replace(CLIENT_IP_PLACEHOLDER, getClientIp());
@@ -197,69 +150,8 @@ class RateLimitInterceptor implements MethodInterceptor {
         return request.getRemoteAddr();
     }
 
-    private LimitConfig getLimitOrDefault(String bucket, LimitConfig defaultLimit) {
-        return Optional.ofNullable(rateLimitConfig.getCustomLimits())
-                .map(limitConfigs -> limitConfigs.get(bucket))
-                .orElse(defaultLimit);
-    }
-
     private boolean containsPlacedHolder(String limit) {
         return limit.contains("{") && limit.contains("}");
-    }
-
-    private void verifyRateLimit(long events, Map<String, LimitConfig> limitConfigs) {
-
-        // Check if the rate limit is exceeded
-        limitConfigs.forEach((bucket, limitConfig) -> {
-            Boolean limitExceeded = rateLimitService.get()
-                    .isLimitExceeded(events, bucket, limitConfig)
-                    .block();
-
-            if (Boolean.TRUE.equals(limitExceeded)) {
-                setLimitHeaders(limitConfigs, limitConfig);
-                throw new ClientErrorException("Too Many Requests: %s".formatted(limitConfig.errorMessage()),
-                        HttpStatus.SC_TOO_MANY_REQUESTS);
-            }
-        });
-    }
-
-    private void setLimitHeaders(Map<String, LimitConfig> limitConfigs, LimitConfig limitExceededConfig) {
-
-        List<Tuple3<Long, Long, LimitConfig>> limits = Flux.fromIterable(limitConfigs.entrySet())
-                .flatMap(entry -> Mono.zip(
-                        rateLimitService.get().getRemainingTTL(entry.getKey(), entry.getValue()),
-                        rateLimitService.get().availableEvents(entry.getKey(), entry.getValue()),
-                        Mono.just(entry.getValue())))
-                .collectList()
-                .block();
-
-        limits.forEach(tuple -> {
-            var ttl = tuple.getT1();
-            var remainingLimit = tuple.getT2();
-            var limitConfig = tuple.getT3();
-
-            Optional.ofNullable(limitExceededConfig)
-                    .filter(config -> config.equals(limitConfig))
-                    .ifPresent(config -> requestContext.get().getHeaders()
-                            .put(RequestContext.RATE_LIMIT_RESET,
-                                    List.of(String.valueOf(Math.max(Duration.ofMillis(ttl).toSeconds(), 1)))));
-
-            requestContext.get().getHeaders().put(RequestContext.LIMIT.formatted(limitConfig.headerName()),
-                    List.of(limitConfig.userFacingBucketName()));
-
-            try {
-                requestContext.get().getHeaders().put(
-                        RequestContext.LIMIT_REMAINING_TTL.formatted(limitConfig.headerName()),
-                        List.of("" + ttl));
-
-                requestContext.get().getHeaders().put(
-                        RequestContext.REMAINING_LIMIT.formatted(limitConfig.headerName()),
-                        List.of("" + remainingLimit));
-
-            } catch (Exception e) {
-                log.error("Error setting rate limit headers", e);
-            }
-        });
     }
 
     private Object getParameters(MethodInvocation method) {

@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure.otlp;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.ratelimit.RateLimitEnforcer;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
 import com.google.inject.Key;
@@ -20,6 +21,7 @@ import jakarta.ws.rs.WebApplicationException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.hc.core5.http.HttpStatus;
 
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,7 @@ import java.util.Map;
 class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
 
     private final @NonNull OpenTelemetryService openTelemetryService;
+    private final @NonNull RateLimitEnforcer rateLimitEnforcer;
 
     @Override
     public void export(ExportTraceServiceRequest request,
@@ -56,6 +59,7 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
+            rateLimitEnforcer.enforce(OpenTelemetryService.countSpans(request));
             openTelemetryService
                     .parseAndStoreSpans(request, fallbackProjectName)
                     .transform(Offload::subscribeOnOriginal)
@@ -68,16 +72,24 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
                                 responseObserver.onNext(ExportTraceServiceResponse.getDefaultInstance());
                                 responseObserver.onCompleted();
                             },
-                            exception -> responseObserver.onError(toStatusException(exception)));
+                            exception -> responseObserver.onError(toStatusException(exception, context)));
         } catch (RuntimeException exception) {
-            responseObserver.onError(toStatusException(exception));
+            responseObserver.onError(toStatusException(exception, context));
         }
     }
 
-    private static StatusRuntimeException toStatusException(Throwable exception) {
+    /**
+     * A 429 from the rate limit carries {@code RateLimit-Reset} in the request context, which becomes the
+     * {@code RetryInfo} delay.
+     */
+    private static StatusRuntimeException toStatusException(Throwable exception, RequestContext context) {
         if (exception instanceof WebApplicationException webApplicationException) {
             int httpStatus = webApplicationException.getResponse().getStatus();
             log.warn("Rejected spans batch via OpenTelemetry gRPC with HTTP status '{}'", httpStatus);
+            var retryAfter = context.getHeaders().get(RequestContext.RATE_LIMIT_RESET);
+            if (httpStatus == HttpStatus.SC_TOO_MANY_REQUESTS && retryAfter != null && !retryAfter.isEmpty()) {
+                return OtlpRetryInfo.unavailable(exception.getMessage(), Long.parseLong(retryAfter.getFirst()));
+            }
             return OtlpGrpcStatus.fromHttpStatus(httpStatus)
                     .withDescription(exception.getMessage())
                     .asRuntimeException();

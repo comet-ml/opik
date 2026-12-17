@@ -79,9 +79,10 @@ public class OpenTelemetryResource {
      * The endpoint can't require it, since a caller allowed to log but not annotate still stores its spans, so only a
      * request carrying scores is checked: the check is another authentication call. Checked on the request thread,
      * as authenticating sets the request context. A check that fails stores the spans without the scores rather
-     * than failing the export, which would lose the spans too.
+     * than failing the export, which would lose the spans too. The OTLP gRPC entry point checks its calls here too.
      */
-    private boolean mayStoreScores(ExportTraceServiceRequest traceRequest, HttpHeaders headers, UriInfo uriInfo,
+    public static boolean mayStoreScores(@NonNull RequestAuthenticator authenticator,
+            @NonNull ExportTraceServiceRequest traceRequest, @NonNull HttpHeaders headers, @NonNull UriInfo uriInfo,
             String workspaceId) {
         if (!OpenTelemetryEventsMapper.carriesFeedbackScores(traceRequest)) {
             return true;
@@ -117,7 +118,7 @@ public class OpenTelemetryResource {
 
         log.info("Received spans batch via OpenTelemetry in workspaceId '{}'", workspaceId);
 
-        boolean storeScores = mayStoreScores(traceRequest, headers, uriInfo, workspaceId);
+        boolean storeScores = mayStoreScores(authenticator, traceRequest, headers, uriInfo, workspaceId);
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName, storeScores)

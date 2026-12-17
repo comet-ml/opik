@@ -73,8 +73,8 @@ class RateLimitInterceptorTest {
 
     @BeforeEach
     void setUp() {
-        interceptor = new RateLimitInterceptor(requestContextProvider, rateLimitServiceProvider, rateLimitConfig,
-                httpServletRequestProvider);
+        interceptor = new RateLimitInterceptor(requestContextProvider, rateLimitConfig, httpServletRequestProvider,
+                new RateLimitEnforcer(requestContextProvider, rateLimitServiceProvider, rateLimitConfig));
     }
 
     @Nested
