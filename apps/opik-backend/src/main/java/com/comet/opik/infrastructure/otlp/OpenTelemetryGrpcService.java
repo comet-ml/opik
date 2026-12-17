@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.otlp;
 
+import com.comet.opik.api.resources.v1.priv.OpenTelemetryResource;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.ContextInfoHolder;
@@ -55,7 +56,8 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
      * The path of the HTTP endpoint. Authorizing the call for it applies the same permission and public-endpoint rules
      * as the HTTP endpoint, whichever transport the spans come in on.
      */
-    private static final String TRACES_PATH = "/v1/private/otel/v1/traces";
+    private static final String TRACES_PATH = "%s%s".formatted(OpenTelemetryResource.RESOURCE_PATH,
+            OpenTelemetryResource.TRACES_PATH);
     private static final FixedPathUriInfo TRACES_URI_INFO = new FixedPathUriInfo(TRACES_PATH);
 
     private final @NonNull RequestAuthenticator requestAuthenticator;
@@ -115,7 +117,7 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
                         userName, workspaceId))
                 .block();
 
-        log.info("Stored '{}' spans via OpenTelemetry gRPC in workspaceId '{}'", stored, workspaceId);
+        log.info("Stored spans via OpenTelemetry gRPC in workspaceId '{}', count '{}'", workspaceId, stored);
     }
 
     /**

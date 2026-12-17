@@ -29,6 +29,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.protobuf.ByteString;
 import com.redis.testcontainers.RedisContainer;
+import io.grpc.CallOptions;
+import io.grpc.ClientCall;
 import io.grpc.Grpc;
 import io.grpc.InsecureChannelCredentials;
 import io.grpc.ManagedChannel;
@@ -46,6 +48,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.RandomUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -121,7 +124,9 @@ class OpenTelemetryGrpcServiceTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         CustomConfig.builder().key("otlpGrpc.enabled").value("true").build(),
-                        CustomConfig.builder().key("otlpGrpc.port").value(String.valueOf(grpcPort)).build()))
+                        CustomConfig.builder().key("otlpGrpc.port").value(String.valueOf(grpcPort)).build(),
+                        // One permit, so a single held call fills the server; the tests run one at a time
+                        CustomConfig.builder().key("otlpGrpc.maxConcurrentExports").value("1").build()))
                 .build());
     }
 
@@ -236,6 +241,43 @@ class OpenTelemetryGrpcServiceTest {
 
         assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.PERMISSION_DENIED);
         assertThat(actual.getStatus().getDescription()).isEqualTo(NOT_ALLOWED_TO_ACCESS_WORKSPACE);
+    }
+
+    @Test
+    @DisplayName("answers RESOURCE_EXHAUSTED to a call over the concurrent exports limit, and admits calls once it frees")
+    void exportOverConcurrencyLimitIsResourceExhausted() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
+        var span = Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                .build();
+
+        // Sends the headers but never the message, so the call holds the only permit until it is cancelled
+        var heldCall = channel.newCall(TraceServiceGrpc.getExportMethod(), CallOptions.DEFAULT);
+        heldCall.start(new ClientCall.Listener<>() {
+        }, new Metadata());
+        heldCall.request(1);
+
+        try {
+            Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
+                var actual = catchThrowableOfType(StatusRuntimeException.class,
+                        () -> stub(apiKey, workspaceName, projectName).export(request(List.of(span))));
+                assertThat(actual).isNotNull();
+                assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED);
+            });
+        } finally {
+            heldCall.cancel("test done", null);
+        }
+
+        Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
+                stub(apiKey, workspaceName, projectName).export(request(List.of(span))))
+                .isEqualTo(ExportTraceServiceResponse.getDefaultInstance()));
     }
 
     private StatusRuntimeException exportExpectingFailure(String apiKey, String workspaceName) {

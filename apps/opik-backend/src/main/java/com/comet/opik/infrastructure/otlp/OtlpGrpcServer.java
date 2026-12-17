@@ -30,9 +30,10 @@ import java.util.concurrent.TimeUnit;
  * Runs the OTLP gRPC server on its own port when {@code otlpGrpc.enabled} is set. Plaintext HTTP/2: TLS ends at the
  * ingress or load balancer in front, as for the HTTP connector.
  * <p>
- * Calls run on a fixed pool of {@code otlpGrpc.maxConcurrentExports} virtual threads, the entry point's own pool, which
- * blocks while the span chain runs on {@code Offload.virtualThreads()}, as a resource method does
- * on a Jetty thread. The largest message is {@code jacksonConfig.maxRequestSizeBytes}, the HTTP endpoint's limit.
+ * {@link ExportAdmissionInterceptor} admits at most {@code otlpGrpc.maxConcurrentExports} calls at once and rejects the
+ * rest with {@code RESOURCE_EXHAUSTED}, so nothing queues. Admitted calls run on virtual threads, the entry point's own
+ * executor, which blocks while the span chain runs on {@code Offload.virtualThreads()}, as a resource method does on a
+ * Jetty thread. The largest message is {@code jacksonConfig.maxRequestSizeBytes}, the HTTP endpoint's limit.
  */
 @Slf4j
 @Singleton
@@ -61,8 +62,7 @@ public class OtlpGrpcServer implements Managed {
             log.info("OTLP gRPC server disabled");
             return;
         }
-        executor = Executors.newFixedThreadPool(config.getMaxConcurrentExports(),
-                Thread.ofVirtual().name("otlp-grpc-", 0).factory());
+        executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("otlp-grpc-", 0).factory());
         ServerInterceptor captureMetadata = new ServerInterceptor() {
             @Override
             public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call,
@@ -76,7 +76,8 @@ public class OtlpGrpcServer implements Managed {
             server = Grpc.newServerBuilderForPort(config.getPort(), InsecureServerCredentials.create())
                     .executor(executor)
                     .maxInboundMessageSize(maxMessageSize)
-                    .addService(ServerInterceptors.intercept(traceService, captureMetadata))
+                    .addService(ServerInterceptors.intercept(traceService, captureMetadata,
+                            new ExportAdmissionInterceptor(config.getMaxConcurrentExports())))
                     .build()
                     .start();
         } catch (IOException exception) {
@@ -95,7 +96,7 @@ public class OtlpGrpcServer implements Managed {
         long timeoutMillis = config.getShutdownTimeout().toMilliseconds();
         server.shutdown();
         if (!server.awaitTermination(timeoutMillis, TimeUnit.MILLISECONDS)) {
-            log.warn("OTLP gRPC server did not finish in-flight exports within '{}' ms, cancelling them",
+            log.warn("OTLP gRPC server did not finish in-flight exports in time, cancelling them, timeout '{}' ms",
                     timeoutMillis);
             server.shutdownNow();
             server.awaitTermination(timeoutMillis, TimeUnit.MILLISECONDS);
