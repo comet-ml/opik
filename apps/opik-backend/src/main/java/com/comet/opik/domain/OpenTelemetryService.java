@@ -27,6 +27,7 @@ import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import jakarta.ws.rs.ServiceUnavailableException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -80,6 +81,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private static final int MAX_LOGGED_PROJECT_NAMES = 10;
     private static final int MAX_LOGGED_SKIPPED_PROJECT_NAME_LENGTH = 300;
     private static final String OTEL_METRICS_SCOPE = "opik.otel";
+    private static final String THREAD_TAGS_FAILED = "Failed to add the thread tags, send the request again";
     private static final Meter METER = GlobalOpenTelemetry.get().getMeter(OTEL_METRICS_SCOPE);
     private static final AttributeKey<String> OPERATION_KEY = AttributeKey.stringKey("operation");
     private static final LongCounter TRACE_ID_MAPPING_REDIS_ERRORS = METER
@@ -475,7 +477,13 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                                 GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, project.name(), overLimitThreadIds);
                     }
                 })
-                .then();
+                .then()
+                // The spans are stored by now: a 503 is the status exporters retry, a 404 or 500 drops the batch
+                .onErrorMap(error -> {
+                    log.error("Failed to add thread tags, projectName '{}', error '{}'", project.name(),
+                            error.getClass().getSimpleName());
+                    return new ServiceUnavailableException(THREAD_TAGS_FAILED);
+                });
     }
 
     /**

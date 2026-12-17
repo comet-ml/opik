@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.reactivestreams.Publisher;
 import org.stringtemplate.v4.ST;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -30,12 +31,14 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static com.comet.opik.domain.AsyncContextUtils.bindUserNameAndWorkspaceContext;
@@ -63,6 +66,15 @@ public interface TraceThreadDAO {
      * @param traceThreads the threads to write, all in {@code projectId}; a thread with no stored row is skipped
      */
     Mono<Long> saveExisting(UUID projectId, List<TraceThreadModel> traceThreads);
+
+    /**
+     * Adds each thread its own tags in one write, from its latest stored row. A thread that the new tags would take
+     * past {@link TagOperations#MAX_TAGS_PER_ITEM} is left as it is.
+     *
+     * @param tagsByThreadModelId the tags to add, by thread model id, all in {@code projectId}
+     * @return the thread model ids left without the tags because of the limit
+     */
+    Mono<Set<UUID>> addTags(UUID projectId, Map<UUID, Set<String>> tagsByThreadModelId);
 
     Mono<List<TraceThreadModel>> findThreadsByProject(int page, int size, TraceThreadCriteria criteria);
 
@@ -157,6 +169,66 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
                     parseDateTime64BestEffort(tupleElement(item, 3), 6) AS last_updated_at
                 FROM (SELECT arrayJoin(arrayZip(:ids, :statuses, :last_updated_ats)) AS item)
             ) AS new_tt ON tt.id = new_tt.id
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
+    private static final String ADD_TAGS_SQL = """
+            INSERT INTO trace_threads(workspace_id, project_id, thread_id, id, status, created_by, last_updated_by, created_at, last_updated_at, tags, sampling_per_rule, source, environment)
+            SELECT
+                tt.workspace_id,
+                tt.project_id,
+                tt.thread_id,
+                tt.id,
+                tt.status,
+                tt.created_by,
+                tt.last_updated_by,
+                tt.created_at,
+                now64(6),
+                arrayDistinct(arrayConcat(tt.tags, new_tt.tags)),
+                tt.sampling_per_rule,
+                tt.source,
+                tt.environment
+            FROM (
+                SELECT *
+                FROM trace_threads
+                WHERE workspace_id = :workspace_id
+                AND project_id = :project_id
+                AND id IN :ids
+                ORDER BY (workspace_id, project_id, thread_id, id) DESC, last_updated_at DESC
+                LIMIT 1 BY id
+            ) AS tt
+            INNER JOIN (
+                SELECT
+                    tupleElement(item, 1) AS id,
+                    groupArray(tupleElement(item, 2)) AS tags
+                FROM (SELECT arrayJoin(arrayZip(:tag_ids, :tags)) AS item)
+                GROUP BY id
+            ) AS new_tt ON tt.id = new_tt.id
+            WHERE :max_tags >= length(arrayDistinct(arrayConcat(tt.tags, new_tt.tags)))
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
+    private static final String FIND_OVER_TAG_LIMIT_SQL = """
+            SELECT tt.id AS id
+            FROM (
+                SELECT id, tags
+                FROM trace_threads
+                WHERE workspace_id = :workspace_id
+                AND project_id = :project_id
+                AND id IN :ids
+                ORDER BY (workspace_id, project_id, thread_id, id) DESC, last_updated_at DESC
+                LIMIT 1 BY id
+            ) AS tt
+            INNER JOIN (
+                SELECT
+                    tupleElement(item, 1) AS id,
+                    groupArray(tupleElement(item, 2)) AS tags
+                FROM (SELECT arrayJoin(arrayZip(:tag_ids, :tags)) AS item)
+                GROUP BY id
+            ) AS new_tt ON tt.id = new_tt.id
+            WHERE length(arrayDistinct(arrayConcat(tt.tags, new_tt.tags))) > :max_tags
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
@@ -433,6 +505,48 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             return Flux.from(statement.execute())
                     .flatMap(Result::getRowsUpdated)
                     .reduce(0L, Long::sum)
+                    .doFinally(signalType -> endSegment(segment));
+        }));
+    }
+
+    @Override
+    public Mono<Set<UUID>> addTags(@NonNull UUID projectId, @NonNull Map<UUID, Set<String>> tagsByThreadModelId) {
+        if (tagsByThreadModelId.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        // The written rows pass the limit, so the read after the write finds exactly the threads it skipped
+        return executeAddTags(ADD_TAGS_SQL, "add_trace_threads_tags", projectId, tagsByThreadModelId,
+                Result::getRowsUpdated)
+                .thenMany(executeAddTags(FIND_OVER_TAG_LIMIT_SQL, "find_trace_threads_over_tag_limit", projectId,
+                        tagsByThreadModelId,
+                        result -> result.map((row, metadata) -> UUID.fromString(row.get("id", String.class)))))
+                .collect(Collectors.toSet());
+    }
+
+    private <T> Flux<T> executeAddTags(String sql, String queryName, UUID projectId,
+            Map<UUID, Set<String>> tagsByThreadModelId, Function<Result, Publisher<T>> resultMapper) {
+        var tagIds = new ArrayList<String>();
+        var tags = new ArrayList<String>();
+        tagsByThreadModelId.forEach((threadModelId, threadTags) -> threadTags.forEach(tag -> {
+            tagIds.add(threadModelId.toString());
+            tags.add(tag);
+        }));
+        return asyncTemplate.stream(connection -> makeFluxContextAware((userName, workspaceId) -> {
+            var template = getSTWithLogComment(sql, queryName, workspaceId, userName,
+                    "threads_size=%s".formatted(tagsByThreadModelId.size()));
+
+            var statement = connection.createStatement(template.render())
+                    .bind("workspace_id", workspaceId)
+                    .bind("project_id", projectId)
+                    .bind("ids", tagsByThreadModelId.keySet().stream().map(UUID::toString).toArray(String[]::new))
+                    .bind("tag_ids", tagIds.toArray(String[]::new))
+                    .bind("tags", tags.toArray(String[]::new))
+                    .bind("max_tags", TagOperations.MAX_TAGS_PER_ITEM);
+
+            Segment segment = startSegment("Trace Threads", "Clickhouse", queryName);
+
+            return Flux.from(statement.execute())
+                    .flatMap(resultMapper)
                     .doFinally(signalType -> endSegment(segment));
         }));
     }
@@ -832,7 +946,7 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             Segment segment = startSegment("trace_threads", "Clickhouse", "get_logging_source_ids");
 
             return Flux.from(statement.execute())
-                    .flatMap(result -> result.map((row, metadata) -> row.get("id", UUID.class)))
+                    .flatMap(result -> result.map((row, metadata) -> UUID.fromString(row.get("id", String.class))))
                     .collect(Collectors.toSet())
                     .doFinally(signalType -> endSegment(segment));
         }));
