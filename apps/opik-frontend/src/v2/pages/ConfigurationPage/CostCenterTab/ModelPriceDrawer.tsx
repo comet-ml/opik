@@ -1534,17 +1534,26 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     emptyMessage={PROVIDER_EMPTY_MESSAGE}
                     onValueChange={(value) => {
                       resetFeedback();
-                      const next = emptyIfLabel(
-                        value,
-                        SPANS_OWN_PROVIDER_LABEL,
+                      setAliasProvider(
+                        emptyIfLabel(value, SPANS_OWN_PROVIDER_LABEL),
                       );
+                    }}
+                    // Typing keeps the model, so fixing a letter of the provider, or typing it after the model, loses
+                    // nothing. Only a picked provider that doesn't price the model clears it.
+                    onPick={(picked) => {
+                      const target = {
+                        model: aliasModel.trim(),
+                        provider: emptyIfLabel(
+                          picked,
+                          SPANS_OWN_PROVIDER_LABEL,
+                        ).trim(),
+                      };
                       if (
-                        next.trim().toLowerCase() !==
-                        aliasProvider.trim().toLowerCase()
+                        target.model &&
+                        !copySourceFor(target, provider.trim()).key
                       ) {
                         setAliasModel("");
                       }
-                      setAliasProvider(next);
                     }}
                   />
                 )}

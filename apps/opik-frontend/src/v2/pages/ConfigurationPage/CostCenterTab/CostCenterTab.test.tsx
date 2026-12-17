@@ -2403,7 +2403,33 @@ describe("CostCenterTab", () => {
         ).toBeNull();
       });
 
-      it("clears the model to copy and its prices as soon as the provider to copy from changes", async () => {
+      it("keeps the model to copy while a letter of its provider is fixed", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        fireEvent.change(sourceProvider, { target: { value: "opena" } });
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        fireEvent.change(sourceProvider, { target: { value: "openai" } });
+
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+      });
+
+      it("keeps the model to copy when a provider that prices it is picked after it", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o");
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        fireEvent.keyDown(sourceProvider, { key: "o" });
+        fireEvent.change(sourceProvider, { target: { value: "openai" } });
+        fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+      });
+
+      it("clears the model to copy and its prices when a provider that doesn't price it is picked", async () => {
         await startCopy("team-gpt");
         await pickSource("gpt-4o", "openai");
         expect(priceInput("Input")).toHaveValue("2");
