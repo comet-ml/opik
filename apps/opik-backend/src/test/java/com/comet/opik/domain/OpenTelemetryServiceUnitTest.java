@@ -261,7 +261,7 @@ class OpenTelemetryServiceUnitTest {
                                 .addAllSpans(largeResourceSpans)))
                 .build();
 
-        StepVerifier.create(service.parseAndStoreSpans(request, projectName)
+        StepVerifier.create(service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
                 .expectNext(5L)
                 .verifyComplete();
@@ -377,7 +377,7 @@ class OpenTelemetryServiceUnitTest {
                         .addScopeSpans(ScopeSpans.newBuilder().addSpans(root).addSpans(child)))
                 .build();
 
-        return service.parseAndStoreSpans(request, projectName)
+        return service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId));
     }
 

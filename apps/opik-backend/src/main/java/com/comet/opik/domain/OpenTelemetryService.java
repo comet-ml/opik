@@ -61,8 +61,12 @@ import java.util.stream.Stream;
 @ImplementedBy(OpenTelemetryServiceImpl.class)
 public interface OpenTelemetryService {
 
+    /**
+     * Stores the spans of the request and their traces. The GenAI evaluations of the spans become feedback scores
+     * only with {@code storeScores}, the caller's permission to annotate; without it they stay in the span metadata.
+     */
     Mono<Long> parseAndStoreSpans(@NonNull ExportTraceServiceRequest traceRequest,
-            @NonNull String fallbackProjectName);
+            @NonNull String fallbackProjectName, boolean storeScores);
 }
 
 @Singleton
@@ -111,7 +115,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
     @Override
     public Mono<Long> parseAndStoreSpans(@NonNull ExportTraceServiceRequest traceRequest,
-            @NonNull String fallbackProjectName) {
+            @NonNull String fallbackProjectName, boolean storeScores) {
 
         // OTLP allows an export with no spans. Return before any project is created.
         if (!OpenTelemetrySpansMapper.carriesSpans(traceRequest)) {
@@ -155,7 +159,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     .flatMap(knownProjects -> spansByProject(parsedSpans, fallbackProjectName, knownProjects,
                             workspaceId))
                     .flatMap(spansByProjectId -> storeByProject(spansByProjectId, fallbackProjectName,
-                            parsed.integrationName(), workspaceId));
+                            parsed.integrationName(), workspaceId, storeScores));
         });
     }
 
@@ -187,13 +191,13 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> storeByProject(Map<UUID, Map.Entry<ProjectIdName, List<ParsedOtelSpan>>> spansByProjectId,
-            String fallbackProjectName, String integrationName, String workspaceId) {
+            String fallbackProjectName, String integrationName, String workspaceId, boolean storeScores) {
         log.info(
                 "Storing OpenTelemetry spans, spans without a project on the span, its resource or an ancestor go to the fallback project, workspaceId '{}', projects '{}', attribute '{}', fallbackProject '{}'",
                 workspaceId, describeProjects(spansByProjectId.values()),
                 GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, fallbackProjectName);
         return Flux.fromIterable(spansByProjectId.values())
-                .flatMap(entry -> storeProjectSpans(entry.getValue(), entry.getKey(), integrationName))
+                .flatMap(entry -> storeProjectSpans(entry.getValue(), entry.getKey(), integrationName, storeScores))
                 .reduce(0L, Long::sum);
     }
 
@@ -296,7 +300,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, ProjectIdName project,
-            String integrationName) {
+            String integrationName, boolean storeScores) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
@@ -310,7 +314,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
                     // The mapping resumes on the redisson-netty thread that answered: convert the spans on the CPU pool.
                     .flatMap(traceIds -> Offload.cpu(
-                            () -> doStoreSpans(otelSpans, links, traceIds, project, integrationName)))
+                            () -> doStoreSpans(otelSpans, links, traceIds, project, integrationName, storeScores)))
                     .flatMap(Function.identity());
         });
     }
@@ -320,7 +324,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
-            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
+            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName, boolean storeScores) {
         var convertedSpans = OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(),
                 integrationName);
         var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans));
@@ -328,10 +332,11 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         // The GenAI evaluations of a span become its feedback scores, and those of a root span its trace's: the root
         // becomes the trace. Roots are matched by position, not id, since opik.span_id can repeat an id in a batch;
         // linking keeps the order. A resent batch maps to the same ids and score names, so it replaces the scores
-        // rather than adding to them.
+        // rather than adding to them. Without the caller's permission to annotate, no span is scored.
         Set<Span> roots = Collections.newSetFromMap(new IdentityHashMap<>());
         roots.addAll(rootSpans);
         var scoresByRoot = IntStream.range(0, opikSpans.size())
+                .filter(__ -> storeScores)
                 .boxed()
                 .flatMap(index -> {
                     var span = opikSpans.get(index);
