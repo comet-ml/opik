@@ -67,6 +67,35 @@ public class OpenTelemetryResource {
         return handleOtelTraceRequest(request, headers, uriInfo);
     }
 
+    /**
+     * The GenAI evaluations become feedback scores, which need the annotate permission the score endpoints require.
+     * The endpoint can't require it, since a caller allowed to log but not annotate still stores its spans, so only a
+     * request carrying scores is checked: the check is another authentication call. Checked on the request thread,
+     * as authenticating sets the request context. A check that fails stores the spans without the scores rather
+     * than failing the export, which would lose the spans too.
+     */
+    private boolean mayStoreScores(ExportTraceServiceRequest traceRequest, HttpHeaders headers, UriInfo uriInfo,
+            String workspaceId) {
+        if (!OpenTelemetryEventsMapper.carriesFeedbackScores(traceRequest)) {
+            return true;
+        }
+        var permission = WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue();
+        try {
+            if (authenticator.isGranted(headers, uriInfo, HttpMethod.POST,
+                    WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)) {
+                return true;
+            }
+            log.info("Storing the spans without their GenAI evaluation scores, the caller lacks permission '{}' "
+                    + "in workspaceId '{}'", permission, workspaceId);
+        } catch (RuntimeException checkFailed) {
+            // Only the type: an authentication error's message can quote the request's credentials
+            log.warn("Storing the spans without their GenAI evaluation scores, checking permission '{}' failed "
+                    + "in workspaceId '{}', exception '{}'", permission, workspaceId,
+                    checkFailed.getClass().getSimpleName());
+        }
+        return false;
+    }
+
     // A request with no entity arrives here as null, which parseAndStoreSpans declares @NonNull and so
     // raised an NPE from inside the service — answering 500 for a body the caller never sent. @NotNull on
     // both endpoints above rejects it in the validation layer instead, before this method runs and before
@@ -81,18 +110,7 @@ public class OpenTelemetryResource {
 
         log.info("Received spans batch via OpenTelemetry in workspaceId '{}'", workspaceId);
 
-        // The GenAI evaluations become feedback scores, which need the annotate permission the score endpoints
-        // require. Only a request carrying evaluations is checked: the check is another authentication call, and
-        // the endpoint can't require the permission, since a caller allowed to log but not annotate still stores
-        // its spans. Checked here on the request thread, as authenticating sets the request context.
-        boolean storeScores = !OpenTelemetryEventsMapper.carriesEvaluations(traceRequest)
-                || authenticator.isGranted(headers, uriInfo, HttpMethod.POST,
-                        WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE);
-        if (!storeScores) {
-            log.info("Storing the spans without their GenAI evaluation scores, the caller lacks permission '{}' "
-                    + "in workspaceId '{}'", WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue(),
-                    workspaceId);
-        }
+        boolean storeScores = mayStoreScores(traceRequest, headers, uriInfo, workspaceId);
 
         Long stored = openTelemetryService
                 .parseAndStoreSpans(traceRequest, fallbackProjectName, storeScores)
