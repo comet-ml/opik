@@ -979,6 +979,9 @@ navigation:
               - page: Helicone
                 path: ./docs-v2/integrations/helicone.mdx
                 slug: helicone
+              - page: Hopscotch
+                path: ./docs-v2/integrations/hopscotch.mdx
+                slug: hopscotch
               - page: LiteLLM
                 path: ./docs-v2/integrations/litellm.mdx
                 slug: litellm
