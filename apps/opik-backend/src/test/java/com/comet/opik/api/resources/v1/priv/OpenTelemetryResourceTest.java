@@ -38,6 +38,7 @@ import com.comet.opik.domain.OpenTelemetryMapper;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.TagOperations;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -54,7 +55,9 @@ import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.inject.AbstractModule;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.CodedOutputStream;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.util.JsonFormat;
 import com.google.rpc.Status;
 import com.redis.testcontainers.RedisContainer;
@@ -101,8 +104,12 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -124,6 +131,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_LIMIT_EXCEEDED;
@@ -402,6 +410,137 @@ class OpenTelemetryResourceTest {
             assertThat(actualResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).map(MediaType::valueOf)
                     .map(MediaType::toString)).hasValue("application/x-protobuf");
             assertThat(parseStatus(actualResponse.body())).isEqualTo(expectedError);
+        }
+    }
+
+    /**
+     * The OTLP body carries the size limits of {@code /v1/private/traces/batch}: Content-Length up to
+     * maxRequestSizeBytes (50MB here), inflated body up to maxDocumentLength (256MB here). A gzip body has no
+     * Content-Length once Jetty inflates it, so only the inflated limit applies to it, in either encoding.
+     */
+    @Nested
+    @DisplayName("Payload size limit:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class PayloadSizeLimit {
+
+        private static final int MAX_DOCUMENT_LENGTH = 268435456;
+        private static final int PADDING_FIELD_NUMBER = 1000;
+
+        private final String okApikey = UUID.randomUUID().toString();
+
+        @Test
+        @DisplayName("store a gzip protobuf batch that inflates to exactly the document length limit")
+        void testOtelGzipProtobufRequestAtDocumentLengthLimit() throws IOException {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var otelTraceId = idBytes();
+            var span = Span.newBuilder()
+                    .setName("span-" + RandomStringUtils.secure().nextAlphanumeric(12))
+                    .setTraceId(ByteString.copyFrom(otelTraceId))
+                    .setSpanId(ByteString.copyFrom(idBytes()))
+                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .build();
+            var request = paddedTo(MAX_DOCUMENT_LENGTH, ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .addScopeSpans(ScopeSpans.newBuilder().addSpans(span))));
+            var expectedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
+                    Duration.ofNanos(span.getStartTimeUnixNano()).toMillis());
+
+            var actualResponse = postGzip("application/x-protobuf", projectName, workspaceName, request);
+
+            assertThat(actualResponse.statusCode()).isEqualTo(HttpStatus.SC_OK);
+            var actualTrace = traceResourceClient.getById(expectedTraceId, workspaceName, okApikey);
+            assertThat(actualTrace).extracting(Trace::id, Trace::name)
+                    .containsExactly(expectedTraceId, span.getName());
+        }
+
+        @Test
+        @DisplayName("answer a protobuf 413 when a gzip protobuf batch inflates one byte past the document length limit")
+        void testOtelGzipProtobufRequestOverDocumentLengthLimit() throws IOException {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var request = paddedTo(MAX_DOCUMENT_LENGTH + 1, ExportTraceServiceRequest.newBuilder());
+            var expectedError = Status.newBuilder()
+                    .setMessage("Request payload exceeds the maximum allowed size.")
+                    .build();
+
+            var actualResponse = postGzip("application/x-protobuf", projectName, workspaceName, request);
+
+            assertThat(actualResponse.statusCode()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
+            assertThat(actualResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).map(MediaType::valueOf)
+                    .map(MediaType::toString)).hasValue("application/x-protobuf");
+            assertThat(parseStatus(actualResponse.body())).isEqualTo(expectedError);
+        }
+
+        @Test
+        @DisplayName("answer 413, not 400, when a gzip JSON batch inflates past the document length limit")
+        void testOtelGzipJsonRequestOverDocumentLengthLimit() throws IOException {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            // Valid OTLP JSON, padded with whitespace past the limit.
+            var compressed = new ByteArrayOutputStream();
+            try (var gzipStream = new GZIPOutputStream(compressed)) {
+                gzipStream.write("{\"resourceSpans\":[]".getBytes(StandardCharsets.UTF_8));
+                var padding = " ".repeat(1024 * 1024).getBytes(StandardCharsets.UTF_8);
+                for (int written = 0; written <= MAX_DOCUMENT_LENGTH; written += padding.length) {
+                    gzipStream.write(padding);
+                }
+                gzipStream.write("}".getBytes(StandardCharsets.UTF_8));
+            }
+            var expectedError = new ErrorMessage(HttpStatus.SC_REQUEST_TOO_LONG,
+                    "Request payload exceeds the maximum allowed size.");
+
+            var actualResponse = post(MediaType.APPLICATION_JSON, projectName, workspaceName,
+                    compressed.toByteArray());
+
+            assertThat(actualResponse.statusCode()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
+            assertThat(JsonUtils.getMapper().readValue(actualResponse.body(), ErrorMessage.class))
+                    .isEqualTo(expectedError);
+        }
+
+        private byte[] idBytes() {
+            return TestIdGeneratorFactory.create().generateId().toString().getBytes(StandardCharsets.UTF_8);
+        }
+
+        /** Pads the request with an unknown field, which the parser keeps and ingestion ignores. */
+        private ExportTraceServiceRequest paddedTo(int size, ExportTraceServiceRequest.Builder builder) {
+            int unpadded = builder.build().getSerializedSize();
+            // Tag (2 bytes for field 1000) plus the length varint (4 bytes for 2MB to 256MB) precede the padding.
+            int paddingLength = size - unpadded - CodedOutputStream.computeTagSize(PADDING_FIELD_NUMBER) - 4;
+            var request = builder.setUnknownFields(UnknownFieldSet.newBuilder()
+                    .addField(PADDING_FIELD_NUMBER, UnknownFieldSet.Field.newBuilder()
+                            .addLengthDelimited(ByteString.copyFrom(new byte[paddingLength]))
+                            .build())
+                    .build())
+                    .build();
+            assertThat(request.getSerializedSize()).isEqualTo(size);
+            return request;
+        }
+
+        private HttpResponse<byte[]> postGzip(String mediaType, String projectName, String workspaceName,
+                ExportTraceServiceRequest request) throws IOException {
+            var compressed = new ByteArrayOutputStream();
+            try (var gzipStream = new GZIPOutputStream(compressed)) {
+                request.writeTo(gzipStream);
+            }
+            return post(mediaType, projectName, workspaceName, compressed.toByteArray());
+        }
+
+        private HttpResponse<byte[]> post(String mediaType, String projectName, String workspaceName,
+                byte[] gzipBody) {
+            return ExpectContinueUpload.post(
+                    URI.create(URL_TEMPLATE.formatted(baseURI)),
+                    Map.of(HttpHeaders.CONTENT_TYPE, mediaType,
+                            HttpHeaders.ACCEPT, mediaType,
+                            HttpHeaders.CONTENT_ENCODING, "gzip",
+                            HttpHeaders.AUTHORIZATION, okApikey,
+                            WORKSPACE_HEADER, workspaceName,
+                            RequestContext.PROJECT_NAME, projectName),
+                    gzipBody);
         }
     }
 
