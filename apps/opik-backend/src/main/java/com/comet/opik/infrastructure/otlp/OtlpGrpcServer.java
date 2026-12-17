@@ -3,16 +3,10 @@ package com.comet.opik.infrastructure.otlp;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OtlpGrpcConfig;
 import io.dropwizard.lifecycle.Managed;
-import io.grpc.Context;
-import io.grpc.Contexts;
-import io.grpc.Grpc;
 import io.grpc.InsecureServerCredentials;
-import io.grpc.Metadata;
 import io.grpc.Server;
-import io.grpc.ServerCall;
-import io.grpc.ServerCallHandler;
-import io.grpc.ServerInterceptor;
 import io.grpc.ServerInterceptors;
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -31,7 +25,10 @@ import java.util.concurrent.TimeUnit;
  * ingress or load balancer in front, as for the HTTP connector.
  * <p>
  * {@link ExportAdmissionInterceptor} admits at most {@code otlpGrpc.maxConcurrentExports} calls at once and rejects the
- * rest with {@code UNAVAILABLE}, so nothing queues. Admitted calls run on virtual threads, the entry point's own
+ * rest with {@code UNAVAILABLE}, so nothing queues. {@link AuthenticationInterceptor} then authenticates the call from
+ * its headers, so a call without a valid key gives its permit back before the server reads its message. A connection
+ * lives at most {@code otlpGrpc.maxConnectionAge}, then its calls get {@code otlpGrpc.maxConnectionAgeGrace} to finish
+ * before it closes, so a stalled call holds its permit for a bounded time. Admitted calls run on virtual threads, the entry point's own
  * executor, which blocks while the span chain runs on {@code Offload.virtualThreads()}, as a resource method does on a
  * Jetty thread. The largest message is {@code jacksonConfig.maxRequestSizeBytes}, the HTTP endpoint's limit.
  */
@@ -43,6 +40,7 @@ public class OtlpGrpcServer implements Managed {
     private final OtlpGrpcConfig config;
     private final JacksonConfig jacksonConfig;
     private final OpenTelemetryGrpcService traceService;
+    private final AuthenticationInterceptor authenticationInterceptor;
 
     private ExecutorService executor;
     private Server server;
@@ -50,10 +48,12 @@ public class OtlpGrpcServer implements Managed {
     @Inject
     OtlpGrpcServer(@NonNull @Config("otlpGrpc") OtlpGrpcConfig config,
             @NonNull @Config("jacksonConfig") JacksonConfig jacksonConfig,
-            @NonNull OpenTelemetryGrpcService traceService) {
+            @NonNull OpenTelemetryGrpcService traceService,
+            @NonNull AuthenticationInterceptor authenticationInterceptor) {
         this.config = config;
         this.jacksonConfig = jacksonConfig;
         this.traceService = traceService;
+        this.authenticationInterceptor = authenticationInterceptor;
     }
 
     @Override
@@ -63,20 +63,15 @@ public class OtlpGrpcServer implements Managed {
             return;
         }
         executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("otlp-grpc-", 0).factory());
-        ServerInterceptor captureMetadata = new ServerInterceptor() {
-            @Override
-            public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call,
-                    Metadata headers, ServerCallHandler<ReqT, RespT> next) {
-                return Contexts.interceptCall(
-                        Context.current().withValue(OpenTelemetryGrpcService.METADATA, headers), call, headers, next);
-            }
-        };
         int maxMessageSize = (int) Math.min(jacksonConfig.getMaxRequestSizeBytes(), Integer.MAX_VALUE);
         try {
-            server = Grpc.newServerBuilderForPort(config.getPort(), InsecureServerCredentials.create())
+            server = NettyServerBuilder.forPort(config.getPort(), InsecureServerCredentials.create())
                     .executor(executor)
                     .maxInboundMessageSize(maxMessageSize)
-                    .addService(ServerInterceptors.intercept(traceService, captureMetadata,
+                    .maxConnectionAge(config.getMaxConnectionAge().toMilliseconds(), TimeUnit.MILLISECONDS)
+                    .maxConnectionAgeGrace(config.getMaxConnectionAgeGrace().toMilliseconds(), TimeUnit.MILLISECONDS)
+                    // The last interceptor runs first: admission, then authentication
+                    .addService(ServerInterceptors.intercept(traceService, authenticationInterceptor,
                             new ExportAdmissionInterceptor(config.getMaxConcurrentExports())))
                     .build()
                     .start();

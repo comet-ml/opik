@@ -71,6 +71,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.comet.opik.api.ReactServiceErrorResponse.NOT_ALLOWED_TO_ACCESS_WORKSPACE;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -126,7 +127,10 @@ class OpenTelemetryGrpcServiceTest {
                         CustomConfig.builder().key("otlpGrpc.enabled").value("true").build(),
                         CustomConfig.builder().key("otlpGrpc.port").value(String.valueOf(grpcPort)).build(),
                         // One permit, so a single held call fills the server; the tests run one at a time
-                        CustomConfig.builder().key("otlpGrpc.maxConcurrentExports").value("1").build()))
+                        CustomConfig.builder().key("otlpGrpc.maxConcurrentExports").value("1").build(),
+                        // A short age, so a stalled call is cut off within a test; the grace outlasts any export here
+                        CustomConfig.builder().key("otlpGrpc.maxConnectionAge").value("2s").build(),
+                        CustomConfig.builder().key("otlpGrpc.maxConnectionAgeGrace").value("5s").build()))
                 .build());
     }
 
@@ -260,10 +264,7 @@ class OpenTelemetryGrpcServiceTest {
 
         // Sends the message but never half-closes, so the server keeps the call, and its only permit, until it is
         // cancelled; sending the message flushes the call to the server
-        var heldCall = channel.newCall(TraceServiceGrpc.getExportMethod(), CallOptions.DEFAULT);
-        heldCall.start(new ClientCall.Listener<>() {
-        }, new Metadata());
-        heldCall.request(1);
+        var heldCall = holdCall(apiKey, workspaceName, projectName, new AtomicReference<>());
         heldCall.sendMessage(request(List.of(span)));
 
         try {
@@ -280,6 +281,87 @@ class OpenTelemetryGrpcServiceTest {
         Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> assertThat(
                 stub(apiKey, workspaceName, projectName).export(request(List.of(span))))
                 .isEqualTo(ExportTraceServiceResponse.getDefaultInstance()));
+    }
+
+    @Test
+    @DisplayName("rejects a call with a rejected API key from its headers, so it gives its permit back without a message")
+    void callWithRejectedApiKeyReleasesPermitBeforeItsMessage() {
+        var rejectedApiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(rejectedApiKey))
+                .willReturn(WireMock.unauthorized()
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON)
+                        .withJsonBody(JsonUtils.readTree(new ReactServiceErrorResponse(FAKE_API_KEY_MESSAGE, 401)))));
+        var apiKey = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
+
+        // Headers only: the call never sends its message, so only a rejection from the headers closes it
+        var closeStatus = new AtomicReference<Status>();
+        var heldCall = holdCall(rejectedApiKey, workspaceName, projectName, closeStatus);
+        try {
+            Awaitility.await().atMost(10, TimeUnit.SECONDS)
+                    .untilAsserted(() -> assertThat(closeStatus.get()).isNotNull());
+            assertThat(closeStatus.get().getCode()).isEqualTo(Status.Code.UNAUTHENTICATED);
+            assertThat(closeStatus.get().getDescription()).isEqualTo(FAKE_API_KEY_MESSAGE);
+
+            assertThat(stub(apiKey, workspaceName, projectName).export(request(List.of(span()))))
+                    .isEqualTo(ExportTraceServiceResponse.getDefaultInstance());
+        } finally {
+            heldCall.cancel("test done", null);
+        }
+    }
+
+    @Test
+    @DisplayName("closes a stalled authenticated call once its connection ages out, and gives its permit back")
+    void stalledCallIsClosedOnceItsConnectionAgesOut() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
+
+        // Authenticated, then never sends its message: it holds the only permit until the server cuts it off
+        var closeStatus = new AtomicReference<Status>();
+        var heldCall = holdCall(apiKey, workspaceName, projectName, closeStatus);
+        try {
+            Awaitility.await().atMost(30, TimeUnit.SECONDS)
+                    .untilAsserted(() -> assertThat(closeStatus.get()).isNotNull());
+            assertThat(closeStatus.get().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+
+            assertThat(stub(apiKey, workspaceName, projectName).export(request(List.of(span()))))
+                    .isEqualTo(ExportTraceServiceResponse.getDefaultInstance());
+        } finally {
+            heldCall.cancel("test done", null);
+        }
+    }
+
+    // Starts a call with the given metadata and sends no message; closeStatus gets the status the server closes it with
+    private ClientCall<ExportTraceServiceRequest, ExportTraceServiceResponse> holdCall(String apiKey,
+            String workspaceName, String projectName, AtomicReference<Status> closeStatus) {
+        var metadata = new Metadata();
+        metadata.put(AUTHORIZATION, apiKey);
+        metadata.put(WORKSPACE, workspaceName);
+        metadata.put(PROJECT_NAME, projectName);
+        var call = channel.newCall(TraceServiceGrpc.getExportMethod(), CallOptions.DEFAULT);
+        call.start(new ClientCall.Listener<>() {
+            @Override
+            public void onClose(Status status, Metadata trailers) {
+                closeStatus.set(status);
+            }
+        }, metadata);
+        call.request(1);
+        return call;
+    }
+
+    private static Span span() {
+        return Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                .build();
     }
 
     private StatusRuntimeException exportExpectingFailure(String apiKey, String workspaceName) {
