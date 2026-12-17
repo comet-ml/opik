@@ -79,6 +79,26 @@ class BaseTrackedGenerator(Generic[YieldType]):
         # explicit close, or the consumer simply dropping it.
         self._span_finished = False
 
+    def attach_started_span(
+        self,
+        span_data: span.SpanData,
+        trace_data: Optional[trace.TraceData],
+    ) -> None:
+        """Adopt a span already started for the call that returned this generator.
+
+        Used when a tracked sync/async function returns a generator (for example a
+        generator function behind `functools.wraps`). The call's span must end when
+        the generator finishes, not when the wrapper returns the generator object.
+        Does not change `__init__`: start_span_arguments stay required but unused
+        once a span is attached.
+        """
+        if self._created_span_data is not None:
+            raise RuntimeError("tracked generator already has a span")
+        self._created_span_data = span_data
+        self._created_trace_data = trace_data
+        _register_exit_hook()
+        _UNFINISHED_GENERATORS.add(self)
+
     def _ensure_span_and_trace_created(self) -> None:
         if self._created_span_data is not None:
             return

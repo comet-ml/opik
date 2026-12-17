@@ -802,6 +802,95 @@ def test_track__single_generator_function_tracked__never_iterated__no_span_repor
     assert fake_backend.trace_trees == []
 
 
+def _passthrough(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+def test_track__generator_function_behind_functools_wraps_decorator__span_ended_after_last_yield(
+    fake_backend,
+):
+    @tracker.track
+    def f_inner():
+        return "inner-output"
+
+    @tracker.track
+    @_passthrough
+    def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            f_inner()
+            yield value
+
+    assert list(f("generator-input")) == ["yielded-1", " yielded-2", " yielded-3"]
+
+    tracker.flush_tracker()
+
+    inner_span = SpanModel(
+        id=ANY_BUT_NONE,
+        name="f_inner",
+        input={},
+        output={"output": "inner-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        spans=[],
+        source="sdk",
+    )
+    expected = _expected_generator_trace("yielded-1 yielded-2 yielded-3")
+    expected.spans[0].spans = [inner_span, inner_span, inner_span]
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+
+def test_track__async_generator_function_behind_functools_wraps_decorator__span_ended_after_last_yield(
+    fake_backend,
+):
+    # Sync wraps on an async generator: decorate-time checks miss it, call-time sees
+    # the returned async generator. Same shape as a library decorator over an async gen.
+    @tracker.track
+    @_passthrough
+    async def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            await asyncio.sleep(0)
+            yield value
+
+    async def consume():
+        return [value async for value in f("generator-input")]
+
+    assert asyncio.run(consume()) == ["yielded-1", " yielded-2", " yielded-3"]
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_generator_trace("yielded-1 yielded-2 yielded-3"),
+        fake_backend.trace_trees[0],
+    )
+
+
+def test_track__contextmanager_still_tracked_as_regular_call_not_as_generator(
+    fake_backend,
+):
+    # `@contextmanager` wraps a generator with functools.wraps; call-time detection
+    # must not treat the returned context manager as a generator to track.
+    @tracker.track
+    @contextlib.contextmanager
+    def cm(x):
+        yield x
+
+    with cm("generator-input") as value:
+        assert value == "generator-input"
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert fake_backend.trace_trees[0].name == "cm"
+    assert fake_backend.trace_trees[0].output == {"output": ANY_BUT_NONE}
+
+
 @pytest.mark.asyncio
 async def test_track__async_generator_function_tracked__consumer_stops_early__span_ended_with_what_was_yielded(
     fake_backend,

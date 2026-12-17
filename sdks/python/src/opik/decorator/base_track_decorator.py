@@ -371,6 +371,13 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
+            if func_exception is None and should_process_span_data:
+                tracked_generator = self._track_returned_generator(
+                    result, track_options
+                )
+                if tracked_generator is not None:
+                    return tracked_generator
+
             self._after_call(
                 output=result,
                 error_info=error_info,
@@ -426,6 +433,13 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
+            if func_exception is None and should_process_span_data:
+                tracked_generator = self._track_returned_generator(
+                    result, track_options
+                )
+                if tracked_generator is not None:
+                    return tracked_generator
+
             self._after_call(
                 output=result,
                 error_info=error_info,
@@ -439,6 +453,58 @@ class BaseTrackDecorator(abc.ABC):
 
         wrapper.opik_tracked = True  # type: ignore
         return wrapper
+
+
+    def _track_returned_generator(
+        self,
+        result: Any,
+        track_options: arguments_helpers.TrackOptions,
+    ) -> Optional[Any]:
+        """
+        Hand the span started for this call to a generator the function returned.
+
+        A generator function behind `functools.wraps` is decorated as a regular
+        function, so the span would otherwise end when the wrapper returns the
+        generator object and log `<generator object ...>`. Detecting at call time
+        (after `_streams_handler`) keeps context managers and stream wrappers
+        unchanged: they do not return a raw generator.
+        """
+        if not inspect.isgenerator(result) and not inspect.isasyncgen(result):
+            return None
+
+        span_data, trace_data = pop_end_candidates()
+        # start_span_arguments are unused after attach_started_span; rebuild from
+        # the live span so SyncTrackedGenerator's required constructor stays intact.
+        start_span_arguments = arguments_helpers.StartSpanParameters(
+            type=span_data.type,
+            name=span_data.name,
+            tags=span_data.tags,
+            metadata=span_data.metadata,
+            input=span_data.input,
+            project_name=span_data.project_name,
+            model=span_data.model,
+            provider=span_data.provider,
+        )
+        if inspect.isgenerator(result):
+            tracked: generator_wrappers.BaseTrackedGenerator = (
+                generator_wrappers.SyncTrackedGenerator(
+                    generator=result,
+                    start_span_arguments=start_span_arguments,
+                    opik_distributed_trace_headers=None,
+                    track_options=track_options,
+                    finally_callback=self._after_call,
+                )
+            )
+        else:
+            tracked = generator_wrappers.AsyncTrackedGenerator(
+                generator=result,
+                start_span_arguments=start_span_arguments,
+                opik_distributed_trace_headers=None,
+                track_options=track_options,
+                finally_callback=self._after_call,
+            )
+        tracked.attach_started_span(span_data, trace_data)
+        return tracked
 
     def _before_call(
         self,
