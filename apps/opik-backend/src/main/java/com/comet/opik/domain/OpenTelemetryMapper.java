@@ -29,6 +29,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -693,21 +694,34 @@ public class OpenTelemetryMapper {
     /** The API limit on the length of a thread tag. */
     public static final int THREAD_TAG_MAX_LENGTH = 100;
 
+    /** One past the limit of tags per thread: enough for a thread over it to be refused, without holding every tag. */
+    public static final int THREAD_TAGS_MAX_COUNT = TagOperations.MAX_TAGS_PER_ITEM + 1;
+
     /**
      * The thread tags the span sets with {@code opik.thread_tags}: a JSON array string, an OTel string array or a
      * comma-separated string, parsed like {@code opik.tags}. Blank tags and tags longer than the API limit are
-     * skipped. Empty when the span sets none.
+     * skipped, and at most {@link #THREAD_TAGS_MAX_COUNT} are kept. Empty when the span sets none.
      */
     public static Set<String> extractThreadTags(@NonNull Span otelSpan) {
         var threadTags = new LinkedHashSet<String>();
         for (var attribute : otelSpan.getAttributesList()) {
             if (GeneralMappingRules.OPIK_THREAD_TAGS_ATTR.equals(attribute.getKey())) {
-                extractTags(attribute.getValue()).stream()
+                addThreadTags(threadTags, extractTags(attribute.getValue()).stream()
                         .filter(tag -> tag.length() <= THREAD_TAG_MAX_LENGTH)
-                        .forEach(threadTags::add);
+                        .toList());
             }
         }
         return threadTags;
+    }
+
+    /** Adds the tags in order, up to {@link #THREAD_TAGS_MAX_COUNT} in all. */
+    public static void addThreadTags(@NonNull Set<String> threadTags, @NonNull Collection<String> tags) {
+        for (var tag : tags) {
+            if (threadTags.size() >= THREAD_TAGS_MAX_COUNT) {
+                return;
+            }
+            threadTags.add(tag);
+        }
     }
 
     private static Optional<String> extractStringAttribute(Span otelSpan, String key) {

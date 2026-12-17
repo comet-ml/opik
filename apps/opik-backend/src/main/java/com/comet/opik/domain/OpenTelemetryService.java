@@ -426,7 +426,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 ignoredThreadTagSpanIds.add(span.id());
                 continue;
             }
-            threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()).addAll(threadTags);
+            OpenTelemetryMapper.addThreadTags(
+                    threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()), threadTags);
         }
         if (!ignoredThreadTagSpanIds.isEmpty()) {
             log.warn(
@@ -462,10 +463,10 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     Map<String, Set<String>> threadTagsByThreadId = new HashMap<>();
                     roots.stream()
                             .filter(root -> threadTagsByTraceId.containsKey(root.traceId()))
-                            .forEach(root -> threadTagsByThreadId
+                            .forEach(root -> OpenTelemetryMapper.addThreadTags(threadTagsByThreadId
                                     .computeIfAbsent(OpenTelemetrySpansMapper.threadIdOf(root),
-                                            _ -> new LinkedHashSet<>())
-                                    .addAll(threadTagsByTraceId.get(root.traceId())));
+                                            _ -> new LinkedHashSet<>()),
+                                    threadTagsByTraceId.get(root.traceId())));
                     return threadTagsByThreadId.isEmpty()
                             ? Mono.<Set<String>>empty()
                             : traceThreadService.addTags(project.id(), threadTagsByThreadId);
