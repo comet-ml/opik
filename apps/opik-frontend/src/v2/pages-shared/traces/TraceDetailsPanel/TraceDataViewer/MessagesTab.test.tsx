@@ -42,9 +42,10 @@ const output = {};
 const media: never[] = [];
 
 // A new element on each render, so React renders the tab again with the rows now in view
-const tab = () => (
+const tab = (entityId = "span-1", transformedInput: object = input) => (
   <MessagesTab
-    transformedInput={input}
+    entityId={entityId}
+    transformedInput={transformedInput}
     transformedOutput={output}
     media={media}
     isLoading={false}
@@ -53,7 +54,16 @@ const tab = () => (
 
 const renderTab = () => {
   const result = render(tab(), { wrapper: TooltipProvider });
-  return () => result.rerender(tab());
+  return (...args: Parameters<typeof tab>) => result.rerender(tab(...args));
+};
+
+const expandAllAndOpenThinking = () => {
+  // The expand-all button is labelled by a tooltip only
+  fireEvent.click(
+    document.querySelector(".lucide-unfold-vertical")!.closest("button")!,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Thinking" }));
+  expect(screen.getByText(THOUGHT)).toBeVisible();
 };
 
 describe("MessagesTab thinking", () => {
@@ -64,12 +74,7 @@ describe("MessagesTab thinking", () => {
 
   it("keeps an opened thinking open after its row scrolls out of view and back", () => {
     const rerender = renderTab();
-    // The expand-all button is labelled by a tooltip only
-    fireEvent.click(
-      document.querySelector(".lucide-unfold-vertical")!.closest("button")!,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Thinking" }));
-    expect(screen.getByText(THOUGHT)).toBeVisible();
+    expandAllAndOpenThinking();
 
     rowsInView = [30, 31, 32];
     rerender();
@@ -79,5 +84,24 @@ describe("MessagesTab thinking", () => {
     rerender();
 
     expect(screen.getByText(THOUGHT)).toBeVisible();
+  });
+
+  it("keeps an opened thinking open when the same span's data is refreshed", () => {
+    const rerender = renderTab();
+    expandAllAndOpenThinking();
+
+    rerender("span-1", structuredClone(input));
+
+    expect(screen.getByText(THOUGHT)).toBeVisible();
+  });
+
+  it("starts the next span's thinking collapsed", () => {
+    const rerender = renderTab();
+    expandAllAndOpenThinking();
+
+    rerender("span-2", structuredClone(input));
+
+    expect(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
+    expect(screen.queryByText(THOUGHT)).toBeNull();
   });
 });
