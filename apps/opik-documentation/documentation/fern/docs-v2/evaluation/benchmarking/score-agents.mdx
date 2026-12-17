@@ -506,7 +506,7 @@ evaluation = evaluate(
 Experiment score functions receive all test results after evaluation completes. Make sure your functions handle edge cases like empty test results or missing score values gracefully.
 </Warning>
 
-### Measuring flakiness across trials
+#### Measuring flakiness across trials
 
 LLM applications don't always give the same answer twice. To see how stable a metric is, run each dataset item several times with `trial_count` and add the built-in `flakiness` experiment score function:
 
