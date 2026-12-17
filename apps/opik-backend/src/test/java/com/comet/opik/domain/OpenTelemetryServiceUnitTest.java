@@ -19,6 +19,7 @@ import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -277,7 +278,10 @@ class OpenTelemetryServiceUnitTest {
                                 opikTraceId, null)
                         .toBuilder()
                         .projectName(projectName)
-                        .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
+                        .metadata(JsonUtils.createObjectNode()
+                                .put("service.name", smallService)
+                                .put("otel.trace_id", Hex.encodeHexString(otelTraceId))
+                                .put("otel.span_id", Hex.encodeHexString(smallResourceSpan.getSpanId().toByteArray())))
                         .build()),
                 largeResourceSpans.stream()
                         .map(largeResourceSpan -> {
@@ -285,6 +289,9 @@ class OpenTelemetryServiceUnitTest {
                             if (largeResourceSpan == largeResourceRoot) {
                                 expectedMetadata.put("route", route);
                             }
+                            expectedMetadata.put("otel.trace_id", Hex.encodeHexString(otelTraceId));
+                            expectedMetadata.put("otel.span_id",
+                                    Hex.encodeHexString(largeResourceSpan.getSpanId().toByteArray()));
                             return OpenTelemetryMapper
                                     .toOpikSpan(largeResourceSpan,
                                             OpenTelemetryMapper.extractOpikIdAttributes(largeResourceSpan), opikTraceId,
