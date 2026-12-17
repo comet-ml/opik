@@ -1,4 +1,6 @@
+import itertools
 import logging
+import math
 from contextlib import contextmanager
 from typing import Any, Dict, List
 from unittest import mock
@@ -15,6 +17,7 @@ from opik.evaluation import (
     metrics,
     samplers,
     score_statistics,
+    scorers,
 )
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
@@ -2497,6 +2500,53 @@ def test_evaluate__2_trials_lead_to_2_experiment_items_per_dataset_item(
 
     for trace in dataset_item_2_traces:
         assert_equal(EXPECTED_TRACE_DATASET_ITEM_2, trace)
+
+
+def test_evaluate__flakiness_scorer_with_3_trials__flags_only_the_item_that_flips(
+    fake_backend,
+):
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="stable-item", input={"message": "say hello"}, reference="hello"
+            ),
+            dataset_item.DatasetItem(
+                id="flaky-item", input={"message": "say bye"}, reference="bye"
+            ),
+        ]
+    )
+    flaky_answers = itertools.cycle(["bye", "not bye"])
+
+    def say_task(dataset_item: Dict[str, Any]):
+        if dataset_item["input"]["message"] == "say hello":
+            return {"output": "hello"}
+        return {"output": next(flaky_answers)}
+
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        result = evaluation.evaluate(
+            dataset=mock_dataset,
+            task=say_task,
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            trial_count=3,
+            experiment_scoring_functions=[
+                scorers.consistency.flakiness(metric_name="equals_metric")
+            ],
+        )
+
+    scores = {score.name: score for score in result.experiment_scores}
+    rate = scores["equals_metric_flaky_item_rate"]
+    assert rate.value == 0.5
+    assert rate.metadata["items"] == 2
+    # The flaky item scores 1, 0, 1 across its trials; the stable one adds 0.
+    assert scores["equals_metric_trial_std"].value == pytest.approx(
+        (1 / math.sqrt(3)) / 2
+    )
 
 
 def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(

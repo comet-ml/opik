@@ -34,13 +34,21 @@ def _is_usable(result: score_result.ScoreResult) -> bool:
 def _values_by_item(
     test_results: List["test_result.TestResult"], metric_name: str
 ) -> Dict[str, List[float]]:
-    values: Dict[str, List[float]] = {}
+    # Each TestResult is one trial. A metric whose score() returns a list adds
+    # several records under one name to that trial, so the trial contributes one
+    # value, the mean of its usable records. Every item seen is kept, even with
+    # no usable trial, so it is counted as skipped.
+    values_by_item: Dict[str, List[float]] = {}
     for result in test_results:
-        item_id = result.test_case.dataset_item_id
-        for score in result.score_results:
-            if score.name == metric_name and _is_usable(score):
-                values.setdefault(item_id, []).append(float(score.value))
-    return values
+        trial_values = values_by_item.setdefault(result.test_case.dataset_item_id, [])
+        usable = [
+            float(score.value)
+            for score in result.score_results
+            if score.name == metric_name and _is_usable(score)
+        ]
+        if usable:
+            trial_values.append(statistics.fmean(usable))
+    return values_by_item
 
 
 def flakiness(
@@ -55,6 +63,8 @@ def flakiness(
     items, of the sample standard deviation of the metric across that item's
     trials. Failed and non-finite scores are left out, and so are items with
     fewer than two usable trials; with no item left, both scores are failed.
+    A trial whose metric returned several scores under the name counts once,
+    with their mean.
     """
     _validate(metric_name, threshold)
     rate_name = f"{metric_name}_flaky_item_rate"
