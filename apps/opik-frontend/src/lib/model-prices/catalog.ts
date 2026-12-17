@@ -309,6 +309,8 @@ export const appliedRateLookup = (entries: CatalogEntry[]) => {
 };
 
 export interface CopySource {
+  // The row the prices come from, so the same row found again, under another spelling or own provider, is one source.
+  from: string;
   prices: Partial<Record<PriceField, string>>;
   rates: ModelPriceRate[];
 }
@@ -325,9 +327,10 @@ export const copySourceLookup = (entries: CatalogEntry[]): CopySourceOf => {
   return (target, provider) => {
     const source = target.model.trim() ? targetOf(provider, target) : undefined;
     if (!source) return undefined;
+    const from = identityOf(source);
     return source.pricedByType === "alias"
-      ? { prices: effectivePrices(source.builtIn, undefined), rates: [] }
-      : { prices: source.prices, rates: ratesOf(source, false) };
+      ? { from, prices: effectivePrices(source.builtIn, undefined), rates: [] }
+      : { from, prices: source.prices, rates: ratesOf(source, false) };
   };
 };
 

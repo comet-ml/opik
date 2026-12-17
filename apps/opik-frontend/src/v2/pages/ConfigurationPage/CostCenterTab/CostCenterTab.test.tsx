@@ -2306,6 +2306,12 @@ describe("CostCenterTab", () => {
         );
         typeModelName(name);
       };
+      // The box hands typed text on when it loses focus.
+      const typeInto = (input: HTMLElement, value: string) => {
+        fireEvent.focus(input);
+        fireEvent.change(input, { target: { value } });
+        fireEvent.blur(input);
+      };
       const pickSource = async (model: string, provider?: string) => {
         if (provider) {
           fireEvent.focus(screen.getByLabelText("Copy from Provider"));
@@ -2403,17 +2409,34 @@ describe("CostCenterTab", () => {
         ).toBeNull();
       });
 
-      it("keeps the model to copy while a letter of its provider is fixed", async () => {
+      it("keeps the model to copy, and a price typed over, while a letter of its provider is fixed", async () => {
         await startCopy("team-gpt");
         await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
 
         const sourceProvider = screen.getByLabelText("Copy from Provider");
-        fireEvent.change(sourceProvider, { target: { value: "opena" } });
+        typeInto(sourceProvider, "opena");
         expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
-        fireEvent.change(sourceProvider, { target: { value: "openai" } });
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+        typeInto(sourceProvider, "openai");
 
         expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
         expect(priceInput("Input")).toHaveValue("2");
+        expect(priceInput("Output")).toHaveValue("12");
+      });
+
+      it("keeps a price typed over a copy while the model's own provider is typed", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+
+        const [ownProvider] = screen.getAllByLabelText("Provider");
+        typeInto(ownProvider, "acme");
+
+        expect(ownProvider).toHaveValue("acme");
+        expect(priceInput("Output")).toHaveValue("12");
       });
 
       it("keeps the model to copy when a provider that prices it is picked after it", async () => {

@@ -234,7 +234,7 @@ const copiedLinesOf = (
 
 type Copied = CopySource & { key: string };
 
-const NOTHING_COPIED: Copied = { key: "", prices: {}, rates: [] };
+const NOTHING_COPIED: Copied = { key: "", from: "", prices: {}, rates: [] };
 
 const copyFingerprintOf = (copy: CopySource) =>
   JSON.stringify([
@@ -387,14 +387,13 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           model: entry.row.alias_of?.model ?? "",
           provider: entry.row.alias_of?.provider ?? "",
         })
-        ? { prices: entry.aliasPrices, rates: [] }
+        ? {
+            from: `saved:${identityOf(target)}`,
+            prices: entry.aliasPrices,
+            rates: [],
+          }
         : undefined);
-    return found
-      ? {
-          ...found,
-          key: `${identityOf(target)}@${ownProvider.toLowerCase()}`,
-        }
-      : NOTHING_COPIED;
+    return found ? { ...found, key: found.from } : NOTHING_COPIED;
   };
   const [copied, setCopied] = useState<Copied>(() =>
     entry?.row?.kind === "alias"
@@ -627,11 +626,16 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       isTyped: rate.isTyped,
       pickedAsNew: rate.pickedAsNew,
     }));
-  if (source.key !== copied.key) {
+  // A target that finds no row, as while its provider is retyped, keeps the copy and the prices typed over it, hidden
+  // until the same row is found again.
+  if (source.key && source.key !== copied.key) {
     setCopied(source);
     setLines(copiedLinesOf(source.prices, () => (nextId.current += 1)));
     setRateLines(rateLinesOf(source.rates, () => (nextId.current += 1)));
-  } else if (copyFingerprintOf(source) !== copyFingerprintOf(copied)) {
+  } else if (
+    source.key === copied.key &&
+    copyFingerprintOf(source) !== copyFingerprintOf(copied)
+  ) {
     // The model copied from got new prices while the drawer was open: a price still as copied takes the new one, and
     // an edited one stays.
     const shown = Object.fromEntries(
@@ -657,9 +661,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       .map((rate) => `${rateKeyOf(rate.fieldKey)}=${canonicalPrice(rate.rate)}`)
       .sort()
       .join();
+  const isCopyShown =
+    kind === "alias" && Boolean(copied.key) && source.key === copied.key;
   const isCopyEdited =
-    kind === "alias" &&
-    Boolean(copied.key) &&
+    isCopyShown &&
     (PRICE_FIELDS.some(
       (field) =>
         canonicalPrice(lines.find((line) => line.field === field)?.value) !==
@@ -676,7 +681,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   // prices saves them as this model's own.
   const rowKind: ModelPriceRow["kind"] =
     kind === "alias" && !isCopyEdited ? "alias" : "fixed";
-  const showsPrices = kind === "fixed" || Boolean(copied.key);
+  const showsPrices = kind === "fixed" || isCopyShown;
 
   const builtIn = useMemo(
     () =>
@@ -1553,6 +1558,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                         !copySourceFor(target, provider.trim()).key
                       ) {
                         setAliasModel("");
+                        setCopied(NOTHING_COPIED);
                       }
                     }}
                   />

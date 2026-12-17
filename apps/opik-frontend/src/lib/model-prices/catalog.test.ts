@@ -1393,14 +1393,17 @@ describe("appliedRateLookup", () => {
       ]);
 
       expect(copyOf({ model: "acme-llm", provider: "" }, "")).toEqual({
+        from: "acme-llm|vllm",
         prices: { input_price: "1" },
         rates: SEARCHES,
       });
       expect(copyOf({ model: "GPT-4o", provider: "OpenAI" }, "")).toEqual({
+        from: "gpt-4o|openai",
         prices: { input_price: "2.5", output_price: "10" },
         rates: [],
       });
       expect(copyOf({ model: "gpt-4o", provider: "" }, "azure")).toEqual({
+        from: "gpt-4o|azure",
         prices: { input_price: "2.75" },
         rates: [],
       });
@@ -1417,6 +1420,7 @@ describe("appliedRateLookup", () => {
       ]);
 
       expect(copyOf({ model: "acme-llm", provider: "vllm" }, "")).toEqual({
+        from: "acme-llm|",
         prices: { input_price: "1" },
         rates: SEARCHES,
       });
@@ -1450,6 +1454,7 @@ describe("appliedRateLookup", () => {
       expect(
         copyOf({ model: "gpt-4o-mini-2024-07-18", provider: "openai" }, ""),
       ).toEqual({
+        from: "gpt-4o-mini-2024-07-18|openai",
         prices: { input_price: "0.15", output_price: "0.6" },
         rates: [],
       });
