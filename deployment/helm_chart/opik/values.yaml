@@ -195,6 +195,14 @@ component:
       OTEL_EXPERIMENTAL_RESOURCE_DISABLED_KEYS: process.command_args
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
       PYTHON_EVALUATOR_URL: http://opik-python-backend:8000
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY encrypts the Opik API key in Optimization
+      # Studio jobs: padded base64 of 32 random bytes, the same value as
+      # python-backend's. Needed only with authentication: without it, an
+      # optimization that carries an API key fails to start. Never reuse
+      # OPIK_ENCRYPTION_KEY. Provide it from a Secret through secretRefs, never
+      # here: env is a ConfigMap. To rotate, give python-backend the new key
+      # first, keeping the old one as its PREVIOUS_KEY, then switch this one,
+      # and drop the previous key once the queue has drained.
       UI_DEFAULT_PAGE_SIZE: "100"
       # CIPX device-token auth (see apps/opik-backend/config.yml `cipxTokenValidation`).
       # Off by default: validation is delegated to a cost-api service that
@@ -421,7 +429,9 @@ component:
       # Default max output tokens for optimizer LLM calls (default: 8192)
       # Prevents truncation of structured JSON outputs from LLM
       # OPTSTUDIO_LLM_MAX_TOKENS: "8192"
-      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day)
+      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day).
+      # Jobs from opik-backend carry their own failure_ttl (its queues config),
+      # which takes precedence over this setting.
       # RQ_WORKER_TTL_FAILURE: "86400"
       # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY decrypts the Opik API key in Optimization
       # Studio jobs: base64 of 32 random bytes, shared with the backend only, and
