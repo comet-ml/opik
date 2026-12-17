@@ -54,3 +54,49 @@ def test_start_client__cleans_up_transport_and_session_on_initialize_error(
 
     assert transport.exited is True
     assert session_holder["session"].exited is True
+
+
+class _FakeTool:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _FakePage:
+    def __init__(self, names: list[str], next_cursor: str | None) -> None:
+        self.tools = [_FakeTool(n) for n in names]
+        self.nextCursor = next_cursor
+
+
+class _PagedSession:
+    pages = {None: (["a", "b"], "c1"), "c1": (["c"], "c2"), "c2": (["d"], None)}
+
+    def __init__(self) -> None:
+        self.calls: list[str | None] = []
+
+    async def list_tools(self, *, params: Any = None) -> _FakePage:
+        cursor = getattr(params, "cursor", None)
+        self.calls.append(cursor)
+        names, nxt = self.pages[cursor]
+        return _FakePage(names, nxt)
+
+
+def test_list_all_session_tools__follows_next_cursor() -> None:
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    session = _PagedSession()
+    tools = asyncio.run(mcp.list_all_session_tools(session))
+
+    assert [t.name for t in tools] == ["a", "b", "c", "d"]
+    assert session.calls == [None, "c1", "c2"]
+
+
+def test_list_tools_from_remote__returns_every_page(monkeypatch: Any) -> None:
+    session = _PagedSession()
+
+    async def _fake_get_or_create(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+        return session, object()
+
+    monkeypatch.setattr(mcp_remote, "_get_or_create_client", _fake_get_or_create)
+    tools = mcp_remote.list_tools_from_remote("http://example.test/mcp", {})
+
+    assert [t.name for t in tools] == ["a", "b", "c", "d"]

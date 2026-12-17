@@ -438,6 +438,32 @@ class ToolCallingManifest:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 
+async def list_all_session_tools(session: Any) -> Any:
+    """List every tool from an MCP session, following ``nextCursor`` pages."""
+    if not hasattr(session, "list_tools"):
+        if hasattr(session, "tools"):
+            return await session.tools()
+        raise RuntimeError("MCP session missing list_tools")
+
+    response = await session.list_tools()
+    if not hasattr(response, "tools"):
+        return response
+
+    tools = list(response.tools)
+    seen_cursors: set[str] = set()
+    cursor = getattr(response, "nextCursor", None)
+    while isinstance(cursor, str) and cursor and cursor not in seen_cursors:
+        seen_cursors.add(cursor)
+        try:
+            params_type = importlib.import_module("mcp.types").PaginatedRequestParams
+            response = await session.list_tools(params=params_type(cursor=cursor))
+        except (ImportError, AttributeError, TypeError):
+            response = await session.list_tools(cursor=cursor)
+        tools.extend(getattr(response, "tools", []))
+        cursor = getattr(response, "nextCursor", None)
+    return tools
+
+
 class ToolCallingClient:
     """Async MCP client wrapper for stdio servers."""
 
@@ -497,12 +523,7 @@ class ToolCallingClient:
         """List tools available from the MCP session."""
         if self._session is None:
             raise RuntimeError("MCP session not started")
-        if hasattr(self._session, "list_tools"):
-            response = await self._session.list_tools()
-            return getattr(response, "tools", response)
-        if hasattr(self._session, "tools"):
-            return await self._session.tools()
-        raise RuntimeError("MCP session missing list_tools")
+        return await list_all_session_tools(self._session)
 
     async def get_tool(self, tool_name: str) -> Any:
         """Return a tool definition by name."""
