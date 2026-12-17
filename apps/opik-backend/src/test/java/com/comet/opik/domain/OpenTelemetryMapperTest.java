@@ -24,7 +24,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,20 +54,6 @@ class OpenTelemetryMapperTest {
         // Verify thread_id is stored in metadata
         assertThat(span.metadata().has("thread_id")).isTrue();
         assertThat(span.metadata().get("thread_id").asText()).isEqualTo("test-thread-123");
-    }
-
-    @Test
-    void extractThreadTagsKeepsTheFirstTagsUpToOnePastTheLimit() {
-        var tags = IntStream.range(0, 200).mapToObj("tag-%d"::formatted).toList();
-        var otelSpan = io.opentelemetry.proto.trace.v1.Span.newBuilder()
-                .addAttributes(KeyValue.newBuilder()
-                        .setKey("opik.thread_tags")
-                        .setValue(AnyValue.newBuilder().setStringValue(String.join(",", tags))))
-                .build();
-
-        var actual = OpenTelemetryMapper.extractThreadTags(otelSpan);
-
-        assertThat(actual).containsExactlyElementsOf(tags.subList(0, TagOperations.MAX_TAGS_PER_ITEM + 1));
     }
 
     @Test

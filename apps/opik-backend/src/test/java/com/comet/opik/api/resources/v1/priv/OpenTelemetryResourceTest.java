@@ -1612,6 +1612,40 @@ class OpenTelemetryResourceTest {
             assertThreadEventually(List.of(full, laterFull), fullThreadId, Set.of(fullTags), workspaceName, null);
         }
 
+        @Test
+        @DisplayName("opik.thread_tags over the limit, in one span or across the traces of a thread, leave the thread untagged")
+        void threadTagsOverTheLimitLeaveTheThreadUntagged() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            String projectName = RandomStringUtils.secure().nextAlphanumeric(20);
+            String spanThreadId = RandomStringUtils.secure().nextAlphanumeric(20);
+            String tracesThreadId = RandomStringUtils.secure().nextAlphanumeric(20);
+            long startMillis = System.currentTimeMillis() - 10_000;
+
+            var overLimitSpanTrace = threadTraceSpans(spanThreadId, startMillis,
+                    stringArrayAttribute("opik.thread_tags", randomTags(TagOperations.MAX_TAGS_PER_ITEM + 10)), null);
+            var halfTrace = threadTraceSpans(tracesThreadId, startMillis,
+                    stringArrayAttribute("opik.thread_tags", randomTags(TagOperations.MAX_TAGS_PER_ITEM / 2 + 1)),
+                    null);
+            var otherHalfTrace = threadTraceSpans(tracesThreadId, startMillis + 1_000,
+                    stringArrayAttribute("opik.thread_tags", randomTags(TagOperations.MAX_TAGS_PER_ITEM / 2 + 1)),
+                    null);
+            sendProtobufTraces(Stream.of(overLimitSpanTrace, halfTrace, otherHalfTrace).flatMap(List::stream).toList(),
+                    projectName, workspaceName, okApikey, true, null);
+
+            var overLimitSpan = traceResourceClient.getById(opikTraceId(overLimitSpanTrace), workspaceName, okApikey);
+            var half = traceResourceClient.getById(opikTraceId(halfTrace), workspaceName, okApikey);
+            var otherHalf = traceResourceClient.getById(opikTraceId(otherHalfTrace), workspaceName, okApikey);
+            assertThreadEventually(List.of(overLimitSpan), spanThreadId, null, workspaceName, null);
+            assertThreadEventually(List.of(half, otherHalf), tracesThreadId, null, workspaceName, null);
+        }
+
+        private String[] randomTags(int count) {
+            return Stream.generate(() -> RandomStringUtils.secure().nextAlphanumeric(10))
+                    .limit(count)
+                    .toArray(String[]::new);
+        }
+
         /** A top-level span of the given OTel trace, in the given thread, carrying the given thread tags. */
         private Span topLevelSpan(ByteString otelTraceId, String threadId, long startMillis, KeyValue threadTags) {
             return Span.newBuilder()
