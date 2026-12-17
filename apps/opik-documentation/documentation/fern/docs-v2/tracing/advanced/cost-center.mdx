@@ -107,8 +107,9 @@ A rate charges only when the span's `usage` has its key. A rate on a key spans d
 - Each provider names usage differently. For example, Anthropic reports web searches as
   `server_tool_use.web_search_requests` and web fetches as `server_tool_use.web_fetch_requests`. The field picker
   offers Anthropic's web search key, quoted per 1K requests.
-- OpenAI's API doesn't report web searches in a response's usage. To price them, count them in your app (for example
-  the `web_search_call` items in a Responses output) and send that count under your own key.
+- OpenAI's API doesn't report web searches in a response's usage, so the SDK's OpenAI integration counts the
+  `web_search_call` items in a Responses output and logs them as `web_search_requests`. The field picker offers that
+  key too, quoted per 1K requests. If your app counts searches itself, send them under the same key.
 
 Before you add a rate, open a real span in Opik and check the keys in its **Token usage**.
 

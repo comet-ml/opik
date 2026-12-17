@@ -297,6 +297,13 @@ export const KNOWN_USAGE_KEYS: KnownUsageKey[] = [
     unit: "request",
     per: 1000,
   },
+  // OpenAI's usage has no search count: the SDK counts a Responses output's web_search_call items under this key.
+  {
+    label: "Web searches · OpenAI",
+    key: "web_search_requests",
+    unit: "request",
+    per: 1000,
+  },
 ];
 
 export const findKnownUsageKey = (typed: string): KnownUsageKey | undefined => {

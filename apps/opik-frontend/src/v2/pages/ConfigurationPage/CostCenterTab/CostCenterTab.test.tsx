@@ -5298,7 +5298,7 @@ describe("CostCenterTab", () => {
         "Cache write",
         "Audio input tokens",
         "Web searches · Anthropic",
-        "Web searches",
+        "Web searches · OpenAI",
       ]);
       expect(list).toHaveTextContent(
         "You can type any usage key your spans report.",
