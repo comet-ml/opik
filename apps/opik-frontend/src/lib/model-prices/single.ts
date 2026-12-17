@@ -12,6 +12,7 @@ import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
   identityOf,
+  isPriceEdited,
   inheritedPrice,
   isSameRow,
   priceKeyOf,
@@ -84,8 +85,7 @@ export const rebaseValues = (
 ): DrawerValues => {
   const prices: Partial<Record<PriceField, string>> = {};
   PRICE_FIELDS.forEach((field) => {
-    const edited =
-      canonicalPrice(mine.prices[field]) !== canonicalPrice(base.prices[field]);
+    const edited = isPriceEdited(base.prices[field], mine.prices[field]);
     const value = edited ? mine.prices[field] : theirs.prices[field];
     if (value !== undefined) {
       prices[field] = value;
@@ -338,6 +338,7 @@ const describeFieldProblem = (
       "en-US",
     )} per 1M tokens. ${PER_TOKEN_HINT}`;
   }
+  if (problem.code === "far_from_saved") return problem.message;
   if (problem.code === "price_out_of_range") {
     const match = OUT_OF_RANGE.exec(problem.message);
     const detail = match

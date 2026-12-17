@@ -2,7 +2,13 @@ import React from "react";
 import ColumnsButton, {
   ColumnsButtonProps,
 } from "@/shared/ColumnsButton/ColumnsButton";
-import { CatalogEntry, PRICE_FIELDS, PRICE_LABELS } from "@/lib/model-prices";
+import {
+  CatalogEntry,
+  ModelPriceFieldDef,
+  PRICE_FIELDS,
+  PRICE_LABELS,
+} from "@/lib/model-prices";
+import { fieldColumnId } from "./PricesTable";
 import { Tag } from "@/ui/tag";
 
 const describeHidden = (labels: string[]) =>
@@ -10,12 +16,25 @@ const describeHidden = (labels: string[]) =>
     labels.length === 1 ? "field" : "fields"
   } hidden: ${labels.join(", ")}`;
 
-const PriceColumnsButton: React.FC<ColumnsButtonProps<CatalogEntry>> = (
-  props,
-) => {
-  const hiddenLabels = PRICE_FIELDS.filter(
-    (field) => !props.selectedColumns.includes(field),
-  ).map((field) => PRICE_LABELS[field]);
+type PriceColumnsButtonProps = ColumnsButtonProps<CatalogEntry> & {
+  fields: ModelPriceFieldDef[];
+};
+
+const PriceColumnsButton: React.FC<PriceColumnsButtonProps> = ({
+  fields,
+  ...props
+}) => {
+  const hiddenLabels = [
+    ...PRICE_FIELDS.filter(
+      (field) => !props.selectedColumns.includes(field),
+    ).map((field) => PRICE_LABELS[field]),
+    ...fields
+      .filter(
+        (field) =>
+          !props.selectedColumns.includes(fieldColumnId(field.field_key)),
+      )
+      .map((field) => field.label),
+  ];
 
   return (
     <div className="relative flex">

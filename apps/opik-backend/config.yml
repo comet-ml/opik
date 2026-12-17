@@ -538,6 +538,12 @@ openTelemetry:
   # Default: 3h
   # Description: how long it takes to expire non-used keys
   ttl: ${OTEL_TTL_INTERVAL:-3h}
+  # Default: 3
+  # Description: retries of a trace or span batch insert on a transient ClickHouse error, such as a timeout. 0 to 5
+  insertRetries: ${OTEL_INSERT_RETRIES:-3}
+  # Default: 100ms
+  # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
+  insertBackoff: ${OTEL_INSERT_BACKOFF:-100ms}
 
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
@@ -954,6 +960,20 @@ rateLimit:
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
       errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
+    webhookTest:
+      # Default: 10
+      # Description: how many alert webhook tests are allowed per workspace in the specified time bucket. Each test
+      #   sends a request to a URL the caller chooses, and a user checking a webhook needs only a few.
+      limit: ${RATE_LIMIT_WEBHOOK_TEST_PER_WORKSPACE_LIMIT:-10}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WEBHOOK_TEST_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Webhook-Test
+      # Description: User facing bucket name
+      userFacingBucketName: webhook_test
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for alert webhook tests in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -1180,6 +1200,11 @@ onlineScoring:
   #   length. 4 ≈ natural-language English. Lower for code/JSON-heavy workloads (≈ 2) — yields a more
   #   pessimistic estimate so the agentic-tools path engages earlier.
   agenticToolsCharsPerToken: ${ONLINE_SCORING_AGENTIC_TOOLS_CHARS_PER_TOKEN:-4}
+  # Default: 100
+  # Description: Trace ids per search while thread LLM-as-judge streams a thread's bodies under the agentic-tools
+  #   threshold (1-2000), for a judge that can take the tools path. A thread that crosses the threshold holds at
+  #   most one chunk beyond it in heap.
+  threadIdsFirstReadChunkSize: ${ONLINE_SCORING_THREAD_IDS_FIRST_READ_CHUNK_SIZE:-100}
   # Default: 52428800 (50 MB)
   # Description: Maximum total bytes of attachment data injected as multimodal content per judge invocation.
   #   Every injected attachment is re-sent on every follow-up tool round, so cost is multiplicative.
@@ -1642,6 +1667,27 @@ optimizationStalledReaper:
   #   reintroduces that starvation risk.
   candidateScanFactor: ${OPTIMIZATION_STALLED_REAPER_CANDIDATE_SCAN_FACTOR:-10}
 
+# Evaluation starters: ready-made dataset and test suite definitions offered per project
+evaluationStarters:
+  # Default: 10
+  # Description: Traces a project needs before starters are built from its traces; below it cases come from the code
+  minTraces: ${EVALUATION_STARTERS_MIN_TRACES:-10}
+  # Default: 7d
+  # Description: How far back traces and spans are counted to decide which starters to suggest
+  signalWindow: ${EVALUATION_STARTERS_SIGNAL_WINDOW:-7d}
+  # Default: 3
+  # Description: Starters suggested first; the rest are offered on request
+  maxSuggested: ${EVALUATION_STARTERS_MAX_SUGGESTED:-3}
+  # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
+  # Description: Platform endpoint that starts a starter build on the Ollie pod
+  triggerUrl: ${EVALUATION_STARTERS_TRIGGER_URL:-http://react-svc:8080/opik/ollie/generate-evaluation-starter}
+  # Default: 15m
+  # Description: How long a build may stay in progress before it reads as failed
+  buildTimeout: ${EVALUATION_STARTERS_BUILD_TIMEOUT:-15m}
+  # Default: 15
+  # Description: Cases a build may propose
+  maxCases: ${EVALUATION_STARTERS_MAX_CASES:-15}
+
 # Environment CRUD configuration
 environment:
   # Maximum number of environments allowed per workspace.
@@ -2040,6 +2086,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # Default: 256000 (256KB)
   stripMinSize: ${ATTACHMENTS_STRIP_MIN_SIZE:-256000}
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: ${ATTACHMENTS_REINJECT_CONCURRENCY:-2}
 
 # Per-organization features the platform switches on (guardrails today), asked for on demand by the endpoints that
 # need them, and only when authentication is enabled.
@@ -2208,6 +2259,11 @@ serviceToggles:
   #   ones included) are sent without guidance. Close notes are accepted either way; the UI hides "Close as not
   #   useful" and the other guidance controls when it is off.
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
+  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
+  #   offer reads 'unavailable' and cases come from the code.
+  evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
   # Default: false
   # Description: Whether the project homepage is enabled. When false, the Ollie page is the default project page.
   projectHomepageEnabled: ${TOGGLE_PROJECT_HOMEPAGE_ENABLED:-"false"}
@@ -2944,11 +3000,12 @@ topics:
     #  Description: A known-Other prototype within this cosine of a topic prototype is dropped, so it cannot pull the
     #  topic's traces into Other. Depends on the embedding model's cosine spread
     otherGate: ${TOPICS_ALGORITHM_OTHER_GATE:-0.95}
-    #  Default: 0.96
-    #  Description: Two topics whose centres (the normalised mean of their members' vectors) have at least this cosine
-    #  are one theme split in two: a first build and every night fold the smaller into the larger. Above 1 never merges.
-    #  Depends on the embedding model's cosine spread
-    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-0.96}
+    #  Default: 2.0 (off)
+    #  Description: A discovery run and every nightly update fold the smaller of two topics into the larger when their
+    #  centres (the normalised mean of their members' vectors) have at least this cosine. Above 1
+    #  (at most 2) never merges. The value to switch it on with, such as 0.96, depends on the embedding model's cosine
+    #  spread
+    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-2.0}
     #  Default: 10
     #  Description: Most topics in a project's list. At most 100
     maxTopics: ${TOPICS_ALGORITHM_MAX_TOPICS:-10}

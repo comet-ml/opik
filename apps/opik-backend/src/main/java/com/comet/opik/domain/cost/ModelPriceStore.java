@@ -10,6 +10,7 @@ import org.jdbi.v3.core.Handle;
 import javax.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -30,6 +31,27 @@ class ModelPriceStore {
                 .version(stored.version())
                 .rows(stored.rows().stream().map(ModelPriceRow::price).toList())
                 .fields(stored.fields().stream().map(ModelPriceFieldRow::field).toList())
+                .build();
+    }
+
+    // Every save writes its changes to the history under the version it creates, so each row's and field's last change
+    // up to a version, unless it deleted them, is the list at that version.
+    ModelPriceList loadAt(@NonNull Handle handle, @NonNull String organizationId, long listVersion) {
+        var dao = handle.attach(ModelPriceDAO.class);
+        return ModelPriceList.builder()
+                .organizationId(organizationId)
+                .version(listVersion)
+                .rows(dao.findSnapshotsAt(organizationId, ModelPriceHistoryEntity.PRICE.getValue(), listVersion)
+                        .stream()
+                        .map(snapshot -> ModelPriceHistorySnapshot.draftOf(snapshot).price())
+                        .sorted(Comparator.comparing(CustomModelPrice::modelName)
+                                .thenComparing(CustomModelPrice::provider))
+                        .toList())
+                .fields(dao.findSnapshotsAt(organizationId, ModelPriceHistoryEntity.FIELD.getValue(), listVersion)
+                        .stream()
+                        .map(ModelPriceHistorySnapshot::fieldOf)
+                        .sorted(Comparator.comparing(ModelPriceField::fieldKey))
+                        .toList())
                 .build();
     }
 

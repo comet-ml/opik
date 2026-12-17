@@ -160,6 +160,19 @@ interface ModelPriceDAO {
             @Bind("offset") long offset);
 
     @SqlQuery("""
+            SELECT after_row
+            FROM (
+                SELECT action, after_row,
+                    ROW_NUMBER() OVER (PARTITION BY row_id ORDER BY list_version DESC) AS change_rank
+                FROM model_prices_history
+                WHERE organization_id = :organizationId AND entity = :entity AND list_version <= :listVersion
+            ) changes
+            WHERE change_rank = 1 AND action <> 'deleted'
+            """)
+    List<String> findSnapshotsAt(@Bind("organizationId") String organizationId, @Bind("entity") String entity,
+            @Bind("listVersion") long listVersion);
+
+    @SqlQuery("""
             SELECT COUNT(*)
             FROM model_prices_history
             WHERE organization_id = :organizationId

@@ -12,11 +12,30 @@ from typing import (
 
 from google.genai import types as genai_types
 
+from opik import logging_messages
 from opik.api_objects import span, trace
 from opik.decorator import error_info_collector, generator_wrappers
 from opik.types import ErrorInfoDict
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _try_aggregate_items(
+    items: List[genai_types.GenerateContentResponse],
+    generations_aggregator: Callable[
+        [List[genai_types.GenerateContentResponse]], genai_types.GenerateContentResponse
+    ],
+) -> Optional[genai_types.GenerateContentResponse]:
+    try:
+        return generations_aggregator(items)
+    except Exception:
+        LOGGER.error(
+            logging_messages.FAILED_TO_AGGREGATE_GENERATORS_YIELDED_VALUES_WITH_PROVIDED_AGGREGATOR_IN_TRACKED_FUNCTION,
+            items,
+            generations_aggregator,
+            exc_info=True,
+        )
+        return None
 
 
 def wrap_sync_iterator(
@@ -45,7 +64,11 @@ def wrap_sync_iterator(
         error_info = error_info_collector.collect(exception)
         raise exception
     finally:
-        output = None if error_info is not None else generations_aggregator(items)
+        output = (
+            None
+            if error_info is not None
+            else _try_aggregate_items(items, generations_aggregator)
+        )
 
         finally_callback(
             output=output,
@@ -82,7 +105,11 @@ async def wrap_async_iterator(
         error_info = error_info_collector.collect(exception)
         raise exception
     finally:
-        output = None if error_info is not None else generations_aggregator(items)
+        output = (
+            None
+            if error_info is not None
+            else _try_aggregate_items(items, generations_aggregator)
+        )
 
         finally_callback(
             output=output,

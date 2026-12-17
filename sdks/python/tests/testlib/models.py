@@ -37,6 +37,6 @@ class FeedbackScoreModel(models.FeedbackScoreModel):
     pass
 
 
-@dataclasses.dataclass
-class AttachmentModel(models.AttachmentModel):
-    pass
+# The SDK emulator builds attachments itself (it has no hook for a test-side
+# class), and a dataclass subclass never compares equal to its base class.
+AttachmentModel = models.AttachmentModel

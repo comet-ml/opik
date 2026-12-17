@@ -374,12 +374,35 @@ describe("priceTypeOf", () => {
     expect(needsBuiltInPrices(OVERRIDE)).toBe(true);
     expect(priceTypeOf(OVERRIDE)).toBeUndefined();
   });
+
+  it("takes the type the backend sends, which knows models the bundled price files miss", () => {
+    const sora: ModelPriceResolution = {
+      ...OVERRIDE,
+      model: "sora-2",
+      match: {
+        provider: "openai",
+        name_form: "exact",
+        row: { model: "sora-2", provider: "openai", kind: "fixed" },
+        type: "override",
+      },
+    };
+
+    expect(needsBuiltInPrices(sora)).toBe(false);
+    expect(priceTypeOf(sora)).toEqual({ kind: "catalog", type: "override" });
+    expect(priceTypeOf(sora, [])).toEqual({
+      kind: "catalog",
+      type: "override",
+    });
+  });
 });
 
 describe("describeMismatch", () => {
   it("names the tokens that may bill at other rates", () => {
     expect(describeMismatch(["audio", "reasoning", "audio"])).toBe(
       "The breakdown may not add up exactly: this model may bill audio tokens or reasoning tokens at rates not shown here.",
+    );
+    expect(describeMismatch(["audio", "image"])).toBe(
+      "The breakdown may not add up exactly: this model may bill audio tokens or image tokens at rates not shown here.",
     );
     expect(describeMismatch([])).toBe(
       "The breakdown may not add up exactly: this model may bill some tokens at rates not shown here.",

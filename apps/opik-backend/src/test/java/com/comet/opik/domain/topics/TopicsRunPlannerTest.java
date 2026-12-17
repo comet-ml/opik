@@ -3,6 +3,8 @@ package com.comet.opik.domain.topics;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.infrastructure.TopicsConfig;
 import com.comet.opik.infrastructure.TopicsStage;
+import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.lock.LockService;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -49,7 +51,8 @@ class TopicsRunPlannerTest {
     private final TopicsRunReconciler reconciler = mock(TopicsRunReconciler.class);
     private final TopicsNightPass nightPass = mock(TopicsNightPass.class);
     private final TopicsRunPlanner planner = new TopicsRunPlanner(config, template, workspaceService, store,
-            reconciler, candidates, publisher, new TopicsBackfillGate(config), nightPass, mock(LockService.class));
+            reconciler, candidates, publisher, new TopicsBackfillGate(config), nightPass, mock(LockService.class),
+            new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template));
 
     private final String workspaceId = RandomStringUtils.secure().nextAlphanumeric(32);
     private final UUID projectId = TopicsTestData.newId();
