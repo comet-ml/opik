@@ -158,3 +158,24 @@ def test_list_tools_from_remote__returns_every_page(monkeypatch: Any) -> None:
     tools = mcp_remote.list_tools_from_remote("http://example.test/mcp", {})
 
     assert [t.name for t in tools] == ["a", "b", "c", "d"]
+
+
+def test_list_all_session_tools__follows_cursor_on_real_mcp_types() -> None:
+    from mcp import types
+
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    schema = {"type": "object", "properties": {}}
+    first = types.ListToolsResult.model_validate(
+        {"tools": [{"name": "a", "inputSchema": schema}], "nextCursor": "c1"}
+    )
+    second = types.ListToolsResult.model_validate(
+        {"tools": [{"name": "b", "inputSchema": schema}]}
+    )
+
+    class _Session:
+        async def list_tools(self, *, params: Any = None) -> Any:
+            return second if getattr(params, "cursor", None) == "c1" else first
+
+    tools = asyncio.run(mcp.list_all_session_tools(_Session()))
+    assert [t.name for t in tools] == ["a", "b"]

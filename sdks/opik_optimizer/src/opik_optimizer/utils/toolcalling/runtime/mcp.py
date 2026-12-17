@@ -439,6 +439,14 @@ class ToolCallingManifest:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 
+def _next_cursor(response: Any) -> Any:
+    """Read the pagination cursor (``next_cursor`` in mcp 2.x, ``nextCursor`` before)."""
+    cursor = getattr(response, "next_cursor", None)
+    if cursor is None:
+        cursor = getattr(response, "nextCursor", None)
+    return cursor
+
+
 async def list_all_session_tools(session: Any) -> list[Any]:
     """List every tool from an MCP session, following ``nextCursor`` pages.
 
@@ -469,7 +477,7 @@ async def list_all_session_tools(session: Any) -> list[Any]:
 
     tools = list(response.tools)
     seen_cursors: set[str] = set()
-    cursor = getattr(response, "nextCursor", None)
+    cursor = _next_cursor(response)
     while cursor is not None:
         if not isinstance(cursor, str) or not cursor:
             raise RuntimeError(f"MCP server returned an invalid nextCursor: {cursor!r}")
@@ -484,7 +492,7 @@ async def list_all_session_tools(session: Any) -> list[Any]:
         else:
             response = await session.list_tools(cursor=cursor)
         tools.extend(getattr(response, "tools", []))
-        cursor = getattr(response, "nextCursor", None)
+        cursor = _next_cursor(response)
     return tools
 
 
