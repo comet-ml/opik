@@ -238,6 +238,65 @@ class SpanCostCalculatorTest {
                             "36.80"));
         }
 
+        /**
+         * OpenAI counts audio inside the prompt and the completion, but a count that is absent or smaller than its audio
+         * can't include it, so the audio bills on top instead of being dropped. Rates are gpt-audio's, per token.
+         */
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void textGenerationCostBillsAudioACountLeavesOut(String description, ModelPrice modelPrice, SpanUsage usage,
+                String expectedCost) {
+            assertThat(textCost(modelPrice, usage)).isEqualByComparingTo(expectedCost);
+        }
+
+        static Stream<Arguments> textGenerationCostBillsAudioACountLeavesOut() {
+            ModelPrice gptAudio = ModelPrice.defaultBuilder()
+                    .inputPrice(new BigDecimal("0.0000025"))
+                    .outputPrice(new BigDecimal("0.00001"))
+                    .inputAudioTokenPrice(new BigDecimal("0.000032"))
+                    .outputAudioTokenPrice(new BigDecimal("0.000064"))
+                    .build();
+            return Stream.of(
+                    // 500 * 0.000032
+                    Arguments.of("audio input with no other count", gptAudio,
+                            spanUsage("openai", "audio_input_tokens", 500), "0.016"),
+                    // 500 * 0.000032 + 100 * 0.00001
+                    Arguments.of("audio input with a completion but no prompt", gptAudio,
+                            spanUsage("openai", "audio_input_tokens", 500, "completion_tokens", 100), "0.017"),
+                    // 200 * 0.0000025 + 500 * 0.000032 + 100 * 0.00001
+                    Arguments.of("audio input above the prompt", gptAudio,
+                            spanUsage("openai", "prompt_tokens", 200, "audio_input_tokens", 500,
+                                    "completion_tokens", 100),
+                            "0.0175"),
+                    // 500 * 0.0000025 + 500 * 0.000032 + 100 * 0.00001: unchanged, the prompt includes its audio
+                    Arguments.of("audio input inside the prompt", gptAudio,
+                            spanUsage("openai", "prompt_tokens", 1000, "prompt_tokens_details.audio_tokens", 500,
+                                    "completion_tokens", 100),
+                            "0.01825"),
+                    // 1000 * 0.0000025 + 100 * 0.00001 + 300 * 0.000064: the text output was dropped before
+                    Arguments.of("audio output above the completion", gptAudio,
+                            spanUsage("openai", "prompt_tokens", 1000, "completion_tokens", 100,
+                                    "audio_output_tokens", 300),
+                            "0.0227"),
+                    // 200 * 0.000064
+                    Arguments.of("audio output with no other count", gptAudio,
+                            spanUsage("openai", "audio_output_tokens", 200), "0.0128"),
+                    // 500 * 0.01: without an audio rate the audio bills as text
+                    Arguments.of("audio input with no other count, no audio rate", NO_CACHE_PRICES,
+                            spanUsage("openai", "audio_input_tokens", 500), "5.00"),
+                    // (200 + 500) * 0.01 + 100 * 0.02
+                    Arguments.of("audio input above the prompt, no audio rate", NO_CACHE_PRICES,
+                            spanUsage("openai", "prompt_tokens", 200, "audio_input_tokens", 500,
+                                    "completion_tokens", 100),
+                            "9.00"),
+                    // 200 * 0.0000025 + 500 * 0.000032 + 100 * 0.00001
+                    Arguments.of("audio input above the prompt, usage logged by the SDK", gptAudio,
+                            spanUsage("openai", "prompt_tokens", 200, "completion_tokens", 100,
+                                    "original_usage.prompt_tokens", 200, "original_usage.completion_tokens", 100,
+                                    "original_usage.prompt_tokens_details.audio_tokens", 500),
+                            "0.0175"));
+        }
+
         @Test
         void textGenerationCostBillsNoCachedTokenAgainAsImageInput() {
             var modelPrice = CACHE_PRICES.toBuilder().inputImageTokenPrice(new BigDecimal("0.04")).build();

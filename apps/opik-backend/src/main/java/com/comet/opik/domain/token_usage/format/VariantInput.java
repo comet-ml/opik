@@ -24,6 +24,23 @@ record VariantInput(
     }
 
     /**
+     * The audio a prompt or completion count leaves out, to bill on top of it. An absent count leaves out all of its
+     * audio. So does one smaller than its audio, as it can't include it, and that is reported. Otherwise the count
+     * includes its audio, as in OpenAI's own usage.
+     */
+    long audioOutside(String countName, long audioTokens) {
+        Long count = keys.find(countName);
+        if (count == null) {
+            return audioTokens;
+        }
+        if (count >= audioTokens) {
+            return 0;
+        }
+        warnings.add(UsageWarning.audioExceedsCount(provider, variant, countName, count, audioTokens));
+        return audioTokens;
+    }
+
+    /**
      * Clients disagree on whether an input reported next to its cache includes it, so the numbers decide when they
      * can. An input smaller than its cache can't include it, and is reported. Neither can one whose reported total only
      * adds up with the cache on top of the input and the output, when the output is known, nor one the SDK converted

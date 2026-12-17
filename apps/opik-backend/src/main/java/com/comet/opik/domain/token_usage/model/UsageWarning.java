@@ -15,7 +15,9 @@ public record UsageWarning(@NonNull Type type, @NonNull String detail) {
         /** The provider has a format, but none of its input variants matched the usage keys. */
         NO_MATCHING_VARIANT,
         /** An input that should include the cache is smaller than it, so the numbers contradict the variant. */
-        CACHE_EXCEEDS_INPUT
+        CACHE_EXCEEDS_INPUT,
+        /** A prompt or completion that should include its audio is smaller than it, so the audio is billed on top. */
+        AUDIO_EXCEEDS_COUNT
     }
 
     public static UsageWarning noMatchingVariant(@NonNull String provider, @NonNull Set<String> keys) {
@@ -27,5 +29,11 @@ public record UsageWarning(@NonNull Type type, @NonNull String detail) {
             long cache) {
         return new UsageWarning(Type.CACHE_EXCEEDS_INPUT, "provider '%s', variant '%s': input %d, cache %d"
                 .formatted(provider, variant, input, cache));
+    }
+
+    public static UsageWarning audioExceedsCount(@NonNull String provider, @NonNull String variant,
+            @NonNull String countName, long count, long audio) {
+        return new UsageWarning(Type.AUDIO_EXCEEDS_COUNT, "provider '%s', variant '%s': %s %d, audio %d"
+                .formatted(provider, variant, countName, count, audio));
     }
 }

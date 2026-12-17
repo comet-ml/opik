@@ -331,6 +331,66 @@ class UsageFormatsTest {
         }
 
         @Test
+        void chatCompletionsWithAPromptBelowItsAudioReportsItAndAddsTheAudioToThePrompt() {
+            var nativeUsage = normalize("openai", usage("prompt_tokens", 200, "completion_tokens", 100,
+                    "audio_input_tokens", 500));
+
+            assertThat(nativeUsage).isEqualTo(expected("chat_completions").promptTokens(700).audioPromptTokens(500)
+                    .completionTokens(100).build());
+            assertThat(warnings).containsExactly(
+                    UsageWarning.audioExceedsCount("openai", "chat_completions", "prompt_tokens", 200, 500));
+        }
+
+        @Test
+        void chatCompletionsWithACompletionBelowItsAudioReportsItAndAddsTheAudioToTheCompletion() {
+            var nativeUsage = normalize("openai", usage("prompt_tokens", 1000, "completion_tokens", 100,
+                    "audio_output_tokens", 300));
+
+            assertThat(nativeUsage).isEqualTo(expected("chat_completions").promptTokens(1000).completionTokens(400)
+                    .audioCompletionTokens(300).build());
+            assertThat(warnings).containsExactly(
+                    UsageWarning.audioExceedsCount("openai", "chat_completions", "completion_tokens", 100, 300));
+        }
+
+        @Test
+        void chatCompletionsKeepsAudioThePromptIncludes() {
+            var nativeUsage = normalize("openai", usage("prompt_tokens", 1000, "completion_tokens", 100,
+                    "prompt_tokens_details.audio_tokens", 1000));
+
+            assertThat(nativeUsage).isEqualTo(expected("chat_completions").promptTokens(1000).audioPromptTokens(1000)
+                    .completionTokens(100).build());
+            assertThat(warnings).isEmpty();
+        }
+
+        @Test
+        void responsesWithAnInputBelowItsAudioReportsItAndAddsTheAudioToTheInput() {
+            var nativeUsage = normalize("openai", usage("input_tokens", 100, "output_tokens", 10,
+                    "input_tokens_details.audio_tokens", 300));
+
+            assertThat(nativeUsage).isEqualTo(expected("responses").promptTokens(400).audioPromptTokens(300)
+                    .completionTokens(10).build());
+            assertThat(warnings).containsExactly(
+                    UsageWarning.audioExceedsCount("openai", "responses", "input_tokens", 100, 300));
+        }
+
+        @Test
+        void openInferenceWithAPromptBelowItsAudioReportsItAndAddsTheAudioToThePrompt() {
+            var nativeUsage = normalize("openai", usage("prompt", 100, "completion", 10, "audio_input_tokens", 300));
+
+            assertThat(nativeUsage).isEqualTo(expected("openinference").promptTokens(400).audioPromptTokens(300)
+                    .completionTokens(10).build());
+            assertThat(warnings).containsExactly(
+                    UsageWarning.audioExceedsCount("openai", "openinference", "prompt", 100, 300));
+        }
+
+        @Test
+        void audioOnlyComesAfterTheVariantsThatReadTotals() {
+            var nativeUsage = normalize("openai", usage("input_tokens", 100, "audio_input_tokens", 50));
+
+            assertThat(nativeUsage).isEqualTo(expected("responses").promptTokens(100).audioPromptTokens(50).build());
+        }
+
+        @Test
         void responsesWithAudio() {
             var nativeUsage = normalize("openai", usage("input_tokens", 100, "output_tokens", 50,
                     "input_tokens_details.audio_tokens", 20, "output_tokens_details.audio_tokens", 10));

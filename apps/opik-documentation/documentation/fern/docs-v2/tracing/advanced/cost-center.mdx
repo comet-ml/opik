@@ -45,7 +45,8 @@ Opik prices an `llm` span from its `model`, `provider` and `usage`:
 - **Cached tokens.** Cache reads and cache writes bill at their own price. When the model has none, they bill at the
   input price.
 - **Audio and reasoning tokens.** When a model has a price for them, they are taken out of the input or output tokens
-  and billed at that price.
+  and billed at that price. Audio tokens a span reports with no input or output count, or above it, are billed on top
+  of that count instead.
 - **Custom rates.** Each rate bills `amount ÷ per × rate`. For example, 3 web searches at $9 per 1K requests cost
   3 ÷ 1,000 × $9 = $0.027.
 
