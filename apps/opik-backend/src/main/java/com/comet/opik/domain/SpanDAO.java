@@ -117,6 +117,11 @@ public class SpanDAO {
 
     private static final int PRICING_CHUNK_SIZE = 100;
 
+    /** Each metadata key pricing reads, by the column {@link #SELECT_PRICING_INPUTS_BY_IDS} extracts it into. */
+    static final Map<String, String> PRICING_METADATA_COLUMNS = Map.of(
+            CostService.METADATA_MODEL_KEY, "metadata_model",
+            CostService.METADATA_COST_KEY, "metadata_cost");
+
     private static final String SPAN_SEARCH_CLAUSE = """
             (ilike(id, :search_text)
             OR ilike(trace_id, :search_text)
@@ -2068,10 +2073,10 @@ public class SpanDAO {
 
     /**
      * What a batch update prices each span from, read as {@link #BULK_UPDATE} reads the row it writes over. Of the
-     * metadata it reads only the two fields pricing falls back on, so a span's whole metadata never reaches the service.
-     * Carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
+     * metadata it reads only the keys pricing reads, into {@link #PRICING_METADATA_COLUMNS}, so a span's whole metadata
+     * never reaches the service. Carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
      */
-    private static final String SELECT_PRICING_INPUTS_BY_IDS = """
+    static final String SELECT_PRICING_INPUTS_BY_IDS = """
             SELECT
                 id,
                 model,
@@ -3122,7 +3127,7 @@ public class SpanDAO {
         return StringUtils.isNotBlank(model)
                 ? model
                 : Optional.ofNullable(metadata)
-                        .map(node -> node.get("model"))
+                        .map(node -> node.get(CostService.METADATA_MODEL_KEY))
                         .map(JsonNode::asText)
                         .orElse("");
     }
@@ -3774,8 +3779,7 @@ public class SpanDAO {
 
     private static JsonNode pricingMetadataOf(Row row) {
         var metadata = JsonUtils.createObjectNode();
-        putRawJson(metadata, "model", row.get("metadata_model", String.class));
-        putRawJson(metadata, "cost", row.get("metadata_cost", String.class));
+        PRICING_METADATA_COLUMNS.forEach((key, column) -> putRawJson(metadata, key, row.get(column, String.class)));
         return metadata;
     }
 
