@@ -368,6 +368,23 @@ passes them to the trace. Each link has these keys:
 
 A link doesn't change the parent or the trace of the span in Opik.
 
+### Images, audio and files
+
+Opik stores large media that a span sends inline as attachments, as it does for the SDKs. This covers the `content` of
+a GenAI `blob` part in `gen_ai.input.messages` or `gen_ai.output.messages`, and any other base64 text in an attribute
+that lands in the input, output or metadata. A bytes attribute value is stored as base64 first, so it is covered too.
+
+- Base64 content larger than 250 KB becomes an attachment of the span. On the root span, it also becomes an
+  attachment of the trace. The stored span keeps a reference such as `[input-attachment-1-1797253732032.png]` in
+  place of the content.
+- The attachments show in the trace view. When you read the span or the trace, Opik puts the content back in place.
+  Pass `strip_attachments=true` to get the references instead.
+- Opik detects the file type from the content and doesn't use the `mime_type` of the part. Content of a type Opik
+  doesn't recognize, such as raw PCM audio or plain text, stays inline, and so does content of 250 KB or less.
+- A `uri` part stays as it is: Opik doesn't download the file.
+
+See [Embedded attachments](/tracing/advanced/log_multimodal_traces#embedded-attachments) for the size limits.
+
 ### Routing spans to a project
 
 Some OpenTelemetry Collector processors, such as `tail_sampling`, do not forward the HTTP headers of the incoming
