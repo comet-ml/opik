@@ -278,7 +278,9 @@ public class SpanService {
 
             return validateSpanReferencesAsync(batchUpdate.update().traceId(),
                     batchUpdate.update().parentSpanId())
-                    .then(spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags))
+                    .then(priceLayersFor(batchUpdate.update()))
+                    .flatMap(priceLayers -> spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags,
+                            priceLayers))
                     .onErrorResume(TagOperations::mapTagLimitError)
                     .doOnSuccess(__ -> {
                         log.info("Completed batch update for '{}' spans", batchUpdate.ids().size());
@@ -479,9 +481,7 @@ public class SpanService {
     }
 
     private Mono<PriceLayers> priceLayersFor(SpanUpdate spanUpdate) {
-        boolean toPrice = spanUpdate.totalEstimatedCost() == null
-                && (spanUpdate.usage() != null || spanUpdate.model() != null || spanUpdate.provider() != null);
-        return toPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
+        return SpanDAO.repricesSpan(spanUpdate) ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<List<Span>> stripAttachmentsFromSpanBatch(List<Span> spans) {
