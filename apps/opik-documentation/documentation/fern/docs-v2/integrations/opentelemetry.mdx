@@ -258,6 +258,9 @@ the span events in an export to `/v1/traces` are read.
   kinds of root span keep their evaluations on the span: a root span that joins an existing trace through
   `opik.trace_id`, and a second root span of the same trace in a batch, since the first one becomes the trace.
 - Evaluation events also stay in the span events, with their `gen_ai.response.id` and time.
+- The evaluations become feedback scores only when the API key may annotate traces and spans, the permission the
+  feedback score endpoints require. Otherwise Opik stores the spans without the scores, and the evaluations stay in
+  the span events and metadata.
 - A feedback score needs a name and a finite numeric value in the feedback score range. An evaluation with only a label,
   or with a value that is not a number, makes no score.
 - A span keeps one feedback score per name: the last evaluation of a name wins. Sending the same batch again replaces
