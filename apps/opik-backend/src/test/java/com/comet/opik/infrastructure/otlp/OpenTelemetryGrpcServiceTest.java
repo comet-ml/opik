@@ -258,11 +258,13 @@ class OpenTelemetryGrpcServiceTest {
                 .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
                 .build();
 
-        // Sends the headers but never the message, so the call holds the only permit until it is cancelled
+        // Sends the message but never half-closes, so the server keeps the call, and its only permit, until it is
+        // cancelled; sending the message flushes the call to the server
         var heldCall = channel.newCall(TraceServiceGrpc.getExportMethod(), CallOptions.DEFAULT);
         heldCall.start(new ClientCall.Listener<>() {
         }, new Metadata());
         heldCall.request(1);
+        heldCall.sendMessage(request(List.of(span)));
 
         try {
             Awaitility.await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
