@@ -1588,9 +1588,7 @@ class OpenTelemetryResourceTest {
             String fullThreadId = RandomStringUtils.secure().nextAlphanumeric(20);
             String threadWithRoomId = RandomStringUtils.secure().nextAlphanumeric(20);
             String newTag = RandomStringUtils.secure().nextAlphanumeric(10);
-            var fullTags = Stream.generate(() -> RandomStringUtils.secure().nextAlphanumeric(10))
-                    .limit(TagOperations.MAX_TAGS_PER_ITEM)
-                    .toArray(String[]::new);
+            var fullTags = randomTags(TagOperations.MAX_TAGS_PER_ITEM);
             long startMillis = System.currentTimeMillis() - 10_000;
 
             var fullTrace = threadTraceSpans(fullThreadId, startMillis,
