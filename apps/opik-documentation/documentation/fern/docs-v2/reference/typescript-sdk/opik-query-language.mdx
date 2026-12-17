@@ -267,7 +267,7 @@ await client.searchPrompts("name = 'my-prompt'"); // Will fail
 
 ### Metadata Keys That Contain a Dot
 
-A dot in a metadata field separates nested keys: `metadata.service.name` looks for `{"service": {"name": ...}}`.
+In a quoted metadata key, a dot separates nested keys: `metadata."service.name"` looks for `{"service": {"name": ...}}`.
 For a key stored with a dot in its name, such as the OpenTelemetry resource attribute `service.name`, put the key in
 brackets inside double quotes:
 
