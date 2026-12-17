@@ -1,0 +1,280 @@
+package com.comet.opik.infrastructure.otlp;
+
+import com.comet.opik.api.ReactServiceErrorResponse;
+import com.comet.opik.api.Trace;
+import com.comet.opik.api.VisibilityMode;
+import com.comet.opik.api.resources.utils.AuthTestUtils;
+import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.RedisContainerUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
+import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
+import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.api.resources.utils.spans.SpanAssertions;
+import com.comet.opik.api.resources.utils.traces.TraceAssertions;
+import com.comet.opik.domain.OpenTelemetryMapper;
+import com.comet.opik.extensions.DropwizardAppExtensionProvider;
+import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.JsonUtils;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.google.protobuf.ByteString;
+import com.redis.testcontainers.RedisContainer;
+import io.grpc.Grpc;
+import io.grpc.InsecureChannelCredentials;
+import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
+import io.opentelemetry.proto.collector.trace.v1.TraceServiceGrpc;
+import io.opentelemetry.proto.trace.v1.ResourceSpans;
+import io.opentelemetry.proto.trace.v1.ScopeSpans;
+import io.opentelemetry.proto.trace.v1.Span;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.testcontainers.clickhouse.ClickHouseContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.lifecycle.Startables;
+import org.testcontainers.mysql.MySQLContainer;
+import ru.vyarus.dropwizard.guice.test.ClientSupport;
+import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static com.comet.opik.api.ReactServiceErrorResponse.NOT_ALLOWED_TO_ACCESS_WORKSPACE;
+import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+
+@ExtendWith(DropwizardAppExtensionProvider.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DisplayName("OTLP over gRPC trace ingestion")
+class OpenTelemetryGrpcServiceTest {
+
+    private static final String USER = UUID.randomUUID().toString();
+    private static final String WORKSPACE_ID = UUID.randomUUID().toString();
+    private static final Metadata.Key<String> AUTHORIZATION = Metadata.Key.of(HttpHeaders.AUTHORIZATION,
+            Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> WORKSPACE = Metadata.Key.of(RequestContext.WORKSPACE_HEADER,
+            Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> PROJECT_NAME = Metadata.Key.of(RequestContext.PROJECT_NAME,
+            Metadata.ASCII_STRING_MARSHALLER);
+
+    private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
+    private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer();
+    private final GenericContainer<?> zookeeper = ClickHouseContainerUtils.newZookeeperContainer();
+    private final ClickHouseContainer clickHouse = ClickHouseContainerUtils.newClickHouseContainer(zookeeper);
+    private final WireMockUtils.WireMockRuntime wireMock;
+    private final int grpcPort = freePort();
+
+    @RegisterApp
+    private final TestDropwizardAppExtension app;
+
+    {
+        Startables.deepStart(redis, mysql, clickHouse, zookeeper).join();
+
+        wireMock = WireMockUtils.startWireMock();
+
+        var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(clickHouse,
+                DATABASE_NAME);
+
+        MigrationUtils.runMysqlDbMigration(mysql);
+        MigrationUtils.runClickhouseDbMigration(clickHouse);
+
+        app = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(AppContextConfig.builder()
+                .jdbcUrl(mysql.getJdbcUrl())
+                .databaseAnalyticsFactory(databaseAnalyticsFactory)
+                .runtimeInfo(wireMock.runtimeInfo())
+                .redisUrl(redis.getRedisURI())
+                .customConfigs(List.of(
+                        CustomConfig.builder().key("otlpGrpc.enabled").value("true").build(),
+                        CustomConfig.builder().key("otlpGrpc.port").value(String.valueOf(grpcPort)).build()))
+                .build());
+    }
+
+    private ManagedChannel channel;
+    private TraceResourceClient traceResourceClient;
+    private SpanResourceClient spanResourceClient;
+
+    @BeforeAll
+    void setUpAll(ClientSupport client) {
+        var baseUri = TestUtils.getBaseUrl(client);
+        ClientSupportUtils.config(client);
+        traceResourceClient = new TraceResourceClient(client, baseUri);
+        spanResourceClient = new SpanResourceClient(client, baseUri);
+        channel = Grpc.newChannelBuilderForAddress("localhost", grpcPort, InsecureChannelCredentials.create())
+                .build();
+    }
+
+    @AfterAll
+    void tearDownAll() throws InterruptedException {
+        channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        wireMock.server().stop();
+    }
+
+    @Test
+    @DisplayName("stores the exported spans and their trace, in the project of the projectName metadata")
+    void exportStoresSpansAndTrace() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
+
+        var startTime = Instant.ofEpochMilli(System.currentTimeMillis() - 1_000);
+        var root = Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano(startTime.toEpochMilli() * 1_000_000L)
+                .setEndTimeUnixNano(startTime.plusMillis(500).toEpochMilli() * 1_000_000L)
+                .build();
+        var child = root.toBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setParentSpanId(root.getSpanId())
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano(root.getStartTimeUnixNano() + 100_000_000L)
+                .build();
+
+        var response = stub(apiKey, workspaceName, projectName).export(request(List.of(root, child)));
+
+        assertThat(response).isEqualTo(ExportTraceServiceResponse.getDefaultInstance());
+
+        var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(root.getTraceId().toByteArray(),
+                Duration.ofNanos(root.getStartTimeUnixNano()).toMillis());
+        var expectedRoot = expectedSpan(root, opikTraceId);
+        var expectedChild = expectedSpan(child, opikTraceId).toBuilder()
+                .parentSpanId(expectedRoot.id())
+                .build();
+        assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, apiKey)
+                .content())
+                .usingRecursiveComparison()
+                .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                .ignoringCollectionOrder()
+                .isEqualTo(List.of(expectedRoot, expectedChild));
+
+        var expectedTrace = Trace.builder()
+                .id(opikTraceId)
+                .name(expectedRoot.name())
+                .startTime(expectedRoot.startTime())
+                .endTime(expectedRoot.endTime())
+                .input(expectedRoot.input())
+                .output(expectedRoot.output())
+                .metadata(expectedRoot.metadata())
+                .source(expectedRoot.source())
+                .environment("")
+                .visibilityMode(VisibilityMode.DEFAULT)
+                .build();
+        assertThat(traceResourceClient.getById(opikTraceId, workspaceName, apiKey))
+                .usingRecursiveComparison()
+                .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                .isEqualTo(expectedTrace);
+    }
+
+    @Test
+    @DisplayName("answers UNAUTHENTICATED with the auth error when the API key is rejected")
+    void exportWithRejectedApiKeyIsUnauthenticated() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .willReturn(WireMock.unauthorized()
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON)
+                        .withJsonBody(JsonUtils.readTree(new ReactServiceErrorResponse(FAKE_API_KEY_MESSAGE, 401)))));
+
+        var actual = exportExpectingFailure(apiKey, workspaceName);
+
+        assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.UNAUTHENTICATED);
+        assertThat(actual.getStatus().getDescription()).isEqualTo(FAKE_API_KEY_MESSAGE);
+    }
+
+    @Test
+    @DisplayName("answers PERMISSION_DENIED when the API key does not belong to the workspace")
+    void exportToUnknownWorkspaceIsPermissionDenied() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .willReturn(WireMock.forbidden()));
+
+        var actual = exportExpectingFailure(apiKey, workspaceName);
+
+        assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.PERMISSION_DENIED);
+        assertThat(actual.getStatus().getDescription()).isEqualTo(NOT_ALLOWED_TO_ACCESS_WORKSPACE);
+    }
+
+    private StatusRuntimeException exportExpectingFailure(String apiKey, String workspaceName) {
+        var span = Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                .build();
+        var stub = stub(apiKey, workspaceName, RandomStringUtils.secure().nextAlphanumeric(20));
+        return catchThrowableOfType(StatusRuntimeException.class, () -> stub.export(request(List.of(span))));
+    }
+
+    private TraceServiceGrpc.TraceServiceBlockingStub stub(String apiKey, String workspaceName, String projectName) {
+        var metadata = new Metadata();
+        metadata.put(AUTHORIZATION, apiKey);
+        metadata.put(WORKSPACE, workspaceName);
+        metadata.put(PROJECT_NAME, projectName);
+        return TraceServiceGrpc.newBlockingStub(channel)
+                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata))
+                .withDeadlineAfter(30, TimeUnit.SECONDS);
+    }
+
+    private static ExportTraceServiceRequest request(List<Span> spans) {
+        return ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(spans)))
+                .build();
+    }
+
+    private static com.comet.opik.api.Span expectedSpan(Span otelSpan, UUID opikTraceId) {
+        return OpenTelemetryMapper
+                .toOpikSpan(otelSpan, OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), opikTraceId, null)
+                .toBuilder()
+                .environment("")
+                .build();
+    }
+
+    private static int freePort() {
+        try (var socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+}

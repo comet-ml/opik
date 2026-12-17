@@ -94,8 +94,9 @@ class AuthFilterCoverageTest {
     private static final ResourceExtension EXT;
 
     static {
-        var authFilter = new AuthFilter(AUTH_SERVICE, mock(McpOAuthService.class),
-                mock(CipxTokenValidationService.class), new OpikConfiguration(), RequestContext::new);
+        var requestAuthenticator = new RequestAuthenticator(AUTH_SERVICE, mock(McpOAuthService.class),
+                mock(CipxTokenValidationService.class), new OpikConfiguration());
+        var authFilter = new AuthFilter(AUTH_SERVICE, requestAuthenticator, RequestContext::new);
         var builder = ResourceExtension.builder()
                 .addProvider(new AuthDynamicFeature(authFilter))
                 .addProvider(new AbortAfterMatching())

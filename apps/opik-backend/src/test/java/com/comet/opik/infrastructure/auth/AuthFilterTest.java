@@ -78,8 +78,8 @@ class AuthFilterTest {
 
         @BeforeEach
         void setUp() {
-            filter = new AuthFilter(authService, mcpOAuthService, cipxTokenValidationService,
-                    new OpikConfiguration(), () -> requestContext);
+            filter = new AuthFilter(authService, new RequestAuthenticator(authService, mcpOAuthService,
+                    cipxTokenValidationService, new OpikConfiguration()), () -> requestContext);
         }
 
         static Stream<Arguments> authenticatedTemplates() {
@@ -240,8 +240,8 @@ class AuthFilterTest {
                     .build());
             var cipxTokenValidationService = new CipxTokenValidationService(client, config, cacheService,
                     () -> requestContext);
-            filter = new AuthFilter(authService, mcpOAuthService, cipxTokenValidationService, config,
-                    () -> requestContext);
+            filter = new AuthFilter(authService, new RequestAuthenticator(authService, mcpOAuthService,
+                    cipxTokenValidationService, config), () -> requestContext);
         }
 
         @Test

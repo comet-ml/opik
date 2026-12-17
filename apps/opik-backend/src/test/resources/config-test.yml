@@ -420,6 +420,26 @@ openTelemetry:
   # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
   insertBackoff: 10ms
 
+# OTLP over gRPC trace ingestion: the OpenTelemetry TraceService on its own port, next to the HTTP endpoint
+# /v1/private/otel/v1/traces. Requests authenticate with the same Authorization and Comet-Workspace headers, sent as
+# gRPC metadata. The message size limit is jacksonConfig.maxRequestSizeBytes, as for the HTTP endpoint.
+otlpGrpc:
+  # Default: false
+  # Description: Whether to start the OTLP gRPC server. Off by default, so no port opens unless an operator asks for it
+  enabled: false
+  # Default: 4317
+  # Description: The port the OTLP gRPC server listens on, the OTLP default for gRPC
+  port: 4317
+  # Default: 256
+  # Description: Most exports the server processes at once, each on its own virtual thread; the next calls wait, and
+  # gRPC flow control holds their bodies on the client. Bounds the heap the bodies take, like Jetty's thread pool on
+  # the HTTP endpoint. 1 to 4096
+  maxConcurrentExports: 256
+  # Default: 30s
+  # Description: How long shutdown waits for in-flight exports to finish before it cancels them. 1s to 5m
+  # 1s in tests, so stopping the app between test classes doesn't wait on an export a test abandoned
+  shutdownTimeout: 1s
+
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
   # Default: false

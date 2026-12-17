@@ -268,6 +268,11 @@ component:
       AI_LABELS_ENABLED: "false"
       AI_LABELS_ENABLED_WORKSPACES: ""
       AI_LABELS_INFERENCE_URL: ""
+      # OTLP over gRPC trace ingestion (apps/opik-backend config.yml otlpGrpc): a plaintext HTTP/2 port on the
+      # backend, 4317 by default (OTLP_GRPC_PORT). Off by default. To turn it on, set "true", add a backend
+      # service port for 4317, and route gRPC clients to it through a proxy that forwards HTTP/2, such as an
+      # ingress with the backend protocol GRPC. The frontend nginx proxies HTTP/1.1 only and does not carry it.
+      OTLP_GRPC_ENABLED: "false"
     envFrom:
       - configMapRef:
           name: opik-backend
