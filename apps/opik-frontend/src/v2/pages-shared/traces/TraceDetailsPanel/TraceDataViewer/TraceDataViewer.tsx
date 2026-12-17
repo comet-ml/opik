@@ -341,6 +341,7 @@ const TraceDataViewer: React.FunctionComponent<TraceDataViewerProps> = ({
           {canShowMessagesTab && (
             <TabsContent value="messages">
               <MessagesTab
+                key={data.id}
                 transformedInput={transformedInput}
                 transformedOutput={transformedOutput}
                 media={media}
