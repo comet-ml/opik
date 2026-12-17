@@ -286,7 +286,7 @@ the standard OpenTelemetry API on any span.
 | `opik.environment` | Sets the environment of the span, and of the trace on its root span. Opik also reads the standard `deployment.environment.name` attribute. See [Setting the environment](#setting-the-environment). |
 | `opik.span_type` | Sets the span type: `general`, `llm`, `tool` or `guardrail`. It takes precedence over the type Opik infers from the other attributes. Opik ignores any other value. |
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
-| `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
+| `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. A key with dots stays one key: `opik.metadata.app.version` adds `app.version`, not a nested `app` object. See [Filtering on a key that contains a dot](#filtering-on-a-key-that-contains-a-dot). The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
 | `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
@@ -303,6 +303,8 @@ with tracer.start_as_current_span("chatbot_conversation") as conversation_span:
     # The root span carries the tags, so the trace carries them too
     conversation_span.set_attribute("opik.tags", ["production", "chatbot"])
     conversation_span.set_attribute("opik.metadata.release", "2026.11")
+    # Stored as the single metadata key "app.version"
+    conversation_span.set_attribute("opik.metadata.app.version", "2026.11.2")
 
     with tracer.start_as_current_span("llm_completion") as llm_span:
         # A child span carries the tags on the span only
@@ -344,7 +346,8 @@ instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
 
 #### Filtering on a key that contains a dot
 
-These keys are stored as they are, with the dot in their name, for example `{"service.name": "checkout"}`. In a
+These keys, and `opik.metadata.<key>` keys that contain a dot, are stored as they are, with the dot in their name,
+for example `{"service.name": "checkout"}`. In a
 metadata filter, a dot separates nested keys: `service.name` looks for `{"service": {"name": …}}`. To filter on the
 key as it is stored, quote it in brackets:
 
