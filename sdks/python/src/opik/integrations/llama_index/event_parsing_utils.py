@@ -142,7 +142,6 @@ def get_span_error_info(payload: Optional[Dict[str, Any]]) -> Optional[ErrorInfo
 def get_llm_class_name(
     event_type: llama_index_schema.CBEventType, payload: Optional[Dict[str, Any]]
 ) -> Optional[str]:
-    """Class name of the LLM that started an LLM event, from its serialized form."""
     if event_type != llama_index_schema.CBEventType.LLM or payload is None:
         return None
 
@@ -166,13 +165,9 @@ def get_usage_data(
     if llm_class_name == _OLLAMA_LLM_CLASS_NAME:
         return _get_ollama_usage_data(payload)
 
-    # The comment for LLAMAIndex version 0.12.8:
-    # Here we manually parse token usage info for OpenAI only (and we could do so for other providers),
-    # although we could try to use TokenCountingHandler.
-    # However, TokenCountingHandler currently also supports only OpenAI models.
-
+    # Other LLMs: usage is parsed for OpenAI, found through the global Settings.llm.
     try:
-        llm_class_name = Settings.llm.class_name()
+        settings_llm_class_name = Settings.llm.class_name()
     except Exception:
         LOGGER.debug(
             "Could not resolve LlamaIndex Settings.llm, skipping token usage",
@@ -180,7 +175,7 @@ def get_usage_data(
         )
         return llm_usage_info
 
-    if "openai" not in llm_class_name.lower():
+    if "openai" not in settings_llm_class_name.lower():
         return llm_usage_info
 
     response: Optional[ChatResponse] = payload.get(

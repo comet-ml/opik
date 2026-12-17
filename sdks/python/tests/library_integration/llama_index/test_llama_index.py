@@ -1564,30 +1564,47 @@ _OLLAMA_RAW_RESPONSE = {
     "message": {"role": "assistant", "content": "Hello there!"},
 }
 
+_OLLAMA_USAGE = {
+    "prompt_tokens": 30,
+    "completion_tokens": 4,
+    "total_tokens": 34,
+    "original_usage.prompt_eval_count": 30,
+    "original_usage.eval_count": 4,
+}
 
-def _fake_ollama_llm(callback_manager):
-    # Stands in for `llama_index.llms.ollama.Ollama`: same `class_name()`, and
-    # Ollama's response as a dict in `raw`, as the real class returns it.
+
+def _fake_ollama_llm(
+    callback_manager, raw=_OLLAMA_RAW_RESPONSE, class_name="Ollama_llm"
+):
+    # Stands in for `llama_index.llms.ollama.Ollama`: same `class_name()`,
+    # Ollama's response as a dict in `raw`, and `complete()` running `chat()`,
+    # as the real class does.
+    from llama_index.core.base.llms.generic_utils import (
+        chat_to_completion_decorator,
+        stream_chat_to_completion_decorator,
+    )
     from llama_index.core.base.llms.types import (
         ChatMessage,
         ChatResponse,
-        CompletionResponse,
         LLMMetadata,
     )
     from llama_index.core.llms import CustomLLM
-    from llama_index.core.llms.callbacks import llm_chat_callback
+    from llama_index.core.llms.callbacks import (
+        llm_chat_callback,
+        llm_completion_callback,
+    )
 
     def _response(delta=None):
         return ChatResponse(
             message=ChatMessage(role="assistant", content="Hello there!"),
-            raw=dict(_OLLAMA_RAW_RESPONSE),
+            raw=dict(raw),
             delta=delta,
         )
 
     class FakeOllama(CustomLLM):
         @classmethod
         def class_name(cls):
-            return "Ollama_llm"
+            return class_name
 
         @property
         def metadata(self):
@@ -1615,38 +1632,97 @@ def _fake_ollama_llm(callback_manager):
 
             return gen()
 
+        @llm_completion_callback()
         def complete(self, prompt, formatted=False, **kwargs):
-            return CompletionResponse(text="Hello there!")
+            return chat_to_completion_decorator(self.chat)(prompt, **kwargs)
 
+        @llm_completion_callback()
         def stream_complete(self, prompt, formatted=False, **kwargs):
-            yield CompletionResponse(text="Hello there!", delta="Hello there!")
+            return stream_chat_to_completion_decorator(self.stream_chat)(
+                prompt, **kwargs
+            )
 
     return FakeOllama(callback_manager=callback_manager)
 
 
-def _assert_ollama_llm_span(fake_backend):
+def _assert_llm_span(fake_backend, model, provider, usage):
     assert len(fake_backend.trace_trees) == 1
+    assert len(fake_backend.trace_trees[0].spans) == 1
     llm_span = fake_backend.trace_trees[0].spans[0]
     assert llm_span.type == "llm"
-    assert llm_span.model == llm_constants.OLLAMA_LLAMA
-    assert llm_span.provider == LLMProvider.OLLAMA
-    assert llm_span.usage == {
-        "prompt_tokens": 30,
-        "completion_tokens": 4,
-        "total_tokens": 34,
-        "original_usage.prompt_eval_count": 30,
-        "original_usage.eval_count": 4,
-    }
+    assert llm_span.model == model
+    assert llm_span.provider == provider
+    assert llm_span.usage == usage
 
 
 @pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "class_name, raw, settings_llm_is_openai, expected_model, expected_provider, expected_usage",
+    [
+        pytest.param(
+            "Ollama_llm",
+            _OLLAMA_RAW_RESPONSE,
+            False,
+            llm_constants.OLLAMA_LLAMA,
+            LLMProvider.OLLAMA,
+            _OLLAMA_USAGE,
+            id="ollama",
+        ),
+        pytest.param(
+            "Ollama_llm",
+            _OLLAMA_RAW_RESPONSE,
+            True,
+            llm_constants.OLLAMA_LLAMA,
+            LLMProvider.OLLAMA,
+            _OLLAMA_USAGE,
+            id="ollama-while-settings-llm-is-openai",
+        ),
+        pytest.param(
+            "Ollama_llm",
+            {
+                "model": llm_constants.OLLAMA_LLAMA,
+                "message": {"role": "assistant", "content": "Hello there!"},
+            },
+            False,
+            llm_constants.OLLAMA_LLAMA,
+            LLMProvider.OLLAMA,
+            None,
+            id="ollama-raw-without-counters",
+        ),
+        pytest.param(
+            "custom_llm",
+            _OLLAMA_RAW_RESPONSE,
+            False,
+            None,
+            None,
+            None,
+            id="other-llm-with-ollama-shaped-raw",
+        ),
+    ],
+)
 def test_llama_index__ollama_llm_chat__model_provider_and_usage_logged(
-    fake_backend, streaming
+    fake_backend,
+    monkeypatch,
+    streaming,
+    class_name,
+    raw,
+    settings_llm_is_openai,
+    expected_model,
+    expected_provider,
+    expected_usage,
 ):
     from llama_index.core.llms import ChatMessage
 
     opik_callback_handler = LlamaIndexCallbackHandler()
-    llm = _fake_ollama_llm(CallbackManager([opik_callback_handler]))
+    if settings_llm_is_openai:
+        from llama_index.llms.openai import OpenAI
+
+        _patch_llama_settings(
+            monkeypatch, opik_callback_handler, llm=OpenAI(api_key="fake-key")
+        )
+    llm = _fake_ollama_llm(
+        CallbackManager([opik_callback_handler]), raw=raw, class_name=class_name
+    )
     messages = [ChatMessage(role="user", content="hi")]
 
     if streaming:
@@ -1656,7 +1732,7 @@ def test_llama_index__ollama_llm_chat__model_provider_and_usage_logged(
 
     opik_callback_handler.flush()
 
-    _assert_ollama_llm_span(fake_backend)
+    _assert_llm_span(fake_backend, expected_model, expected_provider, expected_usage)
 
 
 @pytest.mark.asyncio
@@ -1678,29 +1754,75 @@ async def test_llama_index__ollama_llm_achat__model_provider_and_usage_logged(
 
     opik_callback_handler.flush()
 
-    _assert_ollama_llm_span(fake_backend)
-
-
-def test_llama_index__ollama_llm_raw_without_counters__model_and_provider_logged(
-    fake_backend, monkeypatch
-):
-    from llama_index.core.llms import ChatMessage
-
-    monkeypatch.setattr(
-        __name__ + "._OLLAMA_RAW_RESPONSE",
-        {
-            "model": llm_constants.OLLAMA_LLAMA,
-            "message": {"role": "assistant", "content": "Hi"},
-        },
+    _assert_llm_span(
+        fake_backend, llm_constants.OLLAMA_LLAMA, LLMProvider.OLLAMA, _OLLAMA_USAGE
     )
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_llama_index__ollama_llm_complete__usage_logged_on_inner_chat_span_only(
+    fake_backend, streaming
+):
     opik_callback_handler = LlamaIndexCallbackHandler()
     llm = _fake_ollama_llm(CallbackManager([opik_callback_handler]))
 
-    llm.chat([ChatMessage(role="user", content="hi")])
+    if streaming:
+        list(llm.stream_complete("hi"))
+    else:
+        llm.complete("hi")
 
     opik_callback_handler.flush()
 
-    llm_span = fake_backend.trace_trees[0].spans[0]
-    assert llm_span.model == llm_constants.OLLAMA_LLAMA
-    assert llm_span.provider == LLMProvider.OLLAMA
-    assert llm_span.usage is None
+    EXPECTED_TRACE_TREES = [
+        TraceModel(
+            id=ANY_BUT_NONE,
+            name="completion",
+            input=ANY_BUT_NONE,
+            output=ANY_BUT_NONE,
+            metadata=ANY_DICT.containing({"created_from": "llama_index"}),
+            start_time=ANY_BUT_NONE,
+            end_time=ANY_BUT_NONE,
+            last_updated_at=ANY_BUT_NONE,
+            project_name=OPIK_PROJECT_DEFAULT_NAME,
+            spans=[
+                SpanModel(
+                    id=ANY_BUT_NONE,
+                    type="llm",
+                    name="llm",
+                    input=ANY_BUT_NONE,
+                    output=ANY_BUT_NONE,
+                    metadata=ANY_DICT.containing({"created_from": "llama_index"}),
+                    usage=None,
+                    model=None,
+                    provider=None,
+                    start_time=ANY_BUT_NONE,
+                    end_time=ANY_BUT_NONE,
+                    project_name=OPIK_PROJECT_DEFAULT_NAME,
+                    source="sdk",
+                    spans=[
+                        SpanModel(
+                            id=ANY_BUT_NONE,
+                            type="llm",
+                            name="llm",
+                            input=ANY_BUT_NONE,
+                            output=ANY_BUT_NONE,
+                            metadata=ANY_DICT.containing(
+                                {"created_from": "llama_index"}
+                            ),
+                            usage=_OLLAMA_USAGE,
+                            model=llm_constants.OLLAMA_LLAMA,
+                            provider=LLMProvider.OLLAMA,
+                            start_time=ANY_BUT_NONE,
+                            end_time=ANY_BUT_NONE,
+                            project_name=OPIK_PROJECT_DEFAULT_NAME,
+                            source="sdk",
+                            spans=[],
+                        )
+                    ],
+                )
+            ],
+            source="sdk",
+        )
+    ]
+
+    assert_equal(EXPECTED_TRACE_TREES, fake_backend.trace_trees)
