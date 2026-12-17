@@ -14,11 +14,11 @@ A change to a prompt, a model or a tool can fix one case and break another. A te
 
 ## Why use a test suite
 
-- **Write checks in plain language.** Each assertion is a sentence, for example *"The response does not invent a refund policy"*. An LLM judge checks it, so you write no scoring code.
-- **Get a clear answer.** Each test case passes or fails, and the judge tells you why it failed.
-- **Turn bugs into tests.** Add each failure from production to the suite, so the same bug cannot come back without you knowing.
-- **Handle output that changes from run to run.** Run each test case more than one time, and set how many runs must pass.
-- **Test whole conversations.** A suite can run a simulated user against your agent and check the full conversation.
+Test suites test your agent for regressions. We recommend a suite of about 20 test cases that you run on every change to your agent, before you ship it. Each test case is an input your agent must handle, with the behavior it must keep.
+
+You write that behavior as assertions in plain language, for example *"The agent checks the order status before it offers a refund"*. An LLM judge checks each assertion. With a [judge model that can read the trace](/evaluation/run-test-suite#choose-the-judge-model), it checks the whole agent trajectory, not only the final answer: the tool calls, the intermediate steps and the response. Each test case passes or fails, and the judge tells you why it failed.
+
+Your suite grows with your agent. When a bug appears in production, add the trace to the suite as a test case, so the same bug cannot come back without you knowing. If the output of your agent changes from run to run, run each test case more than one time and set how many runs must pass. To test a full conversation, let a simulated user talk to your agent and check the conversation as a whole.
 
 ## Run it from your coding assistant or Ollie
 
