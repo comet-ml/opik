@@ -155,10 +155,13 @@ jobs:
         run: |
           # The first line is "Apache Maven 3.9.11 (...)"
           version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
+          if [ -z "$version" ]; then
+            echo "::warning::No Maven version was read from 'mvn -v', so the Maven cache key does not have it"
+          fi
           echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
 
-      # On top of the "cache: maven" above, which other workflows save first and which never holds the Spotless
-      # formatter or the swagger plugin. One cache per hook, saved on pushes to main and read by pull requests.
+      # On top of the "cache: maven" above: the job that saves it first decides what it holds, and it often lacks the
+      # Spotless formatter or the swagger plugin. One cache per hook, saved on pushes to main and read by pull requests.
       # After a pom.xml change the last cache is restored, so only what changed is downloaded.
       - name: Restore the Maven repository of this hook
         if: matrix.leg.toolchain == 'java'

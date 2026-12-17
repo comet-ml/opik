@@ -73,11 +73,13 @@ jobs:
     # After a pom.xml change the exact key of the Maven cache below misses, and every test group would download the
     # new artifacts from Maven Central at the same time, which gets the runners rate limited. This job downloads them
     # once, and the groups add only those files to the cache they restore. It cannot stop the tests: a group that
-    # gets no files downloads what it misses, as before.
+    # gets no files downloads what it misses, as before. On such a run the groups start after its compile and one
+    # small test class; on other runs it ends after the cache lookup.
     resolve-new-maven-dependencies:
         name: Download new Maven dependencies
         runs-on: ubuntu-latest
         timeout-minutes: 15
+        continue-on-error: true
         outputs:
           has_files: ${{ steps.new-files.outputs.has_files }}
         defaults:
@@ -89,6 +91,7 @@ jobs:
               with:
                 fetch-depth: 1
                 persist-credentials: false
+                sparse-checkout: apps/opik-backend
 
             - name: Set up JDK 25
               uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -102,6 +105,9 @@ jobs:
               shell: bash
               run: |
                 version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
+                if [[ -z "$version" ]]; then
+                  echo "::warning::No Maven version was read from 'mvn -v', so the Maven cache key does not have it"
+                fi
                 echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
 
             - name: Look up the Maven repository of the tests
@@ -121,8 +127,8 @@ jobs:
                 restore-keys: |
                   backend-tests-maven-v1-${{ runner.os }}-
 
-            # test-compile uses the plugins of the tests, so only the new dependencies are downloaded. A failure only
-            # leaves fewer files for the groups.
+            # The goals of the groups (clean, test), with one small test class: Surefire downloads its JUnit provider
+            # only when it runs a test. A failure only leaves fewer files for the groups.
             - name: Download the new dependencies
               id: new-files
               if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
@@ -133,8 +139,8 @@ jobs:
                 export LC_ALL=C
                 list_files() { (mkdir -p ~/.m2/repository && cd ~/.m2/repository && find . -type f ! -name '*.lastUpdated' | sort); }
                 list_files > "$RUNNER_TEMP/files-before.txt"
-                if ! mvn -B -ntp test-compile -Dspotless.skip=true -Dresolve.skip=true; then
-                  echo "::warning::test-compile failed, so the test groups may download some dependencies themselves"
+                if ! mvn -B -ntp clean test -Dspotless.skip=true -Dresolve.skip=true -Dtest=OffloadConfigTest; then
+                  echo "::warning::The Maven run failed, so the test groups may download some dependencies themselves"
                 fi
                 list_files | comm -13 "$RUNNER_TEMP/files-before.txt" - > "$RUNNER_TEMP/new-files.txt"
                 echo "$(wc -l < "$RUNNER_TEMP/new-files.txt") new files"
@@ -151,7 +157,8 @@ jobs:
                 name: backend-new-maven-files
                 path: ${{ runner.temp }}/new-maven-files.tar
                 compression-level: 0
-                retention-days: 1
+                # A group re-run after this sees no file, and downloads what it misses
+                retention-days: 7
 
     run-backend-tests:
         needs: [discover-tests, resolve-new-maven-dependencies]
@@ -238,9 +245,15 @@ jobs:
                 path: ${{ runner.temp }}/new-maven-files
 
             - name: Add the new Maven dependencies
-              if: ${{ steps.new-maven-files.outcome == 'success' }}
+              if: ${{ needs.resolve-new-maven-dependencies.outputs.has_files == 'true' }}
               shell: bash
+              env:
+                DOWNLOAD_OUTCOME: ${{ steps.new-maven-files.outcome }}
               run: |
+                if [[ "$DOWNLOAD_OUTCOME" != "success" ]]; then
+                  echo "::warning::The new Maven dependencies were not downloaded, so this job gets them from Maven Central"
+                  exit 0
+                fi
                 mkdir -p ~/.m2/repository
                 tar -xf "$RUNNER_TEMP/new-maven-files/new-maven-files.tar" -C ~/.m2/repository
 
