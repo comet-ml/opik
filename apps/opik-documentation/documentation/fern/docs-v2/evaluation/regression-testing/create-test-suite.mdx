@@ -2,31 +2,43 @@
 title: Create a test suite
 headline: Create a test suite | Opik Documentation
 og:title: Create a test suite - Opik
-og:description: Create a test suite and add test items with Ollie, the Opik UI or the SDK
+og:description: Create a test suite and add test cases with your coding assistant, in the Opik UI or with the SDK
 og:site_name: Opik Documentation
 ---
 
-A test suite holds the cases that your agent must keep passing. Each test item has the input for your agent, and the suite has natural-language assertions that an LLM judge checks. You can create a suite with Ollie, in the UI or with the SDK.
+A test suite holds the cases that your agent must keep passing. Each test case has the input for your agent, and the suite has assertions in plain language that an LLM checks. We recommend about 20 test cases to start, taken from the traces your agent already logged.
 
-## With Ollie
+## With your coding assistant
 
-The fastest way to turn a production failure into a test case. Open Ollie from any trace view and describe what went wrong:
+Your coding assistant can create the suite for you with the Opik skills and the Opik MCP server. Give it this prompt:
 
-*"Add this trace to my customer-support-qa suite with the assertion: the response must cite a specific step from the provided context"*
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then create an Opik test suite named customer-support-qa for this agent. Add 20 test cases from its recent traces, with the traces that have errors first, and write assertions in plain language for the behavior the agent must keep.
+```
 
-Ollie creates the test item directly — no copy-pasting required. You can also ask Ollie to run the suite after making changes:
+## In the Opik UI
 
-*"Run the customer-support-qa suite against the updated prompt"*
+The fastest way to start a suite is from the traces your agent already logged:
 
-See [Debugging agents](/tracing/debug-agents) for the full workflow.
+1. Open the traces of your project, and select the traces to add. You can also open one trace.
+2. Click **Add to**, then select **Test suite**.
+3. In the **Add to test suite** dialog, select a suite, or click **+ Add test suite** to create one.
+4. Optionally, add **Assertions** and change the **Pass criteria** for these test cases.
+5. Click **Add to test suite**.
 
-## With the UI
+To add a test case by hand, open the suite and click **+ Test case**. Enter the **Data**, a JSON object with the input for your agent, then add the assertions and the pass criteria. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save them as a new version of the suite.
 
-In the Opik dashboard, navigate to the Test Suites section to create and manage suites visually. You can add test items, define assertions, configure execution policies, and review results — all without writing code.
+To create a suite from a CSV or JSON file, click **Test suites** in the **Evaluation** section of the sidebar. Click **+ Create test suite**, then select **Upload a file**.
 
 <Frame>
-  <img src="/img/v2/evaluation/test-suite-ui.png" alt="Test suite UI showing items list and the Add Item panel with assertions and pass criteria" />
+  <img src="/img/v2/evaluation/test-suite-ui.png" alt="Test suite UI showing the test cases and the Add test case panel with assertions and pass criteria" />
 </Frame>
+
+You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Add this trace to my customer-support-qa test suite with the assertion: the response cites a specific step from the provided context.
+```
 
 ## With the SDK
 
@@ -76,9 +88,9 @@ Define the quality bars you care about as suite-level assertions:
   ```
 </CodeBlocks>
 
-### Add test items
+### Add test cases
 
-Add individual items or batches. Items can include item-level assertions that are checked in addition to the suite-level assertions:
+Add one test case or a batch. A test case can have its own assertions, which the LLM checks in addition to the suite-level assertions:
 
 <CodeBlocks>
   ```python title="Python" wordWrap
@@ -127,7 +139,7 @@ Add individual items or batches. Items can include item-level assertions that ar
 </CodeBlocks>
 
 <Tip>
-  To keep your test items in a JSON or YAML file next to your code, see
+  To keep your test cases in a JSON or YAML file next to your code, see
   [Keep test suites in your repository](/evaluation/sync-test-suites).
 </Tip>
 
@@ -155,7 +167,7 @@ Add individual items or batches. Items can include item-level assertions that ar
   ```
 </CodeBlocks>
 
-### Delete test items
+### Delete test cases
 
 <CodeBlocks>
   ```python title="Python" wordWrap
@@ -169,11 +181,11 @@ Add individual items or batches. Items can include item-level assertions that ar
   ```
 </CodeBlocks>
 
-If you keep the test items in a file, `suite.sync` adds, updates and deletes items so that the suite matches the
+If you keep the test cases in a file, `suite.sync` adds, updates and deletes items so that the suite matches the
 file. See [Keep test suites in your repository](/evaluation/sync-test-suites).
 
 ## Next steps
 
 - [Write assertions](/evaluation/write-assertions): Write the checks and set how many runs must pass
 - [Run a test suite](/evaluation/run-test-suite): Run your agent on the suite and read the pass rate
-- [Keep test suites in your repository](/evaluation/sync-test-suites): Keep the test items in a file next to your code
+- [Keep test suites in your repository](/evaluation/sync-test-suites): Keep the test cases in a file next to your code

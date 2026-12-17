@@ -21,17 +21,13 @@ A benchmark gives you a number for the quality of your agent. You run your agent
 
 ## Run it from your coding assistant or Ollie
 
-Your coding assistant can build and run benchmarks for you. The `opik configure` command installs the [MCP server](/mcp-server) and the Opik skills. Then you can ask, for example:
+Your coding assistant can build and run benchmarks for you with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
 
-- *"Build an Opik dataset of 50 test cases for this agent from the production traces in the my-agent project. Choose metrics that fit what the agent does."*
-- *"Benchmark my agent on the travel-qa dataset with gpt-4o-mini and with claude-sonnet-4-5. Tell me which model has the better hallucination and answer relevance scores."*
-- *"Evaluate my agent on the travel-qa dataset, then change the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment."*
-- *"Add an answer relevance score to my last experiment, without running the agent again."*
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset of 50 test cases for this agent from its recent traces, and choose metrics that fit what the agent does. Run an experiment, then change the prompt and run the experiment again until the scores stop improving. Show me the scores of each experiment.
+```
 
-In the Opik UI, ask [Ollie](/tracing/debug-agents):
-
-- *"Compare the last two experiments on the travel-qa dataset and show me the items where the score dropped the most."*
-- *"Show me the dataset for the last experiment."*
+You can also open the [Ollie](/ollie) sidebar in Opik and give it the same prompt.
 
 ## How it works
 
@@ -45,18 +41,30 @@ In the Opik UI, ask [Ollie](/tracing/debug-agents):
 Follow your scores from one experiment to the next, and in production:
 
 - **Dashboards:** Add an [experiment metrics](/tracing/dashboards/dashboards#experiment-metrics) line chart or a [leaderboard](/tracing/dashboards/dashboards#leaderboard) to a dashboard. Filter them on your dataset, and group them by a configuration key such as `model`.
-- **Custom widgets:** Describe a chart to Ollie, for example *"Average hallucination score per experiment on the travel-qa dataset"*, and add it to a dashboard as a [custom widget](/tracing/dashboards/custom_widgets).
+- **Custom widgets:** Ask Ollie for a chart, for example the average hallucination score for each experiment on your dataset, and add it to a dashboard as a [custom widget](/tracing/dashboards/custom_widgets).
 - **Production:** Score production traces with the same metrics as [online evaluation rules](/production/online-evaluation/rules), so you see if the quality in production stays at the level of your benchmark.
 
 <Frame>
   <img src="/img/production/dashboard_widget_leaderboard.png" alt="A leaderboard widget ranking six experiments by correctness" />
 </Frame>
 
-Example prompts to monitor your benchmark:
+To find what changed since your best experiment, give this prompt to your coding assistant:
 
-- To your coding assistant: *"Compare my last experiment on the travel-qa dataset with the best experiment on that dataset. Tell me which metrics dropped and show me the worst items."*
-- To your coding assistant: *"Create an Opik online evaluation rule that scores 10% of the production traces in the my-agent project for hallucination."*
-- To Ollie: *"Which experiment on the travel-qa dataset has the best correctness score, and what model does it use?"*
+```text title="Prompt" wordWrap
+Compare my last experiment on the travel-qa Opik dataset with the best experiment on that dataset. Tell me which metrics dropped and show me the worst items.
+```
+
+To score production traces with the same metric, give this prompt to your coding assistant:
+
+```text title="Prompt" wordWrap
+Create an Opik online evaluation rule that scores 10% of the production traces in the my-agent project for hallucination.
+```
+
+To find your best experiment, open the Ollie sidebar in Opik and give it this prompt:
+
+```text title="Prompt" wordWrap
+Which experiment on the travel-qa dataset has the best correctness score, and what model does it use?
+```
 
 ## Next steps
 

@@ -238,16 +238,14 @@ This rich structure allows you to:
 - Preserve context through comments and annotations
 
 <Tip>
-  **Recommended if you build with an AI coding assistant.** Assembling a dataset by hand is the
-  slowest part of setting up an evaluation. One command — `opik configure` — installs both the
-  [MCP server](/mcp-server) and the Opik skills, and your assistant can then create the dataset and
-  fill it in for you — writing the first cases from scratch, or, if you are already logging traces,
-  pulling them from the ones that scored badly.
+  **Recommended if you build with an AI coding assistant.** Your coding assistant can create the
+  dataset and fill it in for you, with the Opik skills and the [Opik MCP server](/mcp-server). It
+  can write the first test cases, or take them from the traces that got low scores. Give it this
+  prompt:
 
-  An example prompt:
-
-  *"Build an Opik dataset from the traces scored below 0.7 on answer relevance, fill in the expected
-  answers, then evaluate my agent against it."*
+  ```text title="Prompt" wordWrap
+  If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset from the traces that scored below 0.7 on answer relevance, fill in the expected answers, and evaluate my agent on it.
+  ```
 </Tip>
 
 ## Expand a dataset with AI
