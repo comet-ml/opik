@@ -6,7 +6,10 @@ WORKDIR /opt/opik-backend
 # Lombok drops copyable annotations such as @Config from generated @Inject constructors, and Guice injects an empty
 # config object instead of the configured one.
 COPY pom.xml spotless.xml lombok.config ./
-RUN mvn dependency:go-offline
+# Everything the offline package step below needs. go-offline misses some project dependencies (resolve gets them)
+# and the annotation processors of maven-compiler-plugin (get them here, with the version of the pom).
+RUN mvn dependency:go-offline dependency:resolve \
+        dependency:get -Dartifact='org.mapstruct:mapstruct-processor:${org.mapstruct.version}'
 
 # Copy source code
 COPY src/main ./src/main
@@ -18,8 +21,9 @@ ENV MAVEN_OPTS="-Xmx1G -XX:MaxMetaspaceSize=265m"
 # compilation (nothing consumes a test-jar), and source/javadoc skip drops
 # artifacts the runtime image never uses — trimming the package stage without
 # changing what ships. (-T is a no-op here: single-module build, no reactor.)
-RUN mvn versions:set -DnewVersion=${OPIK_VERSION} && \
-    mvn clean package -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
+# -Drevision names the jar opik-backend-${OPIK_VERSION}.jar, which entrypoint.sh runs. -o: this step downloads nothing,
+# so a new plugin or annotation processor fails here until the dependency step above gets it.
+RUN mvn -o clean package -Drevision=${OPIK_VERSION} -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
 
 ###############################
 # Plain AL2023 pinned to a dated release, not the amazoncorretto image: AL2023 locks yum to the base image's
