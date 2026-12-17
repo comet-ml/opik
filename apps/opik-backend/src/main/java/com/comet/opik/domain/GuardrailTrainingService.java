@@ -37,6 +37,7 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -496,9 +497,27 @@ class GuardrailTrainingServiceImpl implements GuardrailTrainingService {
     private List<JsonNode> rows(String workspaceId, UUID datasetRunId) {
         try (var file = storage.downloadDataset(workspaceId, datasetRunId);
                 var lines = new BufferedReader(new InputStreamReader(file, StandardCharsets.UTF_8))) {
-            return lines.lines().map(JsonUtils::getJsonNodeFromString).toList();
+            var rows = new ArrayList<JsonNode>();
+            String line;
+            for (int number = 1; (line = lines.readLine()) != null; number++) {
+                rows.add(row(line, number));
+            }
+            return rows;
         } catch (IOException exception) {
             throw new UncheckedIOException(exception);
+        }
+    }
+
+    /**
+     * One stored line as its row. A line that does not parse, which the validator does not write, fails with the
+     * line's number and nothing of the line, and with no cause: a parser names the text it choked on in its
+     * message, and these lines are the member's own data.
+     */
+    private static JsonNode row(String line, int number) {
+        try {
+            return JsonUtils.getJsonNodeFromString(line);
+        } catch (RuntimeException exception) {
+            throw new IllegalStateException("the stored training dataset is not one row per line, line " + number);
         }
     }
 
