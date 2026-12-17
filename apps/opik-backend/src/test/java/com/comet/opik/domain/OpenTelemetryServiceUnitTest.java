@@ -81,6 +81,7 @@ class OpenTelemetryServiceUnitTest {
     private ProjectService projectService;
     @Mock
     private FeedbackScoreService feedbackScoreService;
+    @Mock
     private TraceThreadService traceThreadService;
     @Mock
     private RedissonReactiveClient redisson;
