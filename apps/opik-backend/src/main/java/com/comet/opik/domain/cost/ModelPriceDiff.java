@@ -9,7 +9,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -27,7 +26,9 @@ public record ModelPriceDiff(
 
     private record Key(String modelName, String provider) {
         static Key of(CustomModelPrice price) {
-            return new Key(ModelPriceTable.rowModelName(price.modelName()), price.provider().toLowerCase(Locale.ROOT));
+            // A row saved under a provider alias matches its draft, which the validator resolves to the provider it names
+            return new Key(ModelPriceTable.rowModelName(price.modelName()),
+                    ProviderRegistry.toLiteLlmName(price.provider()));
         }
     }
 

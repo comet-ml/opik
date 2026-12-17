@@ -14,7 +14,8 @@ import java.util.Map;
  * Instrumentations report the provider via {@code gen_ai.system} (deprecated) or its replacement
  * {@code gen_ai.provider.name}, using the values from the OTel registry. Several of those spell
  * the same provider differently from Opik: {@code vertex_ai} vs {@code google_vertexai},
- * {@code aws.bedrock} vs {@code bedrock}, {@code x_ai} vs {@code xai}. A value that reaches
+ * {@code aws.bedrock} vs {@code bedrock}, {@code x_ai} vs {@code xai}, {@code moonshot_ai} vs {@code moonshot},
+ * {@code ibm.watsonx.ai} vs {@code watsonx}. A value that reaches
  * {@code CostService} unmapped matches no pricing row, so the span silently costs 0 (OPIK-7717).
  * <p>
  * Only renames that resolve to a single Opik <em>provider family</em> belong here — values naming
@@ -32,9 +33,9 @@ import java.util.Map;
  * still maps them to {@code google_vertexai} — the Vertex default — and
  * {@link VertexAnthropicResolver} narrows the Anthropic ones afterwards.
  * <p>
- * Values already matching the Opik vocabulary ({@code openai}, {@code anthropic}, {@code groq},
- * {@code deepseek}, {@code perplexity}) need no entry and pass through unchanged, as do values
- * Opik has no pricing for at all ({@code cohere}, {@code ibm.watsonx.ai}).
+ * Values already matching the Opik vocabulary ({@code openai}, {@code anthropic}, {@code cohere},
+ * {@code groq}, {@code deepseek}, {@code mistral}, {@code perplexity}) need no entry and pass through
+ * unchanged, as do values Opik has no pricing for at all ({@code ollama}).
  *
  * @see <a href="https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/">OTel GenAI attribute registry</a>
  */
@@ -53,6 +54,8 @@ public class GenAiProviderAliasResolver implements ProviderResolver {
             Map.entry("azure.ai.openai", "azure"),
             Map.entry("mistral_ai", "mistral"),
             Map.entry("x_ai", "xai"),
+            Map.entry("moonshot_ai", "moonshot"),
+            Map.entry("ibm.watsonx.ai", "watsonx"),
             // quarkus-langchain4j writes LangChain4j's ModelProvider enum, lowercased, into
             // gen_ai.provider.name instead of the semconv value (plain LangChain4j maps it properly).
             // Only the providers whose Quarkus extension builds a LangChain4j model that reports its
