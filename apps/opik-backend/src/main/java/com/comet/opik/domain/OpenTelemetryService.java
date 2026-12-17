@@ -5,12 +5,10 @@ import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatch;
-import com.comet.opik.api.Trace;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
-import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -27,7 +25,6 @@ import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
-import jakarta.ws.rs.ServiceUnavailableException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,7 +78,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private static final int MAX_LOGGED_PROJECT_NAMES = 10;
     private static final int MAX_LOGGED_SKIPPED_PROJECT_NAME_LENGTH = 300;
     private static final String OTEL_METRICS_SCOPE = "opik.otel";
-    private static final String THREAD_TAGS_FAILED = "Failed to add the thread tags, send the request again";
     private static final Meter METER = GlobalOpenTelemetry.get().getMeter(OTEL_METRICS_SCOPE);
     private static final AttributeKey<String> OPERATION_KEY = AttributeKey.stringKey("operation");
     private static final LongCounter TRACE_ID_MAPPING_REDIS_ERRORS = METER
@@ -93,7 +89,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull SpanService spanService;
     private final @NonNull ProjectService projectService;
     private final @NonNull FeedbackScoreService feedbackScoreService;
-    private final @NonNull TraceThreadService traceThreadService;
     private final @NonNull RedissonReactiveClient redisson;
     /** The trace id mapping's batches: a failed reactive batch drops one error per command, each logged at ERROR. */
     private final @NonNull RedissonClient redissonClient;
@@ -107,7 +102,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
             @NonNull FeedbackScoreService feedbackScoreService,
-            @NonNull TraceThreadService traceThreadService,
             @NonNull RedissonReactiveClient redisson,
             @NonNull RedissonClient redissonClient) {
         this.config = config;
@@ -116,7 +110,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         this.spanService = spanService;
         this.projectService = projectService;
         this.feedbackScoreService = feedbackScoreService;
-        this.traceThreadService = traceThreadService;
         this.redisson = redisson;
         this.redissonClient = redissonClient;
     }
@@ -405,7 +398,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * The opik.thread_tags of the request, by the trace whose root span set them. Only the root span of a trace with
      * a thread id tags that thread, as only it sets the trace's thread id. The root is matched as the same span
      * instance, not by span id, so another top-level span of the trace, or a span of another trace whose id collides
-     * with the root's, can't tag the root's thread. The other spans' tags are logged and ignored.
+     * with the root's, can't tag the root's thread. The other spans' tags are logged and ignored. The thread
+     * registration of a new trace adds them, so a later top-level span of a stored trace adds none.
      *
      * @param opikSpans the Opik spans converted from {@code otelSpans}, in the same order
      * @param rootSpans the roots of {@code opikSpans}, one per trace
@@ -426,7 +420,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 ignoredThreadTagSpanIds.add(span.id());
                 continue;
             }
-            OpenTelemetryMapper.addThreadTags(
+            TagOperations.addTagsUpToOverLimit(
                     threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()), threadTags);
         }
         if (!ignoredThreadTagSpanIds.isEmpty()) {
@@ -435,56 +429,6 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, projectName, ignoredThreadTagSpanIds);
         }
         return threadTagsByTraceId;
-    }
-
-    /**
-     * Tags the threads of new traces, and of stored traces only when the stored trace is in that thread. Threads over
-     * the tag limit are skipped and logged; any other failure fails the export, which the exporter retries.
-     */
-    private Mono<Void> addThreadTags(ProjectIdName project, List<Span> newTraceRoots, List<Span> storedTraceRoots,
-            Map<UUID, Set<String>> threadTagsByTraceId) {
-        if (threadTagsByTraceId.isEmpty()) {
-            return Mono.empty();
-        }
-        var taggingStoredRoots = storedTraceRoots.stream()
-                .filter(root -> threadTagsByTraceId.containsKey(root.traceId()))
-                .toList();
-        Mono<List<Span>> taggingRoots = taggingStoredRoots.isEmpty()
-                ? Mono.just(newTraceRoots)
-                : traceService.getByIds(taggingStoredRoots.stream().map(Span::traceId).toList())
-                        .filter(trace -> trace.threadId() != null)
-                        .collectMap(Trace::id, Trace::threadId)
-                        .map(storedThreadIds -> Stream.concat(newTraceRoots.stream(), taggingStoredRoots.stream()
-                                .filter(root -> OpenTelemetrySpansMapper.threadIdOf(root)
-                                        .equals(storedThreadIds.get(root.traceId()))))
-                                .toList());
-        return taggingRoots
-                .flatMap(roots -> {
-                    Map<String, Set<String>> threadTagsByThreadId = new HashMap<>();
-                    roots.stream()
-                            .filter(root -> threadTagsByTraceId.containsKey(root.traceId()))
-                            .forEach(root -> OpenTelemetryMapper.addThreadTags(threadTagsByThreadId
-                                    .computeIfAbsent(OpenTelemetrySpansMapper.threadIdOf(root),
-                                            _ -> new LinkedHashSet<>()),
-                                    threadTagsByTraceId.get(root.traceId())));
-                    return threadTagsByThreadId.isEmpty()
-                            ? Mono.<Set<String>>empty()
-                            : traceThreadService.addTags(project.id(), threadTagsByThreadId);
-                })
-                .doOnNext(overLimitThreadIds -> {
-                    if (!overLimitThreadIds.isEmpty()) {
-                        log.warn("Ignored thread tags over the limit of tags per thread, limit '{}', attribute '{}', "
-                                + "projectName '{}', threadIds '{}'", TagOperations.MAX_TAGS_PER_ITEM,
-                                GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, project.name(), overLimitThreadIds);
-                    }
-                })
-                .then()
-                // The spans are stored by now: a 503 is the status exporters retry, a 404 or 500 drops the batch
-                .onErrorMap(error -> {
-                    log.error("Failed to add thread tags, projectName '{}', error '{}'", project.name(),
-                            error.getClass().getSimpleName());
-                    return new ServiceUnavailableException(THREAD_TAGS_FAILED);
-                });
     }
 
     /**
@@ -508,7 +452,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
-                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project)
+                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project,
+                                    threadTagsByTraceId)
                                     .retryWhen(insertRetry)
                                     .then();
 
@@ -537,9 +482,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     // write's own error and status, such as the 400 of an id outside the ingestion window.
                     return createOnStoredTraces.then(Mono.zipDelayError(createNewTraces.thenReturn(Boolean.TRUE),
                             createSpans).map(Tuple2::getT2))
-                            .onErrorMap(Exceptions::isMultiple, error -> Exceptions.unwrapMultiple(error).getFirst())
-                            .flatMap(storedSpans -> addThreadTags(project, rootsByStored.get(false),
-                                    rootsByStored.get(true), threadTagsByTraceId).thenReturn(storedSpans));
+                            .onErrorMap(Exceptions::isMultiple, error -> Exceptions.unwrapMultiple(error).getFirst());
                 });
     }
 

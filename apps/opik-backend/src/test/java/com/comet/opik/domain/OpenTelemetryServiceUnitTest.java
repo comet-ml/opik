@@ -5,7 +5,6 @@ import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
-import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -52,6 +51,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
@@ -81,8 +81,6 @@ class OpenTelemetryServiceUnitTest {
     private ProjectService projectService;
     @Mock
     private FeedbackScoreService feedbackScoreService;
-    @Mock
-    private TraceThreadService traceThreadService;
     @Mock
     private RedissonReactiveClient redisson;
     @Mock
@@ -119,7 +117,7 @@ class OpenTelemetryServiceUnitTest {
                 .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                feedbackScoreService, traceThreadService, redisson, redissonClient);
+                feedbackScoreService, redisson, redissonClient);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
@@ -127,7 +125,7 @@ class OpenTelemetryServiceUnitTest {
         doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
         lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
         lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
-        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<TraceBatch>getArgument(0).traces().size()));
         lenient().when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<SpanBatch>getArgument(0).spans().size()));
@@ -168,7 +166,7 @@ class OpenTelemetryServiceUnitTest {
                 .executeAsync();
         var traceAttempts = new AtomicInteger();
         var spanAttempts = new AtomicInteger();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> timesOutOnce(traceAttempts,
                         (long) invocation.<TraceBatch>getArgument(0).traces().size()));
         when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
@@ -210,7 +208,7 @@ class OpenTelemetryServiceUnitTest {
         doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
                 .executeAsync();
         var traceWriteCompleted = new AtomicBoolean();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.delay(Duration.ofMillis(100))
                         .thenReturn((long) invocation.<TraceBatch>getArgument(0).traces().size())
                         .doOnSuccess(__ -> traceWriteCompleted.set(true)));
@@ -331,7 +329,7 @@ class OpenTelemetryServiceUnitTest {
                 .verifyComplete();
 
         var traceBatchCaptor = ArgumentCaptor.forClass(TraceBatch.class);
-        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class));
+        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class), anyMap());
         assertThat(traceBatchCaptor.getValue().traces()).hasSize(1);
         var traceId = traceBatchCaptor.getValue().traces().getFirst().id();
         assertThat(traceId.version()).isEqualTo(7);

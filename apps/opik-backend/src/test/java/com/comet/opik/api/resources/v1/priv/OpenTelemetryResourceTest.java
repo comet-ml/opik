@@ -1547,36 +1547,32 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
-        @DisplayName("opik.thread_tags on a later top-level span of a stored trace tag only the stored trace's thread")
-        void threadTagsOfAStoredTraceTagOnlyTheThreadTheTraceIsIn() {
+        @DisplayName("opik.thread_tags on a later top-level span of a stored trace add no tags, whichever thread it names")
+        void threadTagsOfAStoredTraceAddNoTags() {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
             String projectName = RandomStringUtils.secure().nextAlphanumeric(20);
             String threadId = RandomStringUtils.secure().nextAlphanumeric(20);
             String otherThreadId = RandomStringUtils.secure().nextAlphanumeric(20);
-            String tagA = RandomStringUtils.secure().nextAlphanumeric(10);
-            String tagB = RandomStringUtils.secure().nextAlphanumeric(10);
-            String tagC = RandomStringUtils.secure().nextAlphanumeric(10);
+            String tag = RandomStringUtils.secure().nextAlphanumeric(10);
             long startMillis = System.currentTimeMillis() - 10_000;
 
-            var storedTrace = threadTraceSpans(threadId, startMillis, stringAttribute("opik.thread_tags", tagA),
-                    null);
+            var storedTrace = threadTraceSpans(threadId, startMillis, stringAttribute("opik.thread_tags", tag), null);
             sendProtobufTraces(storedTrace, projectName, workspaceName, okApikey, true, null);
             var stored = traceResourceClient.getById(opikTraceId(storedTrace), workspaceName, okApikey);
-            var tagged = assertThreadEventually(List.of(stored), threadId, Set.of(tagA), workspaceName, null);
+            assertThreadEventually(List.of(stored), threadId, Set.of(tag), workspaceName, null);
 
-            // The stored trace stays in its thread, so a later top-level span naming another thread doesn't tag it
+            // Only the thread registration of a new trace adds its tags, and a stored trace is not registered again
             var otelTraceId = storedTrace.getFirst().getTraceId();
-            sendProtobufTraces(List.of(topLevelSpan(otelTraceId, otherThreadId, startMillis + 600,
-                    stringAttribute("opik.thread_tags", tagB))), projectName, workspaceName, okApikey, true, null);
+            for (var namedThreadId : List.of(otherThreadId, threadId)) {
+                sendProtobufTraces(List.of(topLevelSpan(otelTraceId, namedThreadId, startMillis + 600,
+                        stringAttribute("opik.thread_tags", RandomStringUtils.secure().nextAlphanumeric(10)))),
+                        projectName, workspaceName, okApikey, true, null);
+            }
+
             assertThat(traceResourceClient.getTraceThreadResponse(otherThreadId, stored.projectId(), okApikey,
                     workspaceName).getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
-
-            // One naming the stored trace's thread, as an export sent again does, tags it
-            sendProtobufTraces(List.of(topLevelSpan(otelTraceId, threadId, startMillis + 700,
-                    stringAttribute("opik.thread_tags", tagC))), projectName, workspaceName, okApikey, true, null);
-            assertThreadEventually(List.of(stored), threadId, Set.of(tagA, tagC), workspaceName,
-                    tagged.lastUpdatedAt());
+            assertThreadEventually(List.of(stored), threadId, Set.of(tag), workspaceName, null);
         }
 
         @Test
