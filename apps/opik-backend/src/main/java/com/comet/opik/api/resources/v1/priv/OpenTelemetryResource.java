@@ -85,13 +85,13 @@ public class OpenTelemetryResource {
                     WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)) {
                 return true;
             }
-            log.info("Storing the spans without their GenAI evaluation scores, the caller lacks permission '{}' "
-                    + "in workspaceId '{}'", permission, workspaceId);
+            log.info("Storing the spans without their scores, the caller lacks permission '{}', workspaceId '{}'",
+                    permission, workspaceId);
         } catch (RuntimeException checkFailed) {
             // Only the type: an authentication error's message can quote the request's credentials
-            log.warn("Storing the spans without their GenAI evaluation scores, checking permission '{}' failed "
-                    + "in workspaceId '{}', exception '{}'", permission, workspaceId,
-                    checkFailed.getClass().getSimpleName());
+            log.warn(
+                    "Storing the spans without their scores, checking permission '{}' failed, workspaceId '{}', exception '{}'",
+                    permission, workspaceId, checkFailed.getClass().getSimpleName());
         }
         return false;
     }

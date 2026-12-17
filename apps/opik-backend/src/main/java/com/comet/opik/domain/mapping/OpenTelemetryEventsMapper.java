@@ -166,12 +166,22 @@ public class OpenTelemetryEventsMapper {
      * {@code gen_ai.evaluation.result} events. One score per name, the last one wins, as a feedback score of the
      * same name replaces the previous one when stored.
      */
-    /** Whether a span of the request carries an evaluation that makes a feedback score. */
+    /**
+     * Whether a span of the request carries an evaluation that makes a feedback score. Only a span with an
+     * evaluation event or name is parsed for its scores.
+     */
     public static boolean carriesFeedbackScores(@NonNull ExportTraceServiceRequest request) {
         return request.getResourceSpansList().stream()
                 .flatMap(resourceSpans -> resourceSpans.getScopeSpansList().stream())
                 .flatMap(scopeSpans -> scopeSpans.getSpansList().stream())
+                .filter(OpenTelemetryEventsMapper::carriesEvaluation)
                 .anyMatch(span -> !extractFeedbackScores(span).isEmpty());
+    }
+
+    private static boolean carriesEvaluation(Span span) {
+        return span.getEventsList().stream().anyMatch(event -> EVALUATION_RESULT_EVENT.equals(event.getName()))
+                || span.getAttributesList().stream()
+                        .anyMatch(attribute -> GenAIMappingRules.EVALUATION_NAME_ATTR.equals(attribute.getKey()));
     }
 
     public static List<FeedbackScore> extractFeedbackScores(@NonNull Span otelSpan) {
