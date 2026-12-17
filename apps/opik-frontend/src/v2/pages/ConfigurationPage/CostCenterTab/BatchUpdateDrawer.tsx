@@ -149,7 +149,9 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [saveFailure, setSaveFailure] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
-  const [isSaveReady, setIsSaveReady] = useState(false);
+  // The preview the save delay ran out for: a new preview isn't ready in the render that first shows it.
+  const [readyFor, setReadyFor] = useState<Preview>();
+  const isSaveReady = Boolean(preview) && readyFor === preview;
   const [tab, setTab] = useState("upload");
   const theme = useCodemirrorTheme({ editable: true });
   const textRef = useRef("");
@@ -198,9 +200,8 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   }, []);
 
   useEffect(() => {
-    setIsSaveReady(false);
     if (!preview) return;
-    const timer = setTimeout(() => setIsSaveReady(true), SAVE_DELAY_MS);
+    const timer = setTimeout(() => setReadyFor(preview), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [preview]);
 
