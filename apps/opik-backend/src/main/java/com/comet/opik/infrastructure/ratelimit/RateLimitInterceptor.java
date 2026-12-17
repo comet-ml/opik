@@ -8,6 +8,7 @@ import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import jakarta.inject.Provider;
 import jakarta.servlet.http.HttpServletRequest;
@@ -84,7 +85,11 @@ class RateLimitInterceptor implements MethodInterceptor {
 
         Object body = getParameters(invocation);
 
-        long events = body instanceof RateEventContainer container ? container.eventCount() : 1;
+        long events = switch (body) {
+            case RateEventContainer container -> container.eventCount();
+            case ExportTraceServiceRequest traceRequest -> RateLimitEnforcer.countSpans(traceRequest);
+            case null, default -> 1;
+        };
 
         rateLimitEnforcer.verify(events, limits);
 

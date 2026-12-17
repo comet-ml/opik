@@ -59,7 +59,7 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
-            rateLimitEnforcer.enforce(OpenTelemetryService.countSpans(request));
+            rateLimitEnforcer.enforce(RateLimitEnforcer.countSpans(request));
             openTelemetryService
                     .parseAndStoreSpans(request, fallbackProjectName)
                     .transform(Offload::subscribeOnOriginal)

@@ -143,19 +143,20 @@ class OpenTelemetryRateLimitTest {
     }
 
     @Test
-    @DisplayName("HTTP: OTel spans share the workspace bucket with SDK spans and get 429 with RateLimit-Reset over it")
+    @DisplayName("HTTP: OTel spans share the workspace bucket with SDK spans, charge one event per span and get 429 with RateLimit-Reset over it")
     void httpExportOverSharedWorkspaceLimitIsTooManyRequests() {
         var apiKey = UUID.randomUUID().toString();
         var workspaceName = UUID.randomUUID().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
                 USER);
-        spanResourceClient.batchCreateSpans(sdkSpans(WORKSPACE_LIMIT - 1), apiKey, workspaceName);
+        spanResourceClient.batchCreateSpans(sdkSpans(WORKSPACE_LIMIT - 2), apiKey, workspaceName);
 
         try (var accepted = postOtel(request(1), apiKey, workspaceName)) {
             assertThat(accepted.getStatus()).isEqualTo(HttpStatus.SC_OK);
         }
 
-        try (var actual = postOtel(request(1), apiKey, workspaceName)) {
+        // One event left: a request would fit, two spans don't
+        try (var actual = postOtel(request(2), apiKey, workspaceName)) {
             assertThat(actual.getStatus()).isEqualTo(HttpStatus.SC_TOO_MANY_REQUESTS);
             assertThat(actual.readEntity(ErrorMessage.class))
                     .isEqualTo(new ErrorMessage(HttpStatus.SC_TOO_MANY_REQUESTS, WORKSPACE_LIMIT_MESSAGE));

@@ -2,6 +2,7 @@ package com.comet.opik.infrastructure.ratelimit;
 
 import com.comet.opik.infrastructure.RateLimitConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import jakarta.inject.Provider;
 import jakarta.ws.rs.ClientErrorException;
 import lombok.NonNull;
@@ -24,8 +25,7 @@ import static com.comet.opik.infrastructure.RateLimitConfig.LimitConfig;
 
 /**
  * Charges events to the request's rate limit buckets and puts the limit headers in the request context, for
- * {@link RateLimitInterceptor} and for entry points that can't carry {@link RateLimited}, such as the OTLP gRPC
- * endpoint and an endpoint whose events aren't a {@link RateEventContainer}.
+ * {@link RateLimitInterceptor} and for the OTLP gRPC endpoint, which can't carry {@link RateLimited}.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -48,6 +48,17 @@ public class RateLimitEnforcer {
         var limits = defaultLimits(true, true);
         verify(events, limits);
         setLimitHeaders(limits, null);
+    }
+
+    /**
+     * An OTLP export is a generated protobuf class, so it can't be a {@link RateEventContainer}: it charges its spans,
+     * as a span batch does.
+     */
+    public static long countSpans(@NonNull ExportTraceServiceRequest traceRequest) {
+        return traceRequest.getResourceSpansList().stream()
+                .flatMap(resourceSpans -> resourceSpans.getScopeSpansList().stream())
+                .mapToLong(scopeSpans -> scopeSpans.getSpansCount())
+                .sum();
     }
 
     Map<String, LimitConfig> defaultLimits(boolean workspace, boolean userGeneral) {
