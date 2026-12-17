@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.otlp;
 
 import com.comet.opik.api.ReactServiceErrorResponse;
+import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
@@ -19,10 +20,12 @@ import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.utils.spans.SpanAssertions;
 import com.comet.opik.api.resources.utils.traces.TraceAssertions;
 import com.comet.opik.domain.OpenTelemetryMapper;
+import com.comet.opik.domain.SpanType;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.protobuf.ByteString;
 import com.redis.testcontainers.RedisContainer;
@@ -61,6 +64,7 @@ import java.io.UncheckedIOException;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -170,8 +174,9 @@ class OpenTelemetryGrpcServiceTest {
 
         var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(root.getTraceId().toByteArray(),
                 Duration.ofNanos(root.getStartTimeUnixNano()).toMillis());
-        var expectedRoot = expectedSpan(root, opikTraceId);
-        var expectedChild = expectedSpan(child, opikTraceId).toBuilder()
+        var rootStartMillis = Duration.ofNanos(root.getStartTimeUnixNano()).toMillis();
+        var expectedRoot = expectedSpan(root, opikTraceId, rootStartMillis);
+        var expectedChild = expectedSpan(child, opikTraceId, rootStartMillis).toBuilder()
                 .parentSpanId(expectedRoot.id())
                 .build();
         assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, apiKey)
@@ -188,7 +193,7 @@ class OpenTelemetryGrpcServiceTest {
                 .endTime(expectedRoot.endTime())
                 .input(expectedRoot.input())
                 .output(expectedRoot.output())
-                .metadata(expectedRoot.metadata())
+                .metadata(otelTraceIdMetadata(root))
                 .source(expectedRoot.source())
                 .environment("")
                 .visibilityMode(VisibilityMode.DEFAULT)
@@ -262,12 +267,26 @@ class OpenTelemetryGrpcServiceTest {
                 .build();
     }
 
-    private static com.comet.opik.api.Span expectedSpan(Span otelSpan, UUID opikTraceId) {
-        return OpenTelemetryMapper
-                .toOpikSpan(otelSpan, OpenTelemetryMapper.extractOpikIdAttributes(otelSpan), opikTraceId, null)
-                .toBuilder()
+    // Every span id of a trace takes the trace's earliest start time
+    private static com.comet.opik.api.Span expectedSpan(Span otelSpan, UUID opikTraceId, long traceStartMillis) {
+        var startTime = Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis());
+        return com.comet.opik.api.Span.builder()
+                .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpan.getSpanId().toByteArray(), traceStartMillis))
+                .traceId(opikTraceId)
+                .name(otelSpan.getName())
+                .type(SpanType.general)
+                .source(Source.SDK)
+                .startTime(startTime)
+                .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
+                .metadata(otelTraceIdMetadata(otelSpan)
+                        .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray())))
                 .environment("")
                 .build();
+    }
+
+    private static ObjectNode otelTraceIdMetadata(Span otelSpan) {
+        return JsonUtils.createObjectNode()
+                .put("otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()));
     }
 
     private static int freePort() {
