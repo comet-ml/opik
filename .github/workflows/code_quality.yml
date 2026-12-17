@@ -147,6 +147,29 @@ jobs:
           distribution: "corretto"
           cache: maven
 
+      # Maven chooses the version of each plugin that the pom does not pin, so the Maven of the runner is part of
+      # the cache key below. Without it the key is only less exact, so this never fails.
+      - name: Read the Maven version
+        if: matrix.leg.toolchain == 'java'
+        id: maven
+        run: |
+          # The first line is "Apache Maven 3.9.11 (...)"
+          version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
+          echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+
+      # On top of the "cache: maven" above, which other workflows save first and which never holds the Spotless
+      # formatter or the swagger plugin. One cache per hook, saved on pushes to main and read by pull requests.
+      # After a pom.xml change the last cache is restored, so only what changed is downloaded.
+      - name: Restore the Maven repository of this hook
+        if: matrix.leg.toolchain == 'java'
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/repository
+          key: code-quality-maven-v1-${{ runner.os }}-${{ matrix.leg.id }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
+          restore-keys: |
+            code-quality-maven-v1-${{ runner.os }}-${{ matrix.leg.id }}-
+
       - name: Set up Node.js
         if: matrix.leg.toolchain == 'node-fe' || matrix.leg.toolchain == 'node-ts' || matrix.leg.toolchain == 'node-genui'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -201,6 +224,15 @@ jobs:
           set -e
           ./scripts/precommit-filter-leg-log.sh "$HOOK_ID" /tmp/leg-raw.log > /tmp/leg.log
           cat /tmp/leg.log
+
+      # Only after a passing hook: a download that failed half way would be saved under the exact key, and that key is
+      # then never saved again.
+      - name: Save the Maven repository of this hook
+        if: matrix.leg.toolchain == 'java' && github.event_name == 'push' && steps.hook.outputs.exit_code == '0' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
       - name: Sanitize artifact name
         id: artifact
