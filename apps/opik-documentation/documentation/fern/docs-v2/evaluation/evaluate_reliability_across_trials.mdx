@@ -1,5 +1,5 @@
 ---
-headline: Cookbook - Measure reliability across repeated runs
+headline: Cookbook - Measure reliability across repeated runs | Opik Documentation
 og:description: Run every dataset item several times with trial_count and measure
   how often your LLM application flips between passing and failing with Opik.
 og:site_name: Opik Documentation
@@ -7,11 +7,9 @@ og:title: Measure LLM Reliability Across Repeated Runs with Opik
 title: Cookbook - Measure reliability across repeated runs
 ---
 
-# Measuring how reliable an LLM app is across repeated runs
-
 Ask an LLM application the same question five times and you may not get the same answer five times. A single evaluation run hides this: an item that passes once can fail the next time, and an average score of 80% says nothing about whether the same 20% fail every time or a different 20% each run.
 
-In this cookbook we will:
+In this cookbook you will:
 
 1. Run every dataset item several times with `trial_count`.
 2. Measure how often items flip between passing and failing with the built-in `flakiness` experiment scorer.
@@ -24,13 +22,13 @@ In this cookbook we will:
 
 > You can also run the Opik platform locally, see the [installation guide](/self-host/overview/?from=llm&utm_source=opik&utm_medium=colab&utm_content=reliability&utm_campaign=opik) for more information.
 
-The `flakiness` scorer was added in Opik 2.5.4, so make sure you have that version or later.
+<Note>
+  The `flakiness` scorer was added in Opik 2.5.4, so make sure you have that version or later.
+</Note>
 
-
-```python wordWrap
-%pip install "opik>=2.5.4" openai pandas --upgrade --quiet
+```bash
+pip install "opik>=2.5.4" openai pandas --upgrade
 ```
-
 
 ```python wordWrap
 import opik
@@ -38,10 +36,9 @@ import opik
 opik.configure(use_local=False)
 ```
 
-## Preparing our environment
+## Preparing your environment
 
-We will use OpenAI to answer the questions, so we set the API key first.
-
+The app uses OpenAI to answer the questions, so set the API key first.
 
 ```python wordWrap
 import os
@@ -53,8 +50,7 @@ if "OPENAI_API_KEY" not in os.environ:
 
 ## Creating a dataset
 
-We use a handful of short questions with one exact answer. They are the kind of questions LLMs sometimes get right and sometimes get wrong: counting letters, comparing decimals and calendar arithmetic.
-
+Use a handful of short questions with one exact answer. They are the kind of questions LLMs sometimes get right and sometimes get wrong: counting letters, comparing decimals and calendar arithmetic.
 
 ```python wordWrap
 PROJECT_NAME = "agent-reliability"
@@ -80,10 +76,9 @@ dataset.insert(
 
 ## Defining the application
 
-Our application is a single LLM call. We wrap the OpenAI client with `track_openai` so every call is traced in Opik, and ask the model to reply with the answer only, so we can compare it with the expected answer exactly.
+The application is a single LLM call. Wrapping the OpenAI client with `track_openai` traces every call in Opik. The prompt asks the model to reply with the answer only, so it can be compared with the expected answer exactly.
 
-The `temperature` is a parameter on purpose: we will compare two settings later.
-
+The `temperature` is a parameter on purpose: you will compare two settings later.
 
 ```python wordWrap
 from openai import OpenAI
@@ -122,7 +117,6 @@ Two arguments of `evaluate` do the work:
 
 `flakiness` needs the name of the score to check. This is the name the metric logs, which is not always its class name: `Equals()` logs `equals_metric`. A score at or above `threshold` counts as a pass. `Equals` returns 1 or 0, so the default threshold of 0.5 works.
 
-
 ```python wordWrap
 from opik.evaluation import evaluate
 from opik.evaluation.metrics import Equals
@@ -152,7 +146,6 @@ creative_run = evaluate(
 
 The run summary that `evaluate` prints shows both of them under the average `equals_metric`. They are also logged to the experiment, so they appear in the experiments table of the Opik UI, where you can sort and filter experiments by them. The returned scores also carry a `metadata` dictionary with the counts behind them.
 
-
 ```python wordWrap
 for score in creative_run.experiment_scores:
     print(f"{score.name}: {score.value:.2f}")
@@ -167,7 +160,6 @@ The flaky item rate does not tell you whether the app is right, only whether it 
 ## Finding the unstable items
 
 The experiment score tells you how many items flip. To see which ones, group the trial results by dataset item. Every trial is one entry in `test_results`, and all trials of an item share its `dataset_item_id`.
-
 
 ```python wordWrap
 import collections
@@ -205,10 +197,9 @@ The items marked `flaky` are the ones to look at in the Opik UI: open the experi
 
 ## Making the app more reliable
 
-There are many ways to make an LLM app more consistent: a better prompt, a stronger model, structured output, or a lower temperature. Here we try the simplest one, `temperature=0.0`, and run the same evaluation again.
+There are many ways to make an LLM app more consistent: a better prompt, a stronger model, structured output, or a lower temperature. Try the simplest one, `temperature=0.0`, and run the same evaluation again.
 
 A temperature of 0 makes the output much more stable, but not always fully deterministic, which is why it is still worth measuring.
-
 
 ```python wordWrap
 steady_run = evaluate(
@@ -223,7 +214,6 @@ steady_run = evaluate(
     project_name=PROJECT_NAME,
 )
 ```
-
 
 ```python wordWrap
 def summary(evaluation_result, name):
@@ -258,7 +248,6 @@ In the Opik UI, the experiments table shows both experiments with their experime
 
 Because `flakiness` returns plain scores, you can turn it into a check, for example in CI, so that a change that makes the app less consistent fails before it ships.
 
-
 ```python wordWrap
 MAX_FLAKY_ITEM_RATE = 0.25
 
@@ -279,4 +268,8 @@ assert flaky_rate.value <= MAX_FLAKY_ITEM_RATE, (
 - For metrics with continuous scores, such as an LLM judge returning values between 0 and 1, pick a `threshold` that matches what counts as a pass for you, and watch `trial_std` as well.
 - Failed scores are left out. If a metric fails in some trials, only the usable trials are compared.
 
-To learn more about experiment-level metrics, see [Evaluate your LLM application](/evaluation/advanced/evaluate_your_llm).
+## Next steps
+
+- [Evaluate your LLM application](/evaluation/advanced/evaluate_your_llm): every option of `evaluate`, including other experiment-level metrics.
+- [Best practices for evaluating agents](/evaluation/evaluate_agents): evaluate multi-step agents, not just single LLM calls.
+- [Defining and evaluating custom LLM-as-a-judge metrics](/evaluation/custom_llm_judge_metrics): metrics with continuous scores to check with `flakiness`.
