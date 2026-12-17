@@ -15,6 +15,8 @@ import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.ws.rs.ext.MessageBodyReader;
+import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.input.BoundedInputStream;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
@@ -33,23 +35,14 @@ import java.lang.reflect.Type;
  * Guicey installs it by type, so it carries no JAX-RS {@code @Provider}, which would clash with the injected one.
  */
 @Slf4j
+@RequiredArgsConstructor(onConstructor_ = @Inject)
 @Consumes("application/x-protobuf")
 public class OtelProtobufMessageBodyReader<T extends Message> implements MessageBodyReader<T> {
 
-    private final JacksonConfig jacksonConfig;
-    private final IngestionSizeGuardMetrics sizeGuardMetrics;
-    private final Provider<RequestContext> requestContext;
-    private final Provider<UriInfo> uriInfo;
-
-    @Inject
-    public OtelProtobufMessageBodyReader(@Config JacksonConfig jacksonConfig,
-            IngestionSizeGuardMetrics sizeGuardMetrics, Provider<RequestContext> requestContext,
-            Provider<UriInfo> uriInfo) {
-        this.jacksonConfig = jacksonConfig;
-        this.sizeGuardMetrics = sizeGuardMetrics;
-        this.requestContext = requestContext;
-        this.uriInfo = uriInfo;
-    }
+    private final @NonNull @Config JacksonConfig jacksonConfig;
+    private final @NonNull IngestionSizeGuardMetrics sizeGuardMetrics;
+    private final @NonNull Provider<RequestContext> requestContext;
+    private final @NonNull Provider<UriInfo> uriInfo;
 
     /** Thrown on a read past the cap: telling it apart from a malformed body is the point of the cap. */
     private static final class OverTheCap extends IOException {
