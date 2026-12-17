@@ -314,7 +314,9 @@ def test_start_as_current_span__empty_values_set_inside__do_not_restore_argument
 
     None means the field was never set, so the argument still applies. An empty
     dict, list, or string is a real write and must not be replaced by that
-    argument when the span is logged.
+    argument when the span is logged. An emptied input is also cleared on the
+    trace: the trace is created with that input, and a later empty update would
+    otherwise leave it in place.
     """
     with opik.start_as_current_span(
         "test-span",
@@ -328,6 +330,7 @@ def test_start_as_current_span__empty_values_set_inside__do_not_restore_argument
         provider="openai",
         flush=True,
     ) as span:
+        span.input = {}
         span.output = {}
         span.tags = []
         span.metadata = {}
@@ -341,7 +344,7 @@ def test_start_as_current_span__empty_values_set_inside__do_not_restore_argument
         start_time=ANY_BUT_NONE,
         name="test-span",
         project_name="test-project",
-        input={"input": "test-input"},
+        input=None,
         output=None,
         tags=None,
         metadata=None,
@@ -351,7 +354,7 @@ def test_start_as_current_span__empty_values_set_inside__do_not_restore_argument
                 id=ANY_BUT_NONE,
                 start_time=ANY_BUT_NONE,
                 name="test-span",
-                input={"input": "test-input"},
+                input=None,
                 output=None,
                 tags=None,
                 metadata=None,

@@ -1,6 +1,6 @@
 import logging
 from contextlib import contextmanager
-from typing import Optional, Dict, Any, List, Generator
+from typing import Optional, Dict, Any, List, Generator, TypeVar
 
 from opik.api_objects import span, opik_client
 from opik.types import SpanType
@@ -9,8 +9,10 @@ from .. import arguments_helpers, base_track_decorator, error_info_collector
 
 LOGGER = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
 
-def _span_value_or_argument(span_value: Any, argument_value: Any) -> Any:
+
+def _span_value_or_argument(span_value: Optional[_T], argument_value: _T) -> _T:
     """Prefer a value written on the span, including an empty one.
 
     ``None`` means the field was never set, so the argument passed to
@@ -145,12 +147,20 @@ def start_as_current_span(
         client.__internal_api__span__(**span_creation_result.span_data.as_parameters)
 
         if span_creation_result.trace_data is not None:
-            span_creation_result.trace_data.init_end_time().update(
-                **end_arguments.to_kwargs(ignore_keys=["usage", "model", "provider"]),
+            trace_data = span_creation_result.trace_data.init_end_time()
+            trace_kwargs = end_arguments.to_kwargs(
+                ignore_keys=["usage", "model", "provider"]
             )
-            client.__internal_api__trace__(
-                **span_creation_result.trace_data.as_parameters
-            )
+            # An explicit empty input clears the trace. ``update`` merges dicts
+            # and treats ``{}`` as no new data, which would keep the input copied
+            # onto this trace when the root span was created.
+            explicit_empty_input = trace_kwargs.get("input") == {}
+            if explicit_empty_input:
+                del trace_kwargs["input"]
+            trace_data.update(**trace_kwargs)
+            if explicit_empty_input:
+                trace_data.input = None
+            client.__internal_api__trace__(**trace_data.as_parameters)
 
         # Clean up span and trace from context. ``_try_acquire_project_name``
         # (called via ``add_start_candidates`` on enter) may have set the
