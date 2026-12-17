@@ -16,6 +16,7 @@ import {
 } from "../../types";
 import { MessageRole } from "@/shared/PrettyLLMMessage/types";
 import { isPlaceholder } from "../../utils";
+import { hasOpenAIInputFormat } from "./detector";
 
 /**
  * OpenAI message content item types
@@ -88,8 +89,11 @@ interface OpenAIChoice {
   finish_reason?: string;
 }
 
+const GENAI_SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions";
+
 interface OpenAIInputData {
   messages: OpenAIMessage[];
+  [GENAI_SYSTEM_INSTRUCTIONS_KEY]?: unknown;
 }
 
 interface OpenAIOutputData {
@@ -605,6 +609,23 @@ const mapOpenAIMessage = (
   };
 };
 
+const mapGenAISystemInstructions = (
+  instructions: unknown,
+): LLMMessageDescriptor | undefined => {
+  // A plain string is read as one text part
+  const parts = isString(instructions)
+    ? [{ type: "text", content: instructions }]
+    : instructions;
+  if (!isArray(parts)) return undefined;
+
+  const blocks: LLMBlockDescriptor[] = [];
+  mapGenAIParts(parts, "system", blocks);
+
+  return blocks.length > 0
+    ? { id: "input-system-instructions", role: "system", blocks }
+    : undefined;
+};
+
 /**
  * Maps OpenAI input format to LLMMapperResult
  */
@@ -619,8 +640,14 @@ const mapOpenAIInput = (
   const messages = data.messages.map((msg, index) =>
     mapOpenAIMessage(msg, index, fieldType),
   );
+  const systemInstructions =
+    fieldType === "input"
+      ? mapGenAISystemInstructions(data[GENAI_SYSTEM_INSTRUCTIONS_KEY])
+      : undefined;
 
-  return { messages };
+  return {
+    messages: systemInstructions ? [systemInstructions, ...messages] : messages,
+  };
 };
 
 /**
@@ -750,14 +777,15 @@ export const mapOpenAIMessages: FormatMapper = (data, prettifyConfig) => {
       return mapDirectArrayInput(data as OpenAIDirectArrayInput);
     }
 
+    // Standard format { messages: [...] }, checked first like the detector does: such inputs can
+    // also carry an unrelated top-level `input` (e.g. GenAI spans from some apps)
+    if (hasOpenAIInputFormat(data)) {
+      return mapOpenAIInput(data as OpenAIInputData);
+    }
+
     // Check for custom input format { input: [...] }
     if (typeof data === "object" && "input" in data) {
       return mapCustomInputFormat(data as OpenAICustomInputFormat);
-    }
-
-    // Standard format { messages: [...] }
-    if (typeof data === "object" && "messages" in data) {
-      return mapOpenAIInput(data as OpenAIInputData);
     }
   }
 

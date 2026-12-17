@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { processInputDataInternal } from "@/lib/images";
+import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
 import { mapOpenAIMessages } from "./mapper";
 
 describe("mapOpenAIMessages", () => {
@@ -63,6 +64,36 @@ describe("mapOpenAIMessages", () => {
           "What is 2+2?",
         );
       }
+    });
+
+    it("should map the custom input when the messages are not valid OpenAI messages", () => {
+      const data = {
+        input: [{ role: "user", text: "What is 2+2?", files: [] }],
+        messages: [{ role: "narrator", content: "Not an OpenAI message" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "What is 2+2?",
+                  role: "user",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+        ],
+      });
     });
 
     it("should handle multimodal content in custom input format", () => {
@@ -525,6 +556,114 @@ describe("mapOpenAIMessages", () => {
           ],
         ],
       ]);
+    });
+  });
+
+  describe("GenAI system instructions", () => {
+    it("should show the system instructions first, followed by the conversation", () => {
+      const data = {
+        messages: [
+          {
+            role: "user",
+            parts: [{ type: "text", content: "Summarise the ticket" }],
+          },
+        ],
+        input: "Summarise the ticket",
+        text_without_html: "Summarise the ticket",
+        stream: false,
+        "gen_ai.system_instructions": [
+          { type: "text", content: "You are a support assistant." },
+          { type: "text", content: "Answer in one paragraph." },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-system-instructions",
+            role: "system",
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "You are a support assistant.",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Answer in one paragraph.",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-0",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Summarise the ticket",
+                  role: "user",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it("should read string system instructions as one text part", () => {
+      const data = {
+        messages: [{ role: "user", parts: [{ type: "text", content: "Hi" }] }],
+        "gen_ai.system_instructions": "Be brief.",
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-system-instructions",
+            role: "system",
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "Be brief.",
+                  role: "system",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+          {
+            id: "input-0",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: { children: "Hi", role: "user", showMoreButton: true },
+              },
+            ],
+          },
+        ],
+      });
     });
   });
 
