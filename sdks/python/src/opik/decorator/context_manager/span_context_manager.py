@@ -10,6 +10,19 @@ from .. import arguments_helpers, base_track_decorator, error_info_collector
 LOGGER = logging.getLogger(__name__)
 
 
+def _span_value_or_argument(span_value: Any, argument_value: Any) -> Any:
+    """Prefer a value written on the span, including an empty one.
+
+    ``None`` means the field was never set, so the argument passed to
+    ``start_as_current_span`` still applies. An empty dict, list, or string is
+    a real write: ``span_value or argument_value`` would discard it and put the
+    original argument back on the logged span and trace.
+    """
+    if span_value is None:
+        return argument_value
+    return span_value
+
+
 @contextmanager
 def start_as_current_span(
     name: str,
@@ -75,23 +88,39 @@ def start_as_current_span(
     span_creation_result.span_data.update(metadata=metadata, tags=tags)
 
     end_arguments = arguments_helpers.EndSpanParameters(
-        input=span_creation_result.span_data.input or input,
-        output=span_creation_result.span_data.output or output,
-        tags=span_creation_result.span_data.tags or tags,
-        metadata=span_creation_result.span_data.metadata or metadata,
-        provider=span_creation_result.span_data.provider or provider,
-        model=span_creation_result.span_data.model or model,
+        input=_span_value_or_argument(span_creation_result.span_data.input, input),
+        output=_span_value_or_argument(span_creation_result.span_data.output, output),
+        tags=_span_value_or_argument(span_creation_result.span_data.tags, tags),
+        metadata=_span_value_or_argument(
+            span_creation_result.span_data.metadata, metadata
+        ),
+        provider=_span_value_or_argument(
+            span_creation_result.span_data.provider, provider
+        ),
+        model=_span_value_or_argument(span_creation_result.span_data.model, model),
     )
     try:
         yield span_creation_result.span_data
 
         # update end arguments
-        end_arguments.input = span_creation_result.span_data.input or input
-        end_arguments.output = span_creation_result.span_data.output or output
-        end_arguments.tags = span_creation_result.span_data.tags or tags
-        end_arguments.metadata = span_creation_result.span_data.metadata or metadata
-        end_arguments.provider = span_creation_result.span_data.provider or provider
-        end_arguments.model = span_creation_result.span_data.model or model
+        end_arguments.input = _span_value_or_argument(
+            span_creation_result.span_data.input, input
+        )
+        end_arguments.output = _span_value_or_argument(
+            span_creation_result.span_data.output, output
+        )
+        end_arguments.tags = _span_value_or_argument(
+            span_creation_result.span_data.tags, tags
+        )
+        end_arguments.metadata = _span_value_or_argument(
+            span_creation_result.span_data.metadata, metadata
+        )
+        end_arguments.provider = _span_value_or_argument(
+            span_creation_result.span_data.provider, provider
+        )
+        end_arguments.model = _span_value_or_argument(
+            span_creation_result.span_data.model, model
+        )
         end_arguments.attachments = span_creation_result.span_data.attachments
     except Exception as exception:
         LOGGER.error(
