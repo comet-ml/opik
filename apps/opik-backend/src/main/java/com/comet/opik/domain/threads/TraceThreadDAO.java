@@ -163,7 +163,7 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
                 SELECT
                     tupleElement(item, 1) AS id,
                     groupArray(tupleElement(item, 2)) AS tags
-                FROM (SELECT arrayJoin(arrayZip(:tag_ids, :tags)) AS item)
+                FROM (SELECT arrayJoin(arrayZip(CAST(:tag_ids AS Array(String)), CAST(:tags AS Array(String)))) AS item)
                 GROUP BY id
             ) AS new_tags ON tt.id = new_tags.id
             SETTINGS log_comment = '<log_comment>'
