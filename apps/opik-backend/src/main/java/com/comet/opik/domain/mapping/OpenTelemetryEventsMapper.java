@@ -8,6 +8,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.comet.opik.utils.ValidationUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.Span;
@@ -165,6 +166,22 @@ public class OpenTelemetryEventsMapper {
      * {@code gen_ai.evaluation.result} events. One score per name, the last one wins, as a feedback score of the
      * same name replaces the previous one when stored.
      */
+    /**
+     * Whether a span of the request carries an evaluation, as a {@code gen_ai.evaluation.result} event or as
+     * {@code gen_ai.evaluation.name} on the span. A cheap scan rather than the scores themselves: an evaluation that
+     * makes no score still counts, so the answer may say yes for a request that stores no score.
+     */
+    public static boolean carriesEvaluations(@NonNull ExportTraceServiceRequest request) {
+        return request.getResourceSpansList().stream()
+                .flatMap(resourceSpans -> resourceSpans.getScopeSpansList().stream())
+                .flatMap(scopeSpans -> scopeSpans.getSpansList().stream())
+                .anyMatch(span -> span.getEventsList().stream()
+                        .anyMatch(event -> EVALUATION_RESULT_EVENT.equals(event.getName()))
+                        || span.getAttributesList().stream()
+                                .anyMatch(attribute -> GenAIMappingRules.EVALUATION_NAME_ATTR
+                                        .equals(attribute.getKey())));
+    }
+
     public static List<FeedbackScore> extractFeedbackScores(@NonNull Span otelSpan) {
         var fromEvents = otelSpan.getEventsList().stream()
                 .filter(event -> EVALUATION_RESULT_EVENT.equals(event.getName()))

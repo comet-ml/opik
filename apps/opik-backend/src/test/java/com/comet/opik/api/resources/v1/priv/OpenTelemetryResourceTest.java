@@ -124,6 +124,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -490,6 +491,83 @@ class OpenTelemetryResourceTest {
 
             otelResourceClient.exportTraces(payload, mediaType, projectName, workspaceName, apiKey,
                     HttpStatus.SC_FORBIDDEN);
+        }
+
+        @Test
+        @DisplayName("store the spans without their scores when TRACE_SPAN_THREAD_ANNOTATE is denied")
+        void testOtelExportSkipsScoresWhenAnnotatePermissionDenied() {
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            mockTargetWorkspace(apiKey, workspaceName);
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue());
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+
+            var otelTraceId = RandomUtils.insecure().randomBytes(16);
+            var startTimeMs = System.currentTimeMillis() - 1_000;
+            var root = span(otelTraceId, startTimeMs).toBuilder().addEvents(evaluationEvent()).build();
+            var child = span(otelTraceId, startTimeMs).toBuilder()
+                    .setParentSpanId(root.getSpanId())
+                    .addEvents(evaluationEvent())
+                    .build();
+            var request = exportRequest(List.of(root, child));
+            otelResourceClient.exportTraces(Entity.entity(request.toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, apiKey, HttpStatus.SC_OK);
+
+            var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId, startTimeMs);
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    apiKey).content();
+            assertThat(actualSpans).hasSize(2).allSatisfy(span -> assertThat(span.feedbackScores()).isNull());
+            assertThat(traceResourceClient.getById(opikTraceId, workspaceName, apiKey).feedbackScores()).isNull();
+        }
+
+        @Test
+        @DisplayName("check TRACE_SPAN_THREAD_ANNOTATE only for an export carrying evaluations")
+        void testOtelExportWithoutEvaluationsDoesNotCheckAnnotatePermission() {
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            mockTargetWorkspace(apiKey, workspaceName);
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue());
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+
+            var request = exportRequest(List.of(span(RandomUtils.insecure().randomBytes(16),
+                    System.currentTimeMillis() - 1_000)));
+            otelResourceClient.exportTraces(Entity.entity(request.toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, apiKey, HttpStatus.SC_OK);
+
+            wireMock.server().verify(0, postRequestedFor(urlPathEqualTo("/opik/auth"))
+                    .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                    .withRequestBody(matchingJsonPath("$.requiredPermissions[?(@ == '%s')]"
+                            .formatted(WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue()))));
+        }
+
+        private Span span(byte[] otelTraceId, long startTimeMs) {
+            return Span.newBuilder()
+                    .setName("span-" + RandomStringUtils.secure().nextAlphanumeric(16))
+                    .setTraceId(ByteString.copyFrom(otelTraceId))
+                    .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                    .setStartTimeUnixNano(startTimeMs * 1_000_000L)
+                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .build();
+        }
+
+        private Span.Event evaluationEvent() {
+            return Span.Event.newBuilder()
+                    .setName("gen_ai.evaluation.result")
+                    .setTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .addAttributes(KeyValue.newBuilder().setKey("gen_ai.evaluation.name")
+                            .setValue(AnyValue.newBuilder()
+                                    .setStringValue(RandomStringUtils.secure().nextAlphanumeric(10))))
+                    .addAttributes(KeyValue.newBuilder().setKey("gen_ai.evaluation.score.value")
+                            .setValue(AnyValue.newBuilder()
+                                    .setDoubleValue(RandomUtils.secure().randomInt(0, 1_000) / 1_000.0)))
+                    .build();
+        }
+
+        private ExportTraceServiceRequest exportRequest(List<Span> spans) {
+            return ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(spans)))
+                    .build();
         }
 
         private String toJson(ExportTraceServiceRequest request) {
