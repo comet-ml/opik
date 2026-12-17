@@ -27,7 +27,7 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
 
 ### New MCP server
 
-Opik can now serve its [MCP server](/self-host/configure/mcp-server) at `<your Opik URL>/api/v1/mcp`, with no sign-in, like the rest of open-source Opik.
+Opik can now serve its [MCP server](/self-host/configure/mcp-server) at `<your Opik URL>/api/v1/mcp`. Like the rest of open-source Opik, it has no sign-in.
 
 - **Docker Compose:** `./opik.sh` starts it by default. Use `./opik.sh --no-mcp` to leave it out.
 - **Helm:** it is off by default. An upgrade with `--reuse-values` starts it without the chart's settings, because the old values don't mention it. Add `--set opik-mcp.enabled=false`, or upgrade with `--reset-then-reuse-values`.
