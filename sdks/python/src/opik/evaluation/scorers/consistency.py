@@ -96,16 +96,6 @@ def flakiness(
         repeated = [values for values in values_by_item.values() if len(values) > 1]
         skipped = len(values_by_item) - len(repeated)
 
-        if not repeated:
-            reason = _no_comparison_reason(test_results, metric_name)
-            LOGGER.warning("Flakiness scores for %r failed: %s", metric_name, reason)
-            return [
-                score_result.ScoreResult(
-                    name=name, value=0.0, reason=reason, scoring_failed=True
-                )
-                for name in (rate_name, std_name)
-            ]
-
         flaky = sum(
             1
             for values in repeated
@@ -117,6 +107,20 @@ def flakiness(
             "skipped_items": skipped,
             "threshold": threshold,
         }
+
+        if not repeated:
+            reason = _no_comparison_reason(test_results, metric_name)
+            LOGGER.warning("Flakiness scores for %r failed: %s", metric_name, reason)
+            return [
+                score_result.ScoreResult(
+                    name=name,
+                    value=0.0,
+                    reason=reason,
+                    metadata=metadata,
+                    scoring_failed=True,
+                )
+                for name in (rate_name, std_name)
+            ]
         return [
             score_result.ScoreResult(
                 name=rate_name,

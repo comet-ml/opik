@@ -164,6 +164,11 @@ def test_flakiness__no_item_with_two_trials__both_scores_failed_and_warned(caplo
     assert [score.scoring_failed for score in scores] == [True, True]
     assert "trial_count of 2 or more" in scores[0].reason
     assert scores[0].reason in caplog.text
+    assert all(
+        score.metadata
+        == {"items": 0, "flaky_items": 0, "skipped_items": 2, "threshold": 0.5}
+        for score in scores
+    )
 
 
 def test_flakiness__metric_name_not_found__reason_names_the_scores_found(caplog):

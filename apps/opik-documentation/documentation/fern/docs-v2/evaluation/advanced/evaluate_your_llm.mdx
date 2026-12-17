@@ -760,7 +760,7 @@ It returns two experiment scores:
 Failed and non-finite scores are left out, and items with fewer than two usable trials are skipped. If a metric returns several scores with the same name in one trial, that trial counts once, with their mean.
 
 <Note>
-`flakiness` needs `trial_count` of 2 or more. If no item has two usable trials to compare, or no score is named `metric_name`, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment.
+`flakiness` needs `trial_count` of 2 or more. If no item has two usable trials to compare, or no score is named `metric_name`, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment. A run with no test results at all (for example, an empty dataset) produces no experiment scores and no warning.
 </Note>
 
 Only the name and value of each experiment score are logged to the experiment. The details are kept in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `flaky_items`, `skipped_items` and `threshold`:
