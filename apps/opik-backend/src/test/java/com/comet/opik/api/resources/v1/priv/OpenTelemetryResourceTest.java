@@ -250,6 +250,16 @@ class OpenTelemetryResourceTest {
         wireMock.server().stop();
     }
 
+    private static ObjectNode withOtelIds(JsonNode metadata, Span otelSpan) {
+        return withOtelTraceId(metadata, otelSpan)
+                .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()));
+    }
+
+    private static ObjectNode withOtelTraceId(JsonNode metadata, Span otelSpan) {
+        var expected = metadata == null ? JsonUtils.createObjectNode() : ((ObjectNode) metadata).deepCopy();
+        return expected.put("otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()));
+    }
+
     /**
      * How the endpoints answer a request carrying nothing to store. Neither case here is a malformed
      * request — both are accepted — so the group is named for what they have in common rather than for an
@@ -434,26 +444,56 @@ class OpenTelemetryResourceTest {
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName);
             String projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var name = "span-" + RandomStringUtils.secure().nextAlphanumeric(12);
+            var startTime = Instant.ofEpochMilli(System.currentTimeMillis() - 1_000);
+            var endTime = startTime.plusMillis(500);
             var otelTraceId = idBytes();
+            var otelSpanId = idBytes();
             var span = Span.newBuilder()
-                    .setName("span-" + RandomStringUtils.secure().nextAlphanumeric(12))
+                    .setName(name)
                     .setTraceId(ByteString.copyFrom(otelTraceId))
-                    .setSpanId(ByteString.copyFrom(idBytes()))
-                    .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
-                    .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                    .setSpanId(ByteString.copyFrom(otelSpanId))
+                    .setStartTimeUnixNano(startTime.toEpochMilli() * 1_000_000L)
+                    .setEndTimeUnixNano(endTime.toEpochMilli() * 1_000_000L)
                     .build();
             var request = paddedTo(MAX_DOCUMENT_LENGTH, ExportTraceServiceRequest.newBuilder()
                     .addResourceSpans(ResourceSpans.newBuilder()
                             .addScopeSpans(ScopeSpans.newBuilder().addSpans(span))));
-            var expectedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId,
-                    Duration.ofNanos(span.getStartTimeUnixNano()).toMillis());
+            var expectedTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelTraceId, startTime.toEpochMilli());
+            var expectedSpan = com.comet.opik.api.Span.builder()
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpanId, startTime.toEpochMilli()))
+                    .traceId(expectedTraceId)
+                    .name(name)
+                    .type(SpanType.general)
+                    .source(Source.SDK)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .metadata(withOtelIds(null, span))
+                    .environment("")
+                    .build();
+            var expectedTrace = Trace.builder()
+                    .id(expectedTraceId)
+                    .name(name)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .metadata(withOtelTraceId(null, span))
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
 
             var actualResponse = postGzip("application/x-protobuf", projectName, workspaceName, request);
 
             assertThat(actualResponse.statusCode()).isEqualTo(HttpStatus.SC_OK);
-            var actualTrace = traceResourceClient.getById(expectedTraceId, workspaceName, okApikey);
-            assertThat(actualTrace).extracting(Trace::id, Trace::name)
-                    .containsExactly(expectedTraceId, span.getName());
+            assertThat(traceResourceClient.getById(expectedTraceId, workspaceName, okApikey))
+                    .usingRecursiveComparison()
+                    .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .isEqualTo(expectedTrace);
+            assertThat(spanResourceClient.getByTraceIdAndProject(expectedTraceId, projectName, workspaceName,
+                    okApikey).content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(List.of(expectedSpan));
         }
 
         @Test
@@ -5616,16 +5656,6 @@ class OpenTelemetryResourceTest {
                 metadata.setAll((ObjectNode) span.metadata());
             }
             return span.toBuilder().metadata(metadata).build();
-        }
-
-        private ObjectNode withOtelIds(JsonNode metadata, Span otelSpan) {
-            return withOtelTraceId(metadata, otelSpan)
-                    .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()));
-        }
-
-        private ObjectNode withOtelTraceId(JsonNode metadata, Span otelSpan) {
-            var expected = metadata == null ? JsonUtils.createObjectNode() : ((ObjectNode) metadata).deepCopy();
-            return expected.put("otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()));
         }
 
         private JsonNode withoutOtelSpanId(JsonNode rootSpanMetadata) {
