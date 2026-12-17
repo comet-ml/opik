@@ -369,10 +369,12 @@ interface OpenAiCounts {
   cachedName?: string;
   writes: CacheWrites;
   audioPromptTokens: number;
+  audioPromptName?: string;
   completionTokens: number;
   completionName: string;
   reasoningTokens: number;
   audioCompletionTokens: number;
+  audioCompletionName?: string;
   // gpt-image-1 reports its image tokens under its own details keys
   imageTokens?: number;
   textPromptTokens: number | null;
@@ -380,6 +382,20 @@ interface OpenAiCounts {
   textCompletionTokens: number | null;
   textCompletionName: string;
 }
+
+// As the backend reads it: an absent count leaves out all of its audio, and so does one smaller than its audio.
+const audioOutside = (keys: UsageKeys, countName: string, audio: number) => {
+  const count = keys.find(countName);
+  return count === null || count < audio ? audio : 0;
+};
+
+const withAudio = (
+  keys: UsageKeys,
+  countName: string,
+  source: string,
+  audioName?: string,
+) =>
+  keys.has(countName) ? [source, audioName].join(" + ") : (audioName ?? "");
 
 // Audio and reasoning tokens split out only at rates of their own, which the price explanation doesn't return, so
 // they're read the way the backend reads them for a model without those rates.
@@ -392,17 +408,31 @@ const openAiBuckets = (variant: VariantInput, counts: OpenAiCounts) => {
     cacheTokens,
     counts.completionTokens,
   );
-  const promptTokens = inside
-    ? counts.reportedPrompt
-    : counts.reportedPrompt + cacheTokens;
+  const promptAudioOutside = audioOutside(
+    variant.keys,
+    counts.promptName,
+    counts.audioPromptTokens,
+  );
+  const completionAudioOutside = audioOutside(
+    variant.keys,
+    counts.completionName,
+    counts.audioCompletionTokens,
+  );
+  const promptTokens =
+    (inside ? counts.reportedPrompt : counts.reportedPrompt + cacheTokens) +
+    promptAudioOutside;
+  const completionTokens = counts.completionTokens + completionAudioOutside;
   const input = Math.max(
     0,
     counts.textPromptTokens ?? promptTokens - counts.cachedTokens - writes,
   );
-  const output = Math.max(
-    0,
-    counts.textCompletionTokens ?? counts.completionTokens,
-  );
+  const output = Math.max(0, counts.textCompletionTokens ?? completionTokens);
+  const promptSource = inside
+    ? minus(counts.promptName, [
+        counts.cachedTokens > 0 && counts.cachedName,
+        writes > 0 && counts.writes.source,
+      ])
+    : counts.promptName;
   const modalities = modalityHints(variant.keys);
   const hints: UsageHint[] = [];
   if (
@@ -424,18 +454,27 @@ const openAiBuckets = (variant: VariantInput, counts: OpenAiCounts) => {
       input:
         counts.textPromptTokens !== null
           ? counts.textPromptName
-          : inside
-            ? minus(counts.promptName, [
-                counts.cachedTokens > 0 && counts.cachedName,
-                writes > 0 && counts.writes.source,
-              ])
-            : counts.promptName,
+          : promptAudioOutside > 0
+            ? withAudio(
+                variant.keys,
+                counts.promptName,
+                promptSource,
+                counts.audioPromptName,
+              )
+            : promptSource,
       cache_read: counts.cachedName,
       cache_write: counts.writes.source,
       output:
         counts.textCompletionTokens !== null
           ? counts.textCompletionName
-          : counts.completionName,
+          : completionAudioOutside > 0
+            ? withAudio(
+                variant.keys,
+                counts.completionName,
+                counts.completionName,
+                counts.audioCompletionName,
+              )
+            : counts.completionName,
     },
     hints,
   );
@@ -460,6 +499,43 @@ const OPENAI_CACHE_WRITES = [
   "cache_creation_tokens",
 ];
 
+const CHAT_AUDIO_INPUT = [
+  "prompt_tokens_details.audio_tokens",
+  "audio.input_tokens",
+  "audio_input_tokens",
+];
+const CHAT_AUDIO_OUTPUT = [
+  "completion_tokens_details.audio_tokens",
+  "audio.output_tokens",
+  "audio_output_tokens",
+];
+const RESPONSES_AUDIO_INPUT = [
+  "input_tokens_details.audio_tokens",
+  "audio.input_tokens",
+  "audio_input_tokens",
+];
+const RESPONSES_AUDIO_OUTPUT = [
+  "output_tokens_details.audio_tokens",
+  "audio.output_tokens",
+  "audio_output_tokens",
+];
+const OPENINFERENCE_AUDIO_INPUT = [
+  "prompt_details.audio",
+  "audio.input_tokens",
+  "audio_input_tokens",
+];
+const OPENINFERENCE_AUDIO_OUTPUT = [
+  "completion_details.audio",
+  "audio.output_tokens",
+  "audio_output_tokens",
+];
+const AUDIO_ONLY = [
+  "audio_input_tokens",
+  "audio_output_tokens",
+  "audio.input_tokens",
+  "audio.output_tokens",
+];
+
 const chatCompletions = (
   variant: VariantInput,
   cachedTokens: number,
@@ -474,7 +550,8 @@ const chatCompletions = (
     cachedTokens,
     cachedName,
     writes: cacheWritesOf(keys, writeTokens, writeName),
-    audioPromptTokens: keys.get("prompt_tokens_details.audio_tokens"),
+    audioPromptTokens: keys.first(...CHAT_AUDIO_INPUT),
+    audioPromptName: keys.firstName(...CHAT_AUDIO_INPUT),
     completionTokens: keys.get("completion_tokens"),
     completionName: "completion_tokens",
     reasoningTokens: keys.first(
@@ -482,13 +559,23 @@ const chatCompletions = (
       "reasoning.output_tokens",
       "reasoning_tokens",
     ),
-    audioCompletionTokens: keys.get("completion_tokens_details.audio_tokens"),
+    audioCompletionTokens: keys.first(...CHAT_AUDIO_OUTPUT),
+    audioCompletionName: keys.firstName(...CHAT_AUDIO_OUTPUT),
     textPromptTokens: keys.find("prompt_tokens_details.text_tokens"),
     textPromptName: "prompt_tokens_details.text_tokens",
     textCompletionTokens: keys.find("completion_tokens_details.text_tokens"),
     textCompletionName: "completion_tokens_details.text_tokens",
   });
 };
+
+const readChatCompletions = (variant: VariantInput) =>
+  chatCompletions(
+    variant,
+    variant.keys.first(...OPENAI_CACHED),
+    variant.keys.firstName(...OPENAI_CACHED),
+    variant.keys.first(...OPENAI_CACHE_WRITES),
+    variant.keys.firstName(...OPENAI_CACHE_WRITES),
+  );
 
 const OPENAI_VARIANTS: InputVariant[] = [
   {
@@ -508,14 +595,7 @@ const OPENAI_VARIANTS: InputVariant[] = [
   {
     matches: (keys) =>
       keys.has("prompt_tokens") || keys.has("completion_tokens"),
-    read: (variant) =>
-      chatCompletions(
-        variant,
-        variant.keys.first(...OPENAI_CACHED),
-        variant.keys.firstName(...OPENAI_CACHED),
-        variant.keys.first(...OPENAI_CACHE_WRITES),
-        variant.keys.firstName(...OPENAI_CACHE_WRITES),
-      ),
+    read: readChatCompletions,
   },
   {
     matches: (keys) => keys.has("input_tokens") || keys.has("output_tokens"),
@@ -541,7 +621,8 @@ const OPENAI_VARIANTS: InputVariant[] = [
           keys.first(...writeNames),
           keys.firstName(...writeNames),
         ),
-        audioPromptTokens: keys.get("input_tokens_details.audio_tokens"),
+        audioPromptTokens: keys.first(...RESPONSES_AUDIO_INPUT),
+        audioPromptName: keys.firstName(...RESPONSES_AUDIO_INPUT),
         completionTokens: keys.get("output_tokens"),
         completionName: "output_tokens",
         reasoningTokens: keys.first(
@@ -549,7 +630,8 @@ const OPENAI_VARIANTS: InputVariant[] = [
           "reasoning.output_tokens",
           "reasoning_tokens",
         ),
-        audioCompletionTokens: keys.get("output_tokens_details.audio_tokens"),
+        audioCompletionTokens: keys.first(...RESPONSES_AUDIO_OUTPUT),
+        audioCompletionName: keys.firstName(...RESPONSES_AUDIO_OUTPUT),
         imageTokens:
           keys.get("input_tokens_details.image_tokens") +
           keys.get("output_tokens_details.image_tokens"),
@@ -575,17 +657,23 @@ const OPENAI_VARIANTS: InputVariant[] = [
           oneHour: 0,
           source: "prompt_details.cache_write",
         },
-        audioPromptTokens: keys.get("prompt_details.audio"),
+        audioPromptTokens: keys.first(...OPENINFERENCE_AUDIO_INPUT),
+        audioPromptName: keys.firstName(...OPENINFERENCE_AUDIO_INPUT),
         completionTokens: keys.get("completion"),
         completionName: "completion",
         reasoningTokens: keys.get("completion_details.reasoning"),
-        audioCompletionTokens: keys.get("completion_details.audio"),
+        audioCompletionTokens: keys.first(...OPENINFERENCE_AUDIO_OUTPUT),
+        audioCompletionName: keys.firstName(...OPENINFERENCE_AUDIO_OUTPUT),
         textPromptTokens: null,
         textPromptName: "",
         textCompletionTokens: null,
         textCompletionName: "",
       });
     },
+  },
+  {
+    matches: (keys) => AUDIO_ONLY.some((name) => keys.has(name)),
+    read: readChatCompletions,
   },
 ];
 
