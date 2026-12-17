@@ -35,6 +35,10 @@ RESPONSE_KEYS_TO_LOG_AS_OUTPUT = [
     "reasoning",
 ]
 
+# OpenAI bills web search tool calls but reports no count of them in `usage`, so the
+# span counts the calls in the output, under the key the Cost center's docs price.
+WEB_SEARCH_REQUESTS_USAGE_KEY = "web_search_requests"
+
 
 class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
     """
@@ -111,7 +115,9 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             # may be overridden when the client targets an OpenAI-compatible API).
             opik_usage = llm_usage.try_build_opik_usage_or_log_error(
                 provider=LLMProvider.OPENAI,
-                usage=result_dict["usage"],
+                usage=_with_web_search_requests(
+                    result_dict["usage"], result_dict.get("output")
+                ),
                 logger=LOGGER,
                 error_message="Failed to log token usage from openai responses call",
             )
@@ -161,6 +167,19 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         NOT_A_STREAM = None
         return NOT_A_STREAM
+
+
+def _with_web_search_requests(
+    usage: Dict[str, Any], output: Optional[List[Any]]
+) -> Dict[str, Any]:
+    web_search_requests = sum(
+        1
+        for item in output or []
+        if isinstance(item, dict) and item.get("type") == "web_search_call"
+    )
+    if web_search_requests == 0:
+        return usage
+    return {**usage, WEB_SEARCH_REQUESTS_USAGE_KEY: web_search_requests}
 
 
 def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
