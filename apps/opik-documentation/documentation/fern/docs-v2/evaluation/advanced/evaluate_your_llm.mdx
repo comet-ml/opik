@@ -723,6 +723,56 @@ evaluation = evaluate(
 Experiment score functions receive all test results after evaluation completes. Make sure your functions handle edge cases like empty test results or missing score values gracefully.
 </Warning>
 
+#### Measuring flakiness across trials
+
+LLM applications don't always give the same answer twice. To see how stable a metric is, run each dataset item several times with `trial_count` and add the built-in `flakiness` experiment score function:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import consistency
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[Equals()],
+    trial_count=5,  # run every dataset item 5 times
+    experiment_scoring_functions=[
+        consistency.flakiness(metric_name="equals_metric", threshold=0.5)
+    ],
+    experiment_name="My experiment"
+)
+```
+
+</CodeBlocks>
+
+The arguments are:
+
+- `metric_name`: the name of the score to check. This is the name the metric logs, which is not always its class name: `Equals()` logs `equals_metric`.
+- `threshold` (default `0.5`): a score at or above it counts as a pass, and a score below it as a fail.
+
+It returns two experiment scores:
+
+- `<metric_name>_flaky_item_rate`: the share of dataset items that passed in some trials and failed in others. `0.0` means every item got the same pass or fail result in every trial; `0.25` means a quarter of the items flipped.
+- `<metric_name>_trial_std`: for each item, the standard deviation of the score across its trials, averaged over the items. It shows how much scores move between trials even when they stay on the same side of the threshold.
+
+Failed and non-finite scores are left out, and items with fewer than two usable trials are skipped. If a metric returns several scores with the same name in one trial, that trial counts once, with their mean.
+
+<Note>
+`flakiness` needs `trial_count` of 2 or more. If no item has two usable trials to compare, or no score is named `metric_name`, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment.
+</Note>
+
+Only the name and value of each experiment score are logged to the experiment. The details are kept in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `flaky_items`, `skipped_items` and `threshold`:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+for score in evaluation.experiment_scores:
+    print(score.name, score.value, score.metadata)
+```
+
+</CodeBlocks>
+
 ### Python SDK
 
 #### Using async evaluation tasks
