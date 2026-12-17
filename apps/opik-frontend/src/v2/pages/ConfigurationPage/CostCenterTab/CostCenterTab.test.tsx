@@ -4737,6 +4737,45 @@ describe("CostCenterTab", () => {
       expect(sentRows()[0]).not.toHaveProperty("custom_rates");
     });
 
+    it("leaves custom rates out of the batch paste example while they are off", () => {
+      withRates(false);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+
+      expect(
+        screen.getByRole("textbox").getAttribute("placeholder"),
+      ).not.toContain("custom_rates");
+    });
+
+    it("shows custom rates in the batch paste example, and the example previews as it is", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      const example =
+        screen.getByRole("textbox").getAttribute("placeholder") ?? "";
+      expect(example).toContain('"custom_rates"');
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: example },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      const { request } = mutateAsync.mock.lastCall![0];
+      expect(
+        request.rows.find(
+          (row: { model: string }) => row.model === "acme-finetune-v3",
+        ).custom_rates,
+      ).toEqual([{ field_key: "clip_seconds", rate: "0.002" }]);
+      expect(request.fields).toContainEqual(
+        expect.objectContaining({ field_key: "clip_seconds", unit: "second" }),
+      );
+    });
+
     it("shows no More column or Manage fields while custom rates are on", () => {
       withRates();
       renderTab(ADMIN);

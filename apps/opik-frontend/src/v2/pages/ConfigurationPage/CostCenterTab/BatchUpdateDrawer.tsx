@@ -56,7 +56,11 @@ type BatchUpdateDrawerProps = {
   builtIns: BuiltInPrice[];
 };
 
-const EXAMPLE = `{
+const EXAMPLE_RATES = `,
+    "custom_rates": { "clip_seconds": 0.002 },
+    "custom_rate_units": { "clip_seconds": "second" }`;
+
+const exampleOf = (customRatesEnabled: boolean) => `{
   "gpt-5": {
     "litellm_provider": "openai",
     "input_cost_per_token": 0.000001,
@@ -66,7 +70,7 @@ const EXAMPLE = `{
   "acme-finetune-v3": {
     "litellm_provider": "acme",
     "input_cost_per_token": 0.000002,
-    "output_cost_per_token": 0.000008
+    "output_cost_per_token": 0.000008${customRatesEnabled ? EXAMPLE_RATES : ""}
   }
 }`;
 
@@ -389,7 +393,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   onChange={changeText}
                   minHeight="200px"
                   extensions={extensions}
-                  placeholder={EXAMPLE}
+                  placeholder={exampleOf(customRatesEnabled)}
                   basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
