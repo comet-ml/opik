@@ -1556,7 +1556,7 @@ def test_llama_index__chunking_event__payload_left_intact_and_chunk_count_logged
 
 
 _OLLAMA_RAW_RESPONSE = {
-    "model": "llama3.2:3b",
+    "model": llm_constants.OLLAMA_LLAMA,
     "done": True,
     "done_reason": "stop",
     "prompt_eval_count": 30,
@@ -1628,7 +1628,7 @@ def _assert_ollama_llm_span(fake_backend):
     assert len(fake_backend.trace_trees) == 1
     llm_span = fake_backend.trace_trees[0].spans[0]
     assert llm_span.type == "llm"
-    assert llm_span.model == "llama3.2:3b"
+    assert llm_span.model == llm_constants.OLLAMA_LLAMA
     assert llm_span.provider == LLMProvider.OLLAMA
     assert llm_span.usage == {
         "prompt_tokens": 30,
@@ -1688,7 +1688,10 @@ def test_llama_index__ollama_llm_raw_without_counters__model_and_provider_logged
 
     monkeypatch.setattr(
         __name__ + "._OLLAMA_RAW_RESPONSE",
-        {"model": "llama3.2:3b", "message": {"role": "assistant", "content": "Hi"}},
+        {
+            "model": llm_constants.OLLAMA_LLAMA,
+            "message": {"role": "assistant", "content": "Hi"},
+        },
     )
     opik_callback_handler = LlamaIndexCallbackHandler()
     llm = _fake_ollama_llm(CallbackManager([opik_callback_handler]))
@@ -1698,6 +1701,6 @@ def test_llama_index__ollama_llm_raw_without_counters__model_and_provider_logged
     opik_callback_handler.flush()
 
     llm_span = fake_backend.trace_trees[0].spans[0]
-    assert llm_span.model == "llama3.2:3b"
+    assert llm_span.model == llm_constants.OLLAMA_LLAMA
     assert llm_span.provider == LLMProvider.OLLAMA
     assert llm_span.usage is None
