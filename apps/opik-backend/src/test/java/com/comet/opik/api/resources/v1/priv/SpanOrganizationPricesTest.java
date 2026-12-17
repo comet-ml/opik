@@ -60,6 +60,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -493,7 +494,10 @@ class SpanOrganizationPricesTest {
                 .provider(storedProvider)
                 .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                         "total_tokens", inputTokens + outputTokens))
-                .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", storedProvider)))
+                .metadata(JsonUtils.valueToTree(Map.of(
+                        "provider", storedProvider,
+                        "otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()),
+                        "otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()))))
                 .build();
         var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, WORKSPACE_NAME,
                 API_KEY).content();
