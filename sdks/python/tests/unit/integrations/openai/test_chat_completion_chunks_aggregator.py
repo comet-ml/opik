@@ -727,8 +727,8 @@ def test_aggregate__two_choices_with_tool_calls__each_keeps_its_own_call() -> No
     ]
 
 
-def _compatible_chunk(
-    delta: Dict[str, Any], finish_reason: Optional[str] = None
+def _indexed_chunk(
+    index: int, delta: Dict[str, Any], finish_reason: Optional[str] = None
 ) -> ChatCompletionChunk:
     """Parse a chunk the way the SDK does, keeping fields it does not declare."""
     return ChatCompletionChunk.model_validate(
@@ -737,9 +737,17 @@ def _compatible_chunk(
             "object": "chat.completion.chunk",
             "created": CREATED,
             "model": MODEL,
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+            "choices": [
+                {"index": index, "delta": delta, "finish_reason": finish_reason}
+            ],
         }
     )
+
+
+def _compatible_chunk(
+    delta: Dict[str, Any], finish_reason: Optional[str] = None
+) -> ChatCompletionChunk:
+    return _indexed_chunk(0, delta, finish_reason=finish_reason)
 
 
 def test_aggregate__compatible_stream_with_reasoning_content__keeps_the_reasoning() -> (
@@ -776,15 +784,7 @@ def test_aggregate__compatible_stream_with_reasoning__keeps_the_reasoning() -> N
 
 def test_aggregate__two_choices_with_reasoning__each_keeps_its_own_reasoning() -> None:
     chunks = [
-        ChatCompletionChunk.model_validate(
-            {
-                "id": CHUNK_ID,
-                "object": "chat.completion.chunk",
-                "created": CREATED,
-                "model": MODEL,
-                "choices": [{"index": index, "delta": delta, "finish_reason": None}],
-            }
-        )
+        _indexed_chunk(index, delta)
         for index, delta in [
             (0, {"role": "assistant", "reasoning_content": "First "}),
             (1, {"role": "assistant", "reasoning_content": "Second "}),
@@ -840,15 +840,7 @@ def test_aggregate__content_and_refusal_stream__keeps_both() -> None:
 
 def test_aggregate__two_choices_with_refusals__each_keeps_its_own_refusal() -> None:
     chunks = [
-        ChatCompletionChunk.model_validate(
-            {
-                "id": CHUNK_ID,
-                "object": "chat.completion.chunk",
-                "created": CREATED,
-                "model": MODEL,
-                "choices": [{"index": index, "delta": delta, "finish_reason": None}],
-            }
-        )
+        _indexed_chunk(index, delta)
         for index, delta in [
             (0, {"role": "assistant", "refusal": "First "}),
             (1, {"role": "assistant", "content": "Second answer."}),

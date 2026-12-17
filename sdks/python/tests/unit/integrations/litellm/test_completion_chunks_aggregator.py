@@ -14,12 +14,20 @@ def _random(prefix: str) -> str:
 def _chunk(
     *tool_calls: ChatCompletionDeltaToolCall,
     content: Optional[str] = None,
+    refusal: Optional[str] = None,
+    reasoning_content: Optional[str] = None,
     finish_reason: Optional[str] = None,
 ) -> litellm.types.utils.ModelResponseStream:
+    extra_delta_fields: Dict[str, Any] = {}
+    if refusal is not None:
+        extra_delta_fields["refusal"] = refusal
+    if reasoning_content is not None:
+        extra_delta_fields["reasoning_content"] = reasoning_content
     delta = Delta(
         role="assistant",
         content=content,
         tool_calls=list(tool_calls) if tool_calls else None,
+        **extra_delta_fields,
     )
     return litellm.types.utils.ModelResponseStream(
         id="chatcmpl-1",
@@ -123,3 +131,24 @@ def test_aggregate__text_only_stream__has_no_tool_calls():
     message = _message([_chunk(content=text_parts[0]), _chunk(content=text_parts[1])])
 
     assert message == _expected_message("".join(text_parts), None)
+
+
+def test_aggregate__streamed_refusal_and_reasoning__both_kept_in_the_message():
+    refusal_parts = [_random("refusal"), _random("refusal")]
+    reasoning_parts = [_random("reasoning"), _random("reasoning")]
+    chunks = [
+        _chunk(refusal=refusal_parts[0], reasoning_content=reasoning_parts[0]),
+        _chunk(
+            refusal=refusal_parts[1],
+            reasoning_content=reasoning_parts[1],
+            finish_reason="stop",
+        ),
+    ]
+
+    message = _message(chunks)
+
+    # Same shape as the non-streamed message: joined refusal and reasoning
+    # under their own keys, `content: null` for a refusal-only reply.
+    assert message["content"] is None
+    assert message["refusal"] == "".join(refusal_parts)
+    assert message["reasoning_content"] == "".join(reasoning_parts)
