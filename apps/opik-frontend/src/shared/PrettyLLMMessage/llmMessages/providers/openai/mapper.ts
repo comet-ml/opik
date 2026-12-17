@@ -677,7 +677,8 @@ const systemMessageText = (message: OpenAIMessage): string => {
 
 /**
  * The GenAI semantic conventions send the system prompt in `gen_ai.system_instructions`, apart from
- * the input messages. Shown as a leading system message unless a system message already carries the same text.
+ * the input messages. Shown as a leading system message, without its text when a system message already carries the
+ * same text, so its other parts (images, audio, ...) still show.
  */
 const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   const instructions = data["gen_ai.system_instructions"];
@@ -697,9 +698,13 @@ const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
         message?.role === "system" &&
         systemMessageText(message) === instructionsText,
     );
-  return duplicated
-    ? data.messages
-    : [{ role: "system", parts }, ...data.messages];
+  if (!duplicated) {
+    return [{ role: "system", parts }, ...data.messages];
+  }
+  const otherParts = parts.filter((part) => !isGenAITextPart(part, ["text"]));
+  return otherParts.length > 0
+    ? [{ role: "system", parts: otherParts }, ...data.messages]
+    : data.messages;
 };
 
 /**

@@ -1103,6 +1103,66 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
+    it("should keep the non-text gen_ai.system_instructions parts when their text duplicates the system message", () => {
+      const data = {
+        messages: [
+          {
+            role: "system",
+            parts: [{ type: "text", content: "Inspect this" }],
+          },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Inspect this" },
+          {
+            type: "uri",
+            modality: "image",
+            uri: "https://example.com/cat.png",
+          },
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ]),
+      ).toEqual([
+        [
+          "system",
+          [
+            [
+              "image",
+              {
+                images: [
+                  { url: "https://example.com/cat.png", name: "image 1" },
+                ],
+              },
+            ],
+          ],
+        ],
+        [
+          "system",
+          [
+            [
+              "text",
+              {
+                children: "Inspect this",
+                role: "system",
+                showMoreButton: true,
+              },
+            ],
+          ],
+        ],
+        [
+          "user",
+          [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+        ],
+      ]);
+    });
+
     it("should show gen_ai.system_instructions that differ from the system message before it", () => {
       const data = {
         messages: [
