@@ -49,6 +49,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -568,5 +570,42 @@ class SpanOrganizationPricesTest {
 
         assertCost(updatedAlone.id(), "11");
         assertCost(updatedInABatch.id(), "11");
+    }
+
+    @Test
+    void modelUpdateToAnUnpricedModelFallsBackOnTheCostInTheSpansMetadata() {
+        var trace = createTrace();
+        var metadata = JsonUtils.createObjectNode();
+        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.42);
+        var updatedAlone = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT).toBuilder().metadata(metadata).build();
+        var updatedInABatch = spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT).toBuilder().metadata(metadata)
+                .build();
+        spanResourceClient.batchCreateSpans(List.of(updatedAlone, updatedInABatch), API_KEY, WORKSPACE_NAME);
+        assertCost(updatedAlone.id(), "2.00");
+        assertCost(updatedInABatch.id(), "2.00");
+        var update = updateOn(trace).model(randomModelName()).build();
+
+        spanResourceClient.updateSpan(updatedAlone.id(), update, API_KEY, WORKSPACE_NAME);
+        batchUpdate(Set.of(updatedInABatch.id()), update);
+
+        assertCost(updatedAlone.id(), "0.42");
+        assertCost(updatedInABatch.id(), "0.42");
+    }
+
+    @Test
+    void batchUsageUpdatePricesEverySpanWhenTheBatchIsPricedInChunks() {
+        var trace = createTrace();
+        // More spans than the update prices at a time
+        var spans = IntStream.range(0, 150)
+                .mapToObj(__ -> spanOn(trace, pricedModel, ONE_MILLION_IN_100K_OUT))
+                .toList();
+        spanResourceClient.batchCreateSpans(spans, API_KEY, WORKSPACE_NAME);
+
+        batchUpdate(spans.stream().map(Span::id).collect(Collectors.toSet()),
+                updateOn(trace).usage(ONE_MILLION_EACH).build());
+
+        // 150 spans × $11
+        assertThat(traceResourceClient.getById(trace.id(), WORKSPACE_NAME, API_KEY).totalEstimatedCost())
+                .isEqualByComparingTo("1650");
     }
 }

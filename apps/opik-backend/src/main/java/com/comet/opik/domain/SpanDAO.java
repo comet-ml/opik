@@ -114,6 +114,8 @@ public class SpanDAO {
     /** The {@code MergeTree} shard beneath the {@code Distributed} wrapper, and the mutation target once it is live. */
     private static final String SPANS_LOCAL_TABLE = "spans_local";
 
+    private static final int PRICING_CHUNK_SIZE = 100;
+
     private static final String SPAN_SEARCH_CLAUSE = """
             (ilike(id, :search_text)
             OR ilike(trace_id, :search_text)
@@ -2064,22 +2066,20 @@ public class SpanDAO {
             """;
 
     /**
-     * What a batch update prices each span from, read as {@link #BULK_UPDATE} reads the row it writes over. Carries the
-     * {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
+     * What a batch update prices each span from, read as {@link #BULK_UPDATE} reads the row it writes over. Of the
+     * metadata it reads only the two fields pricing falls back on, so a span's whole metadata never reaches the service.
+     * Carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
      */
     private static final String SELECT_PRICING_INPUTS_BY_IDS = """
             SELECT
                 id,
-                project_id,
-                trace_id,
-                parent_span_id,
                 model,
                 provider,
                 usage,
-                metadata,
+                JSONExtractRaw(metadata, 'model') AS metadata_model,
+                JSONExtractRaw(metadata, 'cost') AS metadata_cost,
                 total_estimated_cost,
-                total_estimated_cost_version,
-                last_updated_at
+                total_estimated_cost_version
             FROM spans
             WHERE id IN :ids AND workspace_id = :workspace_id
             <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
@@ -2935,13 +2935,10 @@ public class SpanDAO {
                 .model(StringUtils.defaultIfBlank(getValue(exclude, SpanField.MODEL, row, "model", String.class),
                         null))
                 .provider(provider)
-                // A stored 0 is a missing price, except one the organization's rows priced: that span is free
-                .totalEstimatedCost(
-                        Optional.ofNullable(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST, row,
-                                "total_estimated_cost", BigDecimal.class))
-                                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0
-                                        || CostVersion.isOrganizationPriced(costVersion))
-                                .orElse(null))
+                .totalEstimatedCost(storedCostOf(
+                        getValue(exclude, SpanField.TOTAL_ESTIMATED_COST, row, "total_estimated_cost",
+                                BigDecimal.class),
+                        costVersion))
                 .totalEstimatedCostVersion(costVersion)
                 .feedbackScores(Optional
                         .ofNullable(getValue(exclude, SpanField.FEEDBACK_SCORES, row, "feedback_scores_list",
@@ -3704,8 +3701,10 @@ public class SpanDAO {
         log.info("Bulk updating '{}' spans", ids.size());
 
         Mono<Map<UUID, SpanCost>> costs = repricesSpan(update)
-                ? getPricingInputsByIds(ids).collectList()
-                        .flatMap(storedSpans -> Offload.cpu(() -> costsToWrite(storedSpans, update, priceLayers)))
+                ? getPricingInputsByIds(ids)
+                        .buffer(PRICING_CHUNK_SIZE)
+                        .concatMap(storedSpans -> Offload.cpu(() -> costsToWrite(storedSpans, update, priceLayers)))
+                        .<Map<UUID, SpanCost>>collect(HashMap::new, Map::putAll)
                 : Mono.just(Map.of());
         return costs.flatMap(costsById -> bulkUpdate(ids, update, mergeTags, costsById))
                 .doOnSuccess(__ -> log.info("Completed bulk update for '{}' spans", ids.size()));
@@ -3756,7 +3755,35 @@ public class SpanDAO {
                     return Flux.from(statement.execute())
                             .doFinally(signalType -> endSegment(segment));
                 }))
-                .flatMap(this::mapToDto);
+                .flatMap(result -> result.map((row, rowMetadata) -> pricingInputsOf(row)));
+    }
+
+    private static Span pricingInputsOf(Row row) {
+        String costVersion = StringUtils.defaultIfBlank(row.get("total_estimated_cost_version", String.class), null);
+        return Span.builder()
+                .id(row.get("id", UUID.class))
+                .model(StringUtils.defaultIfBlank(row.get("model", String.class), null))
+                .provider(StringUtils.defaultIfBlank(row.get("provider", String.class), null))
+                .usage(UsageUtils.toIntegerUsage(row.get("usage", Map.class)))
+                .metadata(pricingMetadataOf(row))
+                .totalEstimatedCost(storedCostOf(row.get("total_estimated_cost", BigDecimal.class), costVersion))
+                .totalEstimatedCostVersion(costVersion)
+                .build();
+    }
+
+    private static JsonNode pricingMetadataOf(Row row) {
+        var metadata = JsonUtils.createObjectNode();
+        Stream.of("model", "cost").forEach(field -> Optional.ofNullable(row.get("metadata_" + field, String.class))
+                .filter(StringUtils::isNotBlank)
+                .ifPresent(raw -> metadata.set(field, JsonUtils.getJsonNodeFromString(raw))));
+        return metadata;
+    }
+
+    // A stored 0 is a missing price, except one the organization's rows priced: that span is free
+    private static @Nullable BigDecimal storedCostOf(@Nullable BigDecimal cost, @Nullable String costVersion) {
+        return Optional.ofNullable(cost)
+                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0 || CostVersion.isOrganizationPriced(costVersion))
+                .orElse(null);
     }
 
     private Map<UUID, SpanCost> costsToWrite(List<Span> storedSpans, SpanUpdate update, PriceLayers priceLayers) {
