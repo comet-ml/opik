@@ -60,6 +60,7 @@ const RATE_KEY_MODES: Record<string, string> = {
 const readsRateKey = (key: string, mode: unknown) =>
   isRateKey(key) &&
   (mode === undefined ||
+    mode === null ||
     !Object.prototype.hasOwnProperty.call(RATE_KEY_MODES, key) ||
     RATE_KEY_MODES[key] === mode);
 

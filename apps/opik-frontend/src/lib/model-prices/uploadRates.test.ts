@@ -796,7 +796,7 @@ describe("LiteLLM's own keys for non-token prices", () => {
     ]);
   });
 
-  it("reads per-second and per-character prices only on the video and speech models they price", () => {
+  it("reads per-second and per-character prices only on the video and speech models they price, or with no mode", () => {
     const upload = parsePriceUpload(
       JSON.stringify({
         "whisper-1": {
@@ -821,6 +821,11 @@ describe("LiteLLM's own keys for non-token prices", () => {
           mode: "audio_speech",
           input_cost_per_character: 0.000015,
         },
+        "sora-2-pro": {
+          litellm_provider: "openai",
+          mode: null,
+          output_cost_per_second: 0.3,
+        },
       }),
       ALL_FIELDS,
     );
@@ -835,6 +840,7 @@ describe("LiteLLM's own keys for non-token prices", () => {
       ["chat-by-char", undefined],
       ["sora-2", [{ field_key: "video_duration_seconds", rate: "0.1" }]],
       ["tts-1", [{ field_key: "input_characters", rate: "15" }]],
+      ["sora-2-pro", [{ field_key: "video_duration_seconds", rate: "0.3" }]],
     ]);
   });
 
