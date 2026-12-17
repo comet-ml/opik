@@ -9,6 +9,7 @@ import com.comet.opik.domain.mapping.OpenTelemetryLinksMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.ProviderResolvers;
 import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
@@ -67,6 +69,19 @@ public class OpenTelemetryMapper {
      */
     public static com.comet.opik.api.Span toOpikSpan(@NonNull Span otelSpan, @NonNull OpikIdAttributes opikIds,
             UUID opikTraceId, String integrationName) {
+        return toOpikSpan(otelSpan, opikIds, opikTraceId, integrationName,
+                explicitMetadataKeys(otelSpan.getAttributesList()));
+    }
+
+    /**
+     * As {@link #toOpikSpan(Span, OpikIdAttributes, UUID, String)}, for a span with resource and scope attributes
+     * placed before its own (see {@link #withLeadingAttributes}).
+     *
+     * @param explicitMetadataKeys the {@code opik.metadata.*} keys the received span sets itself, see
+     *                             {@link #explicitMetadataKeys}
+     */
+    public static com.comet.opik.api.Span toOpikSpan(@NonNull Span otelSpan, @NonNull OpikIdAttributes opikIds,
+            UUID opikTraceId, String integrationName, @NonNull Set<String> explicitMetadataKeys) {
         var traceTimestamp = extractTimestampFromUUIDv7(opikTraceId);
 
         var startTimeMs = Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis();
@@ -127,7 +142,7 @@ public class OpenTelemetryMapper {
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
-                otelSpan.getName(), otelSpan.getLinksList());
+                otelSpan.getName(), otelSpan.getLinksList(), explicitMetadataKeys);
 
         extractErrorInfo(otelSpan).ifPresent(spanBuilder::errorInfo);
 
@@ -186,11 +201,13 @@ public class OpenTelemetryMapper {
      */
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName) {
-        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of());
+        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of(),
+                explicitMetadataKeys(attributes));
     }
 
     private static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
-            String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links) {
+            String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links,
+            Set<String> explicitMetadataKeys) {
         Map<String, Integer> usage = new HashMap<>();
         ObjectNode input = JsonUtils.createObjectNode();
         ObjectNode output = JsonUtils.createObjectNode();
@@ -229,6 +246,13 @@ public class OpenTelemetryMapper {
         var spanAndEventAttributes = detailsAttributes.isEmpty()
                 ? attributes
                 : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
+
+        // An explicit opik.metadata.<key> of the span wins over another attribute stored under the same metadata key,
+        // such as rpc.method, whichever comes first. Reserved keys keep their own precedence.
+        Set<String> explicitKeys = detailsAttributes.isEmpty()
+                ? explicitMetadataKeys
+                : Stream.concat(explicitMetadataKeys.stream(), explicitMetadataKeys(detailsAttributes).stream())
+                        .collect(Collectors.toUnmodifiableSet());
 
         // Iterate over each attribute key-value pair
         for (KeyValue attribute : spanAndEventAttributes) {
@@ -291,6 +315,10 @@ public class OpenTelemetryMapper {
                     };
 
                     String jsonKey = storageKey(rule, key);
+                    if (node == metadata && !key.startsWith(OPIK_METADATA_PREFIX)
+                            && explicitKeys.contains(jsonKey)) {
+                        break;
+                    }
                     // If the suffix is empty then try merging as a JSON object,
                     // otherwise nest under the stripped key or the rule key.
                     if (jsonKey.isEmpty() && value.getValueCase() == AnyValue.ValueCase.STRING_VALUE) {
@@ -355,9 +383,12 @@ public class OpenTelemetryMapper {
         model = resolved.model();
         provider = resolved.provider();
 
-        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes
+        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes, then an MCP
+        // tools/call, which instrumentations aren't required to mark as execute_tool
         extractStringAttribute(spanAndEventAttributes, GenAIMappingRules.OPERATION_NAME_ATTR)
                 .flatMap(GenAIMappingRules::spanTypeOf)
+                .or(() -> extractStringAttribute(attributes, McpMappingRules.METHOD_NAME_ATTR)
+                        .flatMap(McpMappingRules::spanTypeOf))
                 .ifPresent(spanBuilder::type);
 
         // An explicit opik.span_type wins over the type inferred from the other attributes
@@ -632,6 +663,19 @@ public class OpenTelemetryMapper {
                         .setValue(AnyValue.newBuilder().setStringValue(entry.getValue()))
                         .build());
         return Stream.concat(resource, scopeAttributes).toList();
+    }
+
+    /**
+     * The metadata keys the attributes set explicitly with {@code opik.metadata.<key>}, other than the reserved ones.
+     * Read from the received span, as the resource attributes copied before it carry the same prefix.
+     */
+    public static Set<String> explicitMetadataKeys(@NonNull List<KeyValue> attributes) {
+        return attributes.stream()
+                .map(KeyValue::getKey)
+                .filter(key -> key.startsWith(OPIK_METADATA_PREFIX))
+                .map(key -> key.substring(OPIK_METADATA_PREFIX.length()))
+                .filter(key -> !key.isEmpty() && !RESERVED_METADATA_KEYS.contains(key))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static boolean isCopiedResourceAttribute(String key) {
