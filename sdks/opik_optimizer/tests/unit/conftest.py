@@ -30,14 +30,14 @@ def isolate_from_real_opik_workspace(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("OPIK_API_KEY", raising=False)
     monkeypatch.delenv("OPIK_WORKSPACE", raising=False)
     monkeypatch.setenv("OPIK_URL_OVERRIDE", _UNREACHABLE_OPIK_URL)
-    _drop_cached_opik_connections()
+    # Tests outside tests/unit (e2e, integration) can run earlier in this
+    # process under `make test-all`: send what they queued to their own
+    # server before this test starts.
+    opik_client.reset_global_client(end_client=False)
+    connection_resources.MANAGER.close_all(flush=True)
     yield
-    _drop_cached_opik_connections()
-
-
-def _drop_cached_opik_connections() -> None:
-    # Reset the global client and evict the shared connection bundles, so no
-    # worker, queue or HTTP pool built for one configuration is reused by the
-    # next test. No flush, so nothing is sent.
+    # Connections made during this test point at the unreachable address:
+    # drop them without sending, so the next test gets a fresh client and
+    # no worker, queue or HTTP pool is shared between tests.
     opik_client.reset_global_client(end_client=False)
     connection_resources.MANAGER.close_all(flush=False)
