@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from llama_index.core import Settings
 from llama_index.core.base.llms.types import ChatResponse
@@ -10,6 +10,9 @@ from opik.types import LLMProvider, ErrorInfoDict
 from opik.decorator import error_info_collector
 
 LOGGER = logging.getLogger(__name__)
+
+# `class_name()` of `llama_index.llms.ollama.Ollama`
+_OLLAMA_LLM_CLASS_NAME = "Ollama_llm"
 
 
 def get_span_input_from_events(
@@ -136,13 +139,32 @@ def get_span_error_info(payload: Optional[Dict[str, Any]]) -> Optional[ErrorInfo
     return None
 
 
+def get_llm_class_name(
+    event_type: llama_index_schema.CBEventType, payload: Optional[Dict[str, Any]]
+) -> Optional[str]:
+    """Class name of the LLM that started an LLM event, from its serialized form."""
+    if event_type != llama_index_schema.CBEventType.LLM or payload is None:
+        return None
+
+    serialized = payload.get(llama_index_schema.EventPayload.SERIALIZED)
+    if not isinstance(serialized, Mapping):
+        return None
+
+    class_name = serialized.get("class_name")
+    return class_name if isinstance(class_name, str) else None
+
+
 def get_usage_data(
     payload: Optional[Dict[str, Any]],
+    llm_class_name: Optional[str] = None,
 ) -> llm_usage.LLMUsageInfo:
     llm_usage_info = llm_usage.LLMUsageInfo()
 
     if payload is None or len(payload) == 0:
         return llm_usage_info
+
+    if llm_class_name == _OLLAMA_LLM_CLASS_NAME:
+        return _get_ollama_usage_data(payload)
 
     # The comment for LLAMAIndex version 0.12.8:
     # Here we manually parse token usage info for OpenAI only (and we could do so for other providers),
@@ -181,5 +203,31 @@ def get_usage_data(
                     logger=LOGGER,
                     error_message="Failed to log token usage from llama_index run",
                 )
+
+    return llm_usage_info
+
+
+def _get_ollama_usage_data(payload: Dict[str, Any]) -> llm_usage.LLMUsageInfo:
+    # `Ollama` keeps Ollama's own response as a dict in `raw`. Only the chat
+    # event has a response: `complete()` runs `chat()`, whose span carries the
+    # usage, so it isn't counted twice.
+    response = payload.get(llama_index_schema.EventPayload.RESPONSE)
+    raw = getattr(response, "raw", None)
+    if not isinstance(raw, Mapping):
+        return llm_usage.LLMUsageInfo()
+
+    llm_usage_info = llm_usage.LLMUsageInfo(provider=LLMProvider.OLLAMA)
+    model = raw.get("model")
+    if isinstance(model, str):
+        llm_usage_info.model = model
+
+    counters = {key: raw.get(key) for key in ("prompt_eval_count", "eval_count")}
+    if any(value is not None for value in counters.values()):
+        llm_usage_info.usage = llm_usage.try_build_opik_usage_or_log_error(
+            provider=LLMProvider.OLLAMA,
+            usage=counters,
+            logger=LOGGER,
+            error_message="Failed to log token usage from llama_index Ollama run",
+        )
 
     return llm_usage_info
