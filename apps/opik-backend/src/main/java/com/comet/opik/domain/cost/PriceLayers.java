@@ -108,11 +108,7 @@ public final class PriceLayers {
         return fixedRowProvidersByName.getOrDefault(nameKey(modelName), Set.of());
     }
 
-    /**
-     * Two rows for one model whose providers are aliases of each other, such as {@code moonshot_ai} and
-     * {@code moonshot}: saving refuses the pair, so only rows saved before the alias existed collide. The row saved under
-     * the canonical name wins, whatever the order the rows load in.
-     */
+    /** Only rows saved before an alias existed collide, as saving refuses the pair; the canonical one wins. */
     private CustomModelPrice savedUnderCanonicalProvider(CustomModelPrice first, CustomModelPrice second) {
         var kept = isSavedUnderCanonicalName(second) && !isSavedUnderCanonicalName(first) ? second : first;
         log.warn("Aliased custom price rows collide, organizationId '{}', model '{}', kept '{}', dropped '{}'",

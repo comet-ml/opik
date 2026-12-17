@@ -682,12 +682,13 @@ const systemMessageText = (message: OpenAIMessage): string => {
  */
 const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   const instructions = data["gen_ai.system_instructions"];
+  // Only object parts render, so stray entries must not leave an empty system message behind
   const parts = isArray(instructions)
-    ? (instructions as GenAIPart[])
+    ? (instructions.filter(isObject) as GenAIPart[])
     : isString(instructions)
       ? [{ type: "text", content: instructions }]
-      : undefined;
-  if (!parts || parts.length === 0) {
+      : [];
+  if (parts.length === 0) {
     return data.messages;
   }
   const instructionsText = systemMessageText({ role: "system", parts });
@@ -701,10 +702,7 @@ const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   if (!duplicated) {
     return [{ role: "system", parts }, ...data.messages];
   }
-  // Only object parts render, so a stray entry must not leave an empty system message behind
-  const otherParts = parts.filter(
-    (part) => isObject(part) && !isGenAITextPart(part, ["text"]),
-  );
+  const otherParts = parts.filter((part) => !isGenAITextPart(part, ["text"]));
   return otherParts.length > 0
     ? [{ role: "system", parts: otherParts }, ...data.messages]
     : data.messages;
