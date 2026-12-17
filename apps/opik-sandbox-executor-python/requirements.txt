@@ -25,6 +25,9 @@ Jinja2==3.1.6
 jiter==0.13.0
 jsonschema==4.23.0
 jsonschema-specifications==2025.9.1
+# Kept explicitly, not as an opik transitive: user metric code run in this sandbox may import
+# opik's LLM judges, which live behind the SDK's `evaluation` extra from opik 2.5.0 on. Bumping
+# `opik` below past 2.5.0 means `opik[evaluation]`, or dropping this pin breaks those metrics.
 litellm==1.100.4
 markdown-it-py==4.0.0
 MarkupSafe==3.0.3

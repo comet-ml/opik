@@ -10,7 +10,9 @@ from unittest import mock
 import pydantic
 import pytest
 
+import opik
 from opik import context_storage, opik_context, rest_api, PromptType
+from opik.anonymizer import anonymizer
 from opik.api_objects import opik_client, trace, prompt
 from opik.decorator import generator_wrappers, tracker
 from opik.guardrails import tracing as guardrails_tracing
@@ -3363,6 +3365,197 @@ def test_track__slots_dataclass_input_and_output__encoded_as_dicts(fake_backend)
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
+def test_track__trace_with_int_thread_id__thread_id_sent_as_string(fake_backend):
+    @tracker.track
+    def f(x, thread_id):
+        opik_context.update_current_trace(thread_id=thread_id)
+        return f"output-{x}"
+
+    f("input-1", thread_id=42)
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1", "thread_id": 42},
+        output={"output": "output-input-1"},
+        thread_id="42",
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1", "thread_id": 42},
+                output={"output": "output-input-1"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_non_string_tags__tags_sent_as_strings(fake_backend):
+    @tracker.track
+    def f(x):
+        opik_context.update_current_span(tags=[1, None, "tag"])
+        return f"output-{x}"
+
+    f("input-1")
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f",
+        input={"x": "input-1"},
+        output={"output": "output-input-1"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f",
+                input={"x": "input-1"},
+                output={"output": "output-input-1"},
+                tags=["1", "tag"],
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def test_track__span_with_invalid_model__only_that_span_is_dropped(fake_backend):
+    @tracker.track
+    def f_inner(x, model):
+        opik_context.update_current_span(model=model)
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("input-1", model=123)
+        f_inner("input-2", model="gpt-4o")
+        return "outer-output"
+
+    f_outer()
+    tracker.flush_tracker()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "input-2", "model": "gpt-4o"},
+                        output={"output": "inner-output-input-2"},
+                        model="gpt-4o",
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+class _FailingAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data, **kwargs):
+        if data == {"x": "unsafe"}:
+            raise RuntimeError("anonymizer failed")
+        return data
+
+
+def test_track__anonymizer_raises_on_one_span__only_that_span_is_dropped(
+    fake_backend,
+):
+    @tracker.track
+    def f_inner(x):
+        return f"inner-output-{x}"
+
+    @tracker.track
+    def f_outer():
+        f_inner("unsafe")
+        f_inner("safe")
+        return "outer-output"
+
+    opik.hooks.add_anonymizer(_FailingAnonymizer())
+    try:
+        f_outer()
+        tracker.flush_tracker()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name="f_outer",
+        input={},
+        output={"output": "outer-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="f_outer",
+                input={},
+                output={"output": "outer-output"},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        name="f_inner",
+                        input={"x": "safe"},
+                        output={"output": "inner-output-safe"},
+                        start_time=ANY_BUT_NONE,
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
+
+
+def _passthrough_async_wrapper(async_function):
+    @functools.wraps(async_function)
+    def wrapper(*args, **kwargs):
+        return async_function(*args, **kwargs)
+
+    return wrapper
+
+
 def test_track__sync_runner_wrapping_async_function__returns_value_and_logs_trace(
     fake_backend,
 ):
@@ -3427,19 +3620,12 @@ def test_track__sync_runner_wrapping_async_function__returns_value_and_logs_trac
 async def test_track__sync_passthrough_wrapper_over_async_function__isolates_gather_calls(
     fake_backend,
 ):
-    def passthrough(async_function):
-        @functools.wraps(async_function)
-        def wrapper(*args, **kwargs):
-            return async_function(*args, **kwargs)
-
-        return wrapper
-
     @tracker.track
     async def child(x):
         return x * 2
 
     @tracker.track
-    @passthrough
+    @_passthrough_async_wrapper
     async def fetch(x):
         await asyncio.sleep(0)
         return await child(x)
@@ -3496,15 +3682,8 @@ async def test_track__sync_passthrough_wrapper_over_async_function__isolates_gat
 async def test_track__sync_passthrough_wrapper_over_async_function__nested_under_parent(
     fake_backend,
 ):
-    def passthrough(async_function):
-        @functools.wraps(async_function)
-        def wrapper(*args, **kwargs):
-            return async_function(*args, **kwargs)
-
-        return wrapper
-
     @tracker.track
-    @passthrough
+    @_passthrough_async_wrapper
     async def fetch(x):
         await asyncio.sleep(0)
         return x * 2
@@ -3523,18 +3702,40 @@ async def test_track__sync_passthrough_wrapper_over_async_function__nested_under
 
 
 @pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__external_coro_preserves_outer_trace(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough_async_wrapper
+    async def fetch(x):
+        await asyncio.sleep(0)
+        return x * 2
+
+    @tracker.track
+    async def outer(coro):
+        inner_res = await coro
+        return f"outer-{inner_res}"
+
+    detached_coro = fetch(5)
+    assert await outer(detached_coro) == "outer-10"
+    assert opik_context.get_current_span_data() is None
+    assert opik_context.get_current_trace_data() is None
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 2
+    by_name = {t.name: t for t in fake_backend.trace_trees}
+    assert by_name["fetch"].output == {"output": 10}
+    assert by_name["outer"].output == {"output": "outer-10"}
+    assert [s.name for s in by_name["outer"].spans] == ["outer"]
+
+
+@pytest.mark.asyncio
 async def test_track__sync_passthrough_wrapper_over_async_function__error_recorded_on_span(
     fake_backend,
 ):
-    def passthrough(async_function):
-        @functools.wraps(async_function)
-        def wrapper(*args, **kwargs):
-            return async_function(*args, **kwargs)
-
-        return wrapper
-
     @tracker.track
-    @passthrough
+    @_passthrough_async_wrapper
     async def fetch(x):
         raise ValueError("boom")
 
@@ -3548,3 +3749,64 @@ async def test_track__sync_passthrough_wrapper_over_async_function__error_record
     assert root_span.error_info is not None
     assert root_span.error_info["exception_type"] == "ValueError"
     assert root_span.error_info["message"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__cancelled_mid_await_finalizes_trace(
+    fake_backend,
+):
+    from opik.decorator import base_track_decorator
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    @tracker.track
+    @_passthrough_async_wrapper
+    async def fetch(x):
+        entered.set()
+        await release.wait()
+        return x
+
+    before_trace_ids = set(base_track_decorator.TRACES_CREATED_BY_DECORATOR)
+    task = asyncio.create_task(fetch(7))
+    await entered.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert opik_context.get_current_span_data() is None
+    assert opik_context.get_current_trace_data() is None
+    assert set(base_track_decorator.TRACES_CREATED_BY_DECORATOR) == before_trace_ids
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    root_span = fake_backend.trace_trees[0].spans[0]
+    assert root_span.error_info is not None
+    assert root_span.error_info["exception_type"] == "CancelledError"
+
+
+@pytest.mark.asyncio
+async def test_track__sync_passthrough_wrapper_over_async_function__closed_before_await_finalizes_trace(
+    fake_backend,
+):
+    from opik.decorator import base_track_decorator
+
+    @tracker.track
+    @_passthrough_async_wrapper
+    async def fetch(x):
+        return x
+
+    before_trace_ids = set(base_track_decorator.TRACES_CREATED_BY_DECORATOR)
+    coro = fetch(9)
+    coro.close()
+
+    assert set(base_track_decorator.TRACES_CREATED_BY_DECORATOR) == before_trace_ids
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    root_span = fake_backend.trace_trees[0].spans[0]
+    assert root_span.error_info is not None
+    assert root_span.error_info["exception_type"] == "CancelledError"

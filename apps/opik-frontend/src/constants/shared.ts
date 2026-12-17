@@ -22,6 +22,11 @@ export const PROJECT_NAME_PLACEHOLDER = "PROJECT_NAME_PLACEHOLDER";
 export const PLAYGROUND_PROJECT_NAME = "playground";
 export const USER_FEEDBACK_NAME = "User feedback";
 export const PIP_INSTALL_OPIK_COMMAND = "pip install opik";
+// LLM-as-a-judge metrics, evaluate_prompt and test suites with assertions call an LLM
+// through LiteLLM, which the Python SDK ships as the optional `evaluation` extra.
+// Tracing-only snippets keep PIP_INSTALL_OPIK_COMMAND.
+export const PIP_INSTALL_OPIK_EVALUATION_COMMAND =
+  'pip install "opik[evaluation]"';
 export const INSTALL_OPIK_SECTION_TITLE =
   "1. Install Opik using pip from the command line";
 // Default copy for the install step in onboarding integration dialogs.

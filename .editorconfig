@@ -11,6 +11,10 @@ indent_size = 2
 [*.py]
 indent_size = 4
 
+# Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page, not UTF-8
+[*.ps1]
+charset = utf-8-bom
+
 [Makefile]
 indent_style = tab
 

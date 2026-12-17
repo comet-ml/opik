@@ -30,6 +30,7 @@ Heuristic metrics are ideal when you need reproducible checks such as exact matc
 | Equals | Checks if the output exactly matches an expected string | [Equals](/evaluation/metrics/heuristic_metrics#equals) |
 | GLEU | Estimates grammatical fluency for candidate sentences | [GLEU](/evaluation/metrics/heuristic_metrics#gleu) |
 | IsJson | Validates that the output can be parsed as JSON | [IsJson](/evaluation/metrics/heuristic_metrics#isjson) |
+| JsonSchemaMatch | Validates the output against a JSON Schema without an LLM call | [JsonSchemaMatch](/evaluation/metrics/heuristic_metrics#jsonschemamatch) |
 | JSDivergence | Jensen–Shannon similarity between token distributions | [JSDivergence](/evaluation/metrics/heuristic_metrics#jsdivergence) |
 | JSDistance | Raw Jensen–Shannon divergence | [JSDistance](/evaluation/metrics/heuristic_metrics#jsdistance) |
 | KLDivergence | Kullback–Leibler divergence with smoothing | [KLDivergence](/evaluation/metrics/heuristic_metrics#kldivergence) |
@@ -131,6 +132,6 @@ await metric4.score({
 
 </CodeBlocks>
 
-For **Python**, this functionality is based on LiteLLM framework. You can find a full list of supported LLM providers and how to configure them in the [LiteLLM Providers](https://docs.litellm.ai/docs/providers) guide.
+For **Python**, this functionality is based on LiteLLM framework. LiteLLM is an optional dependency of the SDK, so install it with `pip install "opik[evaluation]"` before you use LLM-as-a-judge metrics. You can find a full list of supported LLM providers and how to configure them in the [LiteLLM Providers](https://docs.litellm.ai/docs/providers) guide.
 
 For **TypeScript**, the SDK integrates with the Vercel AI SDK. You can use model ID strings for simplicity or LanguageModel instances for advanced configuration. See the [Models documentation](/reference/typescript-sdk/evaluation/models) for more details.

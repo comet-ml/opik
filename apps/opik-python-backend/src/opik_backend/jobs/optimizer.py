@@ -17,6 +17,11 @@ from typing import Any, Dict, Tuple, cast
 from opentelemetry import trace
 
 from opik_backend.executor_isolated import IsolatedSubprocessExecutor
+from opik_backend.job_credentials import (
+    JobCredentialError,
+    resolve_opik_api_key,
+    without_credentials,
+)
 from opik_backend.subprocess_logger import create_optimization_log_collector
 from opik_backend.studio import (
     OPIK_GATEWAY_BASE_URL,
@@ -108,6 +113,21 @@ def _parse_job_message(args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Dict[st
     raise JobMessageParseError("No job message found in args or kwargs")
 
 
+def _log_credential_failure(job_message: Dict[str, Any]) -> None:
+    # The run's log stream lives in Redis and needs no API key, so the UI shows why at once.
+    try:
+        log_collector = create_optimization_log_collector(
+            workspace_id=job_message["workspace_id"],
+            optimization_id=job_message["optimization_id"],
+        )
+        try:
+            log_collector.emit({"message": "[System] The job credential could not be read."})
+        finally:
+            log_collector.close()
+    except Exception as emit_error:
+        logger.warning(f"Error emitting failure log line: {emit_error}")
+
+
 def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
     """Process an optimizer job from the Java backend.
 
@@ -134,7 +154,7 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
             "evaluation": {"metrics": [{"type": "...", "parameters": {...}}]},
             "optimizer": {"type": "gepa", "parameters": {...}}
         },
-        "opik_api_key": "optional-api-key-for-cloud"
+        "opik_api_key_enc": "optional encrypted API key for cloud (see job_credentials)"
     }
 
     Args:
@@ -151,7 +171,22 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
     with tracer.start_as_current_span("process_optimizer_job") as span:
         # Parse job message first (don't log raw args/kwargs - they contain API keys)
         job_message = _parse_job_message(args, kwargs)
-        context = OptimizationJobContext.from_job_message(job_message)
+        try:
+            opik_api_key = resolve_opik_api_key(job_message)
+        except JobCredentialError:
+            # Without the key the run can't reach the API to mark itself failed: the backend's
+            # stalled-run reaper is the backstop. The exception text never carries key material.
+            logger.error(
+                "Cannot read the job credential for optimization %s",
+                job_message.get("optimization_id"),
+            )
+            _log_credential_failure(job_message)
+            raise
+        context = OptimizationJobContext.from_job_message(
+            job_message, opik_api_key=opik_api_key
+        )
+        # The subprocess gets the key through env_vars only, never in its job data.
+        job_message = without_credentials(job_message)
 
         # Set span attributes for tracing
         span.set_attribute("optimization_id", str(context.optimization_id))
@@ -173,7 +208,7 @@ def process_optimizer_job(*args: Any, **kwargs: Any) -> OptimizationJobResult:
         # Mark subprocess as Optimization Studio execution (SDK display behavior).
         env_vars["OPIK_OPTIMIZATION_STUDIO"] = "true"
 
-        # Pass Opik API key if provided (for cloud deployment)
+        # The executor drops the worker's own OPIK_API_KEY: only the job's credential reaches the subprocess.
         if context.opik_api_key:
             env_vars["OPIK_API_KEY"] = context.opik_api_key
 

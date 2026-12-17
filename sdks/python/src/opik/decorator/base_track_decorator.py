@@ -1,4 +1,7 @@
 import abc
+import asyncio
+import collections.abc
+import contextlib
 import functools
 import inspect
 import logging
@@ -7,6 +10,7 @@ from typing import (
     Awaitable,
     Callable,
     Dict,
+    Generator,
     List,
     NamedTuple,
     Optional,
@@ -259,6 +263,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -298,6 +303,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
 
             track_start_options = self._prepare_tracking_start_options(
@@ -337,6 +343,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -394,6 +401,7 @@ class BaseTrackDecorator(abc.ABC):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs) -> Any:  # type: ignore
             if not tracing_runtime_config.is_tracing_active():
+                _remove_tracking_kwargs(func, kwargs)
                 return await func(*args, **kwargs)
             should_process_span_data = self._before_call(
                 func=func,
@@ -427,9 +435,11 @@ class BaseTrackDecorator(abc.ABC):
         *,
         result: Any,
         error_info: Optional[ErrorInfoDict],
-        func_exception: Optional[Exception],
+        func_exception: Optional[BaseException],
         track_options: arguments_helpers.TrackOptions,
         should_process_span_data: bool,
+        span_data_to_end: Optional[span.SpanData] = None,
+        trace_data_to_end: Optional[trace.TraceData] = None,
     ) -> Any:
         stream_or_stream_manager = self._streams_handler(
             result,
@@ -443,6 +453,8 @@ class BaseTrackDecorator(abc.ABC):
             output=result,
             error_info=error_info,
             capture_output=track_options.capture_output,
+            generators_span_to_end=span_data_to_end,
+            generators_trace_to_end=trace_data_to_end,
             flush=track_options.flush,
             should_process_span_data=should_process_span_data,
         )
@@ -469,51 +481,17 @@ class BaseTrackDecorator(abc.ABC):
             span_data_to_end = None
             trace_data_to_end = pop_end_candidate_trace_data()
 
-        async def _await_tracked() -> Any:
-            original_trace = context_storage.get_trace_data()
-            if trace_data_to_end is not None:
-                context_storage.set_trace_data(trace_data_to_end)
-                TRACES_CREATED_BY_DECORATOR.add(trace_data_to_end.id)
-                if (
-                    not should_process_span_data
-                    and trace_data_to_end.project_name is not None
-                ):
-                    context_storage.try_acquire_context_project_name(
-                        trace_data_to_end.project_name, trace_data_to_end.id
-                    )
-            if should_process_span_data and span_data_to_end is not None:
-                context_storage.add_span_data(span_data_to_end)
-                if span_data_to_end.project_name is not None:
-                    context_storage.try_acquire_context_project_name(
-                        span_data_to_end.project_name, span_data_to_end.id
-                    )
-
-            result = None
-            error_info: Optional[ErrorInfoDict] = None
-            func_exception: Optional[Exception] = None
-            try:
-                result = await awaitable
-            except Exception as exception:
-                error_info, func_exception = _record_call_exception(
-                    func, args, kwargs, exception
-                )
-
-            try:
-                return self._finish_tracked_call(
-                    result=result,
-                    error_info=error_info,
-                    func_exception=func_exception,
-                    track_options=track_options,
-                    should_process_span_data=should_process_span_data,
-                )
-            finally:
-                if (
-                    original_trace is not None
-                    and context_storage.get_trace_data() is None
-                ):
-                    context_storage.set_trace_data(original_trace)
-
-        return _await_tracked()
+        return _TrackedAwaitable(
+            awaitable=awaitable,
+            decorator=self,
+            func=func,
+            args=args,
+            kwargs=kwargs,
+            track_options=track_options,
+            should_process_span_data=should_process_span_data,
+            span_data_to_end=span_data_to_end,
+            trace_data_to_end=trace_data_to_end,
+        )
 
     def _before_call(
         self,
@@ -601,7 +579,7 @@ class BaseTrackDecorator(abc.ABC):
         should_process_span_data: bool,
     ) -> None:
         span_data_to_end: Optional[span.SpanData] = None
-        if generators_span_to_end is None:
+        if generators_span_to_end is None and generators_trace_to_end is None:
             if should_process_span_data:
                 # the span data must be present in the context stack, otherwise something is wrong
                 span_data_to_end, trace_data_to_end = pop_end_candidates()
@@ -719,8 +697,8 @@ def _record_call_exception(
     func: Callable,
     args: Tuple,
     kwargs: Dict[str, Any],
-    exception: Exception,
-) -> Tuple[ErrorInfoDict, Exception]:
+    exception: BaseException,
+) -> Tuple[ErrorInfoDict, BaseException]:
     LOGGER.debug(
         logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
         inspect_helpers.get_function_name(func),
@@ -729,6 +707,148 @@ def _record_call_exception(
         exc_info=True,
     )
     return error_info_collector.collect(exception), exception
+
+
+@contextlib.contextmanager
+def _temporary_trace_context(
+    trace_data: trace.TraceData,
+) -> Generator[None, None, None]:
+    original_trace = context_storage.get_trace_data()
+    context_storage.set_trace_data(trace_data)
+    project_token = None
+    if trace_data.project_name is not None:
+        project_token = context_storage.get_current_context_instance()._raw_set_context_project_name(
+            trace_data.project_name
+        )
+    try:
+        yield
+    finally:
+        context_storage.set_trace_data(original_trace)
+        if project_token is not None:
+            context_storage.get_current_context_instance()._raw_reset_context_project_name(
+                project_token
+            )
+
+
+class _TrackedAwaitable(collections.abc.Coroutine):
+    """Coroutine wrapper for detached tracked awaitables returned by sync wrappers.
+
+    Restores caller context around execution, finalizes the span/trace even on
+    ``BaseException`` / ``asyncio.CancelledError``, and finalizes if closed or
+    dropped before execution begins.
+    """
+
+    def __init__(
+        self,
+        *,
+        awaitable: Awaitable[Any],
+        decorator: BaseTrackDecorator,
+        func: Callable,
+        args: Tuple,
+        kwargs: Dict[str, Any],
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool,
+        span_data_to_end: Optional[span.SpanData],
+        trace_data_to_end: Optional[trace.TraceData],
+    ) -> None:
+        self._awaitable = awaitable
+        self._decorator = decorator
+        self._func = func
+        self._args = args
+        self._kwargs = kwargs
+        self._track_options = track_options
+        self._should_process_span_data = should_process_span_data
+        self._span_data_to_end = span_data_to_end
+        self._trace_data_to_end = trace_data_to_end
+        self._coro: Optional[Any] = None
+        self._finished = False
+
+    def _ensure_coro(self) -> Any:
+        if self._coro is None:
+            self._coro = self._run()
+        return self._coro
+
+    def _finalize(
+        self,
+        *,
+        result: Any,
+        error_info: Optional[ErrorInfoDict],
+        func_exception: Optional[BaseException],
+    ) -> Any:
+        if self._finished:
+            if func_exception is not None:
+                raise func_exception
+            return result
+        self._finished = True
+        if self._trace_data_to_end is not None:
+            TRACES_CREATED_BY_DECORATOR.discard(self._trace_data_to_end.id)
+        return self._decorator._finish_tracked_call(
+            result=result,
+            error_info=error_info,
+            func_exception=func_exception,
+            track_options=self._track_options,
+            should_process_span_data=self._should_process_span_data,
+            span_data_to_end=self._span_data_to_end,
+            trace_data_to_end=self._trace_data_to_end,
+        )
+
+    async def _run(self) -> Any:
+        result = None
+        error_info: Optional[ErrorInfoDict] = None
+        func_exception: Optional[BaseException] = None
+        try:
+            if self._span_data_to_end is not None:
+                with context_storage.temporary_context(
+                    self._span_data_to_end, self._trace_data_to_end
+                ):
+                    result = await self._awaitable
+            elif self._trace_data_to_end is not None:
+                with _temporary_trace_context(self._trace_data_to_end):
+                    result = await self._awaitable
+            else:
+                result = await self._awaitable
+        except BaseException as exception:
+            error_info, func_exception = _record_call_exception(
+                self._func, self._args, self._kwargs, exception
+            )
+
+        return self._finalize(
+            result=result,
+            error_info=error_info,
+            func_exception=func_exception,
+        )
+
+    def send(self, value: Any) -> Any:
+        return self._ensure_coro().send(value)
+
+    def throw(self, *args: Any) -> Any:
+        return self._ensure_coro().throw(*args)
+
+    def close(self) -> None:
+        try:
+            if self._coro is not None:
+                self._coro.close()
+            else:
+                close_fn = getattr(self._awaitable, "close", None)
+                if callable(close_fn):
+                    close_fn()
+        finally:
+            if not self._finished:
+                self._finalize(
+                    result=None,
+                    error_info=error_info_collector.collect(asyncio.CancelledError()),
+                    func_exception=None,
+                )
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        return self._ensure_coro().__await__()
+
+    def __del__(self) -> None:
+        try:
+            if not self._finished:
+                self.close()
+        except Exception:
+            LOGGER.debug("Failed to close dropped tracked awaitable", exc_info=True)
 
 
 def _apply_entrypoint(
@@ -752,6 +872,20 @@ def _apply_entrypoint(
     from ..runner.activate import activate_runner
 
     activate_runner()
+
+
+def _remove_tracking_kwargs(func: Callable, kwargs: Dict[str, Any]) -> None:
+    # With tracing disabled nothing reads these keyword arguments, so they are
+    # dropped without parsing; opik_args stays when the tracked function declares it.
+    arguments_helpers.extract_distributed_trace_headers(kwargs)
+    if "opik_args" not in kwargs:
+        return
+    try:
+        declares_opik_args = "opik_args" in inspect.signature(func).parameters
+    except (ValueError, TypeError):
+        declares_opik_args = False
+    if not declares_opik_args:
+        kwargs.pop("opik_args", None)
 
 
 def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
@@ -870,8 +1004,9 @@ def add_start_candidates(
             client = opik_client.get_global_client()
 
             if client.config.log_start_trace_span:
-                client.__internal_api__span__(
-                    **span_creation_result.span_data.as_start_parameters
+                _send_start_message(
+                    client.__internal_api__span__,
+                    span_creation_result.span_data.as_start_parameters,
                 )
     else:
         _show_root_span_not_created_warning_if_needed(
@@ -925,7 +1060,25 @@ def add_start_trace_candidate(
 
     client = opik_client.get_global_client()
     if client.config.log_start_trace_span:
-        client.__internal_api__trace__(**trace_data.as_start_parameters)
+        _send_start_message(
+            client.__internal_api__trace__, trace_data.as_start_parameters
+        )
+
+
+def _send_start_message(
+    send: Callable[..., Any], start_parameters: Dict[str, Any]
+) -> None:
+    # The span or trace is already on the context, so a failed start message must not
+    # escape. Raising here would skip _after_call and leave it there for later calls.
+    try:
+        send(**start_parameters)
+    except Exception as exception:
+        LOGGER.error(
+            logging_messages.UNEXPECTED_EXCEPTION_ON_START_MESSAGE,
+            start_parameters.get("name"),
+            str(exception),
+            exc_info=True,
+        )
 
 
 def _show_root_span_not_created_warning_if_needed(
