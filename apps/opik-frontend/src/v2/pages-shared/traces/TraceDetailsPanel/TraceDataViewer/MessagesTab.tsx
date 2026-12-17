@@ -30,6 +30,7 @@ const TOGGLE_SUPPRESS_MS = 300; // ignore scroll adjustments after expand/collap
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 type MessagesTabProps = {
+  entityId: string;
   transformedInput: object;
   transformedOutput: object;
   media: UnifiedMediaItem[];
@@ -73,6 +74,7 @@ function renderContentBlocks(
 }
 
 const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
+  entityId,
   transformedInput,
   transformedOutput,
   media,
@@ -85,9 +87,17 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
   );
 
   // Opened thinking blocks live here, not in the blocks: the virtualized list unmounts the rows it scrolls past.
-  // The parent keys this tab by trace or span, so each one starts collapsed and a data refresh keeps them open.
-  const [openThinkingKeys, setOpenThinkingKeys] =
-    useState<ReadonlySet<string>>(EMPTY_KEYS);
+  // Cleared when the trace or span changes, so each one starts collapsed and a data refresh keeps them open.
+  // Only these keys reset: the tab stays mounted, so the messages keep their open/closed state.
+  const [openThinking, setOpenThinking] = useState<{
+    entityId: string;
+    keys: ReadonlySet<string>;
+  }>({ entityId, keys: EMPTY_KEYS });
+  if (openThinking.entityId !== entityId) {
+    setOpenThinking({ entityId, keys: EMPTY_KEYS });
+  }
+  const openThinkingKeys =
+    openThinking.entityId === entityId ? openThinking.keys : EMPTY_KEYS;
   const thinking = useMemo<ThinkingState>(
     () => ({
       isOpen: (key) => openThinkingKeys.has(key),
@@ -98,10 +108,10 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
         } else {
           keys.delete(key);
         }
-        setOpenThinkingKeys(keys);
+        setOpenThinking({ entityId, keys });
       },
     }),
-    [openThinkingKeys],
+    [openThinkingKeys, entityId],
   );
 
   const allMessageIds = useMemo(

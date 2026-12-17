@@ -44,7 +44,7 @@ const media: never[] = [];
 // A new element on each render, so React renders the tab again with the rows now in view
 const tab = (entityId = "span-1", transformedInput: object = input) => (
   <MessagesTab
-    key={entityId}
+    entityId={entityId}
     transformedInput={transformedInput}
     transformedOutput={output}
     media={media}
@@ -114,5 +114,18 @@ describe("MessagesTab thinking", () => {
 
     expect(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
     expect(screen.queryByText(THOUGHT)).toBeNull();
+  });
+
+  it("keeps the messages' open and closed state when switching spans", () => {
+    const rerender = renderTab();
+    expandAllAndOpenThinking();
+    // Rows 0-2 are assistant, user, assistant: close the user message
+    fireEvent.click(screen.getByText("User"));
+    expect(screen.queryByText("Message 0")).toBeNull();
+
+    rerender("span-2", structuredClone(input));
+
+    expect(screen.queryByText("Message 0")).toBeNull();
+    expect(screen.getByText("Message 1")).toBeVisible();
   });
 });
