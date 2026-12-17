@@ -88,8 +88,15 @@ interface OpenAIChoice {
   finish_reason?: string;
 }
 
+/**
+ * Input key the backend stores the OpenTelemetry GenAI `gen_ai.system_instructions` attribute under,
+ * beside the `messages`.
+ */
+const GENAI_SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions";
+
 interface OpenAIInputData {
   messages: OpenAIMessage[];
+  [GENAI_SYSTEM_INSTRUCTIONS_KEY]?: unknown;
 }
 
 interface OpenAIOutputData {
@@ -606,7 +613,29 @@ const mapOpenAIMessage = (
 };
 
 /**
- * Maps OpenAI input format to LLMMapperResult
+ * Maps the GenAI system instructions to a system message. The semantic conventions log them as a
+ * list of parts, a plain string is read as one text part. Returns undefined when there is nothing
+ * to show.
+ */
+const mapGenAISystemInstructions = (
+  instructions: unknown,
+): LLMMessageDescriptor | undefined => {
+  const parts = isString(instructions)
+    ? [{ type: "text", content: instructions }]
+    : instructions;
+  if (!isArray(parts)) return undefined;
+
+  const blocks: LLMBlockDescriptor[] = [];
+  mapGenAIParts(parts, "system", blocks);
+
+  return blocks.length > 0
+    ? { id: "input-system-instructions", role: "system", blocks }
+    : undefined;
+};
+
+/**
+ * Maps OpenAI input format to LLMMapperResult. On input, the GenAI system instructions logged
+ * beside the messages come first, as a system message.
  */
 const mapOpenAIInput = (
   data: OpenAIInputData,
@@ -619,8 +648,14 @@ const mapOpenAIInput = (
   const messages = data.messages.map((msg, index) =>
     mapOpenAIMessage(msg, index, fieldType),
   );
+  const systemInstructions =
+    fieldType === "input"
+      ? mapGenAISystemInstructions(data[GENAI_SYSTEM_INSTRUCTIONS_KEY])
+      : undefined;
 
-  return { messages };
+  return {
+    messages: systemInstructions ? [systemInstructions, ...messages] : messages,
+  };
 };
 
 /**
@@ -750,14 +785,16 @@ export const mapOpenAIMessages: FormatMapper = (data, prettifyConfig) => {
       return mapDirectArrayInput(data as OpenAIDirectArrayInput);
     }
 
+    // Standard format { messages: [...] }, checked first like the detector does: such inputs can
+    // also carry an unrelated top-level `input` (e.g. GenAI spans from some apps)
+    const { messages } = data as OpenAIInputData;
+    if (isArray(messages) && messages.length > 0) {
+      return mapOpenAIInput(data as OpenAIInputData);
+    }
+
     // Check for custom input format { input: [...] }
     if (typeof data === "object" && "input" in data) {
       return mapCustomInputFormat(data as OpenAICustomInputFormat);
-    }
-
-    // Standard format { messages: [...] }
-    if (typeof data === "object" && "messages" in data) {
-      return mapOpenAIInput(data as OpenAIInputData);
     }
   }
 

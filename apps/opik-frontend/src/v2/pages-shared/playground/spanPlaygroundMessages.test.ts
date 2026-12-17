@@ -257,6 +257,34 @@ describe("getPlaygroundMessagesFromInput", () => {
     });
   });
 
+  describe("GenAI system instructions", () => {
+    it("loads the system instructions as the one system message", () => {
+      const input = {
+        messages: [
+          {
+            role: "user",
+            parts: [{ type: "text", content: "Summarise the ticket" }],
+          },
+        ],
+        input: "Summarise the ticket",
+        text_without_html: "Summarise the ticket",
+        stream: false,
+        "gen_ai.system_instructions": [
+          { type: "text", content: "You are a support assistant." },
+          { type: "text", content: "Answer in one paragraph." },
+        ],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        {
+          role: "system",
+          content: "You are a support assistant.\n\nAnswer in one paragraph.",
+        },
+        { role: "user", content: "Summarise the ticket" },
+      ]);
+    });
+  });
+
   describe("tool and function messages", () => {
     it("drops tool calls and tool results, keeping the rest in order", () => {
       const input = {
