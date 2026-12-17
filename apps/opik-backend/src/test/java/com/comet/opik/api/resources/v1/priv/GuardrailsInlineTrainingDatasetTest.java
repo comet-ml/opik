@@ -17,6 +17,7 @@ import com.comet.opik.domain.GuardrailTrainingService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.utils.JsonUtils;
+import com.github.tomakehurst.wiremock.matching.RequestPatternBuilder;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
@@ -207,11 +208,12 @@ class GuardrailsInlineTrainingDatasetTest {
         var workspace = newWorkspace();
 
         var modelId = create(workspace);
+        var runId = latestRun(workspace, modelId).id();
 
         // Every row of the file, the member's own field with it, and nothing of this deployment's storage named.
-        verifySubmitCarriesTheRows(1);
+        verifySubmitCarriesTheRows(runId, 1);
         // The rows are still this deployment's own file, which a retrain of the model and a member's download read.
-        assertThat(object(datasetKey(workspace, latestRun(workspace, modelId).id())).lines())
+        assertThat(object(datasetKey(workspace, runId)).lines())
                 .containsExactlyElementsOf(DATASET.lines().toList());
     }
 
@@ -220,12 +222,13 @@ class GuardrailsInlineTrainingDatasetTest {
     void resubmitCarriesTheSameRows() throws InterruptedException {
         var workspace = newWorkspace();
         var modelId = create(workspace);
+        var runId = latestRun(workspace, modelId).id();
 
         // opik-inference does not report the run, so past the grace period the poll submits it again.
         Thread.sleep(GRACE_PERIOD.plusSeconds(1).toMillis());
-        assertThat(trainingService.poll()).isEqualTo(1);
+        trainingService.poll();
 
-        verifySubmitCarriesTheRows(2);
+        verifySubmitCarriesTheRows(runId, 2);
         assertThat(latestRun(workspace, modelId).status()).isEqualTo(QUEUED);
     }
 
@@ -242,7 +245,7 @@ class GuardrailsInlineTrainingDatasetTest {
                 .key(datasetKey(workspace, runId))
                 .build());
         Thread.sleep(GRACE_PERIOD.plusSeconds(1).toMillis());
-        assertThat(trainingService.poll()).isEqualTo(1);
+        trainingService.poll();
 
         // Failed for good, rather than left queued until the accept deadline: no attempt could ever be submitted.
         var run = latestRun(workspace, modelId);
@@ -251,16 +254,25 @@ class GuardrailsInlineTrainingDatasetTest {
         assertThat(run.statusMessage()).isEqualTo(DATASET_GONE);
         assertThat(run.metadata().path("retryable").asBoolean()).isFalse();
         // Only the submit the create made: the poll sent none.
-        wireMock.server().verify(1, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH)));
+        wireMock.server().verify(1, submitsOf(runId));
     }
 
-    /** The submits so far, each carrying every row of the stored file and naming no object. */
-    private void verifySubmitCarriesTheRows(int count) {
-        wireMock.server().verify(count, postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+    /** The run's submits so far, each carrying every row of the stored file and naming no object. */
+    private void verifySubmitCarriesTheRows(UUID runId, int count) {
+        wireMock.server().verify(count, submitsOf(runId)
                 .withRequestBody(matchingJsonPath("$.dataset",
                         equalToJson("[%s]".formatted(String.join(",", DATASET.lines().toList())))))
                 .withRequestBody(matchingJsonPath("$.question.instructions", equalTo(PROMPT)))
                 .withRequestBody(notMatching(".*dataset_uri.*")));
+    }
+
+    /**
+     * The submits of this run only: the app's MySQL is reused across test classes and the poll reads every run in
+     * flight, so other tests' runs are submitted again too.
+     */
+    private static RequestPatternBuilder submitsOf(UUID runId) {
+        return postRequestedFor(urlPathEqualTo(TRAINING_RUNS_PATH))
+                .withRequestBody(matchingJsonPath("$.run_id", equalTo(runId.toString())));
     }
 
     /** A workspace whose organization has guardrails. */
