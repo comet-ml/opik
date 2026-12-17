@@ -17,6 +17,7 @@ import {
   systemAndMessagesInput,
   textBlock,
   thinkingBlock,
+  redactedThinkingBlock,
   tokenUsage,
   toMessages,
   withFinishReason,
@@ -62,6 +63,12 @@ const mapBlock = (
   if (videoUrl) return mediaBlock("video", videoUrl, `Video ${index + 1}`);
   const reasoning = reasoningTextOf(block.reasoningContent);
   if (reasoning) return thinkingBlock(reasoning);
+  if (
+    isJson(block.reasoningContent) &&
+    "redactedContent" in block.reasoningContent
+  ) {
+    return redactedThinkingBlock();
+  }
   if (isJson(block.toolUse)) {
     return callBlock(block.toolUse.name, block.toolUse.input, "Tool call");
   }
