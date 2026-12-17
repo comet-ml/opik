@@ -1163,6 +1163,50 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
+    it("should not add an empty system message for non-object gen_ai.system_instructions entries", () => {
+      const data = {
+        messages: [
+          {
+            role: "system",
+            parts: [{ type: "text", content: "Inspect this" }],
+          },
+          { role: "user", parts: [{ type: "text", content: "Hi" }] },
+        ],
+        "gen_ai.system_instructions": [
+          { type: "text", content: "Inspect this" },
+          "stray entry",
+          42,
+        ],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(
+        result.messages.map((message) => [
+          message.role,
+          message.blocks.map((block) => [block.blockType, block.props]),
+        ]),
+      ).toEqual([
+        [
+          "system",
+          [
+            [
+              "text",
+              {
+                children: "Inspect this",
+                role: "system",
+                showMoreButton: true,
+              },
+            ],
+          ],
+        ],
+        [
+          "user",
+          [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+        ],
+      ]);
+    });
+
     it("should show gen_ai.system_instructions that differ from the system message before it", () => {
       const data = {
         messages: [

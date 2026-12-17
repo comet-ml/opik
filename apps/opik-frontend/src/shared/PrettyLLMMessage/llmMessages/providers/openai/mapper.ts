@@ -701,7 +701,10 @@ const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   if (!duplicated) {
     return [{ role: "system", parts }, ...data.messages];
   }
-  const otherParts = parts.filter((part) => !isGenAITextPart(part, ["text"]));
+  // Only object parts render, so a stray entry must not leave an empty system message behind
+  const otherParts = parts.filter(
+    (part) => isObject(part) && !isGenAITextPart(part, ["text"]),
+  );
   return otherParts.length > 0
     ? [{ role: "system", parts: otherParts }, ...data.messages]
     : data.messages;
