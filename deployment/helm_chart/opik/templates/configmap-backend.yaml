@@ -25,11 +25,7 @@ data:
   {{- if eq $key "backend" }}
   {{- /* Merged before the sorted range so the keys sit in order; otlpGrpc is their only source. */}}
   {{- $envVars = deepCopy $envVars }}
-  {{- $otlpGrpc := include "opik.otlpGrpc.enabled" $ }}
-  {{- $_ := set $envVars "OTLP_GRPC_ENABLED" (ternary "true" "false" (eq $otlpGrpc "true")) }}
-  {{- if $otlpGrpc }}
-  {{- $_ := set $envVars "OTLP_GRPC_PORT" (int $.Values.otlpGrpc.port) }}
-  {{- end }}
+  {{- $envVars = merge $envVars (include "opik.otlpGrpc.env" $ | fromYaml) }}
   {{- end }}
   {{- range $envkey, $envvalue := $envVars }}
   {{ $envkey }}: {{ $envvalue | quote }}

@@ -436,3 +436,15 @@ truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which w
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+The backend env the otlpGrpc switch sets, as YAML name: value, for the backend ConfigMap and, without it, the container env.
+*/}}
+{{- define "opik.otlpGrpc.env" -}}
+{{- if include "opik.otlpGrpc.enabled" . -}}
+OTLP_GRPC_ENABLED: "true"
+OTLP_GRPC_PORT: {{ int .Values.otlpGrpc.port | quote }}
+{{- else -}}
+OTLP_GRPC_ENABLED: "false"
+{{- end -}}
+{{- end }}
