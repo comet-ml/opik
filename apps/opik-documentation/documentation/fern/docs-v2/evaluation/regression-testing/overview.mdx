@@ -18,7 +18,7 @@ Test suites test your agent for regressions. We recommend a suite of about 20 te
 
 You write that behavior as assertions in plain language, for example *"The agent checks the order status before it offers a refund"*. An LLM, the assertion model, checks each assertion. With an [assertion model that can read the trace](/evaluation/run-test-suite#choose-the-model-that-evaluates-assertions), it checks the whole agent trajectory, not only the final answer: the tool calls, the intermediate steps and the response. Each test case passes or fails, and the assertion model tells you why it failed.
 
-Your suite grows with your agent. When a bug appears in production, add the trace to the suite as a test case, so the same bug cannot come back without you knowing. If the output of your agent changes from run to run, run each test case more than one time and set how many runs must pass. To test a full conversation, let a simulated user talk to your agent and check the conversation as a whole.
+Your suite grows with your agent. When a bug appears in production, add the trace to the suite as a test case, so the same bug cannot come back without you knowing. If the output of your agent changes from run to run, run each test case more than one time and [set how many runs must pass](/evaluation/write-assertions#pass-criteria). To test a full conversation, let a [simulated user talk to your agent](/evaluation/evaluate_multi_turn_agents) and check the conversation as a whole.
 
 ## Run it from your coding assistant or Ollie
 
