@@ -30,6 +30,7 @@ export interface ServiceTogglesConfig {
     ollieEnabled: boolean;
     agentInsightsEnabled: boolean;
     agentInsightsGuidanceEnabled: boolean;
+    evaluationStartersEnabled: boolean;
     projectHomepageEnabled: boolean;
     annotationQueueAutomationEnabled: boolean;
     eventBridgeAlertsEnabled: boolean;

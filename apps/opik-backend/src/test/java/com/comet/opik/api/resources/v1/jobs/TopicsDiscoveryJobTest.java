@@ -36,6 +36,7 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.bi.BiEvent;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -105,6 +106,7 @@ import static com.comet.opik.domain.topics.TopicsRunsTestSupport.tomorrowStart;
 import static com.comet.opik.domain.topics.TopicsTestData.GENERATE_PATH;
 import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -146,6 +148,9 @@ class TopicsDiscoveryJobTest {
     private static final TypeReference<Map<String, Object>> GENERATE_BODY = new TypeReference<>() {
     };
 
+    /** Where the app sends its product analytics events. */
+    private static final String EVENTS_PATH = "/v1/notify/event";
+
     private final InMemoryMetricReader metricReader = InMemoryMetricReader.create();
     private final RedisContainer redis = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer mysql = MySQLContainerUtils.newMySQLContainer(false);
@@ -171,6 +176,8 @@ class TopicsDiscoveryJobTest {
                 .runtimeInfo(new WireMockRuntimeInfo(wireMock))
                 .redisUrl(redis.getRedisURI())
                 .modules(List.of(TopicsMetricsReader.module(metricReader)))
+                .usageReportEnabled(true)
+                .usageReportUrl(wireMock.baseUrl() + EVENTS_PATH)
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
                         // A short async-insert busy window: each small insert would otherwise wait out the buffer
@@ -178,6 +185,7 @@ class TopicsDiscoveryJobTest {
                         new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
                         new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
+                        new CustomConfig("analytics.enabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.baseUrl()),
                         new CustomConfig("inference.credential", RandomStringUtils.secure().nextAlphanumeric(32)),
@@ -253,6 +261,23 @@ class TopicsDiscoveryJobTest {
         wireMock.resetAll();
         wireMock.stubFor(post(urlEqualTo(GENERATE_PATH)).willReturn(TopicsTestData.answer(FIXTURE.discoveryAnswer(),
                 0)));
+    }
+
+    /** The run's one {@code opik_topics_run_finished} event, its times and measured counts aside. */
+    private void assertRunFinished(UUID runId, Map<String, String> expected) {
+        Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(wireMock.findAll(postRequestedFor(
+                urlEqualTo(EVENTS_PATH)).withRequestBody(
+                        matchingJsonPath("$.event_type", equalTo(
+                                "opik_topics_run_finished")))
+                .withRequestBody(matchingJsonPath("$.event_properties.run_id", equalTo(runId.toString()))))
+                .stream()
+                .map(request -> JsonUtils.readValue(request.getBodyAsString(), BiEvent.class).eventProperties())
+                .toList())
+                .singleElement().satisfies(properties -> {
+                    var exact = new HashMap<>(properties);
+                    exact.keySet().removeAll(Set.of("duration_ms", "window_traces", "other_share", "environment"));
+                    assertThat(exact).isEqualTo(expected);
+                }));
     }
 
     @AfterEach
@@ -468,6 +493,9 @@ class TopicsDiscoveryJobTest {
                     .runStatus(TopicProject.RunStatus.FAILED).runErrorCode(TopicProject.RunError.LLM_BAD_ANSWER)
                     .failedRuns(1).build());
             assertThat(logs).noneMatch(line -> line.contains(marker));
+            assertRunFinished(failed.runId(), Map.of("workspace_id", workspaceId, "project_id", projectId.toString(),
+                    "run_id", failed.runId().toString(), "mode", "discovery", "status", "failed", "error_code",
+                    "llm_bad_answer"));
             assertThat(sum(metricReader, "topics.llm.calls", "call", "author", "outcome", "bad_answer",
                     "workspace_id", workspaceId)).isEqualTo(answers.indexOf(answer) + 1);
             assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' failed, project '%s', code "
@@ -581,6 +609,12 @@ class TopicsDiscoveryJobTest {
                 .failedRuns(1).build());
         assertThat(logs).anyMatch(line -> line.startsWith("Topics run '%s' abandoned, workspace '%s', project "
                 .formatted(staleRun, workspaceId) + "'%s', mode 'discovery', silent for 'PT10M'".formatted(stale)));
+        // Runs no pod ends itself are reported too.
+        assertRunFinished(staleRun, Map.of("workspace_id", workspaceId, "project_id", stale.toString(), "run_id",
+                staleRun.toString(), "mode", "discovery", "status", "failed", "error_code", "abandoned"));
+        assertRunFinished(deletedRun, Map.of("workspace_id", workspaceId, "project_id", deleted.toString(), "run_id",
+                deletedRun.toString(), "mode", "discovery", "status", "failed", "error_code", "cancelled",
+                "cancel_reason", "project_deleted"));
         support.assertProject(late, project.projectId(late).runId(lateRun)
                 .runStatus(TopicProject.RunStatus.CANCELLING).runErrorCode(null).failedRuns(0)
                 .cancelReason(TopicProject.CancelReason.DEADLINE).build());
@@ -845,6 +879,9 @@ class TopicsDiscoveryJobTest {
         assertThat(sum(metricReader, "topics.topics.retired", "workspace_id", workspaceId, "reason", "low_share"))
                 .isEqualTo(1);
         assertThat(sum(metricReader, "topics.topics.retired", "workspace_id", workspaceId)).isEqualTo(1);
+        assertRunFinished(update, Map.of("workspace_id", workspaceId, "project_id", projectId.toString(), "run_id",
+                update.toString(), "mode", "update", "status", "saved", "topics", String.valueOf(live.size()),
+                "born", "1", "retired", "1"));
         // Deleted while the update named, the traces have no vector and no row left.
         assertThat(data.traceTopics(workspaceId, projectId)).containsExactlyInAnyOrderElementsOf(data
                 .labelsAfterUpdate(windowDAO, algorithm, workspaceId, projectId, buildLabels, windowFrom, todayStart,

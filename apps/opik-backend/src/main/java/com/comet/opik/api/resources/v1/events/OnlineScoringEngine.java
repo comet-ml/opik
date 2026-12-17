@@ -45,7 +45,6 @@ import org.slf4j.Logger;
 
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1356,7 +1355,7 @@ public class OnlineScoringEngine {
                 return;
             }
             toScoreValue(actualScore).filter(OnlineScoringEngine::isStorable)
-                    .map(OnlineScoringEngine::toStorableScale).ifPresentOrElse(
+                    .map(ValidationUtils::toStorableScale).ifPresentOrElse(
                             value -> scores.add(FeedbackScoreBatchItem.builder()
                                     .name(declaredName)
                                     .reason(extractReason(scoreNode))
@@ -1400,18 +1399,6 @@ public class OnlineScoringEngine {
         return stripped.length() <= MAX_LOGGED_VALUE_CHARS
                 ? stripped
                 : stripped.substring(0, MAX_LOGGED_VALUE_CHARS) + "…";
-    }
-
-    /**
-     * {@code feedback_scores.value} is {@code Decimal(18, 9)} and ClickHouse silently drops extra digits
-     * rather than rejecting them, so a judge answering with more precision would be stored as a different
-     * number than the one scoring used. Rounded here so the two agree; values already within scale are
-     * returned untouched, keeping their exact representation.
-     */
-    private static BigDecimal toStorableScale(BigDecimal value) {
-        return value.scale() > ValidationUtils.SCALE
-                ? value.setScale(ValidationUtils.SCALE, RoundingMode.HALF_UP)
-                : value;
     }
 
     /**

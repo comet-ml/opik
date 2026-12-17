@@ -92,6 +92,9 @@ public interface ProjectService {
 
     Mono<Set<UUID>> findProjectIdsByWorkspace();
 
+    /** Every workspace with a project, sorted. For jobs that run across workspaces. */
+    List<String> findWorkspaceIds();
+
     List<Project> findByNames(String workspaceId, List<String> names);
 
     /** The id and name of the projects with these names, without the rest of each project. */
@@ -502,6 +505,11 @@ class ProjectServiceImpl implements ProjectService {
                         handle -> handle.attach(ProjectDAO.class)
                                 .findIdsByWorkspaceId(ctx.get(RequestContext.WORKSPACE_ID))))
                 .subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    @Override
+    public List<String> findWorkspaceIds() {
+        return template.inTransaction(READ_ONLY, handle -> handle.attach(ProjectDAO.class).findWorkspaceIds());
     }
 
     @Override

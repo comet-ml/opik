@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { mapAnthropicMessages } from "./mapper";
-import { thinkingBlock } from "../blocks";
+import { redactedThinkingBlock, thinkingBlock } from "../blocks";
 
 describe("mapAnthropicMessages", () => {
   describe("Input formats", () => {
@@ -142,9 +142,7 @@ describe("mapAnthropicMessages", () => {
 
       const [thinking, redacted] = result.messages[1].blocks;
       expect(thinking).toEqual(thinkingBlock("A cat."));
-      expect(redacted.blockType === "code" && redacted.props.label).toBe(
-        "redacted_thinking",
-      );
+      expect(redacted).toEqual(redactedThinkingBlock());
     });
 
     it("should keep attachment placeholders as the image URL", () => {

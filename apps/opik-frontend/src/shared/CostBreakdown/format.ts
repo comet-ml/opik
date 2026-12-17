@@ -4,13 +4,7 @@ import {
   isCatalogType,
   isDecimal,
 } from "@/lib/model-prices";
-import {
-  Building2,
-  CircleDashed,
-  Link2,
-  LucideIcon,
-  PackagePlus,
-} from "lucide-react";
+import { Building2, CircleDashed, LucideIcon } from "lucide-react";
 import { TagProps } from "@/ui/tag";
 
 export const PRICE_UNIT_SUFFIX = "/1M tok";
@@ -46,8 +40,8 @@ export const formatExactPrice = (rate: string) => {
 export const TYPE_TAG_VARIANT: Record<CatalogType, TagProps["variant"]> = {
   default: "gray",
   override: "yellow",
-  custom: "green",
-  alias: "blue",
+  custom: "yellow",
+  alias: "yellow",
 };
 
 export const formatShare = (share: number) => {
@@ -58,8 +52,8 @@ export const formatShare = (share: number) => {
 export const TYPE_ICON: Record<CatalogType, LucideIcon> = {
   default: CircleDashed,
   override: Building2,
-  custom: PackagePlus,
-  alias: Link2,
+  custom: Building2,
+  alias: Building2,
 };
 
 export const typeTagVariantOf = (type: string): TagProps["variant"] =>

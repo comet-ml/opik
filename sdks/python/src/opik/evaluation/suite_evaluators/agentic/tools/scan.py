@@ -172,8 +172,13 @@ def _render_results(results: List[Any]) -> str:
         # +1 for the newline separator (except the first line).
         delta = len(rendered) + (1 if lines else 0)
         if accumulated + delta > OUTPUT_BYTE_CAP:
-            head = "\n".join(lines)
-            return head + TRUNCATION_SUFFIX
+            # Keep the head of the line that crosses the cap too, like the
+            # backend `jq` tool: a single value over the cap would otherwise
+            # come back empty, though truncation hints send the judge here
+            # to read long values.
+            separator = "\n" if lines else ""
+            head = "\n".join(lines) + separator + rendered
+            return head[:OUTPUT_BYTE_CAP] + TRUNCATION_SUFFIX
         lines.append(rendered)
         accumulated += delta
     return "\n".join(lines)
