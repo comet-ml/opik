@@ -36,7 +36,7 @@ import java.util.Map;
 @Slf4j
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
-class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
+class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
 
     private final @NonNull OpenTelemetryService openTelemetryService;
 

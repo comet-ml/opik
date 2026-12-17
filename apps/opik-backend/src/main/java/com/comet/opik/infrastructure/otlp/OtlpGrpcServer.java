@@ -40,7 +40,7 @@ public class OtlpGrpcServer implements Managed {
 
     private final OtlpGrpcConfig config;
     private final JacksonConfig jacksonConfig;
-    private final OpenTelemetryGrpcService traceService;
+    private final OpenTelemetryGrpcResource traceService;
     private final AuthenticationInterceptor authenticationInterceptor;
 
     private Server server;
@@ -48,7 +48,7 @@ public class OtlpGrpcServer implements Managed {
     @Inject
     OtlpGrpcServer(@NonNull @Config("otlpGrpc") OtlpGrpcConfig config,
             @NonNull @Config("jacksonConfig") JacksonConfig jacksonConfig,
-            @NonNull OpenTelemetryGrpcService traceService,
+            @NonNull OpenTelemetryGrpcResource traceService,
             @NonNull AuthenticationInterceptor authenticationInterceptor) {
         this.config = config;
         this.jacksonConfig = jacksonConfig;

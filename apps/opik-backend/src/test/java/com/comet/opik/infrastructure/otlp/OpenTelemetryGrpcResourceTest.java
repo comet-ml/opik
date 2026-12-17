@@ -86,7 +86,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("OTLP over gRPC trace ingestion")
-class OpenTelemetryGrpcServiceTest {
+class OpenTelemetryGrpcResourceTest {
 
     private static final String USER = UUID.randomUUID().toString();
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
