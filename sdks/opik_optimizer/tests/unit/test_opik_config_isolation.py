@@ -9,7 +9,7 @@ from opik.api_objects import connection_resources
 _PROCESS_CONNECTIONS = connection_resources.MANAGER
 
 
-def test_unit_tests_ignore_the_developer_opik_config(
+def test_opik_config__developer_config_in_home__not_read(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = tmp_path / "home"
@@ -29,7 +29,7 @@ def test_unit_tests_ignore_the_developer_opik_config(
     assert "opik.example.com" not in config.url_override
 
 
-def test_unit_test_clients_leave_the_process_connection_cache_alone() -> None:
+def test_opik_client__made_in_unit_test__process_connections_untouched() -> None:
     connections_before = _PROCESS_CONNECTIONS.active_connection_count()
 
     opik.Opik(project_name="unit-test")
