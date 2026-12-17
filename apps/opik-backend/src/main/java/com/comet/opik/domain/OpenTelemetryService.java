@@ -1,10 +1,13 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.FeedbackScore;
+import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
@@ -40,9 +43,11 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,13 +55,18 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 @ImplementedBy(OpenTelemetryServiceImpl.class)
 public interface OpenTelemetryService {
 
+    /**
+     * Stores the spans of the request and their traces. The GenAI evaluations of the spans become feedback scores
+     * only with {@code storeScores}, the caller's permission to annotate; without it they stay in the span metadata.
+     */
     Mono<Long> parseAndStoreSpans(@NonNull ExportTraceServiceRequest traceRequest,
-            @NonNull String fallbackProjectName);
+            @NonNull String fallbackProjectName, boolean storeScores);
 }
 
 @Singleton
@@ -77,6 +87,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     private final @NonNull TraceService traceService;
     private final @NonNull SpanService spanService;
     private final @NonNull ProjectService projectService;
+    private final @NonNull FeedbackScoreService feedbackScoreService;
     private final @NonNull RedissonReactiveClient redisson;
     /** The trace id mapping's batches: a failed reactive batch drops one error per command, each logged at ERROR. */
     private final @NonNull RedissonClient redissonClient;
@@ -89,6 +100,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             @NonNull TraceService traceService,
             @NonNull SpanService spanService,
             @NonNull ProjectService projectService,
+            @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull RedissonReactiveClient redisson,
             @NonNull RedissonClient redissonClient) {
         this.config = config;
@@ -96,13 +108,14 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
         this.traceService = traceService;
         this.spanService = spanService;
         this.projectService = projectService;
+        this.feedbackScoreService = feedbackScoreService;
         this.redisson = redisson;
         this.redissonClient = redissonClient;
     }
 
     @Override
     public Mono<Long> parseAndStoreSpans(@NonNull ExportTraceServiceRequest traceRequest,
-            @NonNull String fallbackProjectName) {
+            @NonNull String fallbackProjectName, boolean storeScores) {
 
         // OTLP allows an export with no spans. Return before any project is created.
         if (!OpenTelemetrySpansMapper.carriesSpans(traceRequest)) {
@@ -146,7 +159,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     .flatMap(knownProjects -> spansByProject(parsedSpans, fallbackProjectName, knownProjects,
                             workspaceId))
                     .flatMap(spansByProjectId -> storeByProject(spansByProjectId, fallbackProjectName,
-                            parsed.integrationName(), workspaceId));
+                            parsed.integrationName(), workspaceId, storeScores));
         });
     }
 
@@ -178,13 +191,13 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> storeByProject(Map<UUID, Map.Entry<ProjectIdName, List<ParsedOtelSpan>>> spansByProjectId,
-            String fallbackProjectName, String integrationName, String workspaceId) {
+            String fallbackProjectName, String integrationName, String workspaceId, boolean storeScores) {
         log.info(
                 "Storing OpenTelemetry spans, spans without a project on the span, its resource or an ancestor go to the fallback project, workspaceId '{}', projects '{}', attribute '{}', fallbackProject '{}'",
                 workspaceId, describeProjects(spansByProjectId.values()),
                 GeneralMappingRules.OPIK_PROJECT_NAME_ATTR, fallbackProjectName);
         return Flux.fromIterable(spansByProjectId.values())
-                .flatMap(entry -> storeProjectSpans(entry.getValue(), entry.getKey(), integrationName))
+                .flatMap(entry -> storeProjectSpans(entry.getValue(), entry.getKey(), integrationName, storeScores))
                 .reduce(0L, Long::sum);
     }
 
@@ -287,7 +300,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> storeProjectSpans(List<ParsedOtelSpan> otelSpans, ProjectIdName project,
-            String integrationName) {
+            String integrationName, boolean storeScores) {
         return Mono.deferContextual(ctx -> {
             String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
 
@@ -301,7 +314,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
             return otelToOpikTraceIdMapper(otelTracesAndMinTimestamp, project.id(), workspaceId)
                     // The mapping resumes on the redisson-netty thread that answered: convert the spans on the CPU pool.
                     .flatMap(traceIds -> Offload.cpu(
-                            () -> doStoreSpans(otelSpans, links, traceIds, project, integrationName)))
+                            () -> doStoreSpans(otelSpans, links, traceIds, project, integrationName, storeScores)))
                     .flatMap(Function.identity());
         });
     }
@@ -311,10 +324,31 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     private Mono<Long> doStoreSpans(List<ParsedOtelSpan> otelSpans, OpenTelemetrySpanLinker links,
-            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName) {
-        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(
-                OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(), integrationName)));
+            Map<String, UUID> traceIdMapper, ProjectIdName project, String integrationName, boolean storeScores) {
+        var convertedSpans = OpenTelemetrySpansMapper.toOpikSpans(otelSpans, traceIdMapper, project.name(),
+                integrationName);
+        var opikSpans = OpenTelemetrySpansMapper.withoutDoubleCountedUsage(links.link(convertedSpans));
         var rootSpans = OpenTelemetrySpansMapper.rootSpansByTraceId(opikSpans, links.overriddenTraceIds());
+        // The GenAI evaluations of a span become its feedback scores, and those of a root span its trace's: the root
+        // becomes the trace. Roots are matched by position, not id, since opik.span_id can repeat an id in a batch;
+        // linking keeps the order. A resent batch maps to the same ids and score names, so it replaces the scores
+        // rather than adding to them. Without the caller's permission to annotate, no span is scored.
+        Set<Span> roots = Collections.newSetFromMap(new IdentityHashMap<>());
+        roots.addAll(rootSpans);
+        var scoresByRoot = IntStream.range(0, opikSpans.size())
+                .filter(__ -> storeScores)
+                .boxed()
+                .flatMap(index -> {
+                    var span = opikSpans.get(index);
+                    var isRoot = roots.contains(span);
+                    var entityId = isRoot ? span.traceId() : span.id();
+                    return OpenTelemetryEventsMapper.extractFeedbackScores(otelSpans.get(index).span()).stream()
+                            .map(score -> Map.entry(isRoot, toScoreItem(entityId, project.name(), score)));
+                })
+                .collect(Collectors.partitioningBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
+        var spanScores = scoresByRoot.get(false);
+        var traceScores = scoresByRoot.get(true);
         // One policy for both batch inserts: a repeated insert collapses on the table key.
         var backoff = config.getInsertBackoff().toJavaDuration();
         var insertRetry = RetryUtils.handleClickHouseErrors(config.getInsertRetries(), backoff,
@@ -327,7 +361,35 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                     .retryWhen(insertRetry);
         });
 
-        return rootSpans.isEmpty() ? createSpans : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+        Mono<Long> createAll = rootSpans.isEmpty()
+                ? createSpans
+                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+        // After the spans and traces, not alongside them: the score events lead to span and trace lookups (annotation
+        // queue routing). The score inserts retry their transient failures with the same policy as the span and trace
+        // inserts, since the exporter doesn't resend a batch answered with a 500: a repeated insert replaces the score.
+        return createAll.flatMap(storedSpans -> Mono.when(
+                storeScores(EntityType.SPAN, project, spanScores, insertRetry),
+                storeScores(EntityType.TRACE, project, traceScores, insertRetry))
+                .thenReturn(storedSpans));
+    }
+
+    private Mono<Void> storeScores(EntityType entityType, ProjectIdName project,
+            List<FeedbackScoreBatchItem> scores, Retry insertRetry) {
+        return scores.isEmpty()
+                ? Mono.empty()
+                : feedbackScoreService.scoreBatchOfProject(entityType, project.id(), scores).retryWhen(insertRetry);
+    }
+
+    private static FeedbackScoreBatchItem toScoreItem(UUID entityId, String projectName, FeedbackScore score) {
+        return FeedbackScoreBatchItem.builder()
+                .id(entityId)
+                .projectName(projectName)
+                .name(score.name())
+                .value(score.value())
+                .categoryName(score.categoryName())
+                .reason(score.reason())
+                .source(score.source())
+                .build();
     }
 
     /**

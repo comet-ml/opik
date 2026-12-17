@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from opik.configurator.mcp import detection
 
@@ -15,8 +16,9 @@ _VALID_METADATA = {
 
 
 class _Response:
-    def __init__(self, status_code, json_data=None, json_error=False):
+    def __init__(self, status_code, json_data=None, json_error=False, history=()):
         self.status_code = status_code
+        self.history = list(history)
         self._json_data = json_data
         self._json_error = json_error
 
@@ -192,3 +194,74 @@ def test_detect__mcp_server_unreachable__returns_mcp_url(monkeypatch):
         )
         == MCP_URL
     )
+
+
+OSS_API_URL = "http://localhost:5173/api/"
+OSS_MCP_URL = "http://localhost:5173/api/v1/mcp"
+_JSON_RPC_ERROR = {
+    "jsonrpc": "2.0",
+    "id": "server-error",
+    "error": {"code": -32600, "message": "Not Acceptable"},
+}
+
+
+def _patch_open_source_probe(monkeypatch, answer):
+    captured = {"urls": []}
+
+    class _Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, url, timeout=None):
+            captured["urls"].append(url)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(detection.httpx_client, "get", lambda **kwargs: _Client())
+    return captured
+
+
+def test_detect_open_source__server_answers_json_rpc__returns_mcp_url(monkeypatch):
+    captured = _patch_open_source_probe(
+        monkeypatch, _Response(406, json_data=_JSON_RPC_ERROR)
+    )
+
+    result = detection.detect_open_source_mcp_server(
+        api_url=OSS_API_URL, check_tls_certificate=True
+    )
+
+    assert result == OSS_MCP_URL
+    assert captured["urls"] == [OSS_MCP_URL]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _Response(404, json_data={"code": 404}),
+        _Response(401, json_data=_JSON_RPC_ERROR),
+        _Response(200, json_error=True),
+        _Response(200, json_data={"content": []}),
+        httpx.ConnectError("refused"),
+        _Response(406, json_data=_JSON_RPC_ERROR, history=[_Response(301)]),
+    ],
+    ids=[
+        "not-found",
+        "sign-in-challenge",
+        "html",
+        "other-json",
+        "unreachable",
+        "redirected",
+    ],
+)
+def test_detect_open_source__no_open_mcp_server__returns_none(monkeypatch, answer):
+    _patch_open_source_probe(monkeypatch, answer)
+
+    result = detection.detect_open_source_mcp_server(
+        api_url=OSS_API_URL, check_tls_certificate=True
+    )
+
+    assert result is None

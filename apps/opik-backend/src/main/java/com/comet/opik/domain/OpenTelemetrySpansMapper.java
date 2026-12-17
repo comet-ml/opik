@@ -105,6 +105,8 @@ class OpenTelemetrySpansMapper {
                             .span(span)
                             .opikIds(OpenTelemetryMapper.extractOpikIdAttributes(span))
                             .projectName(projectName)
+                            .explicitMetadataKeys(
+                                    OpenTelemetryMapper.explicitMetadataKeys(receivedSpan.getAttributesList()))
                             .build());
                 }
             }
@@ -202,7 +204,8 @@ class OpenTelemetrySpansMapper {
         return otelSpans.stream()
                 .map(otelSpan -> OpenTelemetryMapper
                         .toOpikSpan(otelSpan.span(), otelSpan.opikIds(),
-                                traceIdMapper.get(base64OtelId(otelSpan.span().getTraceId())), integrationName)
+                                traceIdMapper.get(base64OtelId(otelSpan.span().getTraceId())), integrationName,
+                                otelSpan.explicitMetadataKeys())
                         .toBuilder()
                         .projectName(projectName)
                         .build())

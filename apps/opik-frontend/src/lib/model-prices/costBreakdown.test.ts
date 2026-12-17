@@ -2,6 +2,7 @@ import {
   costsMatch,
   describeMismatch,
   describePriceType,
+  describePriceTypeSource,
   describeVersionChange,
   freshnessOf,
   groupSpanCosts,
@@ -351,7 +352,7 @@ describe("priceTypeOf", () => {
     ).toEqual({ kind: "none" });
   });
 
-  it("names an alias's target", () => {
+  it("calls an alias Custom, as the Cost center does", () => {
     const alias = {
       ...OVERRIDE,
       match: {
@@ -367,7 +368,14 @@ describe("priceTypeOf", () => {
     };
 
     expect(needsBuiltInPrices(alias)).toBe(false);
-    expect(describePriceType(priceTypeOf(alias)!)).toBe("Same as custom");
+    expect(priceTypeOf(alias)).toEqual({ kind: "alias", target: "custom" });
+    expect(describePriceType(priceTypeOf(alias)!)).toBe("Custom");
+    expect(describePriceTypeSource(priceTypeOf(alias)!)).toBe(
+      "Uses custom's prices",
+    );
+    expect(
+      describePriceTypeSource({ kind: "catalog", type: "custom" }),
+    ).toBeUndefined();
   });
 
   it("waits for the built-in prices before telling an override from a custom price", () => {

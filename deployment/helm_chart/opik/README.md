@@ -2,7 +2,7 @@
 
 A Helm chart for Comet Opik
 
-![Version: 2.4.26](https://img.shields.io/badge/Version-2.4.26-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.4.26](https://img.shields.io/badge/AppVersion-2.4.26-informational?style=flat-square)
+![Version: 2.5.3](https://img.shields.io/badge/Version-2.5.3-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.5.3](https://img.shields.io/badge/AppVersion-2.5.3-informational?style=flat-square)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/opik)](https://artifacthub.io/packages/search?repo=opik)
 
 # Run Comet Opik with Helm
@@ -264,6 +264,7 @@ Call opik api on http://localhost:5173/api
 | component.backend.backendConfigMap.enabled | bool | `true` |  |
 | component.backend.enabled | bool | `true` |  |
 | component.backend.env.AI_LABELS_ENABLED | string | `"false"` |  |
+| component.backend.env.AI_LABELS_ENABLED_WORKSPACES | string | `""` |  |
 | component.backend.env.AI_LABELS_INFERENCE_URL | string | `""` |  |
 | component.backend.env.ANALYTICS_DB_DATABASE_NAME | string | `"opik"` |  |
 | component.backend.env.ANALYTICS_DB_HOST | string | `"clickhouse-opik-clickhouse"` |  |

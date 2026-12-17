@@ -20,6 +20,6 @@ public record CustomModelPriceResolution(
         @Schema(description = "The total_estimated_cost_version a span priced this way gets; blank for no cost") @NonNull String costVersion,
         @Schema(description = "Absent when no row prices the model") CustomModelPriceMatch match,
         @Schema(description = "The rates that went into the cost") @NonNull List<CustomModelPriceLine> lines,
-        @Schema(description = "What each custom rate added; absent when none applied") List<CustomModelPriceUnitLine> unitLines,
+        @Schema(description = "What each custom rate billed; absent when none applied") List<CustomModelPriceUnitLine> unitLines,
         @Schema(description = "For a model with no provider and no price: the providers of the organization's rows for it, which only spans with that provider use; absent otherwise") List<String> rowProviders) {
 }

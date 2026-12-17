@@ -193,7 +193,7 @@ smolagents, LiveKit and Langfuse.
 | Provider | `gen_ai.system`, `gen_ai.provider.name` | | |
 | Token usage | `gen_ai.usage.*` | `llm.token_count.*` | |
 | Cost | `gen_ai.usage.cost`, `gen_ai.usage.cost.amount` | | |
-| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source` | | `opik.metadata.*` |
+| Metadata | `gen_ai.request.*`, `gen_ai.response` and `gen_ai.response.*` (except the ones listed elsewhere), `gen_ai.operation.name`, `gen_ai.prompt.name`, `gen_ai.prompt.version`, `gen_ai.agent.*`, `gen_ai.main_agent.*`, `gen_ai.transfer.*`, `gen_ai.skill.*`, `gen_ai.tool.*`, `gen_ai.retrieval.*` and `gen_ai.memory.*` (except the ones listed elsewhere), `gen_ai.input.messages_ref`, `gen_ai.output.messages_ref`, `gen_ai.system_instructions_ref`, `gen_ai.tool.definitions_ref`, `gen_ai.output.type`, `gen_ai.token.*`, `gen_ai.conversation.compacted`, `gen_ai.realtime_session.id`, `gen_ai.data_source.id`, `gen_ai.embeddings.dimension.count`, `gen_ai.cost.*`, `gen_ai.usage.cost.currency`, `gen_ai.usage.cost.source`, `openai.api.type`, `openai.response.system_fingerprint`, `aws.bedrock.guardrail.id`, `aws.bedrock.knowledge_base.id`, `azure.resource_provider.namespace`, the MCP `mcp.method.name`, `mcp.session.id`, `mcp.protocol.version` and `mcp.resource.uri`, the A2A `a2a.method.name`, `a2a.protocol.version`, `a2a.tenant`, `a2a.message.id`, `a2a.message.reference_task_ids`, `a2a.task.id` and `a2a.task.state` | | `opik.metadata.*`, `server.address`, `server.port`, `client.address`, `client.port`, `error.type`, `network.*`, `rpc.*`, `jsonrpc.*` |
 | Tags | | | `opik.tags` |
 | Thread ID | `gen_ai.conversation.id` | | `thread_id` |
 | Time to first token | `gen_ai.response.time_to_first_chunk` (seconds, stored in milliseconds) | | |
@@ -223,11 +223,16 @@ Some other rules apply:
   `embeddings` and `realtime_inference` set the span type to `llm`, `execute_tool` sets it to `tool`, and
   `invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`, `plan`, `retrieval`, `fetch_response`,
   `user_speech`, `search_memory`, `create_memory`, `update_memory`, `upsert_memory`, `delete_memory`,
-  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type.
+  `create_memory_store` and `delete_memory_store` set it to `general`. Other values keep the inferred type. Without a
+  well-known `gen_ai.operation.name`, an MCP span with `mcp.method.name` `tools/call` is a `tool` span.
+- The general attributes in the metadata row (`server.*`, `client.*`, `network.*`, `rpc.*`, `jsonrpc.*`,
+  `error.type`) and the MCP and A2A attributes keep their full names as metadata keys, for example `network.transport`.
 - When the value of `input`, `output` or `opik.metadata` is a JSON object in a string, Opik adds the keys of the object
   to the field.
-- Opik adds the span events to the metadata of the span. An `exception` event, or a span status of `ERROR`, becomes the
-  error of the span.
+- Opik adds the span events to the metadata of the span, under `opentelemetry.events`. The captured content of the
+  `gen_ai.client.inference.operation.details` event becomes the input and output of the span instead (see
+  [GenAI span events](#genai-span-events)). An `exception` event, a GenAI exception event, or a span status of `ERROR`,
+  becomes the error of the span.
 
 <Note>
   Opik puts each attribute that it does not recognize in the **Input** field of the span, with the attribute name as
@@ -236,6 +241,42 @@ Some other rules apply:
   [agentgateway](/integrations/agentgateway), whose instrumentation scope is `agentgateway`, are the exception: Opik
   puts their unrecognized attributes, such as the route and the listener, in the **Metadata** field.
 </Note>
+
+### GenAI span events
+
+Opik reads the events of the
+[GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai/tree/main/docs/gen-ai/registry/events)
+when they are span events. The conventions also allow sending them as log records, and Opik doesn't read those: only
+the span events in an export to `/v1/traces` are read.
+
+| Event | Becomes |
+| --- | --- |
+| `gen_ai.evaluation.result` | A feedback score on the span, or on its trace for a root span. `gen_ai.evaluation.name` is the score name, `gen_ai.evaluation.score.value` its value, `gen_ai.evaluation.score.label` its category and `gen_ai.evaluation.explanation` its reason. |
+| `gen_ai.client.inference.operation.details` | The input and output of the span. Its `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` and `gen_ai.tool.definitions` attributes, and its `gen_ai.operation.name`, map like the span attributes in the table above. The event stays in the span events with its other attributes, such as the usage, the finish reasons and the response id and model. |
+| `gen_ai.client.inference.exception`, `gen_ai.client.operation.exception`, `gen_ai.client.embeddings.exception`, `gen_ai.client.invoke_agent.exception`, `gen_ai.execute_tool.exception`, `gen_ai.client.fetch_response.exception`, `gen_ai.invoke_agent.exception` | The error of the span, like an `exception` event: `exception.type` (or `error.type`), `exception.message` and `exception.stacktrace`. |
+
+- The `gen_ai.evaluation.*` attributes set on a span also become a feedback score on that span, and stay in its
+  metadata.
+- A root span becomes its trace, so its evaluations become feedback scores on the trace instead of the span. Two
+  kinds of root span keep their evaluations on the span: a root span that joins an existing trace through
+  `opik.trace_id`, and a second root span of the same trace in a batch, since the first one becomes the trace.
+- Evaluation events also stay in the span events, with their `gen_ai.response.id` and time.
+- The evaluations become feedback scores only when the API key may annotate traces and spans, the permission the
+  feedback score endpoints require. Otherwise Opik stores the spans without the scores, and the evaluations stay in
+  the span events and metadata.
+- A feedback score needs a name and a finite numeric value in the feedback score range. An evaluation with only a label,
+  or with a value that is not a number, makes no score.
+- A span keeps one feedback score per name: the last evaluation of a name wins. Sending the same batch again replaces
+  the scores rather than adding new ones. The scores have the source `sdk`. An evaluation event replaces the score from
+  the span evaluation attributes with the same name.
+- Opik retries a transient failure to store the feedback scores, like it does for the spans. If the scores still
+  can't be stored, the export fails even though the spans are stored.
+- When both the span and an operation details event set the same attribute, the span attribute wins and the value of
+  the event is discarded.
+- When a span has several exception events, the last one with an `exception.stacktrace` becomes the error of the span,
+  or the last one if none has a stacktrace. Exception events also stay in the span events, so the others are not lost.
+- Other events, such as `gen_ai.client.realtime_session.started` and `gen_ai.client.realtime_session.ended`, stay in the
+  span events.
 
 ## Opik-specific span attributes
 
@@ -248,7 +289,7 @@ the standard OpenTelemetry API on any span.
 | `opik.environment` | Sets the environment of the span, and of the trace on its root span. Opik also reads the standard `deployment.environment.name` attribute. See [Setting the environment](#setting-the-environment). |
 | `opik.span_type` | Sets the span type: `general`, `llm`, `tool` or `guardrail`. It takes precedence over the type Opik infers from the other attributes. Opik ignores any other value. |
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
-| `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. The metadata of the root span also becomes the metadata of the trace. |
+| `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. A key with dots stays one key: `opik.metadata.app.version` adds `app.version`, not a nested `app` object. See [Filtering on a key that contains a dot](#filtering-on-a-key-that-contains-a-dot). The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
 | `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
@@ -265,6 +306,8 @@ with tracer.start_as_current_span("chatbot_conversation") as conversation_span:
     # The root span carries the tags, so the trace carries them too
     conversation_span.set_attribute("opik.tags", ["production", "chatbot"])
     conversation_span.set_attribute("opik.metadata.release", "2026.11")
+    # Stored as the single metadata key "app.version"
+    conversation_span.set_attribute("opik.metadata.app.version", "2026.11.2")
 
     with tracer.start_as_current_span("llm_completion") as llm_span:
         # A child span carries the tags on the span only
@@ -306,7 +349,8 @@ instrumentation scope are added as `otel.scope.name` and `otel.scope.version`.
 
 #### Filtering on a key that contains a dot
 
-These keys are stored as they are, with the dot in their name, for example `{"service.name": "checkout"}`. In a
+These keys, and `opik.metadata.<key>` keys that contain a dot, are stored as they are, with the dot in their name,
+for example `{"service.name": "checkout"}`. In a
 metadata filter, a dot separates nested keys: `service.name` looks for `{"service": {"name": …}}`. To filter on the
 key as it is stored, quote it in brackets:
 
@@ -332,6 +376,23 @@ passes them to the trace. Each link has these keys:
 | `attributes` | The attributes of the link, only when it has some |
 
 A link doesn't change the parent or the trace of the span in Opik.
+
+### Images, audio and files
+
+Opik stores large media that a span sends inline as attachments, as it does for the SDKs. This covers the `content` of
+a GenAI `blob` part in `gen_ai.input.messages` or `gen_ai.output.messages`, and any other base64 text in an attribute
+that lands in the input, output or metadata. A bytes attribute value is stored as base64 first, so it is covered too.
+
+- Base64 content larger than 250 KB becomes an attachment of the span. On the root span, it also becomes an
+  attachment of the trace. The stored span keeps a reference such as `[input-attachment-1-1797253732032.png]` in
+  place of the content.
+- The attachments show in the trace view. When you read the span or the trace, Opik puts the content back in place.
+  Pass `strip_attachments=true` to get the references instead.
+- Opik detects the file type from the content and doesn't use the `mime_type` of the part. Content of a type Opik
+  doesn't recognize, such as raw PCM audio or plain text, stays inline, and so does content of 250 KB or less.
+- A `uri` part stays as it is: Opik doesn't download the file.
+
+See [Embedded attachments](/tracing/advanced/log_multimodal_traces#embedded-attachments) for the size limits.
 
 ### Routing spans to a project
 
