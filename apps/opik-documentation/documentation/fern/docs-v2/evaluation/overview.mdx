@@ -57,7 +57,7 @@ Each cycle adds a new test case. Over time, your test suite becomes a comprehens
   <img src="/img/v2/evaluation/experiments-comparison.png" alt="Comparing two test suite experiment runs side by side" />
 </Frame>
 
-## Regression testing and benchmarking
+## Two approaches to evaluation
 
 Opik gives you two ways to evaluate your agent. You can use both on the same agent.
 
@@ -65,7 +65,7 @@ Opik gives you two ways to evaluate your agent. You can use both on the same age
 |---|---|---|
 | **You use** | A test suite | A dataset and metrics |
 | **Result** | Pass or fail for each assertion | A numeric score for each metric |
-| **How it scores** | An LLM judge checks natural-language assertions | Heuristic or LLM-as-a-judge metrics |
+| **How it scores** | An LLM, the assertion model, checks assertions in plain language | Heuristic or LLM-as-a-judge metrics |
 | **Best for** | Checking that a change did not break a behavior | Measuring quality and comparing models or prompts |
 | **To iterate** | Change the agent, run the suite again | Change the agent or the metrics, run the experiment again |
 
@@ -75,11 +75,11 @@ For example, run a test suite while you develop to check specific behaviors, and
 
 A test suite has three parts:
 
-1. **Test items**: The input data for your agent, for example a question and its context.
-2. **Assertions**: Natural-language statements about the expected behavior, for example *"The response is concise"*. Suite-level assertions apply to every item. Item-level assertions apply to one item, in addition to the suite-level ones.
-3. **Execution policy**: How many times each item runs, and how many of those runs must pass.
+1. **Test cases**: The input data for your agent, for example a question and its context.
+2. **Assertions**: Statements in plain language about the expected behavior, for example *"The response is concise"*. Global assertions apply to every test case. Test case assertions apply to one test case, in addition to the global assertions.
+3. **Pass criteria**: How many times each test case runs, and how many of those runs must pass.
 
-A run passes if all its assertions pass. An item passes if the number of passed runs is at least the `pass_threshold`. The pass rate is the number of passed items divided by the total number of items.
+A run passes if all its assertions pass. A test case passes if the number of runs that passed is equal to or more than the pass threshold. The pass rate is the number of test cases that passed, divided by the number of test cases that have assertions.
 
 ### Datasets and metrics
 
@@ -96,7 +96,7 @@ Each run creates an **experiment**: a record of each dataset item, the output of
 - [Quickstart](/evaluation/getting-started): Run your first evaluation
 - [Testing agents for regressions](/evaluation/regression-testing): Turn production failures into regression tests
 - [Benchmarking agents](/evaluation/benchmarking): Measure the quality of your agent on a dataset
-- [Evaluate multi-turn agents](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a test suite
+- [Test multi-turn conversations](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a test suite
 - [Review results in annotation queues](/evaluation/annotation_queues): Add human scores to traces and experiments
 - [Debugging agents with Ollie](/tracing/debug-agents): Turn production failures into test cases
 - [MCP server](/mcp-server): Let your AI coding assistant add cases to a suite and run evaluations for you

@@ -25,10 +25,14 @@ Your suite grows with your agent. When a bug appears in production, add the trac
 Your coding assistant can build and run test suites for you with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then create an Opik test suite for this agent from its recent traces that have errors, with one assertion for each type of failure. Run the suite, then fix the agent until the suite passes. Run the suite again after each change and show me the pass rate.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then create an Opik test suite for this agent from its recent traces that have errors, with one assertion for each type of failure. Run the suite, then fix the agent until the suite passes. Run the suite again after each change and show me the pass rate.
 ```
 
-You can also open the [Ollie](/ollie) sidebar in Opik and give it the same prompt.
+You can also ask [Ollie](/ollie). Open the Ollie sidebar on any page of Opik, and give it this prompt:
+
+```text title="Prompt" wordWrap
+Create a test suite named customer-support-qa from the traces in this project that have errors, with one assertion for each type of failure.
+```
 
 <Frame>
   <img src="/img/v2/ollie/step-6-eval-verification.png" alt="Ollie running a test suite and showing pass/fail results" />

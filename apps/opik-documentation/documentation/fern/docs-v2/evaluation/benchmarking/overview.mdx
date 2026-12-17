@@ -24,10 +24,14 @@ A benchmark gives you a number for the quality of your agent. You run your agent
 Your coding assistant can build and run benchmarks for you with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset of 50 test cases for this agent from its recent traces, and choose metrics that fit what the agent does. Run an experiment, then change the prompt and run the experiment again until the scores stop improving. Show me the scores of each experiment.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then build an Opik dataset of 50 test cases for this agent from its recent traces, and choose metrics that fit what the agent does. Run an experiment, then change the prompt and run the experiment again until the scores stop improving. Show me the scores of each experiment.
 ```
 
-You can also open the [Ollie](/ollie) sidebar in Opik and give it the same prompt.
+You can also ask [Ollie](/ollie). Open the Ollie sidebar on any page of Opik, and give it this prompt:
+
+```text title="Prompt" wordWrap
+Build a dataset of 50 test cases from the traces in this project, and create LLM judge rules that fit what the agent does.
+```
 
 ## How it works
 

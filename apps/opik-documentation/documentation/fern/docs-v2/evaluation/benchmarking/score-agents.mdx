@@ -23,7 +23,7 @@ Metrics give a score to each output when a benchmark runs. This page shows how t
 Your coding assistant can write the metrics that score your agent, with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then write a metric that scores the trajectory of this agent: the tools it calls, in which order, and the steps it takes before it answers. Run my agent on the my-agent-benchmark Opik dataset with this metric, and show me the items with the lowest scores.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then write a metric that scores the trajectory of this agent: the tools it calls, in which order, and the steps it takes before it answers. Run my agent on the my-agent-benchmark Opik dataset with this metric, and show me the items with the lowest scores.
 ```
 
 ## In the Opik UI
@@ -44,7 +44,11 @@ You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of
 Create a tool correctness rule for my project and run it on my last experiment. Then show me the items with the lowest scores, and the tool calls that the agent got wrong.
 ```
 
-## Score agent trajectories
+## With the SDK
+
+The sections below use the Python SDK.
+
+### Score agent trajectories
 
 To score an agent, checking the final output is not enough. You also need to score the
 **trajectory**: the steps your agent takes to reach an answer, including tool selection, reasoning
@@ -62,7 +66,7 @@ paths, and optimize agent behavior before it reaches production.
 </Frame>
 
 
-### Prerequisites
+#### Prerequisites
 
 Before evaluating agent trajectories, you need:
 
@@ -72,7 +76,7 @@ Before evaluating agent trajectories, you need:
 
 If your agent isn't traced yet, see [Log Traces](/tracing/advanced/log_traces) to add observability first.
 
-#### Installing the Opik SDK
+##### Installing the Opik SDK
 
 To install the Opik Python SDK you can run the following command:
 
@@ -88,7 +92,7 @@ opik configure
 
 This will prompt you for your API key and workspace or your instance URL if you are self-hosting.
 
-#### Adding observability to your agent
+##### Adding observability to your agent
 
 In order to be able to evaluate the agent's trajectory, you need to add tracing to your agent. This
 will allow us to capture the agent's trajectory and evaluate it.
@@ -187,12 +191,12 @@ If you're using specific agent frameworks like CrewAI, LangGraph, or OpenAI Agen
 [integrations](/integrations/overview) for framework-specific setup instructions.
 </Tip>
 
-### Evaluating your agent's trajectory
+#### Evaluating your agent's trajectory
 
 In order to evaluate the agent's trajectory, we will need to create a dataset, define an evaluation
 metric and then run the evaluation.
 
-#### Creating a dataset
+##### Creating a dataset
 
 We are going to create a dataset with a set of user questions and some expected tools that the
 agent should be calling:
@@ -222,7 +226,7 @@ dataset.insert([
 The format of dataset items is very flexible, you can include any fields you want in each item.
 </Tip>
 
-#### Defining the evaluation metric
+##### Defining the evaluation metric
 
 In this task, we are going to measure `Strict Tool Adherence` which measures the agent's adherence
 to the expected tools in the same order as they are expected.
@@ -331,7 +335,7 @@ custom metrics and can be used to access the agent's trajectory:
     ```
 </CodeBlocks>
 
-#### Running the evaluation
+##### Running the evaluation
 
 Let's define our evaluation task that will run our agent and return the assistant's response:
 
@@ -370,7 +374,7 @@ experiment = evaluate(
 )
 ```
 
-#### Analyzing the results
+##### Analyzing the results
 
 The Opik experiment dashboard provides a rich set of tools to help you analyze the results of the
 trajectory evaluation.
@@ -395,7 +399,7 @@ If you click on a specific test case row, you can view the full trajectory of th
 using the `Trace` button.
 </Tip>
 
-## Compute experiment-level scores
+### Compute experiment-level scores
 
 In addition to per-item metrics, you can compute experiment-level aggregate metrics that are calculated across all test results. These experiment scores are displayed in the Opik UI alongside feedback scores and can be used for sorting and filtering experiments.
 
@@ -556,11 +560,11 @@ for score in evaluation.experiment_scores:
   You can also compute experiment-level scores for an experiment that has already run. See [Add scores to an existing experiment](/evaluation/score-agents#add-scores-to-an-existing-experiment).
 </Tip>
 
-## Add scores to an existing experiment
+### Add scores to an existing experiment
 
 You can add new scores to an experiment that has already run, without running your application again. Each experiment item links a dataset item to the trace of its run, and the scores of that trace show in the experiment.
 
-### Score with metrics
+#### Score with metrics
 
 Use `evaluate_experiment` to run new metrics on the outputs that the experiment already logged:
 
@@ -580,11 +584,11 @@ evaluate_experiment(
 - The metrics receive the dataset item and the task output that the experiment logged. Use `scoring_key_mapping` if the keys do not match the arguments of the metric.
 - A metric with the same name as an existing score replaces the value of that score.
 - Pass `experiment_scoring_functions` to also compute [experiment-level scores](/evaluation/score-agents#compute-experiment-level-scores).
-- Pass `experiment_id` instead of `experiment_name` when more than one experiment has the same name.
+- When more than one experiment has the same name, also pass `experiment_id`. Opik then uses the ID and ignores the name.
 - Items whose task did not complete have no output, so they are not scored.
 - Metrics that use `task_span` are skipped with a warning, because no task runs. Use `evaluate` to compute them.
 
-### Log scores you computed yourself
+#### Log scores you computed yourself
 
 To add scores from another source, such as human labels or an external tool, read the experiment items and log a feedback score on the trace of each item:
 
@@ -635,7 +639,7 @@ await client.flush();
 ```
 </CodeBlocks>
 
-### Change the experiment name or configuration
+#### Change the experiment name or configuration
 
 You can change the name and the configuration of an experiment from the UI or the SDKs. The configuration is a JSON object, for example the model, the temperature and the prompt template that the experiment used.
 

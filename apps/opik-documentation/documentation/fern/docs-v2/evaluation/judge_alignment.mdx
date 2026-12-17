@@ -7,7 +7,7 @@ subtitle: Step-by-step guide to aligning a judge metric with human scores
 title: Align a judge with human scores
 ---
 
-The [Defining and evaluating custom LLM-as-a-judge metrics](/evaluation/custom_llm_judge_metrics) guide built a judge metric, ran it on a support assistant's replies, and collected human scores on those replies. This guide aligns the judge with those human scores.
+The [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics) guide built a judge metric, ran it on a support assistant's replies, and collected human scores on those replies. This guide aligns the judge with those human scores.
 
 What we bring from that guide:
 
@@ -22,12 +22,14 @@ With these, we build a dataset of customer messages, replies and human scores, o
 Your coding assistant can align the judge for you, with the Opik skills and the [Opik MCP server](/mcp-server). It uses the code on this page as its reference. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then align my support-scope-judge prompt with the human scores in the "Support scope: review" Opik annotation queue. Optimize the judge prompt toward the human scores, save the result as a new prompt version, and show me how well the judge agrees with the human scores before and after.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then align my support-scope-judge prompt with the human scores in the "Support scope: review" Opik annotation queue. Optimize the judge prompt toward the human scores, save the result as a new prompt version, and show me how well the judge agrees with the human scores before and after.
 ```
 
-## Prerequisites
+## With the SDK
 
-- You have completed [Defining and evaluating custom LLM-as-a-judge metrics](/evaluation/custom_llm_judge_metrics), and scored the 10 traces in the `Support scope: review` queue with `support_scope_human`.
+### Prerequisites
+
+- You have completed [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics), and scored the 10 traces in the `Support scope: review` queue with `support_scope_human`.
 - The optimizer package, installed with `pip install opik-optimizer`.
 - An OpenAI API key, exported as `OPENAI_API_KEY`.
 
@@ -227,7 +229,7 @@ The snippets run in order in one Python session or notebook. Each step uses the 
 
 ## Next steps
 
-- [Defining and evaluating custom LLM-as-a-judge metrics](/evaluation/custom_llm_judge_metrics): the guide this one builds on.
+- [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics): the guide this one builds on.
 - [Online evaluation rules](/production/online-evaluation/rules): scoring production traces with a judge.
 - [Annotation queues](/evaluation/annotation_queues): set up reviewer workflows for larger teams.
 - [Prompt Library version control](/development/prompt-library/version-control): manage prompt versions.

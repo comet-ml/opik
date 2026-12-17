@@ -13,7 +13,7 @@ A test suite holds the cases that your agent must keep passing. Each test case h
 Your coding assistant can create the suite for you with the Opik skills and the Opik MCP server. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then create an Opik test suite named customer-support-qa for this agent. Add 20 test cases from its recent traces, with the traces that have errors first, and write assertions in plain language for the behavior the agent must keep.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then create an Opik test suite named customer-support-qa for this agent. Add 20 test cases from its recent traces, with the traces that have errors first, and write assertions in plain language for the behavior the agent must keep.
 ```
 
 ## In the Opik UI
@@ -22,11 +22,11 @@ The fastest way to start a suite is from the traces your agent already logged:
 
 1. Open the traces of your project, and select the traces to add. You can also open one trace.
 2. Click **Add to**, then select **Test suite**.
-3. In the **Add to test suite** dialog, select a suite, or click **+ Add test suite** to create one.
+3. In the **Add to test suite** dialog, select a suite. To create a suite, open the list and click **+ Add test suite** at the bottom.
 4. Optionally, add **Assertions** and change the **Pass criteria** for these test cases.
 5. Click **Add to test suite**.
 
-To add a test case by hand, open the suite and click **+ Test case**. Enter the **Data**, a JSON object with the input for your agent, then add the assertions and the pass criteria. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save them as a new version of the suite.
+To add a test case by hand, open the suite and click **+ Test case**. Enter the **Data**, a JSON object with the input for your agent, then add the assertions and the pass criteria. Click **Save changes** in the panel. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save them as a new version of the suite.
 
 To create a suite from a CSV or JSON file, click **Test suites** in the **Evaluation** section of the sidebar. Click **+ Create test suite**, then select **Upload a file**.
 

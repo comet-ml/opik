@@ -2309,8 +2309,10 @@ redirects:
   # Evaluation pages reorganized by use case.
   - source: "/docs/opik/evaluation/evaluate_agents"
     destination: "/docs/opik/evaluation/score-agents"
+    permanent: true
   - source: "/docs/opik/evaluation/evaluate_threads"
     destination: "/docs/opik/evaluation/evaluate_multi_turn_agents"
+    permanent: true
   - source: "/docs/opik/evaluation/concepts"
     destination: "/docs/opik/evaluation/overview"
     permanent: true

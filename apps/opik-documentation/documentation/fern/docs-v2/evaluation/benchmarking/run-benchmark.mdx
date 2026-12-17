@@ -9,7 +9,7 @@ og:site_name: Opik Documentation
 A benchmark runs your agent on each item of a dataset and scores each output with metrics. Each run creates an experiment in Opik.
 
 <Note>
-  Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project.
+  Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project. `evaluate` logs the traces of the experiment to the project of the dataset.
 </Note>
 
 - [With your coding assistant](#with-your-coding-assistant)
@@ -26,7 +26,7 @@ A benchmark runs your agent on each item of a dataset and scores each output wit
 Your coding assistant can run the benchmark for you, with the Opik skills and the [Opik MCP server](/mcp-server). It changes your agent, runs the evaluation, reads the scores and continues until the scores stop improving. Each run is an experiment that you can compare with the others. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then evaluate my agent on the qa-regression Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then evaluate my agent on the my-agent-benchmark Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
 ```
 
 ## In the Opik UI
@@ -38,7 +38,7 @@ To benchmark a prompt on a dataset, use the Prompt playground:
 3. Click **Select dataset** and select your dataset.
 4. Click **Select metrics** and select the metrics. To add a metric, click **+ New metric** and write an LLM judge. See [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics#in-the-opik-ui).
 5. Click **Run**.
-6. When the run is complete, click **View experiment** to see the score of each item.
+6. When the run is complete, click **View experiment** in the message that appears, to see the score of each item.
 
 You can also open a dataset and click the **Run in** icon, then select **Open in Playground**.
 
@@ -50,7 +50,11 @@ You can also ask [Ollie](/ollie) about the results. Open the Ollie sidebar on an
 Compare the last two experiments on my my-agent-benchmark dataset, and show me the items where the score dropped the most.
 ```
 
-## Run an experiment
+## With the SDK
+
+The sections below use the Python and TypeScript SDKs.
+
+### Run an experiment
 
 Use `evaluate` to run your agent on a dataset and score each output. The same steps work for simple LLM calls and for complex applications like chains or agents.
 
@@ -62,7 +66,7 @@ The evaluation has five steps:
 4. Choose the metrics that you would like to evaluate your application with
 5. Create and run the evaluation experiment
 
-### 1. (Optional) Add tracking to your LLM application
+#### 1. (Optional) Add tracking to your LLM application
 
 While not required, we recommend adding tracking to your LLM application. This allows you to have
 full visibility into each evaluation run. In the example below we will use a combination of the
@@ -95,7 +99,7 @@ full visibility into each evaluation run. In the example below we will use a com
   steps are logged to the platform for further analysis.
 </Tip>
 
-### 2. Define the evaluation task
+#### 2. Define the evaluation task
 
 Once you have added instrumentation to your LLM application, we can define the evaluation
 task. The evaluation task takes in as an input a dataset item and needs to return a
@@ -145,7 +149,7 @@ def evaluation_task(x):
   metrics, you will get inconsistent evaluation results.
 </Warning>
 
-### 3. Choose the evaluation Dataset
+#### 3. Choose the evaluation Dataset
 
 In order to create an evaluation experiment, you will need to have a Dataset that includes
 all your test cases.
@@ -195,7 +199,7 @@ fetch it.
     ```
     </CodeBlocks>
 
-### 4. Choose evaluation metrics
+#### 4. Choose evaluation metrics
 
 Opik provides a set of built-in evaluation metrics that you can choose from. These are broken down into two main categories:
 
@@ -225,7 +229,7 @@ hallucination_metric = Hallucination()
   the task you have defined in step 2 returns the data in the correct format.
 </Tip>
 
-### 5. Run the evaluation
+#### 5. Run the evaluation
 
 Now that we have the task we want to evaluate, the dataset to evaluate on, and the metrics
 we want to evaluate with, we can run the evaluation:
@@ -346,7 +350,7 @@ we want to evaluate with, we can run the evaluation:
   application.
 </Tip>
 
-### 6. Analyze the evaluation results
+#### 6. Analyze the evaluation results
 
 Once the evaluation is complete, you will get a link to the Opik UI where you can analyze the evaluation results. You can open each test case, and [compare experiments](/evaluation/compare-experiments) side by side.
 
@@ -354,7 +358,7 @@ Once the evaluation is complete, you will get a link to the Opik UI where you ca
   <img src="/img/evaluation/evaluation_results.png" />
 </Frame>
 
-### Linking prompts to experiments
+#### Linking prompts to experiments
 
 The [Opik prompt library](/development/prompt-library/getting-started) can be used to version your prompt templates.
 
@@ -414,7 +418,7 @@ The experiment will now be linked to the prompt allowing you to view all experim
   <img src="/img/evaluation/linked_prompt.png" />
 </Frame>
 
-### Logging traces to a specific project
+#### Logging traces to a specific project
 
 In the Python SDK, evaluation traces are logged to the project of the dataset you evaluate. Set the project when you create the dataset. The `project_name` parameter of `evaluate()` is deprecated: it is ignored (with a warning) when the dataset has a project, and every dataset created through the SDK has one.
 
@@ -445,7 +449,7 @@ In the TypeScript SDK, use the `projectName` option of `evaluate`:
 
 </CodeBlocks>
 
-## Map data to metric arguments
+### Map data to metric arguments
 
 When you face the `opik.exceptions.ScoreMethodMissingArguments` exception, it means that the dataset
 item and task output dictionaries do not contain all the arguments expected by the scoring method.
@@ -485,11 +489,11 @@ evaluation = evaluate(
   To write your own scoring logic that receives the whole dataset item and task output, use a [scoring function](/evaluation/metrics/custom_metric#write-a-scoring-function).
 </Tip>
 
-## Customize the evaluation task
+### Customize the evaluation task
 
 The evaluation task is the function that `evaluate` calls once for each dataset item. This section shows how to adapt it in the Python SDK.
 
-### Using async evaluation tasks
+#### Using async evaluation tasks
 
 The `evaluate` function does not support `async` evaluation tasks, if you pass
 an async task you will get an error similar to:
@@ -546,11 +550,11 @@ evaluation = evaluate(
 
 </Warning>
 
-### Disabling threading
+#### Disabling threading
 
 In order to evaluate datasets more efficiently, Opik uses multiple background threads to evaluate the dataset. If this is causing issues, you can disable these by setting `task_threads` and `scoring_threads` to `1` which will lead Opik to run all calculations in the main thread.
 
-### Passing additional arguments to `evaluation_task`
+#### Passing additional arguments to `evaluation_task`
 
 Sometimes your evaluation task needs extra context besides the dataset item (commonly referred to as `x`). For example, you may want to pass a model name, a system prompt, or a pre-initialized client.
 Since `evaluate` calls the task as `task(x)` for each dataset item, the recommended pattern is to create a wrapper (or use `functools.partial`) that closes over any additional arguments.
@@ -596,11 +600,11 @@ evaluation = evaluate(
 )
 ```
 
-## Evaluate part of a dataset
+### Evaluate part of a dataset
 
 You do not have to run an experiment on every item of a dataset. Use a sample to get a fast result, or a filter to test one category of cases.
 
-### Evaluating a subset of the dataset
+#### Evaluating a subset of the dataset
 
 You can use the `nb_samples` parameter to specify the number of samples to use for the evaluation. This is useful if you only want to evaluate a subset of the dataset.
 
@@ -626,7 +630,7 @@ You can use the `nb_samples` parameter to specify the number of samples to use f
 
 </CodeBlocks>
 
-### Evaluating a filtered subset of the dataset
+#### Evaluating a filtered subset of the dataset
 
 You can evaluate only a subset of your dataset items by using the `dataset_filter_string` parameter. This is useful when you want to run experiments on specific categories of data or test particular scenarios:
 
@@ -670,7 +674,7 @@ The filter uses Opik Query Language (OQL) syntax. For more details on filter syn
   You can combine filtering with other parameters like `nb_samples` to evaluate a specific number of items from a filtered subset.
 </Tip>
 
-### Sampling the dataset for evaluation
+#### Sampling the dataset for evaluation
 
 You can use the `dataset_sampler` parameter to specify the instance of dataset sampler to use for sampling the dataset.
 This is useful if you want to sample the dataset differently than the default sampling strategy (accept all items).
@@ -730,11 +734,11 @@ Also, you can implement your own dataset sampler by extending the `BaseDatasetSa
 Implementing your own dataset sampler is useful if you want to implement a custom sampling strategy. For instance,
 you can implement a dataset sampler that samples the dataset using some filtering criteria as in the example above.
 
-### Evaluating a specific dataset version
+#### Evaluating a specific dataset version
 
 Each experiment uses the latest version of the dataset, unless you select another one. See [Version a dataset](/evaluation/prepare-dataset#running-experiments-with-dataset-versions).
 
-## Resume an interrupted evaluation
+### Resume an interrupted evaluation
 
 <Note>
   `evaluate_resume` is a Python SDK feature for experiments created with
@@ -745,7 +749,7 @@ A long evaluation can be interrupted: Ctrl-C, OOM, a metric raising, a network b
 `opik.evaluate_resume(experiment_id, ...)` continues from where the original `evaluate(...)`
 stopped — replaying only the runs that didn't finish, keeping the runs that did.
 
-### Quick start
+#### Quick start
 
 ```python title="Python" language="python" wordWrap
 import opik
@@ -765,7 +769,7 @@ The returned `EvaluationResult` covers the **whole** experiment, not just the ru
 executed. You don't pass `dataset`, `nb_samples`, or `experiment_name` — resume reads them
 back from the experiment.
 
-### What resume does
+#### What resume does
 
 - **Keeps every run that already completed.** Outputs and feedback scores are preserved
   as-is; the task is not re-invoked for them.
@@ -774,7 +778,7 @@ back from the experiment.
 - **Returns one merged result.** `EvaluationResult.test_results` covers both the kept runs
   and the freshly replayed ones.
 
-### When `evaluate_resume` is the wrong tool
+#### When `evaluate_resume` is the wrong tool
 
 - **You want to re-score an existing experiment with new metrics.** Use
   [`opik.evaluate_experiment(...)`](https://www.comet.com/docs/opik/python-sdk-reference/evaluation/evaluate_experiment.html)
@@ -787,7 +791,7 @@ back from the experiment.
   already-completed runs keep their original outputs and feedback scores. If the change
   should affect every run, start a fresh `evaluate()`.
 
-### Requirements
+#### Requirements
 
 To call `evaluate_resume`, the experiment must have been created by:
 
@@ -803,7 +807,7 @@ experiment id. Run resume from the same machine that ran the original call — o
 `opik.exceptions.LocalCheckpointMissing` is raised. Evaluations without a sampler or
 explicit ids do **not** need to run on the same machine.
 
-## Log experiments you ran outside Opik
+### Log experiments you ran outside Opik
 
 If you already have the outputs and scores of your agent, you can log them to Opik as an experiment. To let Opik run your agent and compute the metrics, use [`evaluate`](#run-an-experiment) instead.
 
@@ -813,7 +817,7 @@ The process involves these key steps:
 2. Prepare your evaluation results
 3. Log experiment items in bulk
 
-### 1. Create a Dataset
+#### 1. Create a Dataset
 
 First, you'll need to create a dataset containing your test cases. This dataset will be linked to
 your experiments.
@@ -918,7 +922,7 @@ your experiments.
   UUID7 format.
 </Tip>
 
-### 2. Prepare Evaluation Results
+#### 2. Prepare Evaluation Results
 
 Structure your evaluation results with the necessary fields. Each experiment item should include:
 
@@ -1043,7 +1047,7 @@ print(f"Prepared {len(evaluation_items)} evaluation items")
 
 </CodeBlocks>
 
-### 3. Log Experiment Items in Bulk
+#### 3. Log Experiment Items in Bulk
 
 Use the bulk endpoint to efficiently log multiple evaluation results at once.
 
@@ -1218,12 +1222,12 @@ to the same experiment:
   ```
 </CodeBlocks>
 
-### 4. Analyzing the results
+#### 4. Analyzing the results
 
 Once you have logged your experiment items, you can analyze the results in the Opik UI and even
 compare different experiments to one another.
 
-### Complete Example
+#### Complete Example
 
 Here's a complete example that puts all the steps together:
 
@@ -1454,9 +1458,9 @@ curl -X PUT "https://www.comet.com/opik/api/v1/private/experiments/items/bulk" \
 
 </CodeBlocks>
 
-### Advanced Usage
+#### Advanced Usage
 
-#### Including Traces and Spans
+##### Including Traces and Spans
 
 You can include full execution traces with your experiment items for complete observability, to do
 achieve this, add a `trace` and `spans` field to your experiment items:
@@ -1490,7 +1494,7 @@ achieve this, add a `trace` and `spans` field to your experiment items:
 
 <Warning>Important: You may supply either `evaluate_task_result` or `trace` — not both.</Warning>
 
-#### Java Example
+##### Java Example
 
 For Java developers, here's how to integrate with Opik using Jackson and HttpClient:
 
@@ -1593,7 +1597,7 @@ public class OpikExperimentLogger {
 }
 ```
 
-#### Using the REST API with local deployments
+##### Using the REST API with local deployments
 
 If you are using the REST API with a local deployment, you can all the endpoints using:
 
@@ -1604,7 +1608,7 @@ curl -X PUT 'http://localhost:5173/api/v1/private/experiments/items/bulk' \
   -d '{ ... }'
 ```
 
-### Reference
+#### Reference
 
 - **Endpoint**: `PUT /api/v1/private/experiments/items/bulk`
 - **Max Payload Size**: 4MB

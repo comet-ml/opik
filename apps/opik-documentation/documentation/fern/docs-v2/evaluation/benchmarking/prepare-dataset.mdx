@@ -24,7 +24,7 @@ A dataset holds the test cases for a benchmark. Each item has an input for your 
 Your coding assistant can create the dataset and fill it in for you, with the Opik skills and the [Opik MCP server](/mcp-server). It can write the first test cases, or take them from the traces that got low scores. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset from the traces that scored below 0.7 on answer relevance, fill in the expected answers, and evaluate my agent on it.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then build an Opik dataset from the traces that scored below 0.7 on answer relevance, fill in the expected answers, and evaluate my agent on it.
 ```
 
 ## Create a dataset
@@ -41,8 +41,8 @@ The fastest way to build a dataset is from the traces your agent already logged:
 
 1. Open the traces of your project, and select the traces to add. You can also open one trace.
 2. Click **Add to**, then select **Dataset**.
-3. In the **Add to dataset** dialog, select a dataset, or click **+ Add dataset** to create one.
-4. Optionally, open **Additional fields** and clear the data that you do not need: **Nested spans**, **Tags**, **Feedback scores**, **Comments**, **Usage metrics** and **Metadata**. The input and the output of the trace are always added.
+3. In the **Add to dataset** dialog, select a dataset. To create a dataset, open the list and click **+ Add dataset** at the bottom.
+4. Optionally, under **Additional fields**, clear the data that you do not need: **Nested spans**, **Tags**, **Feedback scores**, **Comments**, **Usage metrics** and **Metadata**. The input and the output of the trace are always added.
 5. Click **Add N traces**, where N is the number of traces that you selected.
 
 <Frame>
@@ -242,7 +242,7 @@ The AI analyzes the patterns in your existing data and generates new samples tha
 2. In the **Expand with AI** dialog, set these options:
    - **Detected dataset structure:** the fields that Opik found in your dataset. Select the fields that the new samples must keep consistent with your examples.
    - **Model:** the LLM that writes the samples.
-   - **Number of samples:** how many samples to write, from 1 to 100.
+   - **Number of samples:** how many samples to write, from 1 to 200.
    - **Additional instructions (optional):** how the samples must be different from your examples, for example *"Create edge cases and error scenarios"* or *"Add examples in other languages"*.
    - **Generation prompt:** open this section to change the full prompt that Opik sends to the model.
 3. Click **Generate samples**.

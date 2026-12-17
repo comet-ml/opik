@@ -26,7 +26,7 @@ Opik then gives a result to each run, each test case and the suite:
 
 - A **run** passes when all its assertions pass.
 - A **test case** passes when the number of runs that passed is equal to or more than the pass threshold.
-- The **pass rate** of the suite is the number of test cases that passed, divided by the number of test cases. A pass rate of 1.0 means that every test case passed.
+- The **pass rate** of the suite is the number of test cases that passed, divided by the number of test cases that have assertions. A pass rate of 1.0 means that every test case passed.
 
 For example, with 3 runs per item and a pass threshold of 2, a test case passes when 2 of its 3 runs pass. Set the pass criteria for the whole suite, then change them for the test cases that need more runs.
 
@@ -35,7 +35,7 @@ For example, with 3 runs per item and a pass threshold of 2, a test case passes 
 Your coding assistant can write the assertions for you with the Opik skills and the Opik MCP server. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then read the test cases in my customer-support-qa Opik test suite and write assertions for them. Add global assertions for the rules that every response must follow, and test case assertions for the behavior that each case checks. Run each test case 3 times, with 2 runs that must pass.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then read the test cases in my customer-support-qa Opik test suite and write assertions for them. Add global assertions for the rules that every response must follow, and test case assertions for the behavior that each case checks. Run each test case 3 times, with 2 runs that must pass.
 ```
 
 ## In the Opik UI
@@ -43,16 +43,16 @@ If the Opik skills are not installed, install them with `uvx opik mcp configure`
 To set the global assertions and the pass criteria for the whole suite:
 
 1. Open the suite, then click the **Test settings** icon at the top of the page.
-2. Under **Global assertions**, click **+ Assertion** and type the assertion.
+2. Under **Global assertions**, click **Add assertion** (or **+ Assertion** if the suite has assertions) and type the assertion.
 3. Under **Pass criteria**, set the **Default runs per item** and the **Default pass threshold**.
-4. Click **Save**.
+4. Click **Save**, then click **Save changes** at the top of the suite page to save a new version of the suite.
 
 To set the assertions and the pass criteria for one test case:
 
 1. Open the test case in the suite.
-2. Under **Assertions**, click **+ Assertion** and type the assertion.
+2. Under **Assertions**, click **Add assertion** (or **+ Assertion** if the test case has assertions) and type the assertion.
 3. Under **Pass criteria**, set the **Runs for this item** and the **Pass threshold**. To use the suite values again, click the reset icon.
-4. Click **Save changes** in the panel, then click **Save changes** at the top of the suite page to save a new version of the suite.
+4. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save a new version of the suite.
 
 You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
 
@@ -62,7 +62,7 @@ Read the test cases in my customer-support-qa test suite and suggest a global as
 
 ## With the SDK
 
-Set the global assertions and the pass criteria when you create the suite. In the SDK, the pass criteria are the execution policy:
+Set the global assertions and the pass criteria when you create the suite. In the SDK, the pass criteria are the execution policy. If a suite with this name exists, `get_or_create_test_suite` returns it with no change. To change a suite that exists, use `update_test_settings` (see below).
 
 <CodeBlocks>
   ```python title="Python" wordWrap

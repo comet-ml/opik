@@ -13,7 +13,7 @@ Run your agent on every test case of a suite to check that a change did not brea
 Your coding assistant can run the suite with the Opik skills and the Opik MCP server, then fix your agent and run the suite again. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then run my customer-support-qa Opik test suite against this agent, and show me the pass rate and the reason for each test case that failed. Fix the agent and run the suite again after each change, until the suite passes.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then run my customer-support-qa Opik test suite against this agent, and show me the pass rate and the reason for each test case that failed. Fix the agent and run the suite again after each change, until the suite passes.
 ```
 
 ## In the Opik UI
@@ -24,7 +24,7 @@ To test a prompt on a suite, use the Prompt playground:
 2. Click **Run experiment**, then select **Test suite**.
 3. Select your suite.
 4. Click **Run**.
-5. When the run is complete, click **View experiment** to see the result of each test case.
+5. When the run is complete, click **View experiment** in the message that appears, to see the result of each test case.
 
 You can also open a suite and click the **Run in** icon, then select **Open in Playground**.
 
@@ -42,6 +42,7 @@ The examples use the `suite` object from [Create a test suite](/evaluation/creat
 
 <CodeBlocks>
   ```python title="Python" wordWrap
+  import opik
   from openai import OpenAI
   from opik.integrations.openai import track_openai
 
@@ -129,14 +130,15 @@ with your own provider credentials:
   - **TypeScript:** OpenAI (`gpt-*`, `o1*`, `o3*`, `chatgpt-*`, with `OPENAI_API_KEY`), Anthropic
     (`claude-*`, with `ANTHROPIC_API_KEY`) or Google Gemini (`gemini-*`, `gemma-*`, with
     `GOOGLE_API_KEY`) model IDs.
-- To check tool calls and intermediate steps, the assertion model can open the spans of the trace
-  with tools. With the default `scoring_tool_strategy="auto"`, only the models that Opik has
+- **Python only:** to check tool calls and intermediate steps, the assertion model can open the
+  spans of the trace with tools. With the default `scoring_tool_strategy="auto"`, only the models that Opik has
   profiled do this, such as `gpt-5-mini`, `gpt-4o`, `claude-haiku-4-5` and the Claude Opus models.
   The default `gpt-6-luna` reads only `input` and `output`, in a single call. For assertions about
   intermediate steps, pass one of the profiled models, or set `scoring_tool_strategy="always"`.
-- In Python, Opik finds the profiled models by their plain names. A name with a provider prefix,
+- **Python only:** Opik finds the profiled models by their plain names. A name with a provider prefix,
   such as `anthropic/claude-haiku-4-5`, `bedrock/...` or `azure/...`, uses a single call with
   `"auto"`. For assertions about intermediate steps, also pass `scoring_tool_strategy="always"`.
+- In TypeScript, the assertion model reads only `input` and `output`, in a single call.
 
 <CodeBlocks>
   ```python title="Python" wordWrap

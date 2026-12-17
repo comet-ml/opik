@@ -22,7 +22,7 @@ assertions judge the whole conversation, tool calls included.
 Your coding assistant can write the conversations, the assertions and the conversation task for you, with the Opik skills and the [Opik MCP server](/mcp-server). It uses the code on this page as its reference. Give it this prompt:
 
 ```text title="Prompt" wordWrap
-If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then create an Opik test suite of conversations for this agent. Write 10 test cases, each with a simulated user persona and assertions for what the agent must do in the conversation. Run the suite with opik.run_multi_turn_tests, and show me the pass rate and the conversations that failed.
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then create an Opik test suite of conversations for this agent. Write 10 test cases, each with a simulated user persona and assertions for what the agent must do in the conversation. Run the suite with opik.run_multi_turn_tests, and show me the pass rate and the conversations that failed.
 ```
 
 ## With the SDK
