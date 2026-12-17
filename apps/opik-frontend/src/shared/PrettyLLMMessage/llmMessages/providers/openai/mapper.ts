@@ -16,6 +16,7 @@ import {
 } from "../../types";
 import { MessageRole } from "@/shared/PrettyLLMMessage/types";
 import { isPlaceholder } from "../../utils";
+import { hasOpenAIInputFormat } from "./detector";
 
 /**
  * OpenAI message content item types
@@ -858,14 +859,15 @@ export const mapOpenAIMessages: FormatMapper = (data, prettifyConfig) => {
       return mapDirectArrayInput(data as OpenAIDirectArrayInput);
     }
 
+    // Standard format { messages: [...] }, checked first like the detector does: such inputs can
+    // also carry an unrelated top-level `input` (e.g. GenAI spans from some apps)
+    if (hasOpenAIInputFormat(data)) {
+      return mapOpenAIInput(data as OpenAIInputData);
+    }
+
     // Check for custom input format { input: [...] }
     if (typeof data === "object" && "input" in data) {
       return mapCustomInputFormat(data as OpenAICustomInputFormat);
-    }
-
-    // Standard format { messages: [...] }
-    if (typeof data === "object" && "messages" in data) {
-      return mapOpenAIInput(data as OpenAIInputData);
     }
   }
 
