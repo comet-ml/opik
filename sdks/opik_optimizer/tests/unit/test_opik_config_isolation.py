@@ -3,8 +3,9 @@ import pathlib
 import pytest
 
 import opik
-import opik.config
 from opik.api_objects import connection_resources
+
+from tests.unit._opik_isolation import UNREACHABLE_OPIK_URL
 
 # Captured at import, before the autouse fixture swaps in a per-test cache: this
 # is the cache that e2e and integration tests in the same process share.
@@ -12,22 +13,20 @@ _PROCESS_CONNECTIONS = connection_resources.MANAGER
 
 
 _UNIT_CONFTEST = pathlib.Path(__file__).with_name("conftest.py")
-# The URL the unit conftest points the client at.
-_UNREACHABLE_OPIK_URL = "http://127.0.0.1:9/api"
 
-_DEVELOPER_CONFIG_FILE = (
-    "[opik]\n"
-    "api_key = developer-key\n"
-    "workspace = developer-workspace\n"
-    "url_override = https://opik.example.com/api\n"
-    "track_disable = true\n"
+_DEVELOPER_SETTINGS = {
+    "api_key": "developer-key",
+    "workspace": "developer-workspace",
+    "url_override": "https://opik.example.com/api",
+    "track_disable": "true",
+}
+
+_DEVELOPER_CONFIG_FILE = "[opik]\n" + "".join(
+    f"{name} = {value}\n" for name, value in _DEVELOPER_SETTINGS.items()
 )
 
 _DEVELOPER_VARIABLES = {
-    "OPIK_API_KEY": "developer-key",
-    "OPIK_WORKSPACE": "developer-workspace",
-    "OPIK_URL_OVERRIDE": "https://opik.example.com/api",
-    "OPIK_TRACK_DISABLE": "true",
+    f"OPIK_{name.upper()}": value for name, value in _DEVELOPER_SETTINGS.items()
 }
 
 _TEST_READING_THE_CONFIG = f"""
@@ -39,7 +38,7 @@ def test_config():
 
     assert config.api_key is None
     assert config.workspace == "default"
-    assert config.url_override == {_UNREACHABLE_OPIK_URL!r}
+    assert config.url_override == {UNREACHABLE_OPIK_URL!r}
     assert config.track_disable is False
 """
 
