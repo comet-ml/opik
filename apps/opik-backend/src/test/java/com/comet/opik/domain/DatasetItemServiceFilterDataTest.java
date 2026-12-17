@@ -1,31 +1,46 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.Dataset;
+import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetType;
+import com.comet.opik.api.Visibility;
 import com.comet.opik.api.sorting.SortingFactoryDatasets;
 import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.context.Context;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-@DisplayName("DatasetItemService filterDataForDatasetType:")
+@DisplayName("DatasetItemService:")
 class DatasetItemServiceFilterDataTest {
+
+    private final DatasetItemVersionDAO versionDao = mock(DatasetItemVersionDAO.class);
+    private final DatasetService datasetService = mock(DatasetService.class);
+    private final FeatureFlags featureFlags = mock(FeatureFlags.class);
 
     private final DatasetItemServiceImpl service = new DatasetItemServiceImpl(
             mock(DatasetItemDAO.class),
-            mock(DatasetItemVersionDAO.class),
-            mock(DatasetService.class),
+            versionDao,
+            datasetService,
             mock(DatasetVersionService.class),
             mock(ExperimentDAO.class),
             mock(TraceService.class),
@@ -35,11 +50,34 @@ class DatasetItemServiceFilterDataTest {
             mock(IdGenerator.class),
             mock(SortingFactoryDatasets.class),
             mock(TransactionTemplate.class),
-            mock(FeatureFlags.class),
+            featureFlags,
             mock(DatasetVersioningMigrationService.class),
             mock(ProjectService.class),
             mock(OpikConfiguration.class),
             mock(LockService.class));
+
+    @Test
+    void authorizesAnItemAwayFromTheNonBlockingResponseThread() {
+        var idGenerator = TestIdGeneratorFactory.create();
+        var datasetId = idGenerator.generateId();
+        var itemId = idGenerator.generateId();
+        var versionId = idGenerator.generateId();
+        var workspaceId = UUID.randomUUID().toString();
+        var visibility = Visibility.PUBLIC;
+        var item = DatasetItem.builder().id(itemId).datasetId(datasetId).build();
+        when(featureFlags.isDatasetVersioningEnabled()).thenReturn(true);
+        when(versionDao.getItemById(itemId, versionId)).thenReturn(Mono.just(item).publishOn(Schedulers.parallel()));
+        when(datasetService.findById(datasetId, workspaceId, visibility)).thenAnswer(invocation -> {
+            assertThat(Schedulers.isInNonBlockingThread()).as("the dataset lookup can block").isFalse();
+            return Dataset.builder().id(datasetId).build();
+        });
+
+        assertThat(service.get(itemId, versionId)
+                .contextWrite(
+                        Context.of(RequestContext.WORKSPACE_ID, workspaceId, RequestContext.VISIBILITY, visibility))
+                .block()).isEqualTo(item);
+        verify(datasetService).findById(datasetId, workspaceId, visibility);
+    }
 
     private static final Map<String, JsonNode> ENRICHED_DATA = Map.of(
             "input", JsonUtils.getJsonNodeFromString("{\"topic\":\"Formula1\",\"lang\":\"en\"}"),

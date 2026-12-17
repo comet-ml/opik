@@ -3,12 +3,14 @@ package com.comet.opik.api.resources.v1.priv;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetItemBatch;
 import com.comet.opik.api.DatasetItemSource;
+import com.comet.opik.api.DatasetItemStreamRequest;
 import com.comet.opik.api.DatasetType;
 import com.comet.opik.api.Experiment;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.ProviderApiKey;
+import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
@@ -20,8 +22,12 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.DatasetResourceClient;
 import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.LlmProviderApiKeyResourceClient;
+import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.domain.DatasetItemDAO;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.openai.OpenaiModelName;
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -29,6 +35,7 @@ import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -43,6 +50,7 @@ import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
+import reactor.util.context.Context;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -55,6 +63,7 @@ import java.util.stream.IntStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.AppContextConfig;
+import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -99,6 +108,7 @@ class ExperimentsResourceExecuteTest {
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .runtimeInfo(wireMock.runtimeInfo())
                         .redisUrl(REDIS.getRedisURI())
+                        .customConfigs(List.of(new CustomConfig("datasetVersioningMigration.lazyEnabled", "true")))
                         .build());
     }
 
@@ -107,14 +117,18 @@ class ExperimentsResourceExecuteTest {
     private ExperimentResourceClient experimentResourceClient;
     private DatasetResourceClient datasetResourceClient;
     private LlmProviderApiKeyResourceClient llmProviderApiKeyResourceClient;
+    private TraceResourceClient traceResourceClient;
+    private DatasetItemDAO legacyItems;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, Injector injector) {
         var baseURI = TestUtils.getBaseUrl(client);
         ClientSupportUtils.config(client);
         experimentResourceClient = new ExperimentResourceClient(client, baseURI, podamFactory);
         datasetResourceClient = new DatasetResourceClient(client, baseURI);
         llmProviderApiKeyResourceClient = new LlmProviderApiKeyResourceClient(client);
+        traceResourceClient = new TraceResourceClient(client, baseURI);
+        legacyItems = injector.getInstance(DatasetItemDAO.class);
     }
 
     @Test
@@ -173,6 +187,109 @@ class ExperimentsResourceExecuteTest {
         assertThat(experiments.stream().map(Experiment::projectId).distinct().toList())
                 .singleElement()
                 .isNotNull();
+    }
+
+    @Test
+    void executePinsAnExperimentCreatedWithOnlyAHistoricalVersionHash() {
+        var workspace = newWorkspace();
+        var upstreamPath = stubUpstream();
+        createProviderApiKey(workspace, customProviderApiKey(upstreamPath));
+        var dataset = createDatasetWithOneItem(workspace);
+        var historical = datasetResourceClient.listVersions(dataset.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        datasetResourceClient.createDatasetItems(DatasetItemBatch.builder()
+                .datasetId(dataset.id())
+                .batchGroupId(UUID.randomUUID())
+                .items(List.of(DatasetItem.builder().source(DatasetItemSource.MANUAL)
+                        .data(Map.of("question", TextNode.valueOf("Newer case")))
+                        .build()))
+                .build(), workspace.name(), workspace.apiKey());
+        var latest = datasetResourceClient.listVersions(dataset.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        assertThat(latest.id()).isNotEqualTo(historical.id());
+        assertThat(latest.isLatest()).isTrue();
+        assertThat(latest.itemsTotal()).isEqualTo(2);
+
+        var response = experimentResourceClient.execute(ExperimentExecutionRequest.builder()
+                .datasetName(dataset.name())
+                .datasetId(dataset.id())
+                .versionHash(historical.versionHash())
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build(), workspace.apiKey(), workspace.name());
+
+        var experimentId = response.experiments().getFirst().experimentId();
+        assertThat(experimentResourceClient.getExperiment(experimentId, workspace.apiKey(), workspace.name())
+                .datasetVersionId()).isEqualTo(historical.id());
+        assertThat(response.totalItems()).isEqualTo(1);
+    }
+
+    @Test
+    void executeRejectsAnotherDatasetsVersionIdEvenWhenTheVersionHashMatches() {
+        var workspace = newWorkspace();
+        createProviderApiKey(workspace, customProviderApiKey(stubUpstream()));
+        var dataset = createLegacyTestSuite(workspace, "What is 2 + 2?");
+        var other = createLegacyTestSuite(workspace, "What is 5 + 5?");
+        for (var suite : List.of(dataset, other)) {
+            var streamRequest = DatasetItemStreamRequest.builder().datasetName(suite.name()).build();
+            assertThat(datasetResourceClient.streamDatasetItems(streamRequest, workspace.apiKey(), workspace.name()))
+                    .hasSize(1);
+        }
+        var version = datasetResourceClient.listVersions(dataset.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        var foreignVersion = datasetResourceClient.listVersions(other.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        assertThat(foreignVersion.id()).isNotEqualTo(version.id());
+        assertThat(foreignVersion.versionHash()).isEqualTo(version.versionHash());
+
+        var request = ExperimentExecutionRequest.builder()
+                .datasetId(dataset.id())
+                .datasetName(dataset.name())
+                .datasetVersionId(foreignVersion.id())
+                .prompts(List.of(promptVariant(CUSTOM_MODEL)))
+                .build();
+
+        try (var response = experimentResourceClient.callExecute(request, workspace.apiKey(), workspace.name())) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+        }
+        assertThat(experimentResourceClient.findExperiments(1, 10, false, workspace.apiKey(), workspace.name())
+                .content()).isEmpty();
+    }
+
+    @Test
+    void firstExecutionPinsTheMigratedVersionAndRecordsItsTraceProvenance() {
+        var workspace = newWorkspace();
+        var upstreamPath = stubUpstream();
+        createProviderApiKey(workspace, customProviderApiKey(upstreamPath));
+        var question = "What is 2 + 2?";
+        var suite = createLegacyTestSuite(workspace, question);
+        assertThat(datasetResourceClient.listVersions(suite.id(), workspace.apiKey(), workspace.name()).content())
+                .isEmpty();
+
+        var experimentName = RandomStringUtils.secure().nextAlphanumeric(20);
+        var response = experimentResourceClient.execute(ExperimentExecutionRequest.builder()
+                .datasetId(suite.id())
+                .datasetName(suite.name())
+                .prompts(List.of(promptVariant(CUSTOM_MODEL).toBuilder().experimentName(experimentName).build()))
+                .build(), workspace.apiKey(), workspace.name());
+
+        assertThat(response.totalItems()).isEqualTo(1);
+        var migrated = datasetResourceClient.listVersions(suite.id(), workspace.apiKey(), workspace.name())
+                .content().getFirst();
+        var experimentId = response.experiments().getFirst().experimentId();
+        assertThat(experimentResourceClient.getExperiment(experimentId, workspace.apiKey(), workspace.name())
+                .datasetVersionId()).isEqualTo(migrated.id());
+        assertThat(awaitUpstreamRequestBodies(upstreamPath)).singleElement()
+                .satisfies(body -> assertThat(body.path("messages").path(0).path("content").asText())
+                        .isEqualTo(question));
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            var items = experimentResourceClient.getExperimentItems(experimentName, workspace.apiKey(),
+                    workspace.name());
+            assertThat(items).singleElement().satisfies(item -> {
+                var trace = traceResourceClient.getById(item.traceId(), workspace.name(), workspace.apiKey());
+                assertThat(trace.metadata().path(TestSuiteMetadataKeys.DATASET_VERSION_HASH).asText())
+                        .isEqualTo(migrated.versionHash());
+            });
+        });
     }
 
     @ParameterizedTest
@@ -282,15 +399,16 @@ class ExperimentsResourceExecuteTest {
     private record ValidationErrors(List<String> errors) {
     }
 
-    private record Workspace(String apiKey, String name) {
+    private record Workspace(String apiKey, String name, String id) {
     }
 
     private Workspace newWorkspace() {
         var workspace = new Workspace(
                 "apiKey-" + UUID.randomUUID(),
-                "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32));
+                "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32),
+                UUID.randomUUID().toString());
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(),
-                UUID.randomUUID().toString(), USER);
+                workspace.id(), USER);
         return workspace;
     }
 
@@ -317,6 +435,21 @@ class ExperimentsResourceExecuteTest {
     }
 
     private record CreatedDataset(String name, UUID id) {
+    }
+
+    /** Seeds the legacy row through its write path because the versioned upload endpoint creates a version. */
+    private CreatedDataset createLegacyTestSuite(Workspace workspace, String question) {
+        var dataset = DatasetResourceClient.buildDataset(podamFactory).toBuilder().type(DatasetType.TEST_SUITE).build();
+        var datasetId = datasetResourceClient.createDataset(dataset, workspace.apiKey(), workspace.name());
+        var item = DatasetItem.builder()
+                .id(TestIdGeneratorFactory.create().generateId())
+                .source(DatasetItemSource.MANUAL)
+                .data(Map.of("question", TextNode.valueOf(question)))
+                .build();
+        assertThat(legacyItems.save(datasetId, List.of(item))
+                .contextWrite(Context.of(RequestContext.WORKSPACE_ID, workspace.id(), RequestContext.USER_NAME, USER))
+                .block()).isEqualTo(1L);
+        return new CreatedDataset(dataset.name(), datasetId);
     }
 
     private CreatedDataset createDatasetWithOneItem(Workspace workspace) {

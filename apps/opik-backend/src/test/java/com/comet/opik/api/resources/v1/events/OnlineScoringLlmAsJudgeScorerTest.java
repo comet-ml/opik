@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
@@ -10,6 +11,8 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge.LlmAsJudg
 import com.comet.opik.api.evaluators.LlmAsJudgeModelApi;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
+import com.comet.opik.api.events.TestSuiteEvaluation;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.resources.v1.events.tools.GetTraceSpansTool;
 import com.comet.opik.api.resources.v1.events.tools.MediaCategory;
@@ -18,6 +21,7 @@ import com.comet.opik.api.resources.v1.events.tools.ReadTool;
 import com.comet.opik.api.resources.v1.events.tools.ToolRegistry;
 import com.comet.opik.api.resources.v1.events.tools.TraceCompressor;
 import com.comet.opik.api.resources.v1.events.tools.TraceToolContext;
+import com.comet.opik.domain.AssertionVerdictOrigin;
 import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TestSuiteAssertionCounterService;
@@ -56,6 +60,7 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
@@ -1060,6 +1065,69 @@ class OnlineScoringLlmAsJudgeScorerTest {
                     .isEqualByComparingTo(String.valueOf(expectedScore)));
         }
 
+        @ParameterizedTest
+        @CsvSource({"0.2, true", ", false", "1.2, false"})
+        void onlyCompleteDecisionsVerdictsRecordEvaluationProvenance(Double secondAnswer, boolean complete) {
+            var message = asSuiteTrial(buildJevMessage("question", "answer"));
+            var probabilities = secondAnswer == null
+                    ? Map.of("q0", 0.93)
+                    : Map.of("q0", 0.93, "q1", secondAnswer);
+            when(decisionsClient.decide(any(), any())).thenReturn(Mono.just(response(probabilities)));
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(message).block();
+
+            if (complete) {
+                assertThat(captureStoredScores()).hasSize(2).allSatisfy(score -> {
+                    assertThat(score.assertionEvaluation()).isNotNull();
+                    assertThat(score.assertionEvaluation().origin()).isEqualTo(AssertionVerdictOrigin.EVALUATED);
+                    assertThat(score.assertionEvaluation().context()).isEqualTo(message.evaluation());
+                    assertThat(score.assertionEvaluation().fingerprint()).isNotBlank();
+                });
+            } else {
+                assertThat(captureStoredScores()).singleElement().satisfies(score -> {
+                    assertThat(score.name()).isEqualTo("answer_relevant");
+                    assertThat(score.assertionEvaluation()).isNull();
+                });
+            }
+        }
+
+        @Test
+        void decisionsFingerprintTracksTheReportedModelVersionAcrossTrials() {
+            var response = response(Map.of("q0", 0.93, "q1", 0.2));
+            when(decisionsClient.decide(any(), any())).thenReturn(Mono.just(response), Mono.just(response),
+                    Mono.just(response.toBuilder().model("typesafe/jev-new-version").build()));
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "first answer"))).block();
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "second answer"))).block();
+            scorer.doScore(asSuiteTrial(buildJevMessage("question", "third answer"))).block();
+
+            var batches = ArgumentCaptor.<List<FeedbackScoreBatchItem>>captor();
+            verify(feedbackScoreService, times(3)).scoreBatchOfTraces(batches.capture());
+            var fingerprints = batches.getAllValues().stream()
+                    .map(scores -> scores.getFirst().assertionEvaluation().fingerprint())
+                    .toList();
+            assertThat(fingerprints.get(0)).isEqualTo(fingerprints.get(1)).isNotEqualTo(fingerprints.get(2));
+        }
+
+        private TraceToScoreLlmAsJudge asSuiteTrial(TraceToScoreLlmAsJudge message) {
+            var versionId = UUID.randomUUID();
+            var experimentId = UUID.randomUUID();
+            var evaluation = TestSuiteEvaluation.builder()
+                    .trial(TestSuiteTrial.builder().experimentId(experimentId)
+                            .datasetItemId(UUID.randomUUID()).versionId(versionId)
+                            .policy(ExecutionPolicy.DEFAULT).build())
+                    .versionId(versionId)
+                    .expectedAssertions(List.of("answer_correct", "answer_relevant"))
+                    .build();
+            return message.toBuilder()
+                    .experimentId(experimentId)
+                    .categoryName(TestSuiteAssertionSampler.SUITE_ASSERTION_CATEGORY)
+                    .evaluation(evaluation)
+                    .build();
+        }
+
         @Test
         void missingAnswerDropsOnlyThatScore() {
             var message = buildJevMessage("question", "answer");
@@ -1334,6 +1402,41 @@ class OnlineScoringLlmAsJudgeScorerTest {
             ArgumentCaptor<LlmAsJudgeModelParameters> captor = ArgumentCaptor.forClass(LlmAsJudgeModelParameters.class);
             verify(aiProxyService, times(times)).scoreTrace(any(), captor.capture(), any());
             return captor.getAllValues().stream().map(LlmAsJudgeModelParameters::name).toList();
+        }
+
+        @Test
+        void recognizesACompleteBooleanVerdictInsideAFencedResponse() {
+            var message = suiteMessage(List.of());
+            var versionId = UUID.randomUUID();
+            var context = TestSuiteEvaluation.builder()
+                    .trial(TestSuiteTrial.builder().experimentId(message.experimentId())
+                            .datasetItemId(UUID.randomUUID()).versionId(versionId)
+                            .policy(ExecutionPolicy.DEFAULT).build())
+                    .versionId(versionId)
+                    .expectedAssertions(List.of("Is polite", "Is short"))
+                    .build();
+            stubJudgeRouting();
+            when(llmProviderFactory.getResolvedModelInfo("judge-a"))
+                    .thenReturn(new LlmProviderFactory.ResolvedModelInfo("judge-a", "openai"));
+            when(aiProxyService.scoreTrace(any(), any(), any())).thenReturn(ChatResponse.builder()
+                    .aiMessage(AiMessage.aiMessage("Here is the result:\n```json\n%s```".formatted(SUITE_RESPONSE)))
+                    .finishReason(FinishReason.STOP)
+                    .build());
+            when(feedbackScoreService.scoreBatchOfTraces(any())).thenReturn(Mono.empty());
+            when(testSuiteAssertionCounterService.decrementAndFinishIfComplete(any(), any())).thenReturn(Mono.empty());
+
+            scorer.doScore(message.toBuilder().evaluation(context).build()).block();
+
+            var captured = ArgumentCaptor.<List<FeedbackScoreBatchItem>>captor();
+            verify(feedbackScoreService).scoreBatchOfTraces(captured.capture());
+            assertThat(captured.getValue()).hasSize(2).allSatisfy(score -> {
+                assertThat(score.assertionEvaluation().origin()).isEqualTo(AssertionVerdictOrigin.EVALUATED);
+                assertThat(score.assertionEvaluation().context()).isEqualTo(context);
+                var serializedScore = JsonUtils.valueToTree(score);
+                assertThat(serializedScore.path("name").asText()).isEqualTo(score.name());
+                assertThat(serializedScore.has("assertion_evaluation")).isFalse();
+                assertThat(serializedScore.has("assertionEvaluation")).isFalse();
+            });
         }
 
         @Test

@@ -27,6 +27,7 @@ public record ExperimentItemToProcess(
         List<OpikPromptEntry> opikPrompts,
         Boolean testSuite,
         List<UUID> selectedRuleIds,
+        @Nullable TestSuiteTrial trial,
         @Nullable String organizationId) implements OrganizationScopedMessage {
 
     /**

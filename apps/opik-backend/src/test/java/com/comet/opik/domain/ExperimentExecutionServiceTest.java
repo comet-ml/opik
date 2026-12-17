@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.client.RedisException;
@@ -66,6 +67,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -131,7 +133,9 @@ class ExperimentExecutionServiceTest {
 
         lenient().when(lockService.bestEffortLock(any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(1));
-        lenient().when(featureFlags.isDatasetVersioningEnabled()).thenReturn(true);
+        lenient().when(featureFlags.isDatasetVersioningEnabled()).thenReturn(false);
+        lenient().when(datasetItemService.ensureDatasetMigrated(any(UUID.class), any()))
+                .thenReturn(Mono.empty());
         lenient().when(itemPublisher.publish(any(), any(), any())).thenReturn(Mono.empty());
         lenient().when(itemPublisher.startTrackingRun(any(), anyBoolean())).thenReturn(Mono.empty());
         // An empty queue, so only the tests that fill it see the run refused.
@@ -181,7 +185,11 @@ class ExperimentExecutionServiceTest {
 
     private void stubDatasetType(DatasetType type) {
         lenient().when(datasetService.findById(any(UUID.class), any(), any()))
-                .thenReturn(Dataset.builder().id(UUID.randomUUID()).name("test-dataset").type(type).build());
+                .thenAnswer(invocation -> Dataset.builder()
+                        .id(invocation.getArgument(0))
+                        .name("test-dataset")
+                        .type(type)
+                        .build());
     }
 
     private void stubDatasetItems(List<DatasetItem> items) {
@@ -613,6 +621,8 @@ class ExperimentExecutionServiceTest {
 
             var versionPolicy = new ExecutionPolicy(3, 1);
             var version = DatasetVersion.builder()
+                    .id(UUID.randomUUID())
+                    .versionHash("latest-version")
                     .executionPolicy(versionPolicy)
                     .build();
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID))
@@ -643,6 +653,8 @@ class ExperimentExecutionServiceTest {
 
             var versionPolicy = new ExecutionPolicy(3, 1);
             var version = DatasetVersion.builder()
+                    .id(UUID.randomUUID())
+                    .versionHash("latest-version")
                     .executionPolicy(versionPolicy)
                     .build();
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID))
@@ -726,6 +738,8 @@ class ExperimentExecutionServiceTest {
 
             var versionPolicy = new ExecutionPolicy(2, 1);
             var version = DatasetVersion.builder()
+                    .id(versionId)
+                    .versionHash(versionHash)
                     .executionPolicy(versionPolicy)
                     .build();
             when(datasetVersionService.resolveVersionId(WORKSPACE_ID, datasetId, versionHash))
@@ -1549,9 +1563,11 @@ class ExperimentExecutionServiceTest {
         @SuppressWarnings("unchecked")
         void createAndExecutePutsTheResolvedVersionOnEveryMessage() {
             var datasetId = UUID.randomUUID();
+            when(featureFlags.isDatasetVersioningEnabled()).thenReturn(true);
             stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID))
                     .thenReturn(Optional.of(DatasetVersion.builder()
+                            .id(UUID.randomUUID())
                             .versionHash("the-latest-hash")
                             .executionPolicy(new ExecutionPolicy(1, 1))
                             .build()));
@@ -1578,9 +1594,11 @@ class ExperimentExecutionServiceTest {
         @Test
         void createAndExecuteStreamsTheVersionItTookThePolicyFrom() {
             var datasetId = UUID.randomUUID();
+            when(featureFlags.isDatasetVersioningEnabled()).thenReturn(true);
             stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID))
                     .thenReturn(Optional.of(DatasetVersion.builder()
+                            .id(UUID.randomUUID())
                             .versionHash("the-latest-hash")
                             .executionPolicy(new ExecutionPolicy(1, 1))
                             .build()));
@@ -1593,6 +1611,10 @@ class ExperimentExecutionServiceTest {
                     .datasetId(datasetId)
                     .prompts(List.of(buildPrompt("gpt-4", "Hello")))
                     .build());
+
+            InOrder order = inOrder(datasetItemService, datasetVersionService);
+            order.verify(datasetItemService).ensureDatasetMigrated(datasetId, WORKSPACE_ID);
+            order.verify(datasetVersionService).getLatestVersion(datasetId, WORKSPACE_ID);
 
             var captor = ArgumentCaptor.forClass(DatasetItemStreamRequest.class);
             verify(datasetItemService, atLeastOnce()).getItems(captor.capture(), any());
@@ -1609,7 +1631,8 @@ class ExperimentExecutionServiceTest {
             when(datasetVersionService.resolveVersionId(WORKSPACE_ID, datasetId, "pinned-hash"))
                     .thenReturn(versionId);
             when(datasetVersionService.getVersionById(WORKSPACE_ID, datasetId, versionId))
-                    .thenReturn(DatasetVersion.builder().executionPolicy(new ExecutionPolicy(1, 1)).build());
+                    .thenReturn(DatasetVersion.builder().id(versionId).versionHash("pinned-hash")
+                            .executionPolicy(new ExecutionPolicy(1, 1)).build());
             when(idGenerator.generateId()).thenReturn(UUID.randomUUID());
             stubExperimentCreate();
             stubFinishExperiments();
@@ -1627,6 +1650,7 @@ class ExperimentExecutionServiceTest {
                     .isNotEmpty()
                     .allSatisfy(streamed -> assertThat(streamed.datasetVersion()).isEqualTo("pinned-hash"));
             verify(datasetVersionService, never()).getLatestVersion(any(UUID.class), any());
+            verify(datasetItemService, never()).ensureDatasetMigrated(any(UUID.class), any());
         }
 
         // Reading items by hash goes to the versioned table ahead of the flag the rest of that read
@@ -1658,29 +1682,31 @@ class ExperimentExecutionServiceTest {
                     .as("the items must come from the legacy read, not the version")
                     .isNotEmpty()
                     .allSatisfy(streamed -> assertThat(streamed.datasetVersion()).isNull());
+            verify(datasetItemService, never()).ensureDatasetMigrated(any(UUID.class), any());
         }
 
-        // A dataset with no versions at all has nothing to pin to, and streams live as it always did.
         @Test
-        void createAndExecuteStreamsLiveWhenTheDatasetHasNoVersion() {
+        void createAndExecuteRejectsAVersionedRunWithoutAVersionToPin() {
             var datasetId = UUID.randomUUID();
-            stubDatasetItems(List.of(buildDatasetItem(UUID.randomUUID(), null)));
+            when(featureFlags.isDatasetVersioningEnabled()).thenReturn(true);
+            lenient().when(datasetItemService.getItems(any(DatasetItemStreamRequest.class), any()))
+                    .thenReturn(Flux.just(buildDatasetItem(UUID.randomUUID(), null)));
             when(datasetVersionService.getLatestVersion(datasetId, WORKSPACE_ID)).thenReturn(Optional.empty());
-            when(idGenerator.generateId()).thenReturn(UUID.randomUUID());
+            lenient().when(idGenerator.generateId()).thenReturn(UUID.randomUUID());
             stubExperimentCreate();
             stubFinishExperiments();
 
-            executeRequest(ExperimentExecutionRequest.builder()
+            var request = ExperimentExecutionRequest.builder()
                     .datasetName("test-dataset")
                     .datasetId(datasetId)
                     .prompts(List.of(buildPrompt("gpt-4", "Hello")))
-                    .build());
+                    .build();
 
-            var captor = ArgumentCaptor.forClass(DatasetItemStreamRequest.class);
-            verify(datasetItemService, atLeastOnce()).getItems(captor.capture(), any());
-            assertThat(captor.getAllValues().stream().filter(request -> !isEmptinessCheck(request)).toList())
-                    .isNotEmpty()
-                    .allSatisfy(streamed -> assertThat(streamed.datasetVersion()).isNull());
+            assertThatThrownBy(() -> executeRequest(request))
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("has no version to pin");
+            verify(experimentService, never()).create(any(Experiment.class));
+            verify(itemPublisher, never()).publish(any(UUID.class), any(), any());
         }
 
         private ExperimentExecutionRequest buildRequest(List<UUID> selectedRuleIds, String filters) {

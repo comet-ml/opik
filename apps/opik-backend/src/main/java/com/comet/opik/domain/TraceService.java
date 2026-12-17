@@ -18,6 +18,7 @@ import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.IdentifierMismatchException;
+import com.comet.opik.api.events.TestSuiteTrial;
 import com.comet.opik.api.events.TraceCostIntelligenceChanged;
 import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.events.TracesDeleted;
@@ -81,6 +82,8 @@ public interface TraceService {
     String PROJECT_NAME_AND_WORKSPACE_NAME_MISMATCH = "Project name and workspace name do not match the existing trace";
 
     Mono<UUID> create(Trace trace);
+
+    Mono<UUID> createForTrial(Trace trace, TestSuiteTrial trial);
 
     /**
      * Creates the trace in a project the caller already resolved, for callers that store many traces of one project.
@@ -191,13 +194,18 @@ class TraceServiceImpl implements TraceService {
     @Override
     @WithSpan
     public Mono<UUID> create(@NonNull Trace trace) {
+        return createForTrial(trace, null);
+    }
+
+    @Override
+    public Mono<UUID> createForTrial(@NonNull Trace trace, TestSuiteTrial trial) {
 
         String projectName = WorkspaceUtils.getProjectName(trace.projectName());
         UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
 
         return idGenerator.validateIdAsync(id, TRACE_KEY)
                 .then(Mono.defer(() -> projectService.getOrCreate(projectName)))
-                .flatMap(project -> createInProject(trace, id, ProjectIdName.from(project)));
+                .flatMap(project -> createInProject(trace, id, ProjectIdName.from(project), trial));
     }
 
     @Override
@@ -206,10 +214,10 @@ class TraceServiceImpl implements TraceService {
         UUID id = trace.id() == null ? idGenerator.generateId() : trace.id();
 
         return idGenerator.validateIdAsync(id, TRACE_KEY)
-                .then(Mono.defer(() -> createInProject(trace, id, project)));
+                .then(Mono.defer(() -> createInProject(trace, id, project, null)));
     }
 
-    private Mono<UUID> createInProject(Trace trace, UUID id, ProjectIdName project) {
+    private Mono<UUID> createInProject(Trace trace, UUID id, ProjectIdName project, TestSuiteTrial trial) {
         String projectName = WorkspaceUtils.getProjectName(trace.projectName());
 
         return Mono.deferContextual(ctx -> {
@@ -230,6 +238,7 @@ class TraceServiceImpl implements TraceService {
                                         .projectName(projectName).build();
                                 eventBus.post(TracesCreated.builder()
                                         .traces(List.of(savedTrace))
+                                        .testSuiteTrial(trial)
                                         .workspaceId(workspaceId)
                                         .userName(userName)
                                         .workspaceName(workspaceName)

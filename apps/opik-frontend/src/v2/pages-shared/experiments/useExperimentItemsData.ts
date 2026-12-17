@@ -17,7 +17,9 @@ import {
   EXPERIMENT_ITEM_OUTPUT_PREFIX,
   EXPERIMENT_ITEM_DATASET_PREFIX,
 } from "@/constants/experiments";
-import useCompareExperimentsList from "@/api/datasets/useCompareExperimentsList";
+import useCompareExperimentsList, {
+  ExperimentPairRequest,
+} from "@/api/datasets/useCompareExperimentsList";
 import useCompareExperimentsColumns from "@/api/datasets/useCompareExperimentsColumns";
 import useExperimentsFeedbackScoresNames from "@/api/datasets/useExperimentsFeedbackScoresNames";
 import useExperimentItemsStatistic from "@/api/datasets/useExperimentItemsStatistic";
@@ -30,6 +32,8 @@ type UseExperimentItemsDataParams = {
   workspaceName: string;
   datasetId: string;
   experimentsIds: string[];
+  pair?: ExperimentPairRequest;
+  enabled?: boolean;
   filters: Filter[];
   sorting: ColumnSort[];
   search: string;
@@ -44,6 +48,8 @@ const useExperimentItemsData = ({
   workspaceName,
   datasetId,
   experimentsIds,
+  pair,
+  enabled = true,
   filters,
   sorting,
   search,
@@ -53,12 +59,13 @@ const useExperimentItemsData = ({
   setSelectedColumns,
   dynamicColumnsKey,
 }: UseExperimentItemsDataParams) => {
-  const { data, isPending, isPlaceholderData, isFetching } =
+  const { data, error, isPending, isPlaceholderData, isFetching } =
     useCompareExperimentsList(
       {
         workspaceName,
         datasetId,
         experimentsIds,
+        pair,
         filters,
         sorting,
         search,
@@ -67,7 +74,8 @@ const useExperimentItemsData = ({
         size,
       },
       {
-        placeholderData: keepPreviousData,
+        enabled,
+        placeholderData: enabled && !pair ? keepPreviousData : undefined,
         refetchInterval: REFETCH_INTERVAL,
       },
     );
@@ -77,6 +85,7 @@ const useExperimentItemsData = ({
       workspaceName,
       datasetId,
       experimentsIds,
+      pair,
       filters,
       sorting,
       search,
@@ -101,7 +110,8 @@ const useExperimentItemsData = ({
         experimentsIds,
       },
       {
-        placeholderData: keepPreviousData,
+        enabled,
+        placeholderData: enabled && !pair ? keepPreviousData : undefined,
         refetchInterval: REFETCH_INTERVAL,
       },
     );
@@ -112,7 +122,8 @@ const useExperimentItemsData = ({
         experimentsIds,
       },
       {
-        placeholderData: keepPreviousData,
+        enabled,
+        placeholderData: enabled && !pair ? keepPreviousData : undefined,
         refetchInterval: REFETCH_INTERVAL,
       },
     );
@@ -124,6 +135,7 @@ const useExperimentItemsData = ({
       filters,
     },
     {
+      enabled: enabled && !pair,
       placeholderData: keepPreviousData,
       refetchInterval: REFETCH_INTERVAL,
     },
@@ -191,8 +203,10 @@ const useExperimentItemsData = ({
   return {
     rows,
     total,
+    counts: isPlaceholderData || error ? undefined : data?.counts,
+    error,
     sortableColumns,
-    columnsStatistic,
+    columnsStatistic: pair ? [] : columnsStatistic,
     dynamicDatasetColumns,
     dynamicOutputColumns,
     dynamicScoresColumns,

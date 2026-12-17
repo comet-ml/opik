@@ -86,10 +86,10 @@ const DataTablePagination = ({
   }, [maxSize, size, sizeChange]);
 
   useEffect(() => {
-    if (page !== 1 && (page - 1) * size > total) {
+    if (!isLoadingTotal && page !== 1 && (page - 1) * size > total) {
       pageChange(1);
     }
-  }, [total, page, size, pageChange]);
+  }, [isLoadingTotal, total, page, size, pageChange]);
 
   if (total === 0) {
     return null;

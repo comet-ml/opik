@@ -54,6 +54,7 @@ const CompareExperimentsPage: React.FunctionComponent = () => {
   const {
     data: projectExperimentsData,
     isLoading: isProjectScopeLoading,
+    isPlaceholderData: isProjectScopePlaceholder,
     isError: isProjectScopeError,
   } = useExperimentsList(
     {
@@ -144,6 +145,7 @@ const CompareExperimentsPage: React.FunctionComponent = () => {
             experimentsIds={experimentsIds}
             experiments={memorizedExperiments}
             isTestSuite={isTestSuite}
+            isLoadingExperiments={isPending || isProjectScopePlaceholder}
           />
         </TabsContent>
         {availableTabs.includes(EXPERIMENT_TAB.insights) && (

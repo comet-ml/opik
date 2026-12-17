@@ -35,52 +35,55 @@ public class ExperimentItemProcessor {
     }
 
     public Mono<Void> process(@NonNull ExperimentItemToProcess message) {
-        return datasetItemService.get(message.datasetItemId())
-                .flatMap(datasetItem -> {
-                    var prompt = message.prompt();
-                    var templateContext = messageRenderer.buildTemplateContext(datasetItem);
-                    var renderedMessages = messageRenderer.renderMessages(prompt.messages(), templateContext);
+        var item = message.trial() == null
+                ? datasetItemService.get(message.datasetItemId())
+                : datasetItemService.get(message.datasetItemId(), message.trial().versionId());
+        return item.flatMap(datasetItem -> {
+            var prompt = message.prompt();
+            var templateContext = messageRenderer.buildTemplateContext(datasetItem);
+            var renderedMessages = messageRenderer.renderMessages(prompt.messages(), templateContext);
 
-                    return Mono.fromCallable(() -> {
-                        Instant startTime = Instant.now();
-                        try {
-                            var chatRequest = messageRenderer.buildChatCompletionRequest(prompt, renderedMessages);
-                            var response = chatCompletionService.create(chatRequest, message.workspaceId());
-                            return new LlmCallResult(response, null, null, startTime, Instant.now());
-                        } catch (Exception e) {
-                            // Do not include e.getMessage() in the log: provider exceptions can echo
-                            // request/response bodies (tokens, API keys, raw user input). The full
-                            // message is still persisted to the trace's errorInfo for in-product
-                            // debugging where workspace ACLs apply.
-                            log.error(
-                                    "LLM call failed for experiment '{}', dataset item '{}' (exception '{}'); persisting trace with error info",
-                                    message.experimentId(), datasetItem.id(), e.getClass().getName(),
-                                    ProviderFailures.redacted(e));
-                            return new LlmCallResult(null, e.getClass().getSimpleName(), e.getMessage(),
-                                    startTime, Instant.now());
-                        }
-                    })
-                            .subscribeOn(Schedulers.boundedElastic())
-                            .flatMap(result -> tracePersistence.persistTraceSpanAndItem(
-                                    PersistenceContext.builder()
-                                            .traceId(idGenerator.generateId())
-                                            .projectName(message.projectName())
-                                            .prompt(prompt)
-                                            .renderedMessages(renderedMessages)
-                                            .llmResponse(result.response())
-                                            .errorType(result.errorType())
-                                            .errorMessage(result.errorMessage())
-                                            .startTime(result.startTime())
-                                            .endTime(result.endTime())
-                                            .experimentId(message.experimentId())
-                                            .datasetId(message.datasetId())
-                                            .versionHash(message.versionHash())
-                                            .datasetItemId(datasetItem.id())
-                                            .datasetItemData(datasetItem.data())
-                                            .opikPrompts(message.opikPrompts())
-                                            .testSuite(message.isTestSuite())
-                                            .selectedRuleIds(message.selectedRuleIds())
-                                            .build()));
-                });
+            return Mono.fromCallable(() -> {
+                Instant startTime = Instant.now();
+                try {
+                    var chatRequest = messageRenderer.buildChatCompletionRequest(prompt, renderedMessages);
+                    var response = chatCompletionService.create(chatRequest, message.workspaceId());
+                    return new LlmCallResult(response, null, null, startTime, Instant.now());
+                } catch (Exception e) {
+                    // Do not include e.getMessage() in the log: provider exceptions can echo
+                    // request/response bodies (tokens, API keys, raw user input). The full
+                    // message is still persisted to the trace's errorInfo for in-product
+                    // debugging where workspace ACLs apply.
+                    log.error(
+                            "LLM call failed for experiment '{}', dataset item '{}' (exception '{}'); persisting trace with error info",
+                            message.experimentId(), datasetItem.id(), e.getClass().getName(),
+                            ProviderFailures.redacted(e));
+                    return new LlmCallResult(null, e.getClass().getSimpleName(), e.getMessage(),
+                            startTime, Instant.now());
+                }
+            })
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .flatMap(result -> tracePersistence.persistTraceSpanAndItem(
+                            PersistenceContext.builder()
+                                    .traceId(idGenerator.generateId())
+                                    .projectName(message.projectName())
+                                    .prompt(prompt)
+                                    .renderedMessages(renderedMessages)
+                                    .llmResponse(result.response())
+                                    .errorType(result.errorType())
+                                    .errorMessage(result.errorMessage())
+                                    .startTime(result.startTime())
+                                    .endTime(result.endTime())
+                                    .experimentId(message.experimentId())
+                                    .datasetId(message.datasetId())
+                                    .versionHash(message.versionHash())
+                                    .datasetItemId(datasetItem.id())
+                                    .datasetItemData(datasetItem.data())
+                                    .opikPrompts(message.opikPrompts())
+                                    .testSuite(message.isTestSuite())
+                                    .trial(message.trial())
+                                    .selectedRuleIds(message.selectedRuleIds())
+                                    .build()));
+        });
     }
 }
