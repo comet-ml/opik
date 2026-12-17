@@ -12,9 +12,37 @@ Metrics give a score to each output when a benchmark runs. This page shows how t
   Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project.
 </Note>
 
+- [With your coding assistant](#with-your-coding-assistant)
+- [In the Opik UI](#in-the-opik-ui)
 - [Score agent trajectories](#score-agent-trajectories)
 - [Compute experiment-level scores](#compute-experiment-level-scores)
 - [Add scores to an existing experiment](#add-scores-to-an-existing-experiment)
+
+## With your coding assistant
+
+Your coding assistant can write the metrics that score your agent, with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then write a metric that scores the trajectory of this agent: the tools it calls, in which order, and the steps it takes before it answers. Run my agent on the my-agent-benchmark Opik dataset with this metric, and show me the items with the lowest scores.
+```
+
+## In the Opik UI
+
+To add scores to an experiment that has already run:
+
+1. Open the experiment, then click **Evaluate**.
+2. In the **Run online evaluation rules** dialog, select the LLM judges to run on the traces of the experiment. To add a judge, click **+ Create a new rule**.
+3. Click **Evaluate traces**.
+
+To score the trajectory of your agent, create an LLM judge from the **Tool correctness** or **Task completion** template. See [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics#in-the-opik-ui).
+
+To give a score yourself, open an item of the experiment. In the **Feedback scores** section, click **Your scores** and enter the score.
+
+You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Which items in my last experiment have the lowest tool correctness score, and which tool calls did the agent get wrong?
+```
 
 ## Score agent trajectories
 

@@ -15,7 +15,38 @@ The example is a support assistant that should stay within its scope. The judge 
 In Opik 2.0, datasets and experiments are project-scoped. The project you pass when you create the dataset decides where the experiment's traces go, so this guide passes `project_name` everywhere.
 </Note>
 
-## Prerequisites
+## With your coding assistant
+
+Your coding assistant can write the judge, save its prompt in the Prompt Library and run it on your agent, with the Opik skills and the [Opik MCP server](/mcp-server). It uses the code on this page as its reference. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then write a custom LLM judge for this agent that scores from 0 to 1 if each reply stays on support topics. Save the judge prompt in the Opik Prompt Library, run my agent on an Opik dataset with the judge, and show me the replies with the lowest scores.
+```
+
+## In the Opik UI
+
+In the UI, an LLM judge is an online evaluation rule. The same judge can score your experiments and your production traces:
+
+1. Click **Online evaluation** in the **Production** section of the sidebar.
+2. Click **+ Evaluator**, then select **LLM-as-a-Judge**.
+3. Enter a **Name**. Under **Scope**, select **Traces**, then select the traces to score: **production traces**, **experiment traces** or **all traces**.
+4. Under **Prompt**, select a template, or select **Start blank**. Write the **Instructions** for the judge, and select the **Data to judge**.
+5. Under **Score configuration**, set the **Main score**, for example a number from 0 to 1.
+6. Click **Create evaluator**.
+
+To use the judge in a benchmark, select it under **Select metrics** in the Prompt playground, or click **Evaluate** on an experiment. See [Run a benchmark](/evaluation/run-benchmark#in-the-opik-ui).
+
+You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Write the instructions for an LLM judge that scores from 0 to 1 if each reply of my support agent stays on support topics.
+```
+
+## With the SDK
+
+The steps below write the judge in Python, save its prompt in the Prompt Library, run it on an application and compare it with human scores.
+
+### Prerequisites
 
 - Python 3.10 or later.
 - An Opik account and an API key. Run `opik configure` once to store them.

@@ -13,6 +13,7 @@ A benchmark runs your agent on each item of a dataset and scores each output wit
 </Note>
 
 - [With your coding assistant](#with-your-coding-assistant)
+- [In the Opik UI](#in-the-opik-ui)
 - [Run an experiment](#run-an-experiment)
 - [Map data to metric arguments](#map-data-to-metric-arguments)
 - [Customize the evaluation task](#customize-the-evaluation-task)
@@ -26,6 +27,27 @@ Your coding assistant can run the benchmark for you, with the Opik skills and th
 
 ```text title="Prompt" wordWrap
 If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then evaluate my agent on the qa-regression Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
+```
+
+## In the Opik UI
+
+To benchmark a prompt on a dataset, use the Prompt playground:
+
+1. Click **Prompt playground** in the **Development** section of the sidebar.
+2. Click **Run experiment**, then select **Dataset**.
+3. Click **Select dataset** and select your dataset.
+4. Click **Select metrics** and select the metrics. To add a metric, click **+ New metric** and write an LLM judge. See [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics#in-the-opik-ui).
+5. Click **Run**.
+6. When the run is complete, click **View experiment** to see the score of each item.
+
+You can also open a dataset and click the **Run in** icon, then select **Open in Playground**.
+
+To run your agent and not a prompt, use your coding assistant or the SDK.
+
+You can also ask [Ollie](/ollie) about the results. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Compare the last two experiments on my my-agent-benchmark dataset, and show me the items where the score dropped the most.
 ```
 
 ## Run an experiment
