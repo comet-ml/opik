@@ -36,6 +36,7 @@ def aggregate(
         }
 
         text_chunks: List[str] = []
+        refusal_chunks: List[str] = []
         reasoning_chunks: List[str] = []
         tool_calls = _streamed_tool_calls.StreamedToolCalls()
 
@@ -51,6 +52,13 @@ def aggregate(
 
                 if delta.content:
                     text_chunks.append(delta.content)
+
+                # A refusal streams in `delta.refusal`, not `delta.content`;
+                # keep the fragments so the trace does not record an empty
+                # assistant message for a declined request.
+                refusal = getattr(delta, "refusal", None)
+                if isinstance(refusal, str) and refusal:
+                    refusal_chunks.append(refusal)
 
                 # Older SDK versions have no `reasoning` field on the delta.
                 reasoning = getattr(delta, "reasoning", None)
@@ -73,6 +81,14 @@ def aggregate(
                 aggregated_response["usage"] = chunk.usage.model_dump()
 
         aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
+        if refusal_chunks:
+            aggregated_response["choices"][0]["message"]["refusal"] = "".join(
+                refusal_chunks
+            )
+            if not text_chunks:
+                # Match the non-streamed shape: `content: null` for a
+                # refusal-only message.
+                aggregated_response["choices"][0]["message"]["content"] = None
         if reasoning_chunks:
             aggregated_response["choices"][0]["message"]["reasoning"] = "".join(
                 reasoning_chunks
