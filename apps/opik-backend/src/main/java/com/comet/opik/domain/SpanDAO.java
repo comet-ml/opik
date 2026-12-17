@@ -33,6 +33,7 @@ import com.comet.opik.utils.TruncationUtils;
 import com.comet.opik.utils.UsageUtils;
 import com.comet.opik.utils.WeeklyPartitions;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -3773,10 +3774,15 @@ public class SpanDAO {
 
     private static JsonNode pricingMetadataOf(Row row) {
         var metadata = JsonUtils.createObjectNode();
-        Stream.of("model", "cost").forEach(field -> Optional.ofNullable(row.get("metadata_" + field, String.class))
-                .filter(StringUtils::isNotBlank)
-                .ifPresent(raw -> metadata.set(field, JsonUtils.getJsonNodeFromString(raw))));
+        putRawJson(metadata, "model", row.get("metadata_model", String.class));
+        putRawJson(metadata, "cost", row.get("metadata_cost", String.class));
         return metadata;
+    }
+
+    private static void putRawJson(ObjectNode node, String field, @Nullable String raw) {
+        if (StringUtils.isNotBlank(raw)) {
+            node.set(field, JsonUtils.getJsonNodeFromString(raw));
+        }
     }
 
     // A stored 0 is a missing price, except one the organization's rows priced: that span is free
