@@ -181,11 +181,7 @@ public class OpenTelemetryMapper {
     private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
     private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
 
-    /**
-     * Metadata keys holding the span's own OpenTelemetry trace and span ids, as lowercase hex like the ids of
-     * {@link OpenTelemetryLinksMapper}. The Opik ids derive from them one way, so these keys are how a user finds a
-     * trace or span by the id their OTel tooling shows: the trace and span search covers metadata.
-     */
+    // Opik ids derive from the OTel ids one way, so search finds a trace or span by its OTel id through these keys
     static final String OTEL_TRACE_ID_METADATA_KEY = "otel.trace_id";
     static final String OTEL_SPAN_ID_METADATA_KEY = "otel.span_id";
 
@@ -220,12 +216,6 @@ public class OpenTelemetryMapper {
                 explicitMetadataKeys(attributes), null, null);
     }
 
-    /**
-     * @param otelTraceId the span's OTel trace id as lowercase hex, stored under {@link #OTEL_TRACE_ID_METADATA_KEY};
-     *                    null to store none
-     * @param otelSpanId  the span's OTel span id as lowercase hex, stored under {@link #OTEL_SPAN_ID_METADATA_KEY};
-     *                    null to store none
-     */
     private static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links,
             Set<String> explicitMetadataKeys, String otelTraceId, String otelSpanId) {
