@@ -322,9 +322,17 @@ Opik caches the keys from your JWKS endpoint to improve performance:
 
 If a signing key is compromised, don't wait for the next scheduled refresh:
 
-1. Remove the key from your JWKS.
-2. In **Admin Dashboard** > **Authentication**, click **Refresh keys** under the JWKS URI. You must be an organization admin.
-3. Check that the compromised key's ID isn't in the list of accepted key IDs. If it is, your JWKS endpoint may be behind a cache that still serves the old version: check what it returns, then refresh again.
+<Steps>
+  <Step title="Remove the key">
+    Stop publishing the compromised key in your JWKS.
+  </Step>
+  <Step title="Refresh the keys">
+    In **Admin Dashboard** > **Authentication**, click **Refresh keys** under the JWKS URI. You must be an organization admin.
+  </Step>
+  <Step title="Check that the key is gone">
+    The compromised key's ID shouldn't be in the list of accepted key IDs. If it is, your JWKS endpoint may be behind a cache that still serves the old version: check what it returns, then refresh again.
+  </Step>
+</Steps>
 
 You can also refresh through the REST API, for example when the UI is unavailable:
 
