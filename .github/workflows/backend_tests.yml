@@ -70,8 +70,93 @@ jobs:
                 TIMES_DIR: ${{ runner.temp }}/class-times
               run: ../../.github/scripts/discover-backend-tests.sh
 
+    # After a pom.xml change the exact key of the Maven cache below misses, and every test group would download the
+    # new artifacts from Maven Central at the same time, which gets the runners rate limited. This job downloads them
+    # once, and the groups add only those files to the cache they restore. It cannot stop the tests: a group that
+    # gets no files downloads what it misses, as before.
+    resolve-new-maven-dependencies:
+        name: Download new Maven dependencies
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        outputs:
+          has_files: ${{ steps.new-files.outputs.has_files }}
+        defaults:
+          run:
+            working-directory: apps/opik-backend/
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                fetch-depth: 1
+                persist-credentials: false
+
+            - name: Set up JDK 25
+              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+              with:
+                java-version: '25'
+                distribution: 'corretto'
+
+            # Same key as the test groups below
+            - name: Read the Maven version
+              id: maven
+              shell: bash
+              run: |
+                version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
+                echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+
+            - name: Look up the Maven repository of the tests
+              id: lookup
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
+                lookup-only: true
+
+            - name: Restore the last Maven repository of the tests
+              if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                path: ~/.m2/repository
+                key: ${{ steps.lookup.outputs.cache-primary-key }}
+                restore-keys: |
+                  backend-tests-maven-v1-${{ runner.os }}-
+
+            # test-compile uses the plugins of the tests, so only the new dependencies are downloaded. A failure only
+            # leaves fewer files for the groups.
+            - name: Download the new dependencies
+              id: new-files
+              if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
+              shell: bash
+              run: |
+                # File lists, not times: Maven gives a downloaded file the date of the server copy.
+                # A *.lastUpdated file records a failed download, and would stop the groups from trying again.
+                export LC_ALL=C
+                list_files() { (mkdir -p ~/.m2/repository && cd ~/.m2/repository && find . -type f ! -name '*.lastUpdated' | sort); }
+                list_files > "$RUNNER_TEMP/files-before.txt"
+                if ! mvn -B -ntp test-compile -Dspotless.skip=true -Dresolve.skip=true; then
+                  echo "::warning::test-compile failed, so the test groups may download some dependencies themselves"
+                fi
+                list_files | comm -13 "$RUNNER_TEMP/files-before.txt" - > "$RUNNER_TEMP/new-files.txt"
+                echo "$(wc -l < "$RUNNER_TEMP/new-files.txt") new files"
+                cd ~/.m2/repository
+                if [[ -s "$RUNNER_TEMP/new-files.txt" ]]; then
+                  tar -cf "$RUNNER_TEMP/new-maven-files.tar" -T "$RUNNER_TEMP/new-files.txt"
+                  echo "has_files=true" >> "$GITHUB_OUTPUT"
+                fi
+
+            - name: Upload the new dependencies
+              if: ${{ steps.new-files.outputs.has_files == 'true' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                name: backend-new-maven-files
+                path: ${{ runner.temp }}/new-maven-files.tar
+                compression-level: 0
+                retention-days: 1
+
     run-backend-tests:
-        needs: discover-tests
+        needs: [discover-tests, resolve-new-maven-dependencies]
+        # The tests run even when the job above fails
+        if: ${{ !cancelled() && needs.discover-tests.result == 'success' }}
         name: ${{ matrix.name }}
         runs-on: ubuntu-latest
         timeout-minutes: ${{ matrix.timeout }}
@@ -142,6 +227,22 @@ jobs:
                 key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
                 restore-keys: |
                   backend-tests-maven-v1-${{ runner.os }}-
+
+            - name: Download the new Maven dependencies
+              id: new-maven-files
+              if: ${{ needs.resolve-new-maven-dependencies.outputs.has_files == 'true' }}
+              continue-on-error: true
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                name: backend-new-maven-files
+                path: ${{ runner.temp }}/new-maven-files
+
+            - name: Add the new Maven dependencies
+              if: ${{ steps.new-maven-files.outcome == 'success' }}
+              shell: bash
+              run: |
+                mkdir -p ~/.m2/repository
+                tar -xf "$RUNNER_TEMP/new-maven-files/new-maven-files.tar" -C ~/.m2/repository
 
             # The test servers load a saved ClickHouse schema (ClickHouseSchemaSnapshot) instead of replaying every
             # migration. Each file name holds the exact key the tests compute, so a stale file is never loaded. The cache
