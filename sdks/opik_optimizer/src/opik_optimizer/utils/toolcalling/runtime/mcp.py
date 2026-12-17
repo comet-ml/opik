@@ -439,8 +439,10 @@ class ToolCallingManifest:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 
+_MAX_TOOL_LIST_PAGES = 100
+
+
 def _next_cursor(response: Any) -> Any:
-    """Read the pagination cursor (``next_cursor`` in mcp 2.x, ``nextCursor`` before)."""
     cursor = getattr(response, "next_cursor", None)
     if cursor is None:
         cursor = getattr(response, "nextCursor", None)
@@ -448,11 +450,6 @@ def _next_cursor(response: Any) -> Any:
 
 
 async def list_all_session_tools(session: Any) -> list[Any]:
-    """List every tool from an MCP session, following ``nextCursor`` pages.
-
-    Raises ``RuntimeError`` if the server returns a repeated or malformed
-    cursor, rather than silently returning a partial tool list.
-    """
     if not hasattr(session, "list_tools"):
         if hasattr(session, "tools"):
             return cast(list[Any], await session.tools())
@@ -462,21 +459,18 @@ async def list_all_session_tools(session: Any) -> list[Any]:
     if not hasattr(response, "tools"):
         return cast(list[Any], response)
 
-    # mcp >= 1.18 takes ``params=PaginatedRequestParams(...)``; older releases
-    # only accept ``cursor=``. Decide by signature, not by catching TypeError.
-    params_type: Any = None
+    # mcp >= 1.18 takes params=PaginatedRequestParams(...); mcp 1.9-1.17 take cursor=.
     try:
         accepts_params = "params" in inspect.signature(session.list_tools).parameters
     except (TypeError, ValueError):
         accepts_params = False
-    if accepts_params:
-        try:
-            params_type = importlib.import_module("mcp.types").PaginatedRequestParams
-        except (ImportError, AttributeError):
-            params_type = None
+    params_type = (
+        getattr(types_mod, "PaginatedRequestParams", None) if accepts_params else None
+    )
 
     tools = list(response.tools)
     seen_cursors: set[str] = set()
+    pages = 1
     cursor = _next_cursor(response)
     while cursor is not None:
         if not isinstance(cursor, str) or not cursor:
@@ -486,7 +480,12 @@ async def list_all_session_tools(session: Any) -> list[Any]:
                 f"MCP server repeated nextCursor {cursor!r}; refusing to return a "
                 "partial tool list"
             )
+        if pages >= _MAX_TOOL_LIST_PAGES:
+            raise RuntimeError(
+                f"MCP server exceeded maximum tool list pages ({_MAX_TOOL_LIST_PAGES})"
+            )
         seen_cursors.add(cursor)
+        pages += 1
         if params_type is not None:
             response = await session.list_tools(params=params_type(cursor=cursor))
         else:
