@@ -62,7 +62,7 @@ setup(
         "rapidfuzz>=3.0.0,<4.0.0",
         "rapidfuzz<=3.14.7",
         "openai",
-        "openai<=3.68.0",
+        "openai<=3.69.0",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
         "pydantic-settings<=2.16.4",
         "pydantic>=2.0.0,<3.0.0",
