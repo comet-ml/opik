@@ -2,10 +2,12 @@ import mapValues from "lodash/mapValues";
 import {
   ANY_PROVIDER_LABEL,
   CATALOG_TYPE_LABELS,
+  CUSTOM_RATE_UNITS_KEY,
   isCatalogType,
   CatalogEntry,
   ModelPriceFieldDef,
   ModelPriceRate,
+  PricedFieldUnit,
   PRICE_FIELDS,
   PRICE_FILE_COLUMNS,
   PriceField,
@@ -54,10 +56,15 @@ const columnsOf = (entry: CatalogEntry): Record<string, string> => {
   );
 };
 
-type ExportedRate = ModelPriceRate & { rate_per?: number };
+type ExportedRate = ModelPriceRate & {
+  rate_per?: number;
+  unit?: PricedFieldUnit;
+};
 
-const ratePerOf = (fields: ModelPriceFieldDef[]) =>
-  new Map(fields.map((field) => [field.field_key, field.rate_per]));
+const fieldOf = (fields: ModelPriceFieldDef[]) => {
+  const byKey = new Map(fields.map((field) => [field.field_key, field]));
+  return (rate: ModelPriceRate) => byKey.get(rate.field_key);
+};
 
 const ratesOf = (entry: CatalogEntry): ModelPriceRate[] =>
   (entry.row?.custom_rates ?? []).map((rate) => ({
@@ -65,45 +72,58 @@ const ratesOf = (entry: CatalogEntry): ModelPriceRate[] =>
     rate: rate.rate,
   }));
 
-// With what each rate is quoted per, so a file taken to another organization adds its fields at the same scale.
+// With what each rate is quoted per and its unit, so a file taken to another organization adds its fields at the same
+// scale and in the same unit.
 export const toExportRows = (
   entries: CatalogEntry[],
   customRatesEnabled: boolean,
   fields: ModelPriceFieldDef[] = [],
 ): Record<string, string | ExportedRate[]>[] => {
-  const ratePer = ratePerOf(fields);
+  const fieldOfRate = fieldOf(fields);
   return entries.map((entry) =>
     customRatesEnabled
       ? {
           ...columnsOf(entry),
           custom_rates: ratesOf(entry).map((rate) => {
-            const per = ratePer.get(rate.field_key);
-            return per === undefined ? rate : { ...rate, rate_per: per };
+            const field = fieldOfRate(rate);
+            return field
+              ? { ...rate, rate_per: field.rate_per, unit: field.unit }
+              : rate;
           }),
         }
       : columnsOf(entry),
   );
 };
 
-// One cell per row, like "web_search_requests=10/1000; image_count=0.04/1": USD per the units after the slash.
+// One cell per row, like "web_search_requests=10/1000; image_count=0.04/1": USD per the units after the slash, and one
+// with their units, like "web_search_requests=request; image_count=image".
 export const toCsvExportRows = (
   entries: CatalogEntry[],
   fields: ModelPriceFieldDef[],
   customRatesEnabled: boolean,
 ): Record<string, string>[] => {
-  const ratePer = ratePerOf(fields);
+  const fieldOfRate = fieldOf(fields);
   const rows = customRatesEnabled
-    ? entries.map((entry) => ({
-        ...columnsOf(entry),
-        custom_rates: ratesOf(entry)
-          .map((rate) => {
-            const per = ratePer.get(rate.field_key);
-            return `${rate.field_key}=${canonicalPrice(rate.rate)}${
-              per === undefined ? "" : `/${per}`
-            }`;
-          })
-          .join("; "),
-      }))
+    ? entries.map((entry) => {
+        const rates = ratesOf(entry);
+        return {
+          ...columnsOf(entry),
+          custom_rates: rates
+            .map((rate) => {
+              const per = fieldOfRate(rate)?.rate_per;
+              return `${rate.field_key}=${canonicalPrice(rate.rate)}${
+                per === undefined ? "" : `/${per}`
+              }`;
+            })
+            .join("; "),
+          [CUSTOM_RATE_UNITS_KEY]: rates
+            .flatMap((rate) => {
+              const unit = fieldOfRate(rate)?.unit;
+              return unit ? [`${rate.field_key}=${unit}`] : [];
+            })
+            .join("; "),
+        };
+      })
     : entries.map(columnsOf);
   return rows.map((row) => mapValues(row, escapeCsvFormula));
 };

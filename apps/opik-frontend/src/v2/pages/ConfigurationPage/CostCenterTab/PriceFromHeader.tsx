@@ -11,28 +11,19 @@ import {
   catalogTypeLabel,
 } from "@/lib/model-prices";
 
-const LEGEND: { type: CatalogType; label?: string; meaning: string }[] = [
+const LEGEND: { type: CatalogType; meaning: string }[] = [
   { type: "default", meaning: "Opik's public price for the model" },
-  { type: "override", meaning: "Your price, used instead of Opik's" },
-  {
-    type: "custom",
-    meaning: "A model Opik has no price for, priced by your organization",
-  },
-  {
-    type: "alias",
-    label: "gpt-4o-mini",
-    meaning: "This name uses that model's prices",
-  },
+  { type: "override", meaning: "A price your organization set" },
 ];
 
 const PriceFromLegend: React.FC = () => (
   // One column as wide as the widest tag, so every tag is that width and no wider.
   <div className="grid grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-2 py-1">
-    {LEGEND.map(({ type, label, meaning }) => (
+    {LEGEND.map(({ type, meaning }) => (
       <React.Fragment key={type}>
         <PriceFromTag
           type={type}
-          label={label ?? catalogTypeLabel(type)}
+          label={catalogTypeLabel(type)}
           size="sm"
           className="w-full"
         />
