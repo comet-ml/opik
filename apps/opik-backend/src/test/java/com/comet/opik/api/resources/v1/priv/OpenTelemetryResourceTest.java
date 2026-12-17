@@ -934,7 +934,7 @@ class OpenTelemetryResourceTest {
                     .toBuilder()
                     .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                             "total_tokens", inputTokens + outputTokens))
-                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(expectedMetadata), otelSpan))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(expectedMetadata), otelSpan))
                     .environment("")
                     .build();
 
@@ -1024,7 +1024,7 @@ class OpenTelemetryResourceTest {
                     .model(model)
                     .provider(expectedProvider)
                     .usage(expectedUsage)
-                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)),
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of("provider", expectedProvider)),
                             otelSpan))
                     .build();
 
@@ -1172,7 +1172,7 @@ class OpenTelemetryResourceTest {
                     .model(model)
                     .provider(expectedProvider)
                     .usage(expectedUsage)
-                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)),
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of("provider", expectedProvider)),
                             otelSpan))
                     .build();
 
@@ -3176,7 +3176,7 @@ class OpenTelemetryResourceTest {
                     .type(SpanType.llm)
                     .input(blobMessages("user", question, "image/png", png))
                     .output(blobMessages("assistant", null, "image/gif", gif))
-                    .metadata(JsonUtils.createObjectNode().put("conversation", conversation))
+                    .metadata(withOtelIds(JsonUtils.createObjectNode().put("conversation", conversation), rootSpan))
                     .environment("")
                     .createdAt(beforeExport)
                     .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(mappedRootSpan.startTime(),
@@ -3214,7 +3214,7 @@ class OpenTelemetryResourceTest {
                     .endTime(expectedSpan.endTime())
                     .input(blobMessages("user", question, "image/png", "[%s]".formatted(traceAttachments.getFirst())))
                     .output(blobMessages("assistant", null, "image/gif", "[%s]".formatted(traceAttachments.getLast())))
-                    .metadata(expectedSpan.metadata())
+                    .metadata(withoutOtelSpanId(expectedSpan.metadata()))
                     .tags(expectedSpan.tags())
                     .errorInfo(expectedSpan.errorInfo())
                     .source(Source.SDK)
@@ -3809,7 +3809,7 @@ class OpenTelemetryResourceTest {
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
                     .type(expectedType)
                     .model(expectedModel)
-                    .metadata(withOtelIds(JsonUtils.getMapper().valueToTree(metadata), otelSpan))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(metadata), otelSpan))
                     .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
                     .build();
 
@@ -3897,7 +3897,8 @@ class OpenTelemetryResourceTest {
                     .provider(expectedProvider)
                     .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
                             "total_tokens", inputTokens + outputTokens))
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of("provider", expectedProvider)))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of("provider", expectedProvider)),
+                            otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3948,7 +3949,7 @@ class OpenTelemetryResourceTest {
                     .type(SpanType.llm)
                     .model(model)
                     .provider(expectedProvider)
-                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(metadata), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4015,7 +4016,7 @@ class OpenTelemetryResourceTest {
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
                     .type(expectedType)
-                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(metadata), otelSpan))
                     .input(expectedInput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedInput))
                     .output(expectedOutput.isEmpty() ? null : JsonUtils.getMapper().valueToTree(expectedOutput))
                     .build();
@@ -4062,7 +4063,7 @@ class OpenTelemetryResourceTest {
             metadata.putAll(intAttributes);
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
-                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(metadata), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4093,10 +4094,10 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of(
                             "rpc.method", explicitMethod,
                             "rpc.system.name", rpcSystem,
-                            "network.transport", explicitTransport)))
+                            "network.transport", explicitTransport)), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4138,7 +4139,7 @@ class OpenTelemetryResourceTest {
             metadata.put("a2a.message.reference_task_ids", referencedTaskIds);
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
-                    .metadata(JsonUtils.getMapper().valueToTree(metadata))
+                    .metadata(withOtelIds(JsonUtils.valueToTree(metadata), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4248,7 +4249,7 @@ class OpenTelemetryResourceTest {
             }
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(asStoredJson(metadata))
+                    .metadata(withOtelIds(asStoredJson(metadata), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4284,7 +4285,7 @@ class OpenTelemetryResourceTest {
                 var evaluation = otelSpan.getEvents(0).getAttributesList();
                 var opikTraceId = opikTraceIdOf(otelSpan);
                 var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                        .metadata(rawEventsMetadata(otelSpan.getEventsList()))
+                        .metadata(withOtelIds(rawEventsMetadata(otelSpan.getEventsList()), otelSpan))
                         .build();
 
                 var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4325,7 +4326,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(otelSpan.getEventsList()))
+                    .metadata(withOtelIds(rawEventsMetadata(otelSpan.getEventsList()), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4480,7 +4481,7 @@ class OpenTelemetryResourceTest {
                     .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(child.getSpanId().toByteArray(),
                             Duration.ofNanos(root.getStartTimeUnixNano()).toMillis()))
                     .parentSpanId(expectedRoot.id())
-                    .metadata(rawEventsMetadata(child.getEventsList()))
+                    .metadata(withOtelIds(rawEventsMetadata(child.getEventsList()), child))
                     .feedbackScores(List.of(FeedbackScore.builder()
                             .name(name)
                             .value(BigDecimal.valueOf(value))
@@ -4565,14 +4566,14 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(root);
             var expectedRoot = withAssertionTimes(expectedTopLevelSpan(root, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(root.getEventsList()))
+                    .metadata(withOtelIds(rawEventsMetadata(root.getEventsList()), root))
                     .build();
             var expectedChild = withAssertionTimes(expectedTopLevelSpan(child, opikTraceId), beforeExport)
                     // Span ids derive from the trace's start, not the span's
                     .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(child.getSpanId().toByteArray(),
                             Duration.ofNanos(root.getStartTimeUnixNano()).toMillis()))
                     .parentSpanId(expectedRoot.id())
-                    .metadata(rawEventsMetadata(child.getEventsList()))
+                    .metadata(withOtelIds(rawEventsMetadata(child.getEventsList()), child))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4624,7 +4625,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(List.of(evaluation)))
+                    .metadata(withOtelIds(rawEventsMetadata(List.of(evaluation)), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4674,10 +4675,10 @@ class OpenTelemetryResourceTest {
                             "messages", inputMessages,
                             "gen_ai.system_instructions", instructions)))
                     .output(JsonUtils.getMapper().valueToTree(Map.of("messages", outputMessages)))
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of(
                             "gen_ai.operation.name", "chat",
                             "definitions", toolDefinitions,
-                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))))
+                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4715,8 +4716,8 @@ class OpenTelemetryResourceTest {
                             Stream.concat(firstInput.stream(), lastInput.stream()).toList())))
                     .output(JsonUtils.getMapper().valueToTree(Map.of("messages",
                             Stream.concat(firstOutput.stream(), lastOutput.stream()).toList())))
-                    .metadata(asStoredJson(Map.of("opentelemetry.events",
-                            rawEventsWithoutContent(otelSpan.getEventsList()))))
+                    .metadata(withOtelIds(asStoredJson(Map.of("opentelemetry.events",
+                            rawEventsWithoutContent(otelSpan.getEventsList()))), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4745,8 +4746,8 @@ class OpenTelemetryResourceTest {
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .type(SpanType.llm)
                     .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
-                    .metadata(asStoredJson(Map.of("opentelemetry.events",
-                            rawEventsWithoutContent(otelSpan.getEventsList()))))
+                    .metadata(withOtelIds(asStoredJson(Map.of("opentelemetry.events",
+                            rawEventsWithoutContent(otelSpan.getEventsList()))), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4779,10 +4780,10 @@ class OpenTelemetryResourceTest {
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .type(SpanType.general)
                     .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
-                    .metadata(JsonUtils.getMapper().valueToTree(Map.of(
+                    .metadata(withOtelIds(JsonUtils.valueToTree(Map.of(
                             "gen_ai.operation.name", "invoke_agent",
                             "thread_id", spanConversationId,
-                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))))
+                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4814,7 +4815,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(otelSpan.getEventsList()))
+                    .metadata(withOtelIds(rawEventsMetadata(otelSpan.getEventsList()), otelSpan))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -4861,7 +4862,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(events))
+                    .metadata(withOtelIds(rawEventsMetadata(events), otelSpan))
                     .errorInfo(ErrorInfo.builder()
                             .exceptionType(exceptionType)
                             .message(message)
@@ -4899,7 +4900,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(events))
+                    .metadata(withOtelIds(rawEventsMetadata(events), otelSpan))
                     .errorInfo(ErrorInfo.builder()
                             .exceptionType(exceptionType)
                             .message(message)
@@ -4931,7 +4932,7 @@ class OpenTelemetryResourceTest {
 
             var opikTraceId = opikTraceIdOf(otelSpan);
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
-                    .metadata(rawEventsMetadata(events))
+                    .metadata(withOtelIds(rawEventsMetadata(events), otelSpan))
                     .errorInfo(ErrorInfo.builder()
                             .exceptionType(errorType)
                             .message(message)
@@ -4962,7 +4963,7 @@ class OpenTelemetryResourceTest {
                     .duration(rootSpan.duration())
                     .input(rootSpan.input())
                     .output(rootSpan.output())
-                    .metadata(rootSpan.metadata())
+                    .metadata(withoutOtelSpanId(rootSpan.metadata()))
                     .tags(rootSpan.tags())
                     .errorInfo(rootSpan.errorInfo())
                     .source(Source.SDK)
