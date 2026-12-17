@@ -58,6 +58,7 @@ public interface FeedbackScoreService {
      * previous one.
      */
     Mono<Void> scoreBatchOfProject(EntityType entityType, UUID projectId, List<FeedbackScoreBatchItem> scores);
+
     Mono<Void> scoreBatchOfTraces(List<FeedbackScoreBatchItem> scores);
 
     Mono<Void> deleteSpanScore(UUID id, DeleteFeedbackScore score);

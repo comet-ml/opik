@@ -3,6 +3,8 @@ package com.comet.opik.domain;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
+import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -49,6 +51,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -175,6 +178,27 @@ class OpenTelemetryServiceUnitTest {
 
         assertThat(traceAttempts).hasValue(2);
         assertThat(spanAttempts).hasValue(2);
+    }
+
+    @Test
+    void retriesScoreInsertsThatTimeOut() {
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
+        var traceScoreAttempts = new AtomicInteger();
+        var spanScoreAttempts = new AtomicInteger();
+        when(feedbackScoreService.scoreBatchOfProject(eq(EntityType.TRACE), eq(projectId), any()))
+                .thenAnswer(__ -> scoreTimesOutOnce(traceScoreAttempts));
+        when(feedbackScoreService.scoreBatchOfProject(eq(EntityType.SPAN), eq(projectId), any()))
+                .thenAnswer(__ -> scoreTimesOutOnce(spanScoreAttempts));
+        var evaluation = evaluationEvent();
+
+        StepVerifier.create(parseAndStore(System.currentTimeMillis() - 1_000, List.of(evaluation)))
+                .expectNext(2L)
+                .verifyComplete();
+
+        assertThat(traceScoreAttempts).hasValue(2);
+        assertThat(spanScoreAttempts).hasValue(2);
     }
 
     @Test
@@ -329,6 +353,11 @@ class OpenTelemetryServiceUnitTest {
     }
 
     private Mono<Long> parseAndStore(long startMillis) {
+        return parseAndStore(startMillis, List.of());
+    }
+
+    /** Stores a root and its child, both carrying {@code events}. */
+    private Mono<Long> parseAndStore(long startMillis, List<Span.Event> events) {
         var startNanos = startMillis * 1_000_000L;
         var root = Span.newBuilder()
                 .setName(RandomStringUtils.randomAlphanumeric(10))
@@ -336,6 +365,7 @@ class OpenTelemetryServiceUnitTest {
                 .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
                 .setStartTimeUnixNano(startNanos)
                 .setEndTimeUnixNano(startNanos + 1_000_000L)
+                .addAllEvents(events)
                 .build();
         var child = root.toBuilder()
                 .setName(RandomStringUtils.randomAlphanumeric(10))
@@ -356,6 +386,23 @@ class OpenTelemetryServiceUnitTest {
         return Mono.defer(() -> attempts.incrementAndGet() == 1
                 ? Mono.error(new TimeoutException("insert timed out"))
                 : Mono.just(inserted));
+    }
+
+    /** A score insert that times out on its first subscription and stores the scores on the next. */
+    private static Mono<Void> scoreTimesOutOnce(AtomicInteger attempts) {
+        return Mono.defer(() -> attempts.incrementAndGet() == 1
+                ? Mono.error(new TimeoutException("insert timed out"))
+                : Mono.empty());
+    }
+
+    private static Span.Event evaluationEvent() {
+        return Span.Event.newBuilder()
+                .setName(OpenTelemetryEventsMapper.EVALUATION_RESULT_EVENT)
+                .addAttributes(KeyValue.newBuilder().setKey(GenAIMappingRules.EVALUATION_NAME_ATTR)
+                        .setValue(AnyValue.newBuilder().setStringValue(RandomStringUtils.randomAlphanumeric(10))))
+                .addAttributes(KeyValue.newBuilder().setKey(GenAIMappingRules.EVALUATION_SCORE_VALUE_ATTR)
+                        .setValue(AnyValue.newBuilder().setDoubleValue(0.5)))
+                .build();
     }
 
     /** The lookup batch's result when Redis holds no mapping for the request's one trace. */

@@ -360,19 +360,19 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                 ? createSpans
                 : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
         // After the spans and traces, not alongside them: the score events lead to span and trace lookups (annotation
-        // queue routing). A failed score insert fails the export on purpose, so the exporter resends the batch, which
-        // stores the same spans, traces and scores again rather than losing the scores.
+        // queue routing). The score inserts retry their transient failures with the same policy as the span and trace
+        // inserts, since the exporter doesn't resend a batch answered with a 500: a repeated insert replaces the score.
         return createAll.flatMap(storedSpans -> Mono.when(
-                storeScores(EntityType.SPAN, project, spanScores),
-                storeScores(EntityType.TRACE, project, traceScores))
+                storeScores(EntityType.SPAN, project, spanScores, insertRetry),
+                storeScores(EntityType.TRACE, project, traceScores, insertRetry))
                 .thenReturn(storedSpans));
     }
 
     private Mono<Void> storeScores(EntityType entityType, ProjectIdName project,
-            List<FeedbackScoreBatchItem> scores) {
+            List<FeedbackScoreBatchItem> scores, Retry insertRetry) {
         return scores.isEmpty()
                 ? Mono.empty()
-                : feedbackScoreService.scoreBatchOfProject(entityType, project.id(), scores);
+                : feedbackScoreService.scoreBatchOfProject(entityType, project.id(), scores).retryWhen(insertRetry);
     }
 
     private static FeedbackScoreBatchItem toScoreItem(UUID entityId, String projectName, FeedbackScore score) {

@@ -1,7 +1,6 @@
 package com.comet.opik.domain.mapping.otel;
 
 import com.comet.opik.domain.SpanType;
-import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRule;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -22,6 +21,12 @@ public final class GenAIMappingRules {
     /** Current semantic-convention provider attribute; replaced the deprecated {@code gen_ai.system}. */
     public static final String PROVIDER_NAME_ATTR = "gen_ai.provider.name";
     public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
+
+    /** The attributes of a {@code gen_ai.evaluation.result} event, which becomes a feedback score. */
+    public static final String EVALUATION_NAME_ATTR = "gen_ai.evaluation.name";
+    public static final String EVALUATION_SCORE_VALUE_ATTR = "gen_ai.evaluation.score.value";
+    public static final String EVALUATION_SCORE_LABEL_ATTR = "gen_ai.evaluation.score.label";
+    public static final String EVALUATION_EXPLANATION_ATTR = "gen_ai.evaluation.explanation";
 
     public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
 
@@ -210,16 +215,16 @@ public final class GenAIMappingRules {
                     .build(),
             // The evaluation attributes also make a feedback score, see OpenTelemetryEventsMapper
             OpenTelemetryMappingRule.builder()
-                    .rule(OpenTelemetryEventsMapper.EVALUATION_NAME_ATTR).source(SOURCE)
+                    .rule(EVALUATION_NAME_ATTR).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_VALUE_ATTR).source(SOURCE)
+                    .rule(EVALUATION_SCORE_VALUE_ATTR).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule(OpenTelemetryEventsMapper.EVALUATION_SCORE_LABEL_ATTR).source(SOURCE)
+                    .rule(EVALUATION_SCORE_LABEL_ATTR).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
-                    .rule(OpenTelemetryEventsMapper.EVALUATION_EXPLANATION_ATTR).source(SOURCE)
+                    .rule(EVALUATION_EXPLANATION_ATTR).source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)

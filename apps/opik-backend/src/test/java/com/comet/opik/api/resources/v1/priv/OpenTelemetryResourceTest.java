@@ -34,6 +34,7 @@ import com.comet.opik.domain.SpanType;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.db.TestUuidV7TimestampValidatorFactory;
 import com.comet.opik.infrastructure.db.UuidV7TimestampValidator;
 import com.comet.opik.infrastructure.usagelimit.Quota;
@@ -103,6 +104,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -440,6 +442,52 @@ class OpenTelemetryResourceTest {
             var spanPage = spanResourceClient.getByTraceIdAndProject(expectedOpikTraceId,
                     ProjectService.DEFAULT_PROJECT, workspaceName, apiKey);
             assertThat(spanPage.content()).extracting(span -> span.name()).containsExactly("span");
+        }
+
+        private String toJson(ExportTraceServiceRequest request) {
+            try {
+                return JsonFormat.printer().print(request);
+            } catch (InvalidProtocolBufferException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("Required permissions:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class RequiredPermissionsTest {
+
+        private final String apiKey = UUID.randomUUID().toString();
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"application/x-protobuf", MediaType.APPLICATION_JSON})
+        @DisplayName("reject the export with 403 when TRACE_SPAN_THREAD_LOG is denied")
+        void testOtelExportReturnsForbiddenWhenLogPermissionDenied(String mediaType) {
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG.getValue());
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .addScopeSpans(ScopeSpans.newBuilder()
+                                    .addSpans(Span.newBuilder()
+                                            .setName("span-" + RandomStringUtils.secure().nextAlphanumeric(16))
+                                            .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                                            .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                                            .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                                            .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                                            .build())
+                                    .build())
+                            .build())
+                    .build();
+            Entity<?> payload = MediaType.APPLICATION_JSON.equals(mediaType)
+                    ? Entity.json(toJson(request))
+                    : Entity.entity(request.toByteArray(), mediaType);
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+
+            otelResourceClient.exportTraces(payload, mediaType, projectName, workspaceName, apiKey,
+                    HttpStatus.SC_FORBIDDEN);
         }
 
         private String toJson(ExportTraceServiceRequest request) {
@@ -3154,6 +3202,85 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("of two root spans of one trace in a batch, the first becomes the trace and scores it, the second keeps its score")
+        void genAiEvaluationOfASecondRootSpanStaysSpanFeedbackScore() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var otelTraceId = ByteString.copyFrom(UUID.randomUUID().toString().getBytes());
+            var firstStartMs = System.currentTimeMillis() - 2_000;
+            var first = withEvaluation(topLevelSpan(otelTraceId, firstStartMs));
+            var second = withEvaluation(topLevelSpan(otelTraceId, firstStartMs + 1_000));
+            sendBatch(Entity.entity(exportRequest(List.of(first, second)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var opikTraceId = opikTraceIdOf(first);
+            var actualTrace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertFeedbackScores(actualTrace.feedbackScores(), List.of(expectedScoreOf(first)));
+            // Span ids derive from the trace's start, not the span's
+            var secondSpanId = OpenTelemetryMapper.convertOtelIdToUUIDv7(second.getSpanId().toByteArray(),
+                    firstStartMs);
+            var actualSecond = spanResourceClient.getById(secondSpanId, workspaceName, okApikey);
+            assertFeedbackScores(actualSecond.feedbackScores(), List.of(expectedScoreOf(second)));
+        }
+
+        @Test
+        @DisplayName("a root span joining an existing trace through opik.trace_id keeps its score, the trace isn't scored")
+        void genAiEvaluationOfARootSpanWithOpikTraceIdStaysSpanFeedbackScore() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-" + UUID.randomUUID();
+
+            var existingTrace = Trace.builder()
+                    .id(UUID_V7_GENERATOR.generate())
+                    .name(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .projectName(projectName)
+                    .startTime(Instant.now().minus(Duration.ofSeconds(5)))
+                    .build();
+            traceResourceClient.createTrace(existingTrace, okApikey, workspaceName);
+            var otelSpan = withEvaluation(topLevelSpan(List.of(
+                    stringAttribute("opik.trace_id", existingTrace.id().toString()))));
+            sendBatch(Entity.entity(exportRequest(List.of(otelSpan)).toByteArray(), "application/x-protobuf"),
+                    "application/x-protobuf", projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var actualTrace = traceResourceClient.getById(existingTrace.id(), workspaceName, okApikey);
+            assertThat(actualTrace.feedbackScores()).isNull();
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(existingTrace.id(), projectName,
+                    workspaceName, okApikey).content();
+            assertThat(actualSpans).hasSize(1);
+            assertFeedbackScores(actualSpans.getFirst().feedbackScores(), List.of(expectedScoreOf(otelSpan)));
+        }
+
+        private Span withEvaluation(Span otelSpan) {
+            return otelSpan.toBuilder()
+                    .addEvents(event("gen_ai.evaluation.result", List.of(
+                            attribute("gen_ai.evaluation.name", RandomStringUtils.secure().nextAlphanumeric(10)),
+                            doubleAttribute("gen_ai.evaluation.score.value",
+                                    RandomUtils.secure().randomInt(0, 1_000) / 1_000.0))))
+                    .build();
+        }
+
+        /** The feedback score of the span's one evaluation event. */
+        private FeedbackScore expectedScoreOf(Span otelSpan) {
+            var evaluation = otelSpan.getEvents(0).getAttributesList();
+            return FeedbackScore.builder()
+                    .name(evaluation.getFirst().getValue().getStringValue())
+                    .value(BigDecimal.valueOf(evaluation.getLast().getValue().getDoubleValue()))
+                    .source(ScoreSource.SDK)
+                    .build();
+        }
+
+        private void assertFeedbackScores(List<FeedbackScore> actual, List<FeedbackScore> expected) {
+            assertThat(actual)
+                    .usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
+                            .withIgnoredFields(TraceAssertions.IGNORED_FIELDS_SCORES)
+                            .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                            .build())
+                    .containsExactlyElementsOf(expected);
+        }
+
+        @Test
         @DisplayName("a GenAI evaluation of a child span stays a feedback score on that span")
         void genAiEvaluationOfChildSpanStaysSpanFeedbackScore() {
             String workspaceName = UUID.randomUUID().toString();
@@ -3243,6 +3370,8 @@ class OpenTelemetryResourceTest {
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
             SpanAssertions.assertSpan(actualSpans, List.of(expectedSpan), USER);
+            // A top-level span's score would go to its trace, so the trace has none either
+            assertTrace(workspaceName, okApikey, expectedTraceOf(expectedSpan, null));
         }
 
         @Test
@@ -3287,7 +3416,8 @@ class OpenTelemetryResourceTest {
                     .output(JsonUtils.getMapper().valueToTree(Map.of("messages", outputMessages)))
                     .metadata(JsonUtils.getMapper().valueToTree(Map.of(
                             "gen_ai.operation.name", "chat",
-                            "definitions", toolDefinitions)))
+                            "definitions", toolDefinitions,
+                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3325,6 +3455,8 @@ class OpenTelemetryResourceTest {
                             Stream.concat(firstInput.stream(), lastInput.stream()).toList())))
                     .output(JsonUtils.getMapper().valueToTree(Map.of("messages",
                             Stream.concat(firstOutput.stream(), lastOutput.stream()).toList())))
+                    .metadata(asStoredJson(Map.of("opentelemetry.events",
+                            rawEventsWithoutContent(otelSpan.getEventsList()))))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3353,6 +3485,8 @@ class OpenTelemetryResourceTest {
             var expectedSpan = withAssertionTimes(expectedTopLevelSpan(otelSpan, opikTraceId), beforeExport)
                     .type(SpanType.llm)
                     .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
+                    .metadata(asStoredJson(Map.of("opentelemetry.events",
+                            rawEventsWithoutContent(otelSpan.getEventsList()))))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3387,7 +3521,8 @@ class OpenTelemetryResourceTest {
                     .input(JsonUtils.getMapper().valueToTree(Map.of("messages", inputMessages)))
                     .metadata(JsonUtils.getMapper().valueToTree(Map.of(
                             "gen_ai.operation.name", "invoke_agent",
-                            "thread_id", spanConversationId)))
+                            "thread_id", spanConversationId,
+                            "opentelemetry.events", rawEventsWithoutContent(otelSpan.getEventsList()))))
                     .build();
 
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
@@ -3614,7 +3749,25 @@ class OpenTelemetryResourceTest {
         }
 
         /**
-         * The given events as stored raw: name, time and the string, integer and double attributes.
+         * The given operation details events as stored raw: without the captured content, which becomes the input
+         * and output.
+         */
+        private List<Map<String, Object>> rawEventsWithoutContent(List<Span.Event> events) {
+            var contentKeys = Set.of("gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.system_instructions",
+                    "gen_ai.tool.definitions");
+            return rawEvents(events.stream()
+                    .map(event -> event.toBuilder()
+                            .clearAttributes()
+                            .addAllAttributes(event.getAttributesList().stream()
+                                    .filter(attribute -> !contentKeys.contains(attribute.getKey()))
+                                    .toList())
+                            .build())
+                    .toList());
+        }
+
+        /**
+         * The given events as stored raw: name, time and the string, integer and double attributes. An event without
+         * attributes has no attributes key.
          */
         private List<Map<String, Object>> rawEvents(List<Span.Event> events) {
             return events.stream()
@@ -3628,8 +3781,11 @@ class OpenTelemetryResourceTest {
                                             STRING_VALUE_STRINDEX, VALUE_NOT_SET ->
                                         attribute.getValue().getStringValue();
                                 }));
-                        return Map.<String, Object>of("name", event.getName(),
-                                "time_unix_nano", event.getTimeUnixNano(), "attributes", attributes);
+                        return attributes.isEmpty()
+                                ? Map.<String, Object>of("name", event.getName(),
+                                        "time_unix_nano", event.getTimeUnixNano())
+                                : Map.<String, Object>of("name", event.getName(),
+                                        "time_unix_nano", event.getTimeUnixNano(), "attributes", attributes);
                     })
                     .toList();
         }
