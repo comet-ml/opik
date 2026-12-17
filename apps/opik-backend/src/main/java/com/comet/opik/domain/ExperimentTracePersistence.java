@@ -9,10 +9,12 @@ import com.comet.opik.api.Span;
 import com.comet.opik.api.TestSuiteMetadataKeys;
 import com.comet.opik.api.Trace;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.token_usage.model.OriginalUsage;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import dev.langchain4j.model.openai.internal.shared.Usage;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -23,8 +25,10 @@ import reactor.core.publisher.Mono;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -126,20 +130,9 @@ class ExperimentTracePersistence {
 
     private Mono<Void> createSpan(PersistenceContext ctx, ObjectNode input, ObjectNode output) {
 
-        Map<String, Integer> usage = null;
-        if (ctx.llmResponse() != null && ctx.llmResponse().usage() != null) {
-            usage = new HashMap<>();
-            var u = ctx.llmResponse().usage();
-            if (u.completionTokens() != null) {
-                usage.put("completion_tokens", u.completionTokens());
-            }
-            if (u.promptTokens() != null) {
-                usage.put("prompt_tokens", u.promptTokens());
-            }
-            if (u.totalTokens() != null) {
-                usage.put("total_tokens", u.totalTokens());
-            }
-        }
+        Map<String, Integer> usage = ctx.llmResponse() != null && ctx.llmResponse().usage() != null
+                ? spanUsageOf(ctx.llmResponse().usage())
+                : null;
 
         var resolvedModelInfo = llmProviderFactory.getResolvedModelInfo(ctx.prompt().model());
 
@@ -199,6 +192,33 @@ class ExperimentTracePersistence {
         }
         input.set("messages", messagesArray);
         return input;
+    }
+
+    // Logged as the SDK logs a provider's usage, the totals next to every count under original_usage, so the cost
+    // bills the cached and reasoning tokens as it does on an SDK span.
+    private static Map<String, Integer> spanUsageOf(Usage usage) {
+        var providerUsage = new LinkedHashMap<String, Integer>();
+        putIfPresent(providerUsage, "prompt_tokens", usage.promptTokens());
+        putIfPresent(providerUsage, "completion_tokens", usage.completionTokens());
+        putIfPresent(providerUsage, "total_tokens", usage.totalTokens());
+        Optional.ofNullable(usage.promptTokensDetails()).ifPresent(details -> {
+            putIfPresent(providerUsage, "prompt_tokens_details.cached_tokens", details.cachedTokens());
+            putIfPresent(providerUsage, "prompt_tokens_details.cache_write_tokens", details.cacheWriteTokens());
+        });
+        Optional.ofNullable(usage.completionTokensDetails()).ifPresent(details -> putIfPresent(providerUsage,
+                "completion_tokens_details.reasoning_tokens", details.reasoningTokens()));
+        var spanUsage = new HashMap<String, Integer>();
+        putIfPresent(spanUsage, "prompt_tokens", usage.promptTokens());
+        putIfPresent(spanUsage, "completion_tokens", usage.completionTokens());
+        putIfPresent(spanUsage, "total_tokens", usage.totalTokens());
+        providerUsage.forEach((key, count) -> spanUsage.put(OriginalUsage.ORIGINAL_USAGE_PREFIX + key, count));
+        return spanUsage;
+    }
+
+    private static void putIfPresent(Map<String, Integer> usage, String key, Integer count) {
+        if (count != null) {
+            usage.put(key, count);
+        }
     }
 
     private ObjectNode buildLlmOutput(ChatCompletionResponse llmResponse, String errorType, String errorMessage) {

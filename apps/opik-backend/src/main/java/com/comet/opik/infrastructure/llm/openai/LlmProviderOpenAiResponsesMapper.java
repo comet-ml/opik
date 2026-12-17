@@ -1,6 +1,7 @@
 package com.comet.opik.infrastructure.llm.openai;
 
 import com.comet.opik.domain.llm.MessageContentNormalizer;
+import com.comet.opik.infrastructure.llm.ChatCompletionUsage;
 import com.comet.opik.infrastructure.llm.OpenAiCompatFinishReasons;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,11 +33,8 @@ import dev.langchain4j.model.openai.internal.chat.Tool;
 import dev.langchain4j.model.openai.internal.chat.ToolCall;
 import dev.langchain4j.model.openai.internal.chat.ToolMessage;
 import dev.langchain4j.model.openai.internal.chat.ToolType;
-import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
-import dev.langchain4j.model.openai.internal.shared.PromptTokensDetails;
 import dev.langchain4j.model.openai.internal.shared.Usage;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialResponsesChatRequestParameters;
-import dev.langchain4j.model.openaiofficial.OpenAiOfficialTokenUsage;
 import dev.langchain4j.model.output.TokenUsage;
 import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
@@ -370,24 +368,7 @@ class LlmProviderOpenAiResponsesMapper {
     }
 
     private Usage toUsage(TokenUsage tokenUsage) {
-        if (tokenUsage == null) {
-            return null;
-        }
-        var builder = Usage.builder()
-                .promptTokens(tokenUsage.inputTokenCount())
-                .completionTokens(tokenUsage.outputTokenCount())
-                .totalTokens(tokenUsage.totalTokenCount());
-        if (tokenUsage instanceof OpenAiOfficialTokenUsage responsesUsage) {
-            Optional.ofNullable(responsesUsage.inputTokensDetails())
-                    .map(OpenAiOfficialTokenUsage.InputTokensDetails::cachedTokens)
-                    .map(cached -> PromptTokensDetails.builder().cachedTokens(cached).build())
-                    .ifPresent(builder::promptTokensDetails);
-            Optional.ofNullable(responsesUsage.outputTokensDetails())
-                    .map(OpenAiOfficialTokenUsage.OutputTokensDetails::reasoningTokens)
-                    .map(reasoning -> CompletionTokensDetails.builder().reasoningTokens(reasoning).build())
-                    .ifPresent(builder::completionTokensDetails);
-        }
-        return builder.build();
+        return ChatCompletionUsage.of(tokenUsage);
     }
 
     /**

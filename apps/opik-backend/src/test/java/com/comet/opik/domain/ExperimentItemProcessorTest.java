@@ -20,6 +20,8 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.SystemMessage;
+import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
+import dev.langchain4j.model.openai.internal.shared.PromptTokensDetails;
 import dev.langchain4j.model.openai.internal.shared.Usage;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -367,6 +369,50 @@ class ExperimentItemProcessorTest {
             assertThat(usage).containsEntry("prompt_tokens", 10);
             assertThat(usage).containsEntry("completion_tokens", 20);
             assertThat(usage).containsEntry("total_tokens", 30);
+        }
+
+        @Test
+        void processKeepsTheProvidersUsageDetailsOnTheSpanAsTheSdkLogsThem() {
+            var prompt = buildPrompt("gpt-4", "user", "Hello");
+            var datasetItem = buildDatasetItem(UUID.randomUUID(), Map.of());
+            var response = ChatCompletionResponse.builder()
+                    .choices(List.of(ChatCompletionChoice.builder()
+                            .message(AssistantMessage.builder().content("response").build())
+                            .build()))
+                    .usage(Usage.builder()
+                            .promptTokens(1000)
+                            .completionTokens(100)
+                            .totalTokens(1100)
+                            .promptTokensDetails(PromptTokensDetails.builder()
+                                    .cachedTokens(200)
+                                    .cacheWriteTokens(50)
+                                    .build())
+                            .completionTokensDetails(CompletionTokensDetails.builder()
+                                    .reasoningTokens(40)
+                                    .build())
+                            .build())
+                    .build();
+
+            stubCommonMocks();
+            when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
+                    .thenReturn(response);
+
+            processor.process(buildMessage(prompt, datasetItem, UUID.randomUUID(), UUID.randomUUID(), null,
+                    PROJECT_NAME, WORKSPACE_ID, USER_NAME)).block();
+
+            var captor = ArgumentCaptor.forClass(Span.class);
+            verify(spanService).create(captor.capture());
+
+            assertThat(captor.getValue().usage()).isEqualTo(Map.of(
+                    "prompt_tokens", 1000,
+                    "completion_tokens", 100,
+                    "total_tokens", 1100,
+                    "original_usage.prompt_tokens", 1000,
+                    "original_usage.completion_tokens", 100,
+                    "original_usage.total_tokens", 1100,
+                    "original_usage.prompt_tokens_details.cached_tokens", 200,
+                    "original_usage.prompt_tokens_details.cache_write_tokens", 50,
+                    "original_usage.completion_tokens_details.reasoning_tokens", 40));
         }
 
         @Test
