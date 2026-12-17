@@ -1,12 +1,16 @@
+import logging
 import math
 import numbers
 import statistics
 from typing import Dict, List, TYPE_CHECKING
 
+from opik.evaluation import score_statistics
 from opik.evaluation.metrics import score_result
 
 if TYPE_CHECKING:
     from opik.evaluation import test_result, types
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _validate(metric_name: str, threshold: float) -> None:
@@ -22,12 +26,27 @@ def _validate(metric_name: str, threshold: float) -> None:
 
 
 def _is_usable(result: score_result.ScoreResult) -> bool:
-    value = result.value
+    # The same test the run summary applies, so both agree on which scores count.
+    return not result.scoring_failed and score_statistics.is_valid_score_value(
+        result.value
+    )
+
+
+def _no_comparison_reason(
+    test_results: List["test_result.TestResult"], metric_name: str
+) -> str:
+    names = {score.name for result in test_results for score in result.score_results}
+    if metric_name not in names:
+        found = ", ".join(repr(name) for name in sorted(names)[:10]) or "none"
+        return (
+            f"No score named {metric_name!r} was found in the test results "
+            f"(found: {found}). metric_name is the name the metric logs, which "
+            f"may differ from its class: metrics.Equals() logs 'equals_metric'."
+        )
     return (
-        not result.scoring_failed
-        and not isinstance(value, bool)
-        and isinstance(value, numbers.Real)
-        and math.isfinite(value)
+        f"No dataset item has two or more usable {metric_name!r} scores, so "
+        f"there are no trials to compare. Run the evaluation with trial_count "
+        f"of 2 or more; failed and non-finite scores don't count."
     )
 
 
@@ -78,10 +97,8 @@ def flakiness(
         skipped = len(values_by_item) - len(repeated)
 
         if not repeated:
-            reason = (
-                f"No dataset item has two or more usable {metric_name!r} scores; "
-                f"run the evaluation with trial_count of 2 or more"
-            )
+            reason = _no_comparison_reason(test_results, metric_name)
+            LOGGER.warning("Flakiness scores for %r failed: %s", metric_name, reason)
             return [
                 score_result.ScoreResult(
                     name=name, value=0.0, reason=reason, scoring_failed=True

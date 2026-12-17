@@ -2502,8 +2502,9 @@ def test_evaluate__2_trials_lead_to_2_experiment_items_per_dataset_item(
         assert_equal(EXPECTED_TRACE_DATASET_ITEM_2, trace)
 
 
-def test_evaluate__flakiness_scorer_with_3_trials__flags_only_the_item_that_flips(
-    fake_backend,
+@pytest.mark.parametrize("trial_count", [1, 3])
+def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_trial(
+    fake_backend, trial_count
 ):
     mock_dataset = create_mock_dataset(
         items=[
@@ -2522,7 +2523,17 @@ def test_evaluate__flakiness_scorer_with_3_trials__flags_only_the_item_that_flip
             return {"output": "hello"}
         return {"output": next(flaky_answers)}
 
-    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+    mock_rest_client = mock.Mock()
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="the-experiment-name",
+        dataset_name="the-dataset-name",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+    mock_create_experiment = mock.Mock(return_value=real_experiment)
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
 
     with patch_evaluation_dependencies(
         mock_create_experiment, mock_get_experiment_url_by_id
@@ -2533,13 +2544,20 @@ def test_evaluate__flakiness_scorer_with_3_trials__flags_only_the_item_that_flip
             experiment_name="the-experiment-name",
             scoring_metrics=[metrics.Equals()],
             task_threads=1,
-            trial_count=3,
+            trial_count=trial_count,
             experiment_scoring_functions=[
                 scorers.consistency.flakiness(metric_name="equals_metric")
             ],
         )
 
     scores = {score.name: score for score in result.experiment_scores}
+    update_experiment = mock_rest_client.experiments.update_experiment
+
+    if trial_count == 1:
+        assert all(score.scoring_failed for score in scores.values())
+        update_experiment.assert_not_called()
+        return
+
     rate = scores["equals_metric_flaky_item_rate"]
     assert rate.value == 0.5
     assert rate.metadata["items"] == 2
@@ -2547,6 +2565,11 @@ def test_evaluate__flakiness_scorer_with_3_trials__flags_only_the_item_that_flip
     assert scores["equals_metric_trial_std"].value == pytest.approx(
         (1 / math.sqrt(3)) / 2
     )
+    logged = update_experiment.call_args.kwargs["experiment_scores"]
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_flaky_item_rate": 0.5,
+        "equals_metric_trial_std": pytest.approx((1 / math.sqrt(3)) / 2),
+    }
 
 
 def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(

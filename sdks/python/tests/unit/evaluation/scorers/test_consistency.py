@@ -1,9 +1,10 @@
+import logging
 import math
 import statistics
 
 import pytest
 
-from opik.evaluation import evaluation_result, test_case, test_result
+from opik.evaluation import test_case, test_result
 from opik.evaluation.metrics import score_result
 from opik.evaluation.scorers import consistency
 
@@ -74,7 +75,8 @@ def test_flakiness__one_of_two_items_flips__half_the_items_are_flaky():
 
 @pytest.mark.parametrize(
     "threshold, expected_rate",
-    [(0.5, 1.0), (0.3, 0.0), (0.7, 0.0)],
+    # (0.4, 0.0): a value equal to the threshold counts as a pass.
+    [(0.5, 1.0), (0.3, 0.0), (0.7, 0.0), (0.4, 0.0)],
 )
 def test_flakiness__threshold__decides_pass_and_fail(threshold, expected_rate):
     scorer = consistency.flakiness(metric_name="equals_metric", threshold=threshold)
@@ -82,14 +84,6 @@ def test_flakiness__threshold__decides_pass_and_fail(threshold, expected_rate):
     scores = _scores_by_name(scorer(_trials({"a": [0.6, 0.4]})))
 
     assert scores["equals_metric_flaky_item_rate"].value == expected_rate
-
-
-def test_flakiness__value_equal_to_threshold__counts_as_a_pass():
-    scorer = consistency.flakiness(metric_name="equals_metric", threshold=0.5)
-
-    scores = _scores_by_name(scorer(_trials({"a": [0.5, 0.9]})))
-
-    assert scores["equals_metric_flaky_item_rate"].value == 0.0
 
 
 def test_flakiness__failed_and_non_finite_scores__left_out():
@@ -161,30 +155,37 @@ def test_flakiness__other_metrics__ignored():
     assert scores["equals_metric_flaky_item_rate"].value == 0.0
 
 
-def test_flakiness__no_item_with_two_trials__both_scores_failed():
+def test_flakiness__no_item_with_two_trials__both_scores_failed_and_warned(caplog):
     scorer = consistency.flakiness(metric_name="equals_metric")
 
-    scores = scorer(_trials({"a": [1], "b": [0]}))
+    with caplog.at_level(logging.WARNING, logger=consistency.__name__):
+        scores = scorer(_trials({"a": [1], "b": [0]}))
 
     assert [score.scoring_failed for score in scores] == [True, True]
-    assert "trial_count" in scores[0].reason
+    assert "trial_count of 2 or more" in scores[0].reason
+    assert scores[0].reason in caplog.text
 
 
-def test_flakiness__through_compute_experiment_scores__both_scores_returned():
-    results = _trials({"a": [1, 0, 1], "b": [1, 1, 1]})
+def test_flakiness__metric_name_not_found__reason_names_the_scores_found(caplog):
+    scorer = consistency.flakiness(metric_name="equals")
 
-    scores = evaluation_result.compute_experiment_scores(
-        experiment_scoring_functions=[
-            consistency.flakiness(metric_name="equals_metric")
-        ],
-        test_results=results,
-    )
+    with caplog.at_level(logging.WARNING, logger=consistency.__name__):
+        scores = scorer(_trials({"a": [1, 0, 1], "b": [1, 1, 1]}))
 
-    assert [score.name for score in scores] == [
-        "equals_metric_flaky_item_rate",
-        "equals_metric_trial_std",
-    ]
-    assert all(not score.scoring_failed for score in scores)
+    assert [score.scoring_failed for score in scores] == [True, True]
+    reason = scores[0].reason
+    assert "No score named 'equals' was found" in reason
+    assert "'equals_metric'" in reason
+    assert "trial_count" not in reason
+    assert reason in caplog.text
+
+
+def test_flakiness__boolean_scores__counted_like_the_run_summary():
+    scorer = consistency.flakiness(metric_name="equals_metric")
+
+    scores = _scores_by_name(scorer(_trials({"a": [True, False]})))
+
+    assert scores["equals_metric_flaky_item_rate"].value == 1.0
 
 
 @pytest.mark.parametrize(
