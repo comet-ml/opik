@@ -239,6 +239,19 @@ class SpanCostCalculatorTest {
         }
 
         @Test
+        void textGenerationCostBillsNoCachedTokenAgainAsImageInput() {
+            var modelPrice = CACHE_PRICES.toBuilder().inputImageTokenPrice(new BigDecimal("0.04")).build();
+            // gpt-image-1 reports its image input and the cache reads without saying how many of them are images.
+            var usage = spanUsage("openai", "input_tokens", 500, "output_tokens", 100,
+                    "input_tokens_details.cached_tokens", 300, "input_tokens_details.image_tokens", 450,
+                    "input_tokens_details.text_tokens", 50);
+
+            // The image input bills only out of the 200 uncached tokens, leaving none for the reported text:
+            // 200 * 0.04 + 300 * 0.005 + 100 * 0.02
+            assertThat(textCost(modelPrice, usage)).isEqualByComparingTo("11.50");
+        }
+
+        @Test
         void textGenerationCostBillsOneHourCacheWritesAtTheOneHourRate() {
             var modelPrice = CACHE_PRICES.toBuilder()
                     .cacheCreationInputTokenPriceAbove1hr(new BigDecimal("0.02"))

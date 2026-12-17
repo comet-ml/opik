@@ -62,12 +62,12 @@ def _get_json_size(obj: Any) -> Any:
                     encoded_key = _get_json_size(key)
                     encoded_value = _get_json_size(value)
                     size += encoded_key + encoded_value + 1 + 1  # key:value and ,
-            return size - 1  # Remove the last trailing comma
+            return size if len(obj) == 0 else size - 1  # Remove the trailing comma
         elif isinstance(obj, list):
             size = 2  # [obj]
             for item in obj:
                 size += _get_json_size(item) + 1  # ,
-            return size - 1  # Remove the last trailing comma
+            return size if len(obj) == 0 else size - 1  # Remove the trailing comma
         elif isinstance(obj, bool):
             return len(str(obj))
         else:

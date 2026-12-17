@@ -5,6 +5,7 @@ import com.comet.opik.api.Project;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Span.SpanBuilder;
 import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
+import com.comet.opik.domain.mapping.OpenTelemetryLinksMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
@@ -38,6 +39,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
+import static com.comet.opik.domain.mapping.OpenTelemetryLinksMapper.processLinks;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractCost;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractTags;
 import static com.comet.opik.domain.mapping.OpenTelemetryMappingUtils.extractToJsonColumn;
@@ -125,7 +127,7 @@ public class OpenTelemetryMapper {
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
-                otelSpan.getName());
+                otelSpan.getName(), otelSpan.getLinksList());
 
         extractErrorInfo(otelSpan).ifPresent(spanBuilder::errorInfo);
 
@@ -166,13 +168,14 @@ public class OpenTelemetryMapper {
     /**
      * Namespaced metadata keys Opik acts on. Resource attributes, which apply to every span of the service, are
      * copied only when namespaced and not one of these, so that they can't change how a span is processed: the
-     * Google pricing variant, the agent-run marker that retypes a span, and the stored span events. Plain keys
+     * Google pricing variant, the agent-run marker that retypes a span, and the stored span events and links. Plain keys
      * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule.
      */
     private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Set.of(
             GeneralMappingRules.SERVER_ADDRESS_ATTR,
             GenAIMappingRules.OPERATION_NAME_ATTR,
-            OpenTelemetryEventsMapper.METADATA_EVENTS_KEY);
+            OpenTelemetryEventsMapper.METADATA_EVENTS_KEY,
+            OpenTelemetryLinksMapper.METADATA_LINKS_KEY);
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -183,6 +186,11 @@ public class OpenTelemetryMapper {
      */
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName) {
+        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of());
+    }
+
+    private static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
+            String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links) {
         Map<String, Integer> usage = new HashMap<>();
         ObjectNode input = JsonUtils.createObjectNode();
         ObjectNode output = JsonUtils.createObjectNode();
@@ -315,6 +323,7 @@ public class OpenTelemetryMapper {
 
         // Process events and add them to metadata
         processEvents(events, metadata);
+        processLinks(links, metadata);
 
         // Claude Code emits the tool result as a `tool.output` span event (Bash carries it on
         // `output`, file tools on `content`). Surface it as the tool span's output instead of
@@ -399,7 +408,7 @@ public class OpenTelemetryMapper {
             return;
         }
         try {
-            var jsonNode = JsonUtils.getJsonNodeFromString(stringValue);
+            var jsonNode = JsonUtils.getJsonNodeFromWholeString(stringValue);
             if (jsonNode.isObject()) {
                 jsonNode.fields()
                         .forEachRemaining(entry -> {
@@ -411,7 +420,8 @@ public class OpenTelemetryMapper {
                 extractToJsonColumn(node, ruleKey, value);
             }
         } catch (UncheckedIOException e) {
-            log.warn("Failed to parse JSON, falling back to text for key '{}'", key, e);
+            log.warn("Failed to parse JSON, falling back to text for key '{}', error type '{}'", key,
+                    e.getCause().getClass().getSimpleName());
             extractToJsonColumn(node, ruleKey, value);
         }
     }

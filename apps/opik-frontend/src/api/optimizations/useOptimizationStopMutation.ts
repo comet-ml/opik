@@ -7,7 +7,6 @@ import api, {
 import { OPTIMIZATION_STATUS } from "@/types/optimizations";
 import { AxiosError } from "axios";
 import { useToast } from "@/ui/use-toast";
-import useAppStore from "@/store/AppStore";
 
 type UseOptimizationStopMutationParams = {
   optimizationId: string;
@@ -16,19 +15,12 @@ type UseOptimizationStopMutationParams = {
 const useOptimizationStopMutation = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const opikApiKey = useAppStore((state) => state.user.apiKey);
 
   return useMutation({
     mutationFn: ({ optimizationId }: UseOptimizationStopMutationParams) =>
-      api.put(
-        `${OPTIMIZATIONS_REST_ENDPOINT}${optimizationId}`,
-        { status: OPTIMIZATION_STATUS.CANCELLED },
-        {
-          headers: {
-            ...(opikApiKey && { opikApiKey }),
-          },
-        },
-      ),
+      api.put(`${OPTIMIZATIONS_REST_ENDPOINT}${optimizationId}`, {
+        status: OPTIMIZATION_STATUS.CANCELLED,
+      }),
     onError: (error: AxiosError<{ message?: string }>) => {
       const message =
         error.response?.data?.message ??

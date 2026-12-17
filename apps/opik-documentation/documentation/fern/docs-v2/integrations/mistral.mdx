@@ -194,6 +194,12 @@ Cost information is automatically captured and displayed in the Opik UI, includi
 
 If you prefer to route Mistral calls through [LiteLLM](/integrations/litellm) — for example to use the same code across multiple providers — you can use the LiteLLM integration instead of `track_mistral`.
 
+This section needs LiteLLM, which the `opik` package does not install. Opik's `evaluation` extra brings it in at the versions Opik supports:
+
+```bash wordWrap
+pip install "opik[evaluation]"
+```
+
 To track Mistral calls made through LiteLLM, create the `OpikLogger` callback and add it to LiteLLM:
 
 ```python wordWrap

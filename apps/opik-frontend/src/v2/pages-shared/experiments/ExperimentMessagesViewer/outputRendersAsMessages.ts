@@ -42,6 +42,37 @@ const getUnrenderedOutput = (
       : omit(output, ["text", "usage", "finish_reason"]);
   }
 
+  if (format === "anthropic") {
+    return omit(output, [
+      "content",
+      "stop_reason",
+      "stop_sequence",
+      "usage",
+      "id",
+      "type",
+      "role",
+      "model",
+    ]);
+  }
+
+  if (format === "google") {
+    return omit(output, [
+      "candidates",
+      "usage_metadata",
+      "usageMetadata",
+      "model_version",
+      "modelVersion",
+      "response_id",
+      "responseId",
+      "create_time",
+      "createTime",
+    ]);
+  }
+
+  if (format === "bedrock") {
+    return omit(output, ["output", "stopReason", "usage", "metrics"]);
+  }
+
   if (format === "langchain") {
     if (Array.isArray(output.messages)) return omit(output, "messages");
 

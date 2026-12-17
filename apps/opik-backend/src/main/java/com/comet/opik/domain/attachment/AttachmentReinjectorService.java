@@ -130,8 +130,8 @@ public class AttachmentReinjectorService {
 
     private <T> Flux<T> reinject(Flux<T> entities, Payload<T> payload) {
         // Batches run one after another, so the download limit holds for the whole call and a stream is never
-        // collected whole; the batch size matches concatMap's prefetch
-        return entities.buffer(Queues.SMALL_BUFFER_SIZE)
+        // collected whole
+        return entities.buffer(Queues.XS_BUFFER_SIZE)
                 .concatMap(batch -> reinjectBatch(batch, payload))
                 .flatMapIterable(Function.identity());
     }

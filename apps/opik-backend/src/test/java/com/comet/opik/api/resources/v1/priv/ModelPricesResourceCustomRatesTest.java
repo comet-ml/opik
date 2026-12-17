@@ -8,6 +8,7 @@ import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceProblems;
 import com.comet.opik.api.modelprice.CustomModelPriceRate;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
@@ -521,13 +522,33 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
-    void videoSecondsRateOnAVideoModelReplacesTheBuiltInRate() {
+    void videoSecondsRateOnAVideoModelReplacesTheBuiltInRateAndGetsALine() {
         replace(List.of(rateOnly("sora-2", "openai", BuiltInPricedField.VIDEO_DURATION_SECONDS, "0.05")), null);
 
         var resolution = resolve("sora-2", Map.of(BuiltInPricedField.VIDEO_DURATION_SECONDS, 8));
 
         assertThat(resolution.cost()).isEqualTo("0.4");
-        assertThat(resolution.unitLines()).isNull();
+        assertThat(resolution.unitLines()).containsExactly(CustomModelPriceUnitLine.builder()
+                .fieldKey(BuiltInPricedField.VIDEO_DURATION_SECONDS)
+                .label("Video seconds")
+                .unit("second")
+                .rate("0.05")
+                .ratePer(1)
+                .amount(8)
+                .cost("0.4")
+                .build());
+        assertThat(resolution.match().type()).isEqualTo(CustomModelPriceCatalogType.OVERRIDE);
+        var noTokenRates = CustomModelPriceRates.builder().inputPrice("0").outputPrice("0").build();
+        assertThat(catalog().entries()).filteredOn(entry -> entry.row() != null)
+                .containsExactly(CustomModelPriceCatalogEntry.builder()
+                        .model("sora-2")
+                        .provider("openai")
+                        .type(CustomModelPriceCatalogType.OVERRIDE)
+                        .mode("video_generation")
+                        .builtIn(noTokenRates)
+                        .prices(noTokenRates)
+                        .row(find().rows().getFirst())
+                        .build());
     }
 
     @Test
@@ -598,7 +619,6 @@ class ModelPricesResourceCustomRatesTest {
             assertThat(entries)
                     .filteredOn(entry -> entry.model().equals("gpt-4o") && entry.provider().equals("openai"))
                     .containsExactly(ModelPricesResourceCatalogTest.GPT_4O_DEFAULT.toBuilder()
-                            .type(CustomModelPriceCatalogType.OVERRIDE)
                             .row(find().rows().getFirst())
                             .build());
             assertThat(entries).filteredOn(entry -> entry.pricedBy() != null).isEmpty();
