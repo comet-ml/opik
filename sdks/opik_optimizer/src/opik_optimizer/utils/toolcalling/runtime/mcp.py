@@ -438,26 +438,41 @@ class ToolCallingManifest:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 
-async def list_all_session_tools(session: Any) -> Any:
-    """List every tool from an MCP session, following ``nextCursor`` pages."""
+async def list_all_session_tools(session: Any) -> list[Any]:
+    """List every tool from an MCP session, following ``nextCursor`` pages.
+
+    Raises ``RuntimeError`` if the server returns a repeated or malformed
+    cursor, rather than silently returning a partial tool list.
+    """
     if not hasattr(session, "list_tools"):
         if hasattr(session, "tools"):
-            return await session.tools()
+            return cast(list[Any], await session.tools())
         raise RuntimeError("MCP session missing list_tools")
 
     response = await session.list_tools()
     if not hasattr(response, "tools"):
-        return response
+        return cast(list[Any], response)
+
+    try:
+        params_type: Any = importlib.import_module("mcp.types").PaginatedRequestParams
+    except (ImportError, AttributeError):
+        params_type = None
 
     tools = list(response.tools)
     seen_cursors: set[str] = set()
     cursor = getattr(response, "nextCursor", None)
-    while isinstance(cursor, str) and cursor and cursor not in seen_cursors:
+    while cursor is not None:
+        if not isinstance(cursor, str) or not cursor:
+            raise RuntimeError(f"MCP server returned an invalid nextCursor: {cursor!r}")
+        if cursor in seen_cursors:
+            raise RuntimeError(
+                f"MCP server repeated nextCursor {cursor!r}; refusing to return a "
+                "partial tool list"
+            )
         seen_cursors.add(cursor)
-        try:
-            params_type = importlib.import_module("mcp.types").PaginatedRequestParams
+        if params_type is not None:
             response = await session.list_tools(params=params_type(cursor=cursor))
-        except (ImportError, AttributeError, TypeError):
+        else:
             response = await session.list_tools(cursor=cursor)
         tools.extend(getattr(response, "tools", []))
         cursor = getattr(response, "nextCursor", None)

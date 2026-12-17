@@ -90,6 +90,42 @@ def test_list_all_session_tools__follows_next_cursor() -> None:
     assert session.calls == [None, "c1", "c2"]
 
 
+class _CyclingSession:
+    def __init__(self, cursor: Any) -> None:
+        self._cursor = cursor
+
+    async def list_tools(self, *, params: Any = None) -> _FakePage:
+        return _FakePage(["a"], self._cursor)
+
+
+def test_list_all_session_tools__raises_on_repeated_cursor() -> None:
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    with pytest.raises(RuntimeError, match="repeated nextCursor"):
+        asyncio.run(mcp.list_all_session_tools(_CyclingSession("loop")))
+
+
+def test_list_all_session_tools__raises_on_invalid_cursor() -> None:
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    with pytest.raises(RuntimeError, match="invalid nextCursor"):
+        asyncio.run(mcp.list_all_session_tools(_CyclingSession(5)))
+
+
+def test_list_all_session_tools__does_not_mask_type_error() -> None:
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    class _Boom(_PagedSession):
+        async def list_tools(self, *, params: Any = None) -> _FakePage:
+            if params is not None:
+                raise TypeError("inner failure")
+            return _FakePage(["a"], "c1")
+
+    session = _Boom()
+    with pytest.raises(TypeError, match="inner failure"):
+        asyncio.run(mcp.list_all_session_tools(session))
+
+
 def test_list_tools_from_remote__returns_every_page(monkeypatch: Any) -> None:
     session = _PagedSession()
 
