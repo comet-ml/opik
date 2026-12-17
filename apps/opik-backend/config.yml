@@ -3556,16 +3556,26 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: S3_URI
+  # Description: How a training run's labelled rows reach opik-inference. INLINE sends them in the submit, so
+  #   opik-inference needs no access to this deployment's storage and no training_s3_prefixes for it; the rows go in
+  #   the request body, which has to fit the cell's max_training_body_bytes, 32 MiB by default, so
+  #   guardrailsTrainingDataset.maxFileSizeMb must stay within that. S3_URI names the stored file instead, which
+  #   opik-inference reads, so the cell's credentials must reach the bucket below and one of this deployment's
+  #   training_s3_prefixes must cover the key. Either way the rows are stored here first: that is what a retrain
+  #   reads and what a member downloads
+  datasetTransport: ${GUARDRAILS_TRAINING_DATASET_TRANSPORT:-S3_URI}
   # Default: s3Config's bucket
-  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
-  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
-  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
-  #   either leaves the datasets of existing runs behind
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's. Same region and credentials
+  #   as s3Config. With datasetTransport S3_URI it is the one this deployment's opik-inference admits through its
+  #   training_s3_prefixes; with INLINE nothing outside this deployment reads it. Fixed for the deployment's
+  #   lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing either leaves
+  #   the datasets of existing runs behind
   bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. The adapter a run trains is
+  #   opik-inference's own
   storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time
