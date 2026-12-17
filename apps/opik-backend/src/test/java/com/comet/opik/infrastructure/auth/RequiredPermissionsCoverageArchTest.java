@@ -77,8 +77,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * string: {@code searchTraces}, {@code searchSpans}, {@code getCost} and similar, marked inline below. Where a
  * matching {@code *_VIEW} permission exists (datasets, experiments) it applies; the rest need permissions that
  * do not exist yet and should not be treated as quick wins.</li>
- * <li><b>Machine callers (16)</b> — {@code LocalRunnersResource} job polling and heartbeats,
- * {@code OpenTelemetryResource} ingest, {@code PairingResource} activation. Tempting to wave through as "not a
+ * <li><b>Machine callers (16; 14 remain)</b> — {@code LocalRunnersResource} job polling and heartbeats,
+ * {@code PairingResource} activation. {@code OpenTelemetryResource} ingest now requires
+ * {@code TRACE_SPAN_THREAD_LOG}, like the REST trace and span writes. Tempting to wave through as "not a
  * user", but they still act inside a workspace and still mutate it, and the identity they run as is a
  * workspace identity. A runner that can poll jobs it should not see is the same class of bug as a user who can.
  * These need permissions that model machine callers, not an exemption.</li>
@@ -116,7 +117,7 @@ class RequiredPermissionsCoverageArchTest {
      * How many unannotated mutating endpoints are still in the census, which started at 85 (the 86 found minus
      * {@code checkAccess}, waived). It only ever gets decremented as the debt is paid down — see {@link #theSeededCensusMustOnlyEverShrink()}.
      */
-    private static final int SEEDED_CENSUS_SIZE = 53;
+    private static final int SEEDED_CENSUS_SIZE = 51;
 
     /**
      * The debt exactly as it stood when the rule was introduced — the census, frozen.
@@ -163,8 +164,6 @@ class RequiredPermissionsCoverageArchTest {
             "OllamaResource.testConnection",
             "OllieStateResource.delete",
             "OllieStateResource.upload",
-            "OpenTelemetryResource.receiveJsonTraces",
-            "OpenTelemetryResource.receiveProtobufTraces",
             "PairingResource.activate",
             "PairingResource.createSession",
             "ReportFailuresResource.create",
@@ -283,11 +282,11 @@ class RequiredPermissionsCoverageArchTest {
      * The shrink-only contract, enforced rather than documented.
      * <p>
      * Without this, a developer whose new endpoint fails the coverage rule can append one line to the census
-     * and go green — with 53 entries sitting right there modelling exactly that move. A subset assertion does
+     * and go green — with 51 entries sitting right there modelling exactly that move. A subset assertion does
      * not catch it, because {@link #PENDING_REVIEW} is derived from the census and is therefore a subset of it
      * by construction, whatever the census contains.
      * <p>
-     * So the invariant is pinned to the census's size instead. 53 is what remains of the 85 census entries the
+     * So the invariant is pinned to the census's size instead. 51 is what remains of the 85 census entries the
      * rule landed with — and it can only ever be paid down. The
      * number is deliberately awkward: closing an endpoint means deleting its line <i>and</i> decrementing this,
      * and an addition is caught because the count no longer matches.
