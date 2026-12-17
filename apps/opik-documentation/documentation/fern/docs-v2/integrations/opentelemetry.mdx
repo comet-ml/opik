@@ -291,6 +291,7 @@ the standard OpenTelemetry API on any span.
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. A key with dots stays one key: `opik.metadata.app.version` adds `app.version`, not a nested `app` object. See [Filtering on a key that contains a dot](#filtering-on-a-key-that-contains-a-dot). The metadata of the root span also becomes the metadata of the trace. |
 | `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
+| `opik.thread_tags` | Adds tags to the thread of the trace. Set it on the root span, with `thread_id`: Opik ignores it on other spans. See [Tagging threads](#tagging-threads). |
 | `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 
 ### Tagging traces and spans
@@ -317,6 +318,26 @@ with tracer.start_as_current_span("chatbot_conversation") as conversation_span:
 <Note>
   Set `opik.tags` on the root span if you want to filter traces by tag. Tags on a child span apply to that span only.
 </Note>
+
+### Tagging threads
+
+The `opik.thread_tags` attribute adds tags to the thread of the trace, so you can filter your threads by tag. It
+accepts the same three formats as `opik.tags`.
+
+```python wordWrap
+with tracer.start_as_current_span("chatbot_turn") as turn_span:
+    turn_span.set_attribute("thread_id", conversation_id)
+    turn_span.set_attribute("opik.thread_tags", ["production", "support"])
+```
+
+- Set it on the root span of the trace, the span that also sets `thread_id`. Opik ignores it on a child span, and on
+  a root span without a thread id.
+- Opik adds the tags to the tags the thread already has. Each new trace of the thread can add more, and it never
+  removes a tag. To remove tags, use the [threads API](/reference/rest-api/traces/update-thread) or the UI.
+- A thread holds at most 50 tags, of at most 100 characters each. Opik skips longer tags. When the new tags would take
+  the thread past 50 tags, Opik adds none of them, and still stores the spans.
+- Opik adds the tags when it registers a new trace in its thread, after the export request returns, so they can take a
+  moment to show. Tags on a trace Opik already stored, as in an export sent again, add nothing.
 
 ### Setting the environment
 

@@ -92,8 +92,10 @@ public interface TraceService {
     /**
      * Creates the traces of one project the caller already resolved, for callers that store many batches of one
      * project.
+     *
+     * @param threadTagsByTraceId the tags the thread registration of each trace adds to its thread, by trace id
      */
-    Mono<Long> create(TraceBatch batch, ProjectIdName project);
+    Mono<Long> create(TraceBatch batch, ProjectIdName project, Map<UUID, Set<String>> threadTagsByTraceId);
 
     /** The project of each of the given traces that is stored, in the request's workspace. */
     Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(Set<UUID> traceIds);
@@ -245,7 +247,7 @@ class TraceServiceImpl implements TraceService {
         return create(batch, projectNames -> Flux.fromIterable(projectNames)
                 .flatMap(projectService::getOrCreate)
                 .map(ProjectIdName::from)
-                .collectList());
+                .collectList(), Map.of());
     }
 
     @Override
@@ -255,12 +257,14 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     @WithSpan
-    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull ProjectIdName project) {
-        return create(batch, __ -> Mono.just(List.of(project)));
+    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull ProjectIdName project,
+            @NonNull Map<UUID, Set<String>> threadTagsByTraceId) {
+        return create(batch, __ -> Mono.just(List.of(project)), threadTagsByTraceId);
     }
 
     private Mono<Long> create(TraceBatch batch,
-            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames,
+            Map<UUID, Set<String>> threadTagsByTraceId) {
 
         Preconditions.checkArgument(!batch.traces().isEmpty(), "Batch traces cannot be empty");
 
@@ -315,6 +319,7 @@ class TraceServiceImpl implements TraceService {
                                     .doOnSuccess(__ -> {
                                         eventBus.post(TracesCreated.builder()
                                                 .traces(traces)
+                                                .threadTagsByTraceId(threadTagsByTraceId)
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
                                                 .workspaceName(workspaceName)

@@ -48,6 +48,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -349,6 +350,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
                         Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
         var spanScores = scoresByRoot.get(false);
         var traceScores = scoresByRoot.get(true);
+        var threadTagsByTraceId = threadTagsByTraceId(otelSpans, opikSpans, rootSpans, project.name());
         // One policy for both batch inserts: a repeated insert collapses on the table key.
         var backoff = config.getInsertBackoff().toJavaDuration();
         var insertRetry = RetryUtils.handleClickHouseErrors(config.getInsertRetries(), backoff,
@@ -363,7 +365,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
         Mono<Long> createAll = rootSpans.isEmpty()
                 ? createSpans
-                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry);
+                : createTracesAndSpans(rootSpans, project, createSpans, insertRetry, threadTagsByTraceId);
         // After the spans and traces, not alongside them: the score events lead to span and trace lookups (annotation
         // queue routing). The score inserts retry their transient failures with the same policy as the span and trace
         // inserts, since the exporter doesn't resend a batch answered with a 500: a repeated insert replaces the score.
@@ -393,6 +395,43 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
     }
 
     /**
+     * The opik.thread_tags of the request, by the trace whose root span set them. Only the root span of a trace with
+     * a thread id tags that thread, as only it sets the trace's thread id. The root is matched as the same span
+     * instance, not by span id, so another top-level span of the trace, or a span of another trace whose id collides
+     * with the root's, can't tag the root's thread. The other spans' tags are logged and ignored. The thread
+     * registration of a new trace adds them, so a later top-level span of a stored trace adds none.
+     *
+     * @param opikSpans the Opik spans converted from {@code otelSpans}, in the same order
+     * @param rootSpans the roots of {@code opikSpans}, one per trace
+     */
+    private static Map<UUID, Set<String>> threadTagsByTraceId(List<ParsedOtelSpan> otelSpans, List<Span> opikSpans,
+            List<Span> rootSpans, String projectName) {
+        Map<UUID, Span> rootSpanByTraceId = rootSpans.stream()
+                .collect(Collectors.toMap(Span::traceId, Function.identity()));
+        Map<UUID, Set<String>> threadTagsByTraceId = new HashMap<>();
+        Set<UUID> ignoredThreadTagSpanIds = new HashSet<>();
+        for (int i = 0; i < otelSpans.size(); i++) {
+            var threadTags = OpenTelemetryMapper.extractThreadTags(otelSpans.get(i).span());
+            if (threadTags.isEmpty()) {
+                continue;
+            }
+            var span = opikSpans.get(i);
+            if (rootSpanByTraceId.get(span.traceId()) != span || OpenTelemetrySpansMapper.threadIdOf(span) == null) {
+                ignoredThreadTagSpanIds.add(span.id());
+                continue;
+            }
+            TagOperations.addTagsUpToOverLimit(
+                    threadTagsByTraceId.computeIfAbsent(span.traceId(), _ -> new LinkedHashSet<>()), threadTags);
+        }
+        if (!ignoredThreadTagSpanIds.isEmpty()) {
+            log.warn(
+                    "Ignored thread tags of spans that are not a thread's root span, attribute '{}', projectName '{}', spans '{}'",
+                    GeneralMappingRules.OPIK_THREAD_TAGS_ATTR, projectName, ignoredThreadTagSpanIds);
+        }
+        return threadTagsByTraceId;
+    }
+
+    /**
      * Only a stored trace needs the per-trace create, which merges into it and answers a trace in another project
      * with a conflict. One lookup per request finds them, across the workspace: a Redis miss doesn't rule a stored
      * trace out, since the mapping is per project and the Opik id derives from the OTel one. Every root without a
@@ -400,7 +439,7 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
      * lookup both insert the trace, and the last write wins, as on the SDK batch endpoint.
      */
     private Mono<Long> createTracesAndSpans(List<Span> rootSpans, ProjectIdName project, Mono<Long> createSpans,
-            Retry insertRetry) {
+            Retry insertRetry, Map<UUID, Set<String>> threadTagsByTraceId) {
         Set<UUID> rootTraceIds = rootSpans.stream()
                 .map(Span::traceId)
                 .collect(Collectors.toSet());
@@ -413,7 +452,8 @@ class OpenTelemetryServiceImpl implements OpenTelemetryService {
 
                     Mono<Void> createNewTraces = newTraces.isEmpty()
                             ? Mono.empty()
-                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project)
+                            : traceService.create(TraceBatch.builder().traces(newTraces).build(), project,
+                                    threadTagsByTraceId)
                                     .retryWhen(insertRetry)
                                     .then();
 

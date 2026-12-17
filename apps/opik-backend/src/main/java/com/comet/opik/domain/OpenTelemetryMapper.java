@@ -32,6 +32,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -731,6 +732,26 @@ public class OpenTelemetryMapper {
     public static boolean isValidProjectName(String projectName) {
         var stripped = projectName.strip();
         return stripped.codePointCount(0, stripped.length()) <= Project.NAME_MAX_LENGTH;
+    }
+
+    /** The API limit on the length of a thread tag. */
+    public static final int THREAD_TAG_MAX_LENGTH = 100;
+
+    /**
+     * The thread tags the span sets with {@code opik.thread_tags}: a JSON array string, an OTel string array or a
+     * comma-separated string, parsed like {@code opik.tags}. Blank tags and tags longer than the API limit are
+     * skipped, and at most {@link TagOperations#OVER_LIMIT_TAG_COUNT} are kept. Empty when the span sets none.
+     */
+    public static Set<String> extractThreadTags(@NonNull Span otelSpan) {
+        var threadTags = new LinkedHashSet<String>();
+        for (var attribute : otelSpan.getAttributesList()) {
+            if (GeneralMappingRules.OPIK_THREAD_TAGS_ATTR.equals(attribute.getKey())) {
+                TagOperations.addTagsUpToOverLimit(threadTags, extractTags(attribute.getValue()).stream()
+                        .filter(tag -> tag.length() <= THREAD_TAG_MAX_LENGTH)
+                        .toList());
+            }
+        }
+        return threadTags;
     }
 
     private static Optional<String> extractStringAttribute(Span otelSpan, String key) {
