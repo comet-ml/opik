@@ -176,6 +176,32 @@ describe("units in an upload", () => {
     ]);
   });
 
+  it("asks what a bare rate is per before adding a provider's confirmed usage key, which the picker quotes per 1K", () => {
+    const upload = (rates: string) =>
+      parsePriceUpload(
+        [UNITS_HEADER, `a,x,Custom,1,"${rates}",`].join("\n"),
+        FIELDS,
+      );
+
+    expect(upload("server_tool_use.web_search_requests=0.01").errors).toEqual([
+      "Line 2 (a): server_tool_use.web_search_requests would be a new field, quoted per 1K requests. Add what the rate is per after a slash (rate_per in JSON), like 0.01/1000 or 0.01/1.",
+    ]);
+    expect(
+      upload("server_tool_use.web_search_requests=10/1000").newFields,
+    ).toEqual([
+      {
+        field_key: "server_tool_use.web_search_requests",
+        label: "Web searches · Anthropic",
+        category: "request",
+        unit: "request",
+        rate_per: 1000,
+      },
+    ]);
+    expect(
+      upload("server_tool_use.web_search_requests=0.01/1").newFields,
+    ).toEqual([expect.objectContaining({ unit: "request", rate_per: 1 })]);
+  });
+
   it("takes a unit given on any row for a new key, and refuses two different ones", () => {
     const agreed = parsePriceUpload(
       [
@@ -712,6 +738,34 @@ describe("LiteLLM's own keys for non-token prices", () => {
     ]);
   });
 
+  it("leaves out LiteLLM's rates of 0, which Opik refuses, and says so", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "gpt-4o": {
+          input_cost_per_token: 0.0000025,
+          output_cost_per_token: 0.00001,
+          input_cost_per_audio_token: 0,
+          output_cost_per_reasoning_token: 0,
+        },
+        "gpt-audio": {
+          input_cost_per_token: 0.0000025,
+          input_cost_per_audio_token: 0.00004,
+          output_cost_per_audio_token: 0,
+        },
+      }),
+      ALL_FIELDS,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows.map((row) => [row.model, row.custom_rates])).toEqual([
+      ["gpt-4o", undefined],
+      ["gpt-audio", [{ field_key: "audio_input_tokens", rate: "40" }]],
+    ]);
+    expect(upload.notes).toEqual([
+      "Left out 3 rates of 0 (input_cost_per_audio_token, output_cost_per_reasoning_token, output_cost_per_audio_token). Opik saves no rate of 0, so that usage bills as if the file had no rate for it.",
+    ]);
+  });
+
   it("keeps a saved model's other rates when the file sets only LiteLLM's own keys", () => {
     const saved = [
       {
@@ -789,7 +843,7 @@ describe("LiteLLM's own keys for non-token prices", () => {
     ]);
   });
 
-  it("refuses a converted rate past 10 decimals, and a 0, by LiteLLM's key", () => {
+  it("refuses a converted rate past 10 decimals by LiteLLM's key, and a model whose only rate is 0", () => {
     expect(
       parsePriceUpload(
         JSON.stringify({
@@ -799,7 +853,7 @@ describe("LiteLLM's own keys for non-token prices", () => {
         ALL_FIELDS,
       ).errors,
     ).toEqual([
-      "free: output_cost_per_second must be above 0. Leave it out if this model doesn't charge for it.",
+      "free: no price fields found.",
       "tiny: input_characters is $0.00000000001 per 1M characters, as a LiteLLM file's rates are per one unit. At most 10 decimals.",
     ]);
   });

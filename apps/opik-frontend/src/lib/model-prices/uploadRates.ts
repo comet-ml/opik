@@ -11,6 +11,8 @@ import {
   MAX_RATES_PER_ROW,
   canonicalFieldKey,
   findField,
+  findKnownUsageKey,
+  knownFieldOf,
   newFieldOf,
   validateFieldKey,
   validateRate,
@@ -362,10 +364,31 @@ export const resolveUploadedRates = (
         if (problem) {
           errors.push(`${where}: ${key}: ${problem.message}`);
         } else {
-          const named = newFieldOf(
-            key,
-            givenUnits.get(key.toLowerCase())?.unit,
-          );
+          const givenUnit = givenUnits.get(key.toLowerCase())?.unit;
+          const knownKey = findKnownUsageKey(key);
+          const isKnown =
+            knownKey !== undefined &&
+            (givenUnit === undefined || givenUnit === knownKey.unit);
+          const named = isKnown
+            ? { ...knownFieldOf(knownKey), field_key: key }
+            : newFieldOf(key, givenUnit);
+          // A provider's usage key is quoted per 1K, as the field picker adds it, so a bare rate meant per search would
+          // bill per 1K searches: the file has to say which it is.
+          if (
+            isKnown &&
+            named.rate_per !== 1 &&
+            rate.per === undefined &&
+            !rate.isPerUnit
+          ) {
+            errors.push(
+              `${where}: ${key} would be a new field, quoted per ${describePer(
+                named.rate_per,
+                named,
+              )}. Add what the rate is per after a slash (rate_per in JSON), like ${
+                rate.rate
+              }/${named.rate_per} or ${rate.rate}/1.`,
+            );
+          }
           field = { ...named, rate_per: rate.per ?? named.rate_per };
           added.set(key.toLowerCase(), field);
         }

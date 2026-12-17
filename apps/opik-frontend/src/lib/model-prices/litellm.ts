@@ -227,6 +227,11 @@ const describeZeroCachePrices = (count: number) =>
     count === 1 ? "price" : "prices"
   } of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.`;
 
+const describeZeroRates = (count: number, keys: Set<string>) =>
+  `Left out ${count} ${count === 1 ? "rate" : "rates"} of 0 (${[...keys].join(
+    ", ",
+  )}). Opik saves no rate of 0, so that usage bills as if the file had no rate for it.`;
+
 // Two keys of one model that set the same rate would leave the backend to pick one, so both are named instead.
 const rateClashesOf = (
   model: string,
@@ -327,6 +332,8 @@ export const parseLiteLlmUpload = (
   const warnings: string[] = [];
   const rated: RatedUpload[] = [];
   let zeroCachePrices = 0;
+  let zeroRates = 0;
+  const zeroRateKeys = new Set<string>();
   let skippedRates = false;
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
@@ -372,9 +379,20 @@ export const parseLiteLlmUpload = (
       (key) => entry[key] !== undefined && entry[key] !== null,
     );
     const unimported = presentKeys.filter(isUnimportedCostKey);
+    // LiteLLM's data sets many of them to 0, which the backend refuses as a new rate, so they're left out like a cache
+    // price of 0.
+    const zeroKeys = presentKeys.filter(
+      (key) => isRateKey(key) && entry[key] === 0,
+    );
+    if (fields) {
+      zeroRates += zeroKeys.length;
+      zeroKeys.forEach((key) => zeroRateKeys.add(key));
+    }
     // Read with the custom rates, under LiteLLM's key so a problem names what the file says.
     const ownRates = Object.fromEntries(
-      presentKeys.filter(isRateKey).map((key) => [key, entry[key]]),
+      presentKeys
+        .filter((key) => isRateKey(key) && !zeroKeys.includes(key))
+        .map((key) => [key, entry[key]]),
     );
     const hasOwnRates = Object.keys(ownRates).length > 0;
     // A model left without custom_rates, or LiteLLM's keys for them, keeps its saved rates.
@@ -457,6 +475,7 @@ export const parseLiteLlmUpload = (
     errors: [...errors, ...(resolved?.errors ?? [])],
     notes: [
       ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
+      ...(zeroRates ? [describeZeroRates(zeroRates, zeroRateKeys)] : []),
       ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
     ],
     warnings,
