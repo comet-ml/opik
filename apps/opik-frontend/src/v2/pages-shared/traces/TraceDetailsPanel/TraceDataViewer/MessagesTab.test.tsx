@@ -44,7 +44,7 @@ const media: never[] = [];
 // A new element on each render, so React renders the tab again with the rows now in view
 const tab = (entityId = "span-1", transformedInput: object = input) => (
   <MessagesTab
-    entityId={entityId}
+    key={entityId}
     transformedInput={transformedInput}
     transformedOutput={output}
     media={media}
@@ -100,6 +100,17 @@ describe("MessagesTab thinking", () => {
     expandAllAndOpenThinking();
 
     rerender("span-2", structuredClone(input));
+
+    expect(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
+    expect(screen.queryByText(THOUGHT)).toBeNull();
+  });
+
+  it("starts a revisited span's thinking collapsed", () => {
+    const rerender = renderTab();
+    expandAllAndOpenThinking();
+
+    rerender("span-2", structuredClone(input));
+    rerender("span-1", structuredClone(input));
 
     expect(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
     expect(screen.queryByText(THOUGHT)).toBeNull();
