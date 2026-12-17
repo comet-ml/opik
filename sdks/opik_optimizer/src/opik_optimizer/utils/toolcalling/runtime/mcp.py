@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import importlib
+import inspect
 import json
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -453,10 +454,18 @@ async def list_all_session_tools(session: Any) -> list[Any]:
     if not hasattr(response, "tools"):
         return cast(list[Any], response)
 
+    # mcp >= 1.18 takes ``params=PaginatedRequestParams(...)``; older releases
+    # only accept ``cursor=``. Decide by signature, not by catching TypeError.
+    params_type: Any = None
     try:
-        params_type: Any = importlib.import_module("mcp.types").PaginatedRequestParams
-    except (ImportError, AttributeError):
-        params_type = None
+        accepts_params = "params" in inspect.signature(session.list_tools).parameters
+    except (TypeError, ValueError):
+        accepts_params = False
+    if accepts_params:
+        try:
+            params_type = importlib.import_module("mcp.types").PaginatedRequestParams
+        except (ImportError, AttributeError):
+            params_type = None
 
     tools = list(response.tools)
     seen_cursors: set[str] = set()

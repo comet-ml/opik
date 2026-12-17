@@ -98,6 +98,28 @@ class _CyclingSession:
         return _FakePage(["a"], self._cursor)
 
 
+class _CursorOnlySession:
+    """Mimics mcp < 1.18, where ``list_tools`` only accepts ``cursor=``."""
+
+    def __init__(self) -> None:
+        self.calls: list[str | None] = []
+
+    async def list_tools(self, cursor: str | None = None) -> _FakePage:
+        self.calls.append(cursor)
+        names, nxt = _PagedSession.pages[cursor]
+        return _FakePage(names, nxt)
+
+
+def test_list_all_session_tools__supports_cursor_only_sessions() -> None:
+    from opik_optimizer.utils.toolcalling.runtime import mcp
+
+    session = _CursorOnlySession()
+    tools = asyncio.run(mcp.list_all_session_tools(session))
+
+    assert [t.name for t in tools] == ["a", "b", "c", "d"]
+    assert session.calls == [None, "c1", "c2"]
+
+
 def test_list_all_session_tools__raises_on_repeated_cursor() -> None:
     from opik_optimizer.utils.toolcalling.runtime import mcp
 
