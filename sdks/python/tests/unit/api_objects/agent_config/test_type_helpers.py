@@ -9,6 +9,7 @@ from opik.api_objects.prompt.base_prompt import BasePrompt
 from opik.api_objects.prompt.text.prompt import Prompt
 from opik.api_objects.prompt.chat.chat_prompt import ChatPrompt
 from opik.rest_api.types.prompt_version_detail import PromptVersionDetail
+from opik.runner import registry
 
 
 class TestIsPromptType:
@@ -470,3 +471,41 @@ class TestPythonTypeToBackendTypeOptional:
     )
     def test_optional_primitives__returns_inner_backend_type(self, py_type, expected):
         assert type_helpers.python_type_to_backend_type(py_type) == expected
+
+
+class TestPep604Optional:
+    @pytest.mark.parametrize(
+        "py_type, expected",
+        [
+            (str | None, str),
+            (int | None, int),
+            (float | None, float),
+            (bool | None, bool),
+        ],
+        ids=["str|None", "int|None", "float|None", "bool|None"],
+    )
+    def test_unwrap_optional__returns_inner_type(self, py_type, expected):
+        assert type_helpers.unwrap_optional(py_type) is expected
+
+    def test_union_with_multiple_types__returns_none(self):
+        assert type_helpers.unwrap_optional(str | int) is None
+
+    def test_is_supported_type__returns_true(self):
+        assert type_helpers.is_supported_type(int | None) is True
+
+    def test_python_type_to_backend_type__returns_inner_backend_type(self):
+        assert type_helpers.python_type_to_backend_type(int | None) == "integer"
+
+    def test_value_conversion__uses_inner_type(self):
+        assert type_helpers.python_value_to_backend_value(42, int | None) == "42"
+        assert type_helpers.backend_value_to_python_value("42", int | None) == 42
+        assert type_helpers.python_value_to_backend_value(None, int | None) is None
+        assert type_helpers.backend_value_to_python_value(None, int | None) is None
+
+    def test_registry_extract_params__publishes_inner_type(self):
+        def agent(question: str, top_k: int | None = None) -> str:
+            return question
+
+        params = {param.name: param.type for param in registry.extract_params(agent)}
+
+        assert params == {"question": "string", "top_k": "integer"}
