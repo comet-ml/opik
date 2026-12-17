@@ -12,11 +12,13 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.Custom
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
+import com.comet.opik.api.validation.MaxSpans;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.utils.JsonUtils;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -24,6 +26,7 @@ import com.google.protobuf.util.JsonFormat;
 import com.google.rpc.RetryInfo;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
+import io.dropwizard.jersey.validation.ValidationErrorMessage;
 import io.grpc.Grpc;
 import io.grpc.InsecureChannelCredentials;
 import io.grpc.ManagedChannel;
@@ -183,6 +186,38 @@ class OpenTelemetryRateLimitTest {
         assertThat(details).hasSize(1);
         assertThat(details.getFirst().is(RetryInfo.class)).isTrue();
         assertThat(unpackRetryInfo(details.getFirst()).getRetryDelay().getSeconds()).isBetween(1L, 60L);
+    }
+
+    @Test
+    @DisplayName("HTTP: an export over the spans a batch accepts is unprocessable, before it reaches the rate limit")
+    void httpExportOverMaxSpansIsUnprocessable() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
+                USER);
+
+        try (var actual = postOtel(request(MaxSpans.MAX + 1), apiKey, workspaceName)) {
+            assertThat(actual.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_CONTENT);
+            // The OTel endpoint answers a JSON validation error as application/octet-stream
+            assertThat(JsonUtils.readValue(actual.readEntity(String.class), ValidationErrorMessage.class))
+                    .usingRecursiveComparison()
+                    .isEqualTo(new ValidationErrorMessage(List.of("The request body " + MaxSpans.MESSAGE)));
+        }
+    }
+
+    @Test
+    @DisplayName("gRPC: an export over the spans a batch accepts is INVALID_ARGUMENT, before it reaches the rate limit")
+    void grpcExportOverMaxSpansIsInvalidArgument() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, UUID.randomUUID().toString(),
+                USER);
+
+        var actual = catchThrowableOfType(StatusRuntimeException.class,
+                () -> stub(apiKey, workspaceName).export(request(MaxSpans.MAX + 1)));
+
+        assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(actual.getStatus().getDescription()).isEqualTo("The request body " + MaxSpans.MESSAGE);
     }
 
     private static RetryInfo unpackRetryInfo(Any detail) {

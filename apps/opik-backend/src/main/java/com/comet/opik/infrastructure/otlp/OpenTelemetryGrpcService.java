@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure.otlp;
 
+import com.comet.opik.api.validation.MaxSpans;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -17,6 +18,7 @@ import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import io.opentelemetry.proto.collector.trace.v1.TraceServiceGrpc;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.WebApplicationException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -59,7 +61,12 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
-            rateLimitEnforcer.enforce(RateLimitEnforcer.countSpans(request));
+            long spans = RateLimitEnforcer.countSpans(request);
+            if (spans > MaxSpans.MAX) {
+                throw new ClientErrorException("The request body " + MaxSpans.MESSAGE,
+                        HttpStatus.SC_UNPROCESSABLE_ENTITY);
+            }
+            rateLimitEnforcer.enforce(spans);
             openTelemetryService
                     .parseAndStoreSpans(request, fallbackProjectName)
                     .transform(Offload::subscribeOnOriginal)
