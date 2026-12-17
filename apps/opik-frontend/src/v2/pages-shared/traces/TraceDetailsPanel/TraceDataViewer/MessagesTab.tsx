@@ -27,6 +27,7 @@ const ESTIMATED_EXPANDED_HEIGHT = 200; // fallback for expanded items before mea
 const VIRTUALIZATION_THRESHOLD = 30; // render all messages below this count
 const VIRTUAL_OVERSCAN = 10; // extra items rendered outside viewport
 const TOGGLE_SUPPRESS_MS = 300; // ignore scroll adjustments after expand/collapse
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 type MessagesTabProps = {
   transformedInput: object;
@@ -36,16 +37,38 @@ type MessagesTabProps = {
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
 };
 
-function renderBlock(descriptor: LLMBlockDescriptor, key: string) {
+type ThinkingState = {
+  isOpen: (key: string) => boolean;
+  setOpen: (key: string, open: boolean) => void;
+};
+
+function renderBlock(
+  descriptor: LLMBlockDescriptor,
+  key: string,
+  thinking: ThinkingState,
+) {
+  if (descriptor.blockType === "thinking") {
+    return (
+      <descriptor.component
+        key={key}
+        {...descriptor.props}
+        open={thinking.isOpen(key)}
+        onOpenChange={(open) => thinking.setOpen(key, open)}
+      />
+    );
+  }
   const Component = descriptor.component as React.ComponentType<
     typeof descriptor.props
   >;
   return <Component key={key} {...descriptor.props} />;
 }
 
-function renderContentBlocks(message: LLMMessageDescriptor) {
+function renderContentBlocks(
+  message: LLMMessageDescriptor,
+  thinking: ThinkingState,
+) {
   return message.blocks.map((block, idx) =>
-    renderBlock(block, `${message.id}-block-${idx}`),
+    renderBlock(block, `${message.id}-block-${idx}`, thinking),
   );
 }
 
@@ -59,6 +82,30 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
   const { messages: combinedMessages, usage } = useMemo(
     () => mapAndCombineMessages(transformedInput, transformedOutput),
     [transformedInput, transformedOutput],
+  );
+
+  // Opened thinking blocks live here, not in the blocks: the virtualized list unmounts the rows it scrolls past.
+  // Tied to the messages, so the next trace's thinking starts collapsed.
+  const [openThinking, setOpenThinking] = useState<{
+    messages: LLMMessageDescriptor[];
+    keys: ReadonlySet<string>;
+  }>({ messages: combinedMessages, keys: new Set() });
+  const openThinkingKeys =
+    openThinking.messages === combinedMessages ? openThinking.keys : EMPTY_KEYS;
+  const thinking = useMemo<ThinkingState>(
+    () => ({
+      isOpen: (key) => openThinkingKeys.has(key),
+      setOpen: (key, open) => {
+        const keys = new Set(openThinkingKeys);
+        if (open) {
+          keys.add(key);
+        } else {
+          keys.delete(key);
+        }
+        setOpenThinking({ messages: combinedMessages, keys });
+      },
+    }),
+    [openThinkingKeys, combinedMessages],
   );
 
   const allMessageIds = useMemo(
@@ -151,7 +198,7 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
       <PrettyLLMMessage.Root key={message.id} value={message.id}>
         <PrettyLLMMessage.Header role={message.role} label={message.label} />
         <PrettyLLMMessage.Content>
-          {renderContentBlocks(message)}
+          {renderContentBlocks(message, thinking)}
           {message.finishReason && (
             <PrettyLLMMessage.FinishReason
               finishReason={message.finishReason}
@@ -160,7 +207,7 @@ const MessagesTab: React.FunctionComponent<MessagesTabProps> = ({
         </PrettyLLMMessage.Content>
       </PrettyLLMMessage.Root>
     ),
-    [],
+    [thinking],
   );
 
   const expandCollapseButton = (

@@ -1,0 +1,83 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@/ui/tooltip";
+import MessagesTab from "./MessagesTab";
+
+// jsdom has no layout, so the virtualizer is driven by hand: the rows in view are the ones it renders
+let rowsInView: number[] = [];
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: () => ({
+    getVirtualItems: () =>
+      rowsInView.map((index) => ({ index, key: index, start: 0 })),
+    getTotalSize: () => 0,
+    options: { scrollMargin: 0 },
+    measureElement: () => {},
+    measure: () => {},
+  }),
+}));
+
+const THOUGHT = "The user greets me.";
+// Enough messages for the list to virtualize
+const MESSAGE_COUNT = 40;
+
+const input = {
+  messages: [
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: THOUGHT, signature: "sig" },
+        { type: "text", text: "Hello!" },
+      ],
+    },
+    ...Array.from({ length: MESSAGE_COUNT - 1 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Message ${i}`,
+    })),
+  ],
+};
+
+// Stable, as useUnifiedMedia memoizes them for the real tab
+const output = {};
+const media: never[] = [];
+
+// A new element on each render, so React renders the tab again with the rows now in view
+const tab = () => (
+  <MessagesTab
+    transformedInput={input}
+    transformedOutput={output}
+    media={media}
+    isLoading={false}
+  />
+);
+
+const renderTab = () => {
+  const result = render(tab(), { wrapper: TooltipProvider });
+  return () => result.rerender(tab());
+};
+
+describe("MessagesTab thinking", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    rowsInView = [0, 1, 2];
+  });
+
+  it("keeps an opened thinking open after its row scrolls out of view and back", () => {
+    const rerender = renderTab();
+    // The expand-all button is labelled by a tooltip only
+    fireEvent.click(
+      document.querySelector(".lucide-unfold-vertical")!.closest("button")!,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Thinking" }));
+    expect(screen.getByText(THOUGHT)).toBeVisible();
+
+    rowsInView = [30, 31, 32];
+    rerender();
+    expect(screen.queryByRole("button", { name: "Thinking" })).toBeNull();
+
+    rowsInView = [0, 1, 2];
+    rerender();
+
+    expect(screen.getByText(THOUGHT)).toBeVisible();
+  });
+});

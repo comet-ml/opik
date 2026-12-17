@@ -118,6 +118,17 @@ export const thinkingBlock = (text: string): LLMBlockDescriptor => ({
   props: { text },
 });
 
+// Reasoning the provider encrypted: nobody can read it, so it stays as quiet as readable thinking.
+export const redactedThinkingBlock = (): LLMBlockDescriptor => ({
+  blockType: "thinking",
+  component: PrettyLLMMessage.ThinkingBlock,
+  props: {
+    text: "The provider encrypted this reasoning, so it can't be shown.",
+    label: "Thinking (redacted)",
+    redacted: true,
+  },
+});
+
 // A named call (tool use, function call) shown as its JSON arguments.
 export const callBlock = (
   name: unknown,

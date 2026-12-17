@@ -56,6 +56,12 @@ export interface PrettyLLMMessageCodeBlockProps {
 
 export interface PrettyLLMMessageThinkingBlockProps {
   text: string;
+  label?: string;
+  // Encrypted reasoning: the text is a note, with nothing to copy
+  redacted?: boolean;
+  // Controlled when given, so a list that unmounts rows can keep the block open
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
