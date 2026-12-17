@@ -82,8 +82,8 @@ You must configure **either** a JWKS URI **or** a static public key, but not bot
 
 ### Step 1: Navigate to SSO settings
 
-1. Go to **Admin Dashboard** > **SSO Configuration**.
-2. Select **JWT Authentication** (may be under advanced options).
+1. Go to **Admin Dashboard** > **Authentication**.
+2. Turn on **Enable JWT Authentication**.
 
 ### Step 2: Choose key verification method
 
@@ -323,20 +323,20 @@ Opik caches the keys from your JWKS endpoint to improve performance:
 If a signing key is compromised, don't wait for the next scheduled refresh:
 
 1. Remove the key from your JWKS.
-2. In the **JWT Authentication** settings, click **Refresh keys** under the JWKS URI. You must be an organization admin.
+2. In **Admin Dashboard** > **Authentication**, click **Refresh keys** under the JWKS URI. You must be an organization admin.
 3. Check that the compromised key's ID isn't in the list of accepted key IDs. If it is, your JWKS endpoint may be behind a cache that still serves the old version: check what it returns, then refresh again.
 
 You can also refresh through the REST API, for example when the UI is unavailable:
 
 ```bash wordWrap
-curl -X POST "https://www.comet.com/api/rest/v2/write/organization/<organization-id>/jwt-config/refresh-jwks" \
+curl -X POST "https://www.comet.com/api/rest/v2/write/organization/<organization-id>/jwks/refresh" \
   -H "Authorization: <your-api-key>"
 ```
 
 The organization ID is in the admin dashboard's URL, after `/organizations/`. On a self-hosted deployment, replace `www.comet.com` with your own host. The response lists the key IDs that are now accepted.
 
 <Warning>
-If the refresh fails, the previous keys, including the compromised one, are **still accepted**. Make sure your JWKS endpoint is reachable and try again, or turn off JWT authentication in the meantime.
+If the refresh fails, the previous keys, including the compromised one, are **still accepted**. Make sure your JWKS endpoint is reachable and every key in it has a `kid`, then try again. You can turn off JWT authentication in the meantime. If your deployment doesn't let you change authentication settings, contact support.
 </Warning>
 
 Opik also caches successful authentication for a short time, so a token signed by a revoked key can keep working for up to 5 seconds by default on on-premises deployments, and up to a minute on Opik Cloud.
