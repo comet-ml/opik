@@ -6,6 +6,8 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.domain.topics.TopicsMetricsReader.Point;
+import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.inference.InferenceJson;
@@ -129,6 +131,7 @@ class TopicsRunServiceFaultsTest {
         // The retry tests count attempts, not their spacing: backoffs from 1 ms, the config's floor.
         config.getRun().setInsertBackoff(Duration.milliseconds(1));
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
                 mock(WorkspaceNameService.class));
         var reader = new TopicWindowReader(config, windowDAO);
         var llm = new TopicsLlm(config, client, metrics);
@@ -196,7 +199,7 @@ class TopicsRunServiceFaultsTest {
         var planner = mock(TopicsRunPlanner.class);
         var subscriber = new TopicsRunSubscriber(TestConfigUtils.loadConfigTest().getTopics(),
                 mock(RedissonReactiveClient.class), store, mock(TopicsRunService.class), labelService, planner,
-                mock(TopicsRunPublisher.class));
+                mock(TopicsRunPublisher.class), mock(TopicsAnalytics.class));
         var message = TopicsRunMessage.builder().runId(runId).workspaceId(workspaceId).projectId(projectId)
                 .mode(TopicProject.RunMode.LABELS).build();
         doReturn(Mono.just(true)).when(store).claim(eq(message), any());

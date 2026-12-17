@@ -42,6 +42,16 @@ export interface CostLine {
   cost: number;
 }
 
+export interface UnitCostLine {
+  fieldKey: string;
+  label: string;
+  unit: string;
+  rate: string;
+  ratePer: number;
+  amount: number;
+  cost: number;
+}
+
 export type FreshnessStatus = "current" | "changed" | "unrecorded";
 
 export interface Freshness {
@@ -51,6 +61,7 @@ export interface Freshness {
 
 export interface SpanBreakdown {
   lines: CostLine[];
+  units: UnitCostLine[];
   linesTotal: number;
   billed: number;
   today: number;
@@ -89,6 +100,7 @@ export interface SpanCostGroups {
 
 export interface GroupBreakdown {
   lines: CostLine[];
+  units: UnitCostLine[];
   billed: number;
   today: number;
   changedSpans: number;
@@ -194,14 +206,21 @@ const pricingRowOf = (resolution: Pick<ModelPriceResolution, "match">) => {
   return row?.kind === "fixed" ? row : resolution.match?.target_row;
 };
 
+// slices are the token slices billed at their own rate, whose tokens the backend took out of the input or output.
 const linesOf = (
-  tokens: Record<CostLineName, number>,
+  readTokens: Record<CostLineName, number>,
   sources: Record<CostLineName, string>,
   resolution: Pick<ModelPriceResolution, "lines" | "match">,
+  slices: UnitCostLine[] = [],
 ): CostLine[] => {
   const rates = ratesOf(resolution);
   const inputRate = rates.input ?? "0";
   const row = pricingRowOf(resolution);
+  const tokens = { ...readTokens };
+  slices.forEach((slice) => {
+    const from = tokenSliceLineOf(slice);
+    if (from) tokens[from] = Math.max(0, tokens[from] - slice.amount);
+  });
   return COST_LINE_NAMES.map((name) => {
     const isFree = Boolean(row && isFreeCache(row, PRICE_FIELD_OF[name]));
     // A provider that publishes no cache rate bills its cached tokens as plain input.
@@ -223,6 +242,66 @@ const linesOf = (
   });
 };
 
+const unitLinesOf = (
+  resolution?: Pick<ModelPriceResolution, "unit_lines">,
+): UnitCostLine[] =>
+  (resolution?.unit_lines ?? []).map((line) => ({
+    fieldKey: line.field_key,
+    label: line.label,
+    unit: line.unit,
+    rate: line.rate,
+    ratePer: line.rate_per,
+    amount: line.amount,
+    cost: Number(line.cost) || 0,
+  }));
+
+const mergeUnits = (units: UnitCostLine[]): UnitCostLine[] => {
+  const byKey = new Map<string, UnitCostLine>();
+  units.forEach((unit) => {
+    const merged = byKey.get(unit.fieldKey);
+    byKey.set(
+      unit.fieldKey,
+      merged
+        ? {
+            ...merged,
+            amount: merged.amount + unit.amount,
+            cost: merged.cost + unit.cost,
+          }
+        : unit,
+    );
+  });
+  return Array.from(byKey.values());
+};
+
+// A rate on one of these replaces that slice's rate inside the token cost: the backend takes the slice's tokens out of
+// the text tokens they're part of. A backend from before it sent unit lines for them sends none.
+const TOKEN_SLICES: Record<string, { field: PriceField; name: string }> = {
+  audio_input_tokens: { field: "input_price", name: "audio" },
+  audio_output_tokens: { field: "output_price", name: "audio" },
+  reasoning_tokens: { field: "output_price", name: "reasoning" },
+};
+
+export const tokenSliceOf = (fieldKey: string) =>
+  Object.prototype.hasOwnProperty.call(TOKEN_SLICES, fieldKey)
+    ? TOKEN_SLICES[fieldKey]
+    : undefined;
+
+// The token line a slice's unit line comes out of, or undefined for a rate billed on top of the tokens.
+export const tokenSliceLineOf = (
+  unit: Pick<UnitCostLine, "fieldKey" | "unit" | "ratePer">,
+): CostLineName | undefined => {
+  const slice = tokenSliceOf(unit.fieldKey);
+  if (!slice || unit.unit !== "token" || unit.ratePer !== TOKENS_PER_RATE_UNIT)
+    return undefined;
+  return slice.field === "input_price" ? "input" : "output";
+};
+
+export const hasUnitRates = (
+  resolution: Pick<ModelPriceResolution, "match" | "unit_lines">,
+) =>
+  Boolean(resolution.unit_lines?.length) ||
+  Boolean(pricingRowOf(resolution)?.custom_rates?.length);
+
 const readSpan = (span: CostedSpan): SpanReading => {
   const reading = readSpanUsage(span.usage, span.provider, spanModelOf(span));
   const tokens = {} as Record<CostLineName, number>;
@@ -234,11 +313,14 @@ const readSpan = (span: CostedSpan): SpanReading => {
   return { tokens, sources, hints: reading.hints };
 };
 
-export const visibleLines = (lines: CostLine[]) => {
+// With no tokens at all, input and output still show at 0 so a token model reads as unused, unless custom rates
+// carry the cost, as on a video model.
+export const visibleLines = (lines: CostLine[], units: UnitCostLine[] = []) => {
   const used = lines.filter((line) => line.tokens !== 0);
-  return used.length
-    ? used
-    : lines.filter((line) => line.name === "input" || line.name === "output");
+  if (used.length || units.length) return used;
+  return lines.filter(
+    (line) => line.name === "input" || line.name === "output",
+  );
 };
 
 const sumOf = (values: number[]) =>
@@ -282,12 +364,17 @@ export const priceSpan = (
   resolution: ModelPriceResolution,
 ): SpanBreakdown => {
   const { tokens, sources, hints } = readSpan(span);
-  const lines = linesOf(tokens, sources, resolution);
-  const linesTotal = sumOf(lines.map((line) => line.cost));
+  const units = unitLinesOf(resolution);
+  const lines = linesOf(tokens, sources, resolution, units);
+  const linesTotal = sumOf([
+    ...lines.map((line) => line.cost),
+    ...units.map((unit) => unit.cost),
+  ]);
   const today = Number(resolution.cost) || 0;
   const billed = billedCostOf(span);
   return {
     lines,
+    units,
     linesTotal,
     billed,
     today,
@@ -298,7 +385,7 @@ export const priceSpan = (
 };
 
 export const needsBuiltInPrices = (resolution: ModelPriceResolution) =>
-  resolution.match?.row?.kind === "fixed";
+  resolution.match?.row?.kind === "fixed" && !resolution.match.type;
 
 export const priceTypeOf = (
   resolution: ModelPriceResolution,
@@ -311,6 +398,9 @@ export const priceTypeOf = (
   if (row.kind === "alias") {
     return { kind: "alias", target: row.alias_of?.model?.trim() ?? "" };
   }
+  // The backend decides it as the Cost center's table does. The bundled price files miss the models it prices per
+  // second or per character, so a row for one would read as custom here.
+  if (match.type) return { kind: "catalog", type: match.type };
   if (!builtIns) return undefined;
   return {
     kind: "catalog",
@@ -322,9 +412,14 @@ export const priceTypeOf = (
 
 export const describePriceType = (tag: PriceTypeTag) => {
   if (tag.kind === "none") return "No price";
-  if (tag.kind === "alias") return `Same as ${tag.target}`;
-  return catalogTypeLabel(tag.type);
+  return catalogTypeLabel(tag.kind === "alias" ? "alias" : tag.type);
 };
+
+// Worded as the Cost center's table says it, so an alias names the model it uses on the card too.
+export const describePriceTypeSource = (tag: PriceTypeTag) =>
+  tag.kind === "alias" && tag.target
+    ? `Uses ${tag.target}'s prices`
+    : undefined;
 
 const HINT_LABELS: Record<UsageHint, string> = {
   audio: "audio tokens",
@@ -415,9 +510,12 @@ export const groupSpanCosts = (spans: CostedSpan[]): SpanCostGroups => {
   };
 };
 
+// spanResolutions holds each span's own resolution, in the group's span order, for a row with custom rates: their
+// charges follow each span's usage, which the group's one resolution can't tell.
 export const priceGroup = (
   group: ModelCostGroup,
   resolution: ModelPriceResolution,
+  spanResolutions?: (ModelPriceResolution | undefined)[],
 ): GroupBreakdown => {
   const tokens = {} as Record<CostLineName, number>;
   const sources = {} as Record<CostLineName, string>;
@@ -425,6 +523,7 @@ export const priceGroup = (
     tokens[name] = 0;
     sources[name] = "";
   });
+  const units: UnitCostLine[] = [];
   const hints: UsageHint[] = [];
   const fromVersions: number[] = [];
   let changedSpans = 0;
@@ -433,9 +532,14 @@ export const priceGroup = (
   let today = 0;
   group.spans.forEach((span, index) => {
     const read = group.readings[index];
-    const spanLines = linesOf(read.tokens, read.sources, resolution);
-    const spanToday = sumOf(spanLines.map((line) => line.cost));
+    const spanUnits = unitLinesOf(spanResolutions?.[index]);
+    const spanLines = linesOf(read.tokens, read.sources, resolution, spanUnits);
+    const spanToday = sumOf([
+      ...spanLines.map((line) => line.cost),
+      ...spanUnits.map((unit) => unit.cost),
+    ]);
     today += spanToday;
+    units.push(...spanUnits);
     COST_LINE_NAMES.forEach((name) => {
       tokens[name] += read.tokens[name];
       if (!sources[name] && read.tokens[name])
@@ -455,8 +559,10 @@ export const priceGroup = (
     changedSpans += 1;
     if (origin.kind === "organization") fromVersions.push(origin.listVersion);
   });
+  const merged = mergeUnits(units);
   return {
-    lines: linesOf(tokens, sources, resolution),
+    lines: linesOf(tokens, sources, resolution, merged),
+    units: merged,
     billed: group.cost,
     today,
     changedSpans,

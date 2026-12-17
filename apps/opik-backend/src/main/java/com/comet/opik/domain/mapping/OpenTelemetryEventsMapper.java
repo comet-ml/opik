@@ -62,17 +62,15 @@ public class OpenTelemetryEventsMapper {
     /** GenAI event carrying the inference messages when content is captured on events. */
     public static final String OPERATION_DETAILS_EVENT = "gen_ai.client.inference.operation.details";
 
-    public static final String EVALUATION_NAME_ATTR = "gen_ai.evaluation.name";
-    public static final String EVALUATION_SCORE_VALUE_ATTR = "gen_ai.evaluation.score.value";
-    public static final String EVALUATION_SCORE_LABEL_ATTR = "gen_ai.evaluation.score.label";
-    public static final String EVALUATION_EXPLANATION_ATTR = "gen_ai.evaluation.explanation";
-
     private static final String INPUT_MESSAGES_ATTR = "gen_ai.input.messages";
     private static final String OUTPUT_MESSAGES_ATTR = "gen_ai.output.messages";
     private static final Set<String> MESSAGES_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR);
+    /** The captured content of the operation details, which becomes the input and output: not kept in the event. */
+    private static final Set<String> OPERATION_DETAILS_CONTENT_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR,
+            "gen_ai.system_instructions", "gen_ai.tool.definitions");
     /** The operation details keys mapped like span attributes; the others, usage included, aren't mapped. */
-    private static final Set<String> OPERATION_DETAILS_KEYS = Set.of(INPUT_MESSAGES_ATTR, OUTPUT_MESSAGES_ATTR,
-            "gen_ai.system_instructions", "gen_ai.tool.definitions", GenAIMappingRules.OPERATION_NAME_ATTR);
+    private static final Set<String> OPERATION_DETAILS_KEYS = Stream.concat(OPERATION_DETAILS_CONTENT_KEYS.stream(),
+            Stream.of(GenAIMappingRules.OPERATION_NAME_ATTR)).collect(Collectors.toUnmodifiableSet());
 
     private static final BigDecimal MIN_SCORE = new BigDecimal(MIN_FEEDBACK_SCORE_VALUE);
     private static final BigDecimal MAX_SCORE = new BigDecimal(MAX_FEEDBACK_SCORE_VALUE);
@@ -90,25 +88,29 @@ public class OpenTelemetryEventsMapper {
         Objects.requireNonNull(metadata);
 
         var eventsArray = JsonUtils.createArrayNode();
-        // The operation details become the input and output; the other events, evaluations included, stay raw
-        events.stream().filter(event -> !OPERATION_DETAILS_EVENT.equals(event.getName())).forEach(event -> {
+        // Every event stays raw, evaluations included. The operation details keep their other attributes, such as the
+        // usage, finish reasons and response id and model, but not the captured content, which becomes the input and
+        // output.
+        events.forEach(event -> {
             var eventNode = JsonUtils.createObjectNode();
             eventNode.put(EVENT_NAME_KEY, event.getName());
             eventNode.put(EVENT_TIME_UNIX_NANO_KEY, event.getTimeUnixNano());
 
-            // Process event attributes
-            if (!CollectionUtils.isEmpty(event.getAttributesList())) {
+            var isOperationDetails = OPERATION_DETAILS_EVENT.equals(event.getName());
+            var attributes = event.getAttributesList().stream()
+                    .filter(attribute -> !isOperationDetails
+                            || !OPERATION_DETAILS_CONTENT_KEYS.contains(attribute.getKey()))
+                    .toList();
+            if (!attributes.isEmpty()) {
                 var eventAttributes = JsonUtils.createObjectNode();
-                event.getAttributesList().forEach(attribute -> OpenTelemetryMappingUtils.extractToJsonColumn(
+                attributes.forEach(attribute -> OpenTelemetryMappingUtils.extractToJsonColumn(
                         eventAttributes, attribute.getKey(), attribute.getValue()));
                 eventNode.set(EVENT_ATTRIBUTES_KEY, eventAttributes);
             }
 
             eventsArray.add(eventNode);
         });
-        if (!eventsArray.isEmpty()) {
-            metadata.set(METADATA_EVENTS_KEY, eventsArray);
-        }
+        metadata.set(METADATA_EVENTS_KEY, eventsArray);
     }
 
     /**
@@ -181,23 +183,23 @@ public class OpenTelemetryEventsMapper {
      * label is the category name, the explanation the reason.
      */
     private static Optional<FeedbackScore> toFeedbackScore(List<KeyValue> attributes) {
-        var name = stringAttribute(attributes, EVALUATION_NAME_ATTR);
+        var name = stringAttribute(attributes, GenAIMappingRules.EVALUATION_NAME_ATTR);
         var value = attributes.stream()
-                .filter(attribute -> EVALUATION_SCORE_VALUE_ATTR.equals(attribute.getKey()))
+                .filter(attribute -> GenAIMappingRules.EVALUATION_SCORE_VALUE_ATTR.equals(attribute.getKey()))
                 .findFirst()
                 .flatMap(attribute -> toScoreValue(attribute.getValue()));
         if (StringUtils.isBlank(name) || value.isEmpty()) {
             return Optional.empty();
         }
         // A label naming the suite assertion category would route the score to the assertion results
-        var label = Optional.ofNullable(stringAttribute(attributes, EVALUATION_SCORE_LABEL_ATTR))
+        var label = Optional.ofNullable(stringAttribute(attributes, GenAIMappingRules.EVALUATION_SCORE_LABEL_ATTR))
                 .filter(category -> ScoreDestination.fromCategoryName(category) == ScoreDestination.FEEDBACK_SCORES)
                 .orElse(null);
         return Optional.of(FeedbackScore.builder()
                 .name(name.strip())
                 .value(value.get())
                 .categoryName(label)
-                .reason(stringAttribute(attributes, EVALUATION_EXPLANATION_ATTR))
+                .reason(stringAttribute(attributes, GenAIMappingRules.EVALUATION_EXPLANATION_ATTR))
                 .source(ScoreSource.SDK)
                 .build());
     }

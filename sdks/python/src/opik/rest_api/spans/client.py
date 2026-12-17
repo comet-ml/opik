@@ -871,6 +871,7 @@ class SpansClient:
         limit: typing.Optional[int] = OMIT,
         last_retrieved_id: typing.Optional[str] = OMIT,
         truncate: typing.Optional[bool] = OMIT,
+        strip_attachments: typing.Optional[bool] = OMIT,
         exclude: typing.Optional[typing.Sequence[SpanSearchStreamRequestPublicExcludeItem]] = OMIT,
         from_time: typing.Optional[dt.datetime] = OMIT,
         to_time: typing.Optional[dt.datetime] = OMIT,
@@ -898,6 +899,9 @@ class SpansClient:
 
         truncate : typing.Optional[bool]
             Truncate image included in either input, output or metadata
+
+        strip_attachments : typing.Optional[bool]
+            If true, returns attachment references like [file.png]; if false, downloads and reinjects stripped attachments
 
         exclude : typing.Optional[typing.Sequence[SpanSearchStreamRequestPublicExcludeItem]]
             Fields to exclude from the response
@@ -931,6 +935,7 @@ class SpansClient:
             limit=limit,
             last_retrieved_id=last_retrieved_id,
             truncate=truncate,
+            strip_attachments=strip_attachments,
             exclude=exclude,
             from_time=from_time,
             to_time=to_time,
@@ -1917,6 +1922,7 @@ class AsyncSpansClient:
         limit: typing.Optional[int] = OMIT,
         last_retrieved_id: typing.Optional[str] = OMIT,
         truncate: typing.Optional[bool] = OMIT,
+        strip_attachments: typing.Optional[bool] = OMIT,
         exclude: typing.Optional[typing.Sequence[SpanSearchStreamRequestPublicExcludeItem]] = OMIT,
         from_time: typing.Optional[dt.datetime] = OMIT,
         to_time: typing.Optional[dt.datetime] = OMIT,
@@ -1944,6 +1950,9 @@ class AsyncSpansClient:
 
         truncate : typing.Optional[bool]
             Truncate image included in either input, output or metadata
+
+        strip_attachments : typing.Optional[bool]
+            If true, returns attachment references like [file.png]; if false, downloads and reinjects stripped attachments
 
         exclude : typing.Optional[typing.Sequence[SpanSearchStreamRequestPublicExcludeItem]]
             Fields to exclude from the response
@@ -1980,6 +1989,7 @@ class AsyncSpansClient:
             limit=limit,
             last_retrieved_id=last_retrieved_id,
             truncate=truncate,
+            strip_attachments=strip_attachments,
             exclude=exclude,
             from_time=from_time,
             to_time=to_time,

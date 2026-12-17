@@ -21,9 +21,8 @@ Usage Example
    
    # Create a chat completion
    response = client.rest_client.chat_completions.create(
-       model="gpt-3.5-turbo",
+       model="gpt-5.6-terra",
        messages=[
            {"role": "user", "content": "Hello, how are you?"}
        ],
-       temperature=0.7
    )

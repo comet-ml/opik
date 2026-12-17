@@ -502,6 +502,7 @@ public class SpansResource {
         var criteria = SpanSearchCriteria.builder()
                 .lastReceivedSpanId(request.lastRetrievedId())
                 .truncate(request.truncate())
+                .stripAttachments(request.stripAttachments())
                 .traceId(request.traceId())
                 .type(request.type())
                 .projectName(request.projectName())

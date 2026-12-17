@@ -30,6 +30,10 @@ class ServiceTogglesConfig(UniversalBaseModel):
     export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="exportEnabled")]
     cost_intelligence_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="costIntelligenceEnabled")]
     model_prices_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="modelPricesEnabled")]
+    custom_rates_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="customRatesEnabled")]
+    custom_rates_organizations: typing_extensions.Annotated[
+        typing.Optional[str], FieldMetadata(alias="customRatesOrganizations")
+    ] = None
     dataset_versioning_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetVersioningEnabled")]
     dataset_export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetExportEnabled")]
     demo_data_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="demoDataEnabled")]
@@ -46,6 +50,7 @@ class ServiceTogglesConfig(UniversalBaseModel):
     agent_insights_guidance_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="agentInsightsGuidanceEnabled")
     ]
+    evaluation_starters_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="evaluationStartersEnabled")]
     project_homepage_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="projectHomepageEnabled")]
     annotation_queue_automation_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="annotationQueueAutomationEnabled")

@@ -288,3 +288,20 @@ class TestHostedEndpointStatuses:
 
         assert result.succeeded is False
         assert str(status_code) in result.detail
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_verify_open_endpoint__succeeds_only_when_the_server_answers(
+    monkeypatch, answers
+):
+    monkeypatch.setattr(
+        verification.mcp_detection,
+        "serves_mcp_without_sign_in",
+        lambda mcp_url, check_tls_certificate: answers,
+    )
+
+    result = verification.verify_open_endpoint(
+        mcp_url="http://localhost:5173/api/v1/mcp", check_tls_certificate=True
+    )
+
+    assert result.succeeded is answers

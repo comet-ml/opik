@@ -797,7 +797,7 @@ class Dataset(DatasetExportOperations):
 
         A digest is only ever compared with another this client computed: the ones a
         sync reads back are recomputed here from the items themselves, never carried
-        from the backend. That is what makes identity stable, not the encoder -- orjson
+        from the backend. That is what makes identity stable, not the encoder -- meteorjson
         and the standard library digest the same content differently, so a digest that
         travelled would stop matching the moment the two ends disagreed about which
         encoder they had. Keep it that way, or pin the encoder before sending one.

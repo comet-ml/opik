@@ -89,6 +89,9 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .reasoningTokens(keys.first("output_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
                 .audioCompletionTokens(keys.first("output_tokens_details.audio_tokens", "audio.output_tokens"))
+                // gpt-image-1 reports its image tokens under its own details keys
+                .imagePromptTokens(keys.first("input_tokens_details.image_tokens", "image.input_tokens"))
+                .imageCompletionTokens(keys.first("output_tokens_details.image_tokens", "image.output_tokens"))
                 .totalTokens(keys.get("total_tokens"))
                 .textPromptTokens(keys.find("input_tokens_details.text_tokens"))
                 .textCompletionTokens(keys.find("output_tokens_details.text_tokens"))
@@ -113,7 +116,8 @@ final class OpenAiUsageFormat implements UsageFormat {
                 .build();
     }
 
-    // Image and cached-modality counts are read only under their semconv names, in every variant.
+    // Cached-modality counts are read only under their semconv names, in every variant; image counts too, except in
+    // the responses variant, which also reads the details keys.
     private static OpenAiNativeUsage.OpenAiNativeUsageBuilder builder(VariantInput input) {
         var modalities = SemconvModalities.of(input.keys());
         return OpenAiNativeUsage.builder().provider(input.provider()).variant(input.variant())

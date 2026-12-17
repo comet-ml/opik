@@ -1,8 +1,10 @@
 """The moderation, factuality and usefulness judge prompts wrap each per-call
 value in an opik_ tag and pass it through as given.
 
-Regression tests for comet-ml/opik#8134 defect 2, the same contract
-test_sut_output_isolation.py pins for hallucination and g_eval.
+Regression tests for comet-ml/opik#8134 defect 2. hallucination, g_eval and
+syc_eval escape an opik_ closing tag inside a value (see
+test_sut_output_isolation.py and test_syc_eval_sut_output_isolation.py). These
+three judges do not.
 """
 
 import re

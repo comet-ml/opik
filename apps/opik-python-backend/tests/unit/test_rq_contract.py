@@ -233,3 +233,77 @@ class TestJavaPythonRqContract:
 
 
 
+
+
+class TestJavaJobLifetime:
+    """opik-backend writes result_ttl, failure_ttl and timeout into every job hash. RQ must honour them on every
+    path, so no job hash outlives them: finished, failed, and orphaned (a worker killed mid-run), where registry
+    cleanup would otherwise keep the job for RQ's default failure TTL of one year."""
+
+    QUEUE_NAME = 'opik:optimizer-cloud'
+    RESULT_TTL = 321
+    FAILURE_TTL = 4321
+
+    def _java_style_job(self, redis_conn, func, args, status='queued'):
+        job_id = str(uuid.uuid4())
+        now = datetime.utcnow().isoformat() + 'Z'
+        redis_conn.hset(f'rq:job:{job_id}', mapping={
+            'data': json.dumps([func, None, args, {}]),
+            'created_at': now,
+            'enqueued_at': now,
+            'status': status,
+            'origin': self.QUEUE_NAME,
+            'timeout': '23400',
+            'result_ttl': str(self.RESULT_TTL),
+            'failure_ttl': str(self.FAILURE_TTL),
+            'description': func,
+        })
+        redis_conn.expire(f'rq:job:{job_id}', 86400)
+        return job_id
+
+    def _work(self, redis_conn, job_id):
+        from rq import Queue
+        from rq.serializers import JSONSerializer
+        from rq.worker import SimpleWorker
+
+        redis_conn.rpush(f'rq:queue:{self.QUEUE_NAME}', job_id)
+        queue = Queue(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer())
+        SimpleWorker([queue], connection=redis_conn, serializer=JSONSerializer()).work(burst=True)
+
+    def test_finished_job_keeps_result_ttl(self, redis_conn):
+        job_id = self._java_style_job(redis_conn, 'builtins.len', ['abc'])
+
+        self._work(redis_conn, job_id)
+
+        assert redis_conn.hget(f'rq:job:{job_id}', 'status') == b'finished'
+        assert 0 < redis_conn.ttl(f'rq:job:{job_id}') <= self.RESULT_TTL
+
+    def test_failed_job_keeps_failure_ttl(self, redis_conn):
+        job_id = self._java_style_job(redis_conn, 'builtins.int', ['not a number'])
+
+        self._work(redis_conn, job_id)
+
+        assert redis_conn.hget(f'rq:job:{job_id}', 'status') == b'failed'
+        assert self.RESULT_TTL < redis_conn.ttl(f'rq:job:{job_id}') <= self.FAILURE_TTL
+
+    def test_orphaned_job_keeps_failure_ttl(self, redis_conn):
+        import time
+
+        from rq.executions import Execution
+        from rq.job import Job
+        from rq.registry import FailedJobRegistry, StartedJobRegistry
+        from rq.serializers import JSONSerializer
+
+        job_id = self._java_style_job(redis_conn, 'builtins.len', ['abc'], status='started')
+        job = Job.fetch(job_id, connection=redis_conn, serializer=JSONSerializer())
+        pipeline = redis_conn.pipeline()
+        Execution.create(job, ttl=60, pipeline=pipeline)
+        pipeline.execute()
+        # A running job has no TTL, and its worker dies before finishing it.
+        redis_conn.persist(f'rq:job:{job_id}')
+
+        StartedJobRegistry(self.QUEUE_NAME, connection=redis_conn, serializer=JSONSerializer()).cleanup(
+            timestamp=time.time() + 120)
+
+        assert job_id in FailedJobRegistry(self.QUEUE_NAME, connection=redis_conn).get_job_ids()
+        assert self.RESULT_TTL < redis_conn.ttl(f'rq:job:{job_id}') <= self.FAILURE_TTL

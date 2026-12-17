@@ -57,7 +57,7 @@ const GuardrailModelPanel: React.FunctionComponent<
   const workspaceName = useActiveWorkspaceName();
   const queryClient = useQueryClient();
   const {
-    permissions: { canConfigureWorkspaceSettings },
+    permissions: { canUpdateGuardrailPolicies },
   } = usePermissions();
   const [hasUnsavedEdit, setHasUnsavedEdit] = useState(false);
 
@@ -98,7 +98,7 @@ const GuardrailModelPanel: React.FunctionComponent<
 
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
 
-  const canEdit = canConfigureWorkspaceSettings;
+  const canEdit = canUpdateGuardrailPolicies;
 
   return (
     <ResizableSidePanel

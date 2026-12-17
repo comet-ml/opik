@@ -15,6 +15,9 @@ vi.mock("@/api/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/api")>()),
   default: { get: vi.fn() },
 }));
+vi.mock("@tanstack/react-router", () => ({
+  useRouterState: () => false,
+}));
 vi.mock("@/store/AppStore", () => ({
   useActiveProjectId: () => "project-1",
 }));

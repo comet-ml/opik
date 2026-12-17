@@ -4,6 +4,8 @@ import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
 import { CustomModelPriceChange } from "./CustomModelPriceChange.js";
+import { CustomModelPriceField } from "./CustomModelPriceField.js";
+import { CustomModelPriceFieldChange } from "./CustomModelPriceFieldChange.js";
 import { CustomModelPriceRow } from "./CustomModelPriceRow.js";
 import { Problem } from "./Problem.js";
 
@@ -17,6 +19,18 @@ export const CustomModelPriceReplaceResult: core.serialization.ObjectSchema<
     updated: core.serialization.list(CustomModelPriceChange).optional(),
     deleted: core.serialization.list(CustomModelPriceRow).optional(),
     unchanged: core.serialization.number().optional(),
+    fieldsCreated: core.serialization.property(
+        "fields_created",
+        core.serialization.list(CustomModelPriceField).optional(),
+    ),
+    fieldsUpdated: core.serialization.property(
+        "fields_updated",
+        core.serialization.list(CustomModelPriceFieldChange).optional(),
+    ),
+    fieldsDeleted: core.serialization.property(
+        "fields_deleted",
+        core.serialization.list(CustomModelPriceField).optional(),
+    ),
     warnings: core.serialization.list(Problem).optional(),
 });
 
@@ -28,6 +42,9 @@ export declare namespace CustomModelPriceReplaceResult {
         updated?: CustomModelPriceChange.Raw[] | null;
         deleted?: CustomModelPriceRow.Raw[] | null;
         unchanged?: number | null;
+        fields_created?: CustomModelPriceField.Raw[] | null;
+        fields_updated?: CustomModelPriceFieldChange.Raw[] | null;
+        fields_deleted?: CustomModelPriceField.Raw[] | null;
         warnings?: Problem.Raw[] | null;
     }
 }

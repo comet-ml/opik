@@ -59,6 +59,7 @@ describe("NoTopicRow", () => {
     expect(trackEvent).toHaveBeenCalledWith("topics_view_all_logs_clicked", {
       project_id: "p1",
       topic_id: NO_TOPIC_ID,
+      source: "other",
     });
   });
 });

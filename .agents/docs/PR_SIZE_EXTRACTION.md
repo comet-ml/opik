@@ -6,8 +6,8 @@ place so the two commands can't drift.
 
 ## How to extract
 
-1. The `📏 Auto Label PR Size` workflow (`.github/workflows/pr-size-labeler.yml`)
-   applies exactly one size label to every PR. Read the PR labels and look for a
+1. The `size-labeler` job ("Label PR by size") in the `🗂️ Auto Label PR` workflow
+   (`.github/workflows/labeler.yml`) applies exactly one size label to every PR. Read the PR labels and look for a
    `size/*` label: `🔵 size/XS`, `🟢 size/S`, `🟡 size/M`, `🟠 size/L`, or
    `🔴 size/XL`.
 2. Store the bucket as `{emoji} {BUCKET}` (e.g. `🟠 L`) — just the bucket, no
@@ -16,12 +16,12 @@ place so the two commands can't drift.
    have run): derive the bucket from the PR's changed lines
    (`additions + deletions`), applying **the same ignore list and thresholds as
    the workflow** so the fallback can't land in a different bucket than the
-   labeler. The workflow (`.github/workflows/pr-size-labeler.yml`) is the single
+   labeler. The `size-labeler` job in `.github/workflows/labeler.yml` is the single
    source of truth for both:
-   - **Ignore list** — read `IGNORE_GLOBS` in the workflow (lockfiles, generated
+   - **Ignore list** — read `IGNORE_GLOBS` in that job (lockfiles, generated
      REST clients under `sdks/*/src/opik/rest_api/**`, and snapshot/image files).
      Do not re-list the globs here; they would drift.
-   - **Thresholds** — read `BUCKETS` in the workflow: XS `< 20`, S `20–100`,
+   - **Thresholds** — read `BUCKETS` in that job: XS `< 20`, S `20–100`,
      M `101–300`, L `301–600`, XL `> 600`.
    Store the result as `{emoji} {BUCKET}`.
 4. GitHub is the source of truth; the size at message-publish time is good enough

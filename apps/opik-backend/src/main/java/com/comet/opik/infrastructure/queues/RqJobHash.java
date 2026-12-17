@@ -19,6 +19,8 @@ record RqJobHash(
         JobStatus status,
         String origin,
         long timeout,
+        long resultTtl,
+        long failureTtl,
         String description,
         String data) {
 }

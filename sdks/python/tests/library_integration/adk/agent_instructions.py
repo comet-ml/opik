@@ -1,9 +1,9 @@
 """Shared agent instruction strings for ADK library-integration tests.
 
 These instructions spell out the "MUST call the tool + reply in natural
-language afterward" contract so gpt-5-nano with reasoning_effort=minimal
-can't shortcut it (no fabricated tool output in plain text, no skipped
-post-tool LLM turn).
+language afterward" contract so a small reasoning model on its lowest
+reasoning effort can't shortcut it (no fabricated tool output in plain
+text, no skipped post-tool LLM turn).
 
 NOTE: The e2e `sample_agent_*/agent.py` files under
 `tests/e2e_library_integration/adk/` inline the same strings instead of
