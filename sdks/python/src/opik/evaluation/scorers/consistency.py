@@ -2,7 +2,7 @@ import logging
 import math
 import numbers
 import statistics
-from typing import Dict, List, TYPE_CHECKING
+from typing import Dict, List, Optional, TYPE_CHECKING
 
 from opik.evaluation import score_statistics
 from opik.evaluation.metrics import score_result
@@ -32,34 +32,42 @@ def _is_usable(result: score_result.ScoreResult) -> bool:
     )
 
 
+def missing_score_reason(
+    test_results: List["test_result.TestResult"], metric_name: str
+) -> Optional[str]:
+    """Why no score can be read for ``metric_name``, or None if one is there."""
+    names = {score.name for result in test_results for score in result.score_results}
+    if metric_name in names:
+        return None
+    found = ", ".join(repr(name) for name in sorted(names)[:10]) or "none"
+    return (
+        f"No score named {metric_name!r} was found in the test results "
+        f"(found: {found}). metric_name is the name the metric logs, which "
+        f"may differ from its class: metrics.Equals() logs 'equals_metric'."
+    )
+
+
 def _no_comparison_reason(
     test_results: List["test_result.TestResult"], metric_name: str
 ) -> str:
-    names = {score.name for result in test_results for score in result.score_results}
-    if metric_name not in names:
-        found = ", ".join(repr(name) for name in sorted(names)[:10]) or "none"
-        return (
-            f"No score named {metric_name!r} was found in the test results "
-            f"(found: {found}). metric_name is the name the metric logs, which "
-            f"may differ from its class: metrics.Equals() logs 'equals_metric'."
-        )
-    return (
+    return missing_score_reason(test_results, metric_name) or (
         f"No dataset item has two or more usable {metric_name!r} scores, so "
         f"there are no trials to compare. Run the evaluation with trial_count "
         f"of 2 or more; failed and non-finite scores don't count."
     )
 
 
-def _values_by_item(
+def values_by_item(
     test_results: List["test_result.TestResult"], metric_name: str
 ) -> Dict[str, List[float]]:
+    """The metric's value in each usable trial, per dataset item."""
     # Each TestResult is one trial. A metric whose score() returns a list adds
     # several records under one name to that trial, so the trial contributes one
     # value, the mean of its usable records. Every item seen is kept, even with
     # no usable trial, so it is counted as skipped.
-    values_by_item: Dict[str, List[float]] = {}
+    item_values: Dict[str, List[float]] = {}
     for result in test_results:
-        trial_values = values_by_item.setdefault(result.test_case.dataset_item_id, [])
+        trial_values = item_values.setdefault(result.test_case.dataset_item_id, [])
         usable = [
             float(score.value)
             for score in result.score_results
@@ -67,7 +75,7 @@ def _values_by_item(
         ]
         if usable:
             trial_values.append(statistics.fmean(usable))
-    return values_by_item
+    return item_values
 
 
 def flakiness(
@@ -92,9 +100,9 @@ def flakiness(
     def score(
         test_results: List["test_result.TestResult"],
     ) -> List[score_result.ScoreResult]:
-        values_by_item = _values_by_item(test_results, metric_name)
-        repeated = [values for values in values_by_item.values() if len(values) > 1]
-        skipped = len(values_by_item) - len(repeated)
+        item_values = values_by_item(test_results, metric_name)
+        repeated = [values for values in item_values.values() if len(values) > 1]
+        skipped = len(item_values) - len(repeated)
 
         flaky = sum(
             1

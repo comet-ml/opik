@@ -773,6 +773,51 @@ for score in evaluation.experiment_scores:
 
 </CodeBlocks>
 
+#### Comparing with a baseline run
+
+A new prompt or model often scores a little higher or lower than the last one by chance alone. To see whether a change is more than noise, pass the results of an earlier run to the built-in `versus_baseline` experiment score function:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import comparison
+
+baseline = evaluate(
+    dataset=dataset,
+    task=current_task,
+    scoring_metrics=[Equals()],
+    experiment_name="Current prompt"
+)
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=new_task,
+    scoring_metrics=[Equals()],
+    experiment_scoring_functions=[
+        comparison.versus_baseline(
+            metric_name="equals_metric", baseline=baseline.test_results
+        )
+    ],
+    experiment_name="New prompt"
+)
+```
+
+</CodeBlocks>
+
+Each dataset item is compared with itself in the other run. If you use `trial_count`, an item's value is its mean across trials. Two experiment scores are returned:
+
+- `<metric_name>_vs_baseline`: the mean change per item. `0.05` means the metric went up by 0.05 on average, and a negative value means it went down.
+- `<metric_name>_vs_baseline_p_value`: how often a change at least this large, up or down, would appear by chance if neither run were better (a two-sided paired sign-flip test). Below `0.05` is a common cut-off. A high value means the data can't tell the two runs apart, not that they are equal.
+
+With few items that changed, the p-value can't be small: 3 items that all improved give `0.25`, and it takes 6 to reach `0.03`.
+
+<Note>
+Items that only one of the runs scored are left out, and a warning says how many. If a run failed on the harder items, the comparison favours it. `versus_baseline` raises a `ValueError` before the new run starts if the baseline has no usable score named `metric_name`.
+</Note>
+
+The `metadata` of both scores holds `items` (items compared), `higher_items`, `lower_items`, `skipped_items`, `baseline_mean` and `mean`.
+
 ### Python SDK
 
 #### Using async evaluation tasks
