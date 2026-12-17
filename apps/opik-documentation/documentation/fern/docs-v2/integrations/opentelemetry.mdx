@@ -115,7 +115,30 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=<your-api-key>,projectName=<you
 The endpoint has no path: a gRPC exporter adds the service and method name itself. Use `https://` when TLS ends in front
 of the backend. Opik answers a rejected request with the gRPC status that OpenTelemetry pairs with the HTTP status of
 the HTTP endpoint: `UNAUTHENTICATED` for a missing or wrong API key, `PERMISSION_DENIED` for a workspace the key has no
-access to, and `RESOURCE_EXHAUSTED` once the span quota of the workspace is reached.
+access to, and `RESOURCE_EXHAUSTED` once the span quota of the workspace is reached. It also answers
+`RESOURCE_EXHAUSTED` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later.
+
+With Docker Compose, export `OTLP_GRPC_ENABLED=true` before you start Opik. The backend port is not published by
+default, so exporters in other containers of the Compose network reach it at `http://backend:4317`. To reach it from
+the host, add an override file, for example `docker-compose.otlp-grpc.yaml`:
+
+```yaml
+services:
+  backend:
+    ports:
+      - "4317:4317"
+```
+
+Then start the stack with both files:
+
+```bash
+export OTLP_GRPC_ENABLED=true
+docker compose -f deployment/docker-compose/docker-compose.yaml -f docker-compose.otlp-grpc.yaml --profile opik up -d
+```
+
+If Opik already runs, add the same `-p <project>` as the running stack, so Compose updates its backend instead of
+starting a second stack. If you change `OTLP_GRPC_PORT`, change the container side of the mapping too. The `opik-otel` profile already publishes
+host port 4317 for its OpenTelemetry Collector, so map another host port, such as `"14327:4317"`, if you use it.
 
 ## Custom via OpenTelemetry SDKs
 
