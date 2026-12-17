@@ -3070,6 +3070,37 @@ class OpenTelemetryResourceTest {
         }
 
         @Test
+        @DisplayName("a span attribute wins over a resource attribute stored under the same metadata key")
+        void spanAttributeWinsOverResourceAttributeOfTheSameKey() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var resourceVersion = RandomStringUtils.secure().nextAlphanumeric(6);
+            var resourceSessionId = RandomStringUtils.secure().nextAlphanumeric(10);
+            var trace = rootAndChild(
+                    attribute("gen_ai.prompt.version", RandomStringUtils.secure().nextAlphanumeric(6)),
+                    attribute("mcp.session.id", RandomStringUtils.secure().nextAlphanumeric(10)));
+
+            var request = ExportTraceServiceRequest.newBuilder()
+                    .addResourceSpans(ResourceSpans.newBuilder()
+                            .setResource(Resource.newBuilder()
+                                    .addAttributes(attribute("gen_ai.prompt.version", resourceVersion))
+                                    .addAttributes(attribute("mcp.session.id", resourceSessionId)))
+                            .addScopeSpans(ScopeSpans.newBuilder().addAllSpans(trace)))
+                    .build();
+
+            sendBatch(Entity.entity(request.toByteArray(), "application/x-protobuf"), "application/x-protobuf",
+                    projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            // The span's own values overwrite these in the expected metadata
+            var expectedResourceMetadata = JsonUtils.createObjectNode()
+                    .put("gen_ai.prompt.version", resourceVersion)
+                    .put("mcp.session.id", resourceSessionId);
+            assertTraceStoredInProject(trace, projectName, workspaceName, "", expectedResourceMetadata);
+        }
+
+        @Test
         @DisplayName("span links are stored in the span and trace metadata, without changing the parent or the trace")
         void spanLinksAreStoredInMetadata() {
             String workspaceName = UUID.randomUUID().toString();
