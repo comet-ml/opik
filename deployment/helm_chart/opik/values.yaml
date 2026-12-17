@@ -82,6 +82,35 @@ mcpOAuth:
   # opik-backend MCP_OAUTH_ENABLED=true and a path-prefix OPIK_BASE_URL (e.g. https://www.comet.com/opik).
   enabled: false
 
+# OTLP over gRPC trace ingestion (apps/opik-backend config.yml otlpGrpc). Sets the backend's OTLP_GRPC_ENABLED and
+# OTLP_GRPC_PORT, so leave those out of component.backend.env. Traffic goes through the frontend nginx, which logs
+# it like the HTTP API and forwards it over plaintext HTTP/2 to the backend.
+otlpGrpc:
+  # -- Open the OTLP gRPC port on the backend and the frontend, and add it to both Services. Must be a boolean.
+  enabled: false
+  # -- The gRPC port on the backend and on the frontend nginx, and of both Services.
+  port: 4317
+  # -- nginx grpc_read_timeout: how long the frontend waits between two reads from the backend.
+  readTimeout: 300s
+  # -- nginx grpc_send_timeout: how long the frontend waits between two writes to the backend.
+  sendTimeout: 300s
+  ingress:
+    # -- A separate Ingress for gRPC clients, routed to the frontend's gRPC port. Must be a boolean. ingress-nginx
+    # serves gRPC over TLS only, so set tls.secretName (or let your controller provide a default certificate).
+    enabled: false
+    # -- The default annotations target ingress-nginx; with another controller, set its gRPC annotations instead.
+    ingressClassName: "nginx"
+    # -- Extra annotations. The chart adds nginx.ingress.kubernetes.io/backend-protocol GRPC and a proxy-body-size
+    # equal to component.frontend.clientMaxBodySize; set either key here to override it.
+    annotations: {}
+    # -- Hostnames gRPC clients connect to, e.g. [otlp.opik.example.com].
+    hosts: []
+    tls:
+      # -- TLS hosts; defaults to hosts.
+      hosts: []
+      # -- Secret holding the TLS certificate for the hosts.
+      secretName: ""
+
 
 # -- MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp
 # with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run
@@ -268,11 +297,6 @@ component:
       AI_LABELS_ENABLED: "false"
       AI_LABELS_ENABLED_WORKSPACES: ""
       AI_LABELS_INFERENCE_URL: ""
-      # OTLP over gRPC trace ingestion (apps/opik-backend config.yml otlpGrpc): a plaintext HTTP/2 port on the
-      # backend, 4317 by default (OTLP_GRPC_PORT). Off by default. To turn it on, set "true", add a backend
-      # service port for 4317, and route gRPC clients to it through a proxy that forwards HTTP/2, such as an
-      # ingress with the backend protocol GRPC. The frontend nginx proxies HTTP/1.1 only and does not carry it.
-      OTLP_GRPC_ENABLED: "false"
     envFrom:
       - configMapRef:
           name: opik-backend

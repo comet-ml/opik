@@ -28,5 +28,12 @@ spec:
       protocol: {{ .protocol }}
       name: {{ .name }}
     {{- end }}
+  {{- if and (has $key (list "backend" "frontend")) (include "opik.otlpGrpc.enabled" $) }}
+    - port: {{ int $.Values.otlpGrpc.port }}
+      targetPort: {{ int $.Values.otlpGrpc.port }}
+      protocol: TCP
+      name: otlp-grpc
+      appProtocol: kubernetes.io/h2c
+  {{- end }}
 {{- end }}
 {{- end }}

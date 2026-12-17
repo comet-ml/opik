@@ -408,3 +408,29 @@ A grant list rendered with tpl. A grant whose templated database name rendered e
 {{- end -}}
 {{- $out -}}
 {{- end -}}
+
+{{/*
+"true" when the OTLP gRPC endpoint is on; empty otherwise. Fails on a non-boolean switch (the string "false" is
+truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which would contradict the switch.
+*/}}
+{{- define "opik.otlpGrpc.enabled" -}}
+{{- $g := .Values.otlpGrpc | default dict -}}
+{{- if not (kindIs "bool" (default false $g.enabled)) -}}
+{{- fail (printf "otlpGrpc.enabled must be true or false, got %v" $g.enabled) -}}
+{{- end -}}
+{{- if not (kindIs "bool" (default false ($g.ingress | default dict).enabled)) -}}
+{{- fail (printf "otlpGrpc.ingress.enabled must be true or false, got %v" $g.ingress.enabled) -}}
+{{- end -}}
+{{- range list "OTLP_GRPC_ENABLED" "OTLP_GRPC_PORT" -}}
+{{- if hasKey ($.Values.component.backend.env | default dict) . -}}
+{{- fail (printf "component.backend.env.%s is set by otlpGrpc.*; remove it" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if $g.enabled -}}
+{{- $p := $g.port -}}
+{{- if not (and (or (kindIs "float64" $p) (kindIs "int" $p) (kindIs "int64" $p)) (eq (float64 $p) (float64 (int $p))) (ge (int $p) 1) (le (int $p) 65535)) -}}
+{{- fail (printf "otlpGrpc.port must be an integer from 1 to 65535, got %v" $p) -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}

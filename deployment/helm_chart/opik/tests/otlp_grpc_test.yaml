@@ -1,0 +1,136 @@
+suite: OTLP gRPC endpoint
+
+templates:
+  - templates/configmap-backend.yaml
+  - templates/configmap-frontend-nginx.yaml
+  - templates/service.yaml
+  - templates/ingress-otlp-grpc.yaml
+
+tests:
+  - it: off by default, the backend env says so and nothing else renders
+    template: templates/configmap-backend.yaml
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.OTLP_GRPC_ENABLED
+          value: "false"
+      - notExists:
+          path: data.OTLP_GRPC_PORT
+
+  - it: off by default, the backend Service has no gRPC port
+    template: templates/service.yaml
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - notContains:
+          path: spec.ports
+          content:
+            name: otlp-grpc
+          any: true
+
+  - it: on, the backend env carries the switch and the port
+    template: templates/configmap-backend.yaml
+    set:
+      otlpGrpc.enabled: true
+      otlpGrpc.port: 4318
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.OTLP_GRPC_ENABLED
+          value: "true"
+      - equal:
+          path: data.OTLP_GRPC_PORT
+          value: "4318"
+
+  - it: on, the backend and frontend Services expose the h2c port
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: true
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: otlp-grpc
+            port: 4317
+            targetPort: 4317
+            protocol: TCP
+            appProtocol: kubernetes.io/h2c
+        documentSelector:
+          path: metadata.name
+          value: opik-backend
+      - contains:
+          path: spec.ports
+          content:
+            name: otlp-grpc
+            port: 4317
+            targetPort: 4317
+            protocol: TCP
+            appProtocol: kubernetes.io/h2c
+        documentSelector:
+          path: metadata.name
+          value: opik-frontend
+
+  - it: on, nginx serves gRPC on its own h2c server and passes it to the backend
+    template: templates/configmap-frontend-nginx.yaml
+    set:
+      otlpGrpc.enabled: true
+      component.frontend.clientMaxBodySize: 2G
+    asserts:
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'upstream otlp_grpc \{\n\s+server opik-backend:4317;'
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'listen 4317;\n\s+http2 on;'
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'client_max_body_size 2G;\n\s+client_header_buffer_size 16k;\n\s+large_client_header_buffers 4 64k;\n\n\s+location /opentelemetry'
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'grpc_pass grpc://otlp_grpc;'
+
+  - it: the gRPC ingress routes to the frontend with gRPC and body-size annotations
+    template: templates/ingress-otlp-grpc.yaml
+    set:
+      otlpGrpc.enabled: true
+      otlpGrpc.ingress.enabled: true
+      otlpGrpc.ingress.hosts: [otlp.example.com]
+      otlpGrpc.ingress.tls.secretName: otlp-tls
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            nginx.ingress.kubernetes.io/backend-protocol: GRPC
+            nginx.ingress.kubernetes.io/proxy-body-size: 500M
+      - equal:
+          path: spec.tls
+          value:
+            - hosts: [otlp.example.com]
+              secretName: otlp-tls
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service
+          value:
+            name: opik-frontend
+            port:
+              number: 4317
+
+  - it: the string "false" fails instead of turning the endpoint on
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.enabled must be true or false, got false
+
+  - it: OTLP_GRPC_* in backend env fails, the switch is their only source
+    template: templates/service.yaml
+    set:
+      component.backend.env.OTLP_GRPC_ENABLED: "true"
+    asserts:
+      - failedTemplate:
+          errorMessage: component.backend.env.OTLP_GRPC_ENABLED is set by otlpGrpc.*; remove it
