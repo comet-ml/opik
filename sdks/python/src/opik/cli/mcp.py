@@ -157,9 +157,8 @@ def _flag_params(
     # Checked now, so a script or an agent sees it in the exit status.
     if api_key is None and (
         local_server
-        or not _runs_hosted_mcp_server(
-            base_url, opik_config.OpikConfig().check_tls_certificate
-        )
+        # Not the saved setting: "don't check certificates" was for another Opik.
+        or not _runs_mcp_server(base_url, check_tls_certificate=True)
     ):
         needs_local_server = (
             "--local-server asks for a local MCP server"
@@ -178,14 +177,35 @@ def _comet_api_url(base_url: str) -> str:
     return urllib.parse.urljoin(base_url, "opik/api/")
 
 
-def _runs_hosted_mcp_server(base_url: str, check_tls_certificate: bool) -> bool:
-    """Whether the Comet platform at ``base_url`` runs one, so no API key is needed."""
-    hosted_mcp_url = mcp_detection.detect_hosted_mcp_server(
-        base_url=base_url,
-        api_url=_comet_api_url(base_url),
-        check_tls_certificate=check_tls_certificate,
+def _runs_mcp_server(base_url: str, check_tls_certificate: bool) -> bool:
+    """Whether the Opik at ``base_url`` runs an MCP server, so no API key is needed."""
+    api_url = _comet_api_url(base_url)
+    return (
+        mcp_detection.detect_hosted_mcp_server(
+            base_url=base_url,
+            api_url=api_url,
+            check_tls_certificate=check_tls_certificate,
+        )
+        is not None
+        # An open-source Opik under a /opik root path runs it with no sign-in.
+        or mcp_detection.detect_open_source_mcp_server(
+            api_url=api_url, check_tls_certificate=check_tls_certificate
+        )
+        is not None
     )
-    return hosted_mcp_url is not None
+
+
+def _is_open_source_with_mcp_server(params: McpSetupParams) -> bool:
+    """Whether a saved Opik that looks like a Comet platform is an open-source one
+    under a ``/opik`` root path, running the MCP server: no API key is missing."""
+    return (
+        params["self_hosted_comet"]
+        and mcp_detection.detect_open_source_mcp_server(
+            api_url=params["api_url"],
+            check_tls_certificate=params["check_tls_certificate"],
+        )
+        is not None
+    )
 
 
 #: The variables that take precedence over ~/.opik.config for which Opik to use.
@@ -450,7 +470,10 @@ def run_configure(
                 workspace=workspace,
                 local_server=local_server,
             )
-        elif saved is not None and not _needs_opik_configuration(params):
+        elif saved is not None and (
+            not _needs_opik_configuration(params)
+            or (not local_server and _is_open_source_with_mcp_server(params))
+        ):
             # A redirect from `opik configure` has just shown these settings.
             if invoked_via == "direct":
                 install_view.render_connection(
@@ -523,7 +546,7 @@ def run_configure(
                     with install_view.RichInstallView().step(
                         "Looking for a hosted Opik MCP server"
                     ):
-                        if _runs_hosted_mcp_server(base_url, check_tls_certificate):
+                        if _runs_mcp_server(base_url, check_tls_certificate):
                             return False
                     install_view.render_configure_hint(
                         # Without the address: it can hold a password.
