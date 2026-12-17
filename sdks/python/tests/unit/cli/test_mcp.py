@@ -230,7 +230,8 @@ class TestInstallCommand:
         )
 
         assert result.exit_code == 0, result.output
-        configure_spy.assert_called_once_with(
+        configure_spy.assert_called_once()
+        assert configure_spy.call_args.args[0] is (
             mcp_cli.interactive_helpers.DeploymentType.SELF_HOSTED
         )
         assert setup_spy.call_args.args[0] == connection
@@ -454,6 +455,67 @@ class TestTheSavedOpikConfiguration:
         assert run.setup.call_args.args[0] == connection
         # Not repeated back: the user has just typed it.
         run.named.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("hosted_mcp_url", "extra_args", "needed"),
+        [
+            ("https://opik.acme.com/opik/api/v1/mcp", (), False),
+            (None, (), True),
+            ("https://opik.acme.com/opik/api/v1/mcp", ("--local-server",), True),
+        ],
+        ids=["hosted-server", "no-hosted-server", "local-server-asked-for"],
+    )
+    def test_self_hosted__the_key_is_needed_only_for_a_local_server(
+        self, hosted_mcp_url, extra_args, needed
+    ):
+        run = self._run(
+            saved=_config(api_key="saved-key", check_tls_certificate=False),
+            args=("--ignore-opik-config", *extra_args),
+            deployment=mcp_cli.interactive_helpers.DeploymentType.SELF_HOSTED,
+            connection=mcp_cli._resolve_setup_params(
+                _config(api_key=None, url_override="https://opik.acme.com/opik/api/")
+            ),
+        )
+        needs_api_key = run.connection_asked.call_args.args[1]
+
+        with patch.object(
+            mcp_cli.mcp_detection,
+            "detect_hosted_mcp_server",
+            return_value=hosted_mcp_url,
+        ) as probe:
+            assert needs_api_key("https://opik.acme.com/") is needed
+
+        if not extra_args:
+            probe.assert_called_once_with(
+                base_url="https://opik.acme.com/",
+                api_url="https://opik.acme.com/opik/api/",
+                check_tls_certificate=True,
+            )
+
+    def test_self_hosted__saved_opik_without_a_key__its_certificate_setting_is_kept(
+        self,
+    ):
+        saved = _config(
+            api_key=None,
+            url_override="https://opik.acme.com/opik/api/",
+            check_tls_certificate=False,
+        )
+        run = self._run(
+            saved=saved,
+            deployment=mcp_cli.interactive_helpers.DeploymentType.SELF_HOSTED,
+            connection=mcp_cli._resolve_setup_params(saved),
+        )
+        needs_api_key = run.connection_asked.call_args.args[1]
+
+        with patch.object(
+            mcp_cli.mcp_detection,
+            "detect_hosted_mcp_server",
+            return_value="https://opik.acme.com/opik/api/v1/mcp",
+        ) as probe:
+            assert needs_api_key("https://opik.acme.com/") is False
+
+        assert probe.call_args.kwargs["check_tls_certificate"] is False
+        assert run.setup.call_args.args[0]["check_tls_certificate"] is False
 
     def test_the_flag__checks_certificates_even_if_the_saved_opik_did_not(self):
         """The saved setting was for the saved Opik, not the one chosen now."""
