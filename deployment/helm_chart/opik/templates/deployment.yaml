@@ -244,6 +244,14 @@ spec:
           {{- end }}
           {{- end }}
           {{- end }}
+          {{- /* Without the backend ConfigMap, the switch reaches the backend as container env instead */}}
+          {{- if and (eq $key "backend") (include "opik.otlpGrpc.enabled" $) (not $value.backendConfigMap.enabled) }}
+          env:
+            - name: OTLP_GRPC_ENABLED
+              value: "true"
+            - name: OTLP_GRPC_PORT
+              value: {{ int $.Values.otlpGrpc.port | quote }}
+          {{- end }}
           volumeMounts:
           {{- if and $value.usesJavaTrustStore (or $.Values.caCerts.additionalCACerts $.Values.caCerts.existingAdditionalCACertsRef $.Values.caCerts.overwriteJavaCATrustStore.enabled) }}
             - name: {{ ternary $.Values.caCerts.overwriteJavaCATrustStore.volume.name "ca-trust-store" $.Values.caCerts.overwriteJavaCATrustStore.enabled }}

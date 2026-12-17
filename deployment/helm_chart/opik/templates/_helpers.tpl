@@ -415,10 +415,12 @@ truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which w
 */}}
 {{- define "opik.otlpGrpc.enabled" -}}
 {{- $g := .Values.otlpGrpc | default dict -}}
-{{- if not (kindIs "bool" (default false $g.enabled)) -}}
+{{- /* Typed before any default: default turns 0, "" and other empty values into false */ -}}
+{{- if not (or (kindIs "invalid" $g.enabled) (kindIs "bool" $g.enabled)) -}}
 {{- fail (printf "otlpGrpc.enabled must be true or false, got %v" $g.enabled) -}}
 {{- end -}}
-{{- if not (kindIs "bool" (default false ($g.ingress | default dict).enabled)) -}}
+{{- $ingressEnabled := ($g.ingress | default dict).enabled -}}
+{{- if not (or (kindIs "invalid" $ingressEnabled) (kindIs "bool" $ingressEnabled)) -}}
 {{- fail (printf "otlpGrpc.ingress.enabled must be true or false, got %v" $g.ingress.enabled) -}}
 {{- end -}}
 {{- range list "OTLP_GRPC_ENABLED" "OTLP_GRPC_PORT" -}}

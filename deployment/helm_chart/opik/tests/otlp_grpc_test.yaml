@@ -5,6 +5,7 @@ templates:
   - templates/configmap-frontend-nginx.yaml
   - templates/service.yaml
   - templates/ingress-otlp-grpc.yaml
+  - templates/deployment.yaml
 
 tests:
   - it: off by default, the backend env says so and nothing else renders
@@ -134,3 +135,50 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: component.backend.env.OTLP_GRPC_ENABLED is set by otlpGrpc.*; remove it
+
+  - it: a numeric 0 fails instead of turning the endpoint off
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.enabled must be true or false, got 0
+
+  - it: a numeric 0 for the ingress fails instead of leaving it out
+    template: templates/service.yaml
+    set:
+      otlpGrpc.ingress.enabled: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.ingress.enabled must be true or false, got 0
+
+  - it: without the backend ConfigMap, the backend container gets the switch and the port as env
+    template: templates/deployment.yaml
+    set:
+      otlpGrpc.enabled: true
+      component.backend.backendConfigMap.enabled: false
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTLP_GRPC_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTLP_GRPC_PORT
+            value: "4317"
+
+  - it: with the backend ConfigMap, the backend container gets no extra env
+    template: templates/deployment.yaml
+    set:
+      otlpGrpc.enabled: true
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env

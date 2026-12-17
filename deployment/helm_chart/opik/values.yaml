@@ -90,9 +90,9 @@ otlpGrpc:
   enabled: false
   # -- The gRPC port on the backend and on the frontend nginx, and of both Services.
   port: 4317
-  # -- nginx grpc_read_timeout: how long the frontend waits between two reads from the backend.
+  # -- nginx grpc_read_timeout: how long the frontend waits between two reads from the backend. 1s to 1h.
   readTimeout: 300s
-  # -- nginx grpc_send_timeout: how long the frontend waits between two writes to the backend.
+  # -- nginx grpc_send_timeout: how long the frontend waits between two writes to the backend. 1s to 1h.
   sendTimeout: 300s
   ingress:
     # -- A separate Ingress for gRPC clients, routed to the frontend's gRPC port. Must be a boolean. ingress-nginx
