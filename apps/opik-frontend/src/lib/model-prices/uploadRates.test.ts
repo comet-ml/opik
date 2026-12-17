@@ -766,6 +766,78 @@ describe("LiteLLM's own keys for non-token prices", () => {
     ]);
   });
 
+  it("clears a saved rate the file sets to 0, keeping the model's other rates", () => {
+    const saved = [
+      {
+        model: "gpt-audio",
+        provider: "openai",
+        kind: "fixed" as const,
+        custom_rates: [
+          { field_key: "web_search_requests", rate: "10" },
+          { field_key: "audio_input_tokens", rate: "30" },
+        ],
+      },
+    ];
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "gpt-audio": {
+          litellm_provider: "openai",
+          input_cost_per_token: 0.0000025,
+          input_cost_per_audio_token: 0,
+        },
+      }),
+      ALL_FIELDS,
+      saved,
+    );
+
+    expect(upload.errors).toEqual([]);
+    expect(upload.rows[0].custom_rates).toEqual([
+      { field_key: "web_search_requests", rate: "10" },
+    ]);
+  });
+
+  it("reads per-second and per-character prices only on the video and speech models they price", () => {
+    const upload = parsePriceUpload(
+      JSON.stringify({
+        "whisper-1": {
+          litellm_provider: "openai",
+          mode: "audio_transcription",
+          input_cost_per_second: 0.0001,
+          output_cost_per_second: 0.0001,
+        },
+        "chat-by-char": {
+          litellm_provider: "vertex_ai",
+          mode: "chat",
+          input_cost_per_token: 0.000001,
+          input_cost_per_character: 0.00000025,
+        },
+        "sora-2": {
+          litellm_provider: "openai",
+          mode: "video_generation",
+          output_cost_per_second: 0.1,
+        },
+        "tts-1": {
+          litellm_provider: "openai",
+          mode: "audio_speech",
+          input_cost_per_character: 0.000015,
+        },
+      }),
+      ALL_FIELDS,
+    );
+
+    expect(upload.errors).toEqual([
+      "whisper-1: Opik can't price input_cost_per_second and output_cost_per_second from a LiteLLM file, and the model has no other price.",
+    ]);
+    expect(upload.warnings).toEqual([
+      "chat-by-char: input_cost_per_character isn't imported; Opik can't price it from a LiteLLM file.",
+    ]);
+    expect(upload.rows.map((row) => [row.model, row.custom_rates])).toEqual([
+      ["chat-by-char", undefined],
+      ["sora-2", [{ field_key: "video_duration_seconds", rate: "0.1" }]],
+      ["tts-1", [{ field_key: "input_characters", rate: "15" }]],
+    ]);
+  });
+
   it("keeps a saved model's other rates when the file sets only LiteLLM's own keys", () => {
     const saved = [
       {

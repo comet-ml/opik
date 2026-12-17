@@ -50,6 +50,19 @@ const IMPORTED_COST_KEYS = new Set([
 const isRateKey = (key: string) =>
   Object.prototype.hasOwnProperty.call(LITELLM_RATE_KEYS, key);
 
+// LiteLLM also prices transcription by the second and some chat models by the character, so these keys are read only
+// on the kind of model whose field they set. A file without a mode is taken at its word.
+const RATE_KEY_MODES: Record<string, string> = {
+  input_cost_per_character: "audio_speech",
+  output_cost_per_second: "video_generation",
+};
+
+const readsRateKey = (key: string, mode: unknown) =>
+  isRateKey(key) &&
+  (mode === undefined ||
+    !Object.prototype.hasOwnProperty.call(RATE_KEY_MODES, key) ||
+    RATE_KEY_MODES[key] === mode);
+
 // LiteLLM names every price it has with "cost" in the key, so a key like that the reader doesn't take is a price lost.
 const isUnimportedCostKey = (key: string) =>
   key.includes("cost") && !IMPORTED_COST_KEYS.has(key);
@@ -378,11 +391,16 @@ export const parseLiteLlmUpload = (
     const presentKeys = Object.keys(entry).filter(
       (key) => entry[key] !== undefined && entry[key] !== null,
     );
-    const unimported = presentKeys.filter(isUnimportedCostKey);
+    const readKeys = presentKeys.filter((key) => readsRateKey(key, entry.mode));
+    const unimported = presentKeys.filter(
+      (key) =>
+        isUnimportedCostKey(key) || (isRateKey(key) && !readKeys.includes(key)),
+    );
     // LiteLLM's data sets many of them to 0, which the backend refuses as a new rate, so they're left out like a cache
-    // price of 0.
-    const zeroKeys = presentKeys.filter(
-      (key) => isRateKey(key) && entry[key] === 0,
+    // price of 0. A 0 says the model doesn't charge for it, so it still clears a rate saved for it.
+    const zeroKeys = readKeys.filter((key) => entry[key] === 0);
+    const zeroFieldKeys = new Set(
+      zeroKeys.map((key) => LITELLM_RATE_KEYS[key].toLowerCase()),
     );
     if (fields) {
       zeroRates += zeroKeys.length;
@@ -390,14 +408,20 @@ export const parseLiteLlmUpload = (
     }
     // Read with the custom rates, under LiteLLM's key so a problem names what the file says.
     const ownRates = Object.fromEntries(
-      presentKeys
-        .filter((key) => isRateKey(key) && !zeroKeys.includes(key))
+      readKeys
+        .filter((key) => !zeroKeys.includes(key))
         .map((key) => [key, entry[key]]),
     );
     const hasOwnRates = Object.keys(ownRates).length > 0;
+    const clearsSavedRate =
+      Boolean(fields) &&
+      savedRatesOf(row).some((rate) =>
+        zeroFieldKeys.has(rate.field_key.toLowerCase()),
+      );
     // A model left without custom_rates, or LiteLLM's keys for them, keeps its saved rates.
     const fileUnits = entry[CUSTOM_RATE_UNITS_KEY];
-    const hasFileRates = entry[CUSTOM_RATES_KEY] !== undefined || hasOwnRates;
+    const hasFileRates =
+      entry[CUSTOM_RATES_KEY] !== undefined || hasOwnRates || clearsSavedRate;
     if (hasFileRates || fileUnits !== undefined) {
       const own = readUploadedRates(ownRates, true);
       const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
@@ -427,9 +451,10 @@ export const parseLiteLlmUpload = (
           ...rate,
           field_key: LITELLM_RATE_KEYS[rate.field_key],
         }));
-        const setKeys = new Set(
-          ownMapped.map((rate) => rate.field_key.toLowerCase()),
-        );
+        const setKeys = new Set([
+          ...ownMapped.map((rate) => rate.field_key.toLowerCase()),
+          ...zeroFieldKeys,
+        ]);
         const kept =
           entry[CUSTOM_RATES_KEY] === undefined
             ? savedRatesOf(row).filter(
