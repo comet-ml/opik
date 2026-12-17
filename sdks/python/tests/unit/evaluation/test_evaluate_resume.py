@@ -520,6 +520,13 @@ class TestFailedCountIncompleteOnResume:
             aggregated_view.aggregated_scores["equals_metric"].failed_count_incomplete
             is True
         )
+        grouped_view = result.group_by_dataset_item_view()
+        assert (
+            grouped_view.dataset_items["pending"]
+            .scores["equals_metric"]
+            .failed_count_incomplete
+            is True
+        )
 
     def test_no_reconstructed_prior_items__failed_count_remains_complete(self):
         context = _make_context(
@@ -554,3 +561,81 @@ class TestFailedCountIncompleteOnResume:
             aggregated_view.aggregated_scores["equals_metric"].failed_count_incomplete
             is False
         )
+        grouped_view = result.group_by_dataset_item_view()
+        assert (
+            grouped_view.dataset_items["pending"]
+            .scores["equals_metric"]
+            .failed_count_incomplete
+            is False
+        )
+
+    def test_evaluate_resume__verbose_2_with_reconstructed_items__renders_merged_incomplete_statistics(
+        self, monkeypatch
+    ):
+        import io
+        import re
+        from opik.evaluation import report
+
+        done_item = dataset_item.DatasetItem(id="done", input={"q": "a"})
+        pending_item = dataset_item.DatasetItem(id="pending", input={"q": "b"})
+        context = _make_context(
+            items_to_stream=[done_item, pending_item],
+            completed_runs_by_item_id={"done": 1, "pending": 0},
+            default_runs_per_item=1,
+        )
+        context.dataset.name = "resumed-dataset"
+        context.experiment.id = "exp-1"
+        context.experiment.name = "exp-name"
+
+        pending_run_result = _new_test_result("pending", "trace-pending-new", score=1.0)
+        reconstructed = [
+            _previous_test_result("done", "trace-done-old", score=0.5),
+        ]
+
+        output = io.StringIO()
+        test_console = report.console.Console(file=output, width=200)
+        monkeypatch.setattr(report.console, "Console", lambda: test_console)
+
+        mock_engine = mock.Mock()
+        mock_engine.run_and_score.return_value = [pending_run_result]
+
+        with (
+            mock.patch.object(evaluator.opik_client, "get_global_client"),
+            mock.patch.object(
+                evaluator.resume_module,
+                "prepare_resume_context",
+                return_value=context,
+            ),
+            mock.patch.object(
+                evaluator.resume_merge,
+                "reconstruct_previous_test_results",
+                return_value=reconstructed,
+            ),
+            mock.patch.object(
+                evaluator.engine,
+                "EvaluationEngine",
+                return_value=mock_engine,
+            ),
+            mock.patch.object(evaluator, "_get_experiment_url", return_value=None),
+            mock.patch.object(evaluator, "_try_notifying_about_experiment_completion"),
+        ):
+            result = evaluator.evaluate_resume(
+                "exp-1",
+                task=lambda _: {"output": "x"},
+                verbose=2,
+            )
+
+        assert result.failed_count_incomplete is True
+        rendered = output.getvalue()
+        assert "Evaluation statistics for resumed-dataset" in rendered
+        stats_section = rendered.split("Evaluation statistics for resumed-dataset", 1)[
+            1
+        ]
+        row = next(
+            line for line in stats_section.splitlines() if "equals_metric" in line
+        )
+        cells = [cell.strip() for cell in re.split(r"[│┃]", row) if cell.strip()]
+        assert cells[0] == "equals_metric"
+        # Mean across reconstructed (0.5) and newly executed (1.0) trials = 0.7500
+        assert cells[1] == "0.7500"
+        assert cells[-1] == "0 (incomplete)"

@@ -338,7 +338,9 @@ def test_a_metric_whose_every_score_is_nan_has_no_average_in_any_view(
     assert message == score_statistics.FAILED_SCORES_MESSAGE
 
 
-def test_incomplete_failed_count_flags_statistics_and_warns_once(logger: mock.Mock):
+def test_calculate_aggregated_statistics__incomplete_failed_count__flags_statistics_and_warns_once(
+    logger: mock.Mock,
+):
     results = [_result("item-0", 1, [_score("m", 0.75)])]
 
     for _ in range(2):
@@ -356,7 +358,7 @@ def test_incomplete_failed_count_flags_statistics_and_warns_once(logger: mock.Mo
     )
 
 
-def test_the_console_table_marks_incomplete_failed_count(
+def test_display_evaluation_scores_statistics__incomplete_failed_count__renders_incomplete_marker(
     monkeypatch: pytest.MonkeyPatch,
 ):
     eval_result = evaluation_result.EvaluationResult(

@@ -630,6 +630,7 @@ def _evaluate_task(
     experiment_scoring_functions: List[ExperimentScoreFunction],
     source: TraceSource,
     error_tolerance: ErrorTolerance,
+    display_score_statistics: bool = True,
 ) -> evaluation_result.EvaluationResult:
     start_time = time.time()
 
@@ -695,7 +696,7 @@ def _evaluate_task(
         experiment_scores=computed_experiment_scores,
     )
 
-    if verbose >= 2:
+    if verbose >= 2 and display_score_statistics:
         report.display_evaluation_scores_statistics(
             dataset_name=dataset.name,
             evaluation_results=evaluation_result_,
@@ -1638,6 +1639,7 @@ def evaluate_resume(
         # resume state, so a resumed run does not silently become stricter than
         # the run it continues.
         error_tolerance=context.error_tolerance,
+        display_score_statistics=False,
     )
 
     merged = evaluation_result.merge_resume_results(
@@ -1658,6 +1660,12 @@ def evaluate_resume(
     if merged_scores:
         context.experiment.log_experiment_scores(score_results=merged_scores)
     merged.experiment_scores = merged_scores
+
+    if verbose >= 2:
+        report.display_evaluation_scores_statistics(
+            dataset_name=context.dataset.name,
+            evaluation_results=merged,
+        )
 
     return merged
 
