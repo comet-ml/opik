@@ -12,12 +12,21 @@ A benchmark runs your agent on each item of a dataset and scores each output wit
   Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project.
 </Note>
 
+- [With your coding assistant](#with-your-coding-assistant)
 - [Run an experiment](#run-an-experiment)
 - [Map data to metric arguments](#map-data-to-metric-arguments)
 - [Customize the evaluation task](#customize-the-evaluation-task)
 - [Evaluate part of a dataset](#evaluate-part-of-a-dataset)
 - [Resume an interrupted evaluation](#resume-an-interrupted-evaluation)
 - [Log experiments you ran outside Opik](#log-experiments-you-ran-outside-opik)
+
+## With your coding assistant
+
+Your coding assistant can run the benchmark for you, with the Opik skills and the [Opik MCP server](/mcp-server). It changes your agent, runs the evaluation, reads the scores and continues until the scores stop improving. Each run is an experiment that you can compare with the others. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then evaluate my agent on the qa-regression Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
+```
 
 ## Run an experiment
 
@@ -322,17 +331,6 @@ Once the evaluation is complete, you will get a link to the Opik UI where you ca
 <Frame>
   <img src="/img/evaluation/evaluation_results.png" />
 </Frame>
-
-<Tip>
-  **Recommended if you build with an AI coding assistant.** Your coding assistant can run the
-  evaluation for you, with the Opik skills and the [Opik MCP server](/mcp-server). It changes your
-  agent, runs the evaluation, reads the scores and continues until the scores stop improving. Each
-  run is an experiment that you can compare with the others. Give it this prompt:
-
-  ```text title="Prompt" wordWrap
-  If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then evaluate my agent on the qa-regression Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
-  ```
-</Tip>
 
 ### Linking prompts to experiments
 

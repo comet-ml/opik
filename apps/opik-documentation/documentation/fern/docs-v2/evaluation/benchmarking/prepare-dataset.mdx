@@ -12,11 +12,20 @@ A dataset holds the test cases for a benchmark. Each item has an input for your 
   Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project.
 </Note>
 
+- [With your coding assistant](#with-your-coding-assistant)
 - [Create a dataset](#create-a-dataset)
 - [Expand a dataset with AI](#expand-a-dataset-with-ai)
 - [Version a dataset](#version-a-dataset)
 - [Find and edit dataset items](#find-and-edit-dataset-items)
 - [Download a dataset](#download-a-dataset)
+
+## With your coding assistant
+
+Your coding assistant can create the dataset and fill it in for you, with the Opik skills and the [Opik MCP server](/mcp-server). It can write the first test cases, or take them from the traces that got low scores. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset from the traces that scored below 0.7 on answer relevance, fill in the expected answers, and evaluate my agent on it.
+```
 
 ## Create a dataset
 
@@ -236,17 +245,6 @@ This rich structure allows you to:
 - Filter and analyze based on tags and metadata
 - Use existing feedback scores as ground truth for evaluation
 - Preserve context through comments and annotations
-
-<Tip>
-  **Recommended if you build with an AI coding assistant.** Your coding assistant can create the
-  dataset and fill it in for you, with the Opik skills and the [Opik MCP server](/mcp-server). It
-  can write the first test cases, or take them from the traces that got low scores. Give it this
-  prompt:
-
-  ```text title="Prompt" wordWrap
-  If the Opik skills are not installed, install them with `uvx opik mcp configure`. Then build an Opik dataset from the traces that scored below 0.7 on answer relevance, fill in the expected answers, and evaluate my agent on it.
-  ```
-</Tip>
 
 ## Expand a dataset with AI
 
