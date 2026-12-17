@@ -56,6 +56,7 @@ public class TopicsRunPlanner {
     private final @NonNull TopicsBackfillGate backfillGate;
     private final @NonNull TopicsNightPass nightPass;
     private final @NonNull LockService lockService;
+    private final @NonNull TopicsAnalytics analytics;
 
     /**
      * How long the leader lock lasts, and the plan with it: the plan's one deadline, {@code topics.runs.planBudget},
@@ -229,7 +230,7 @@ public class TopicsRunPlanner {
      * queued: the next plans publish it again.
      */
     Mono<UUID> queueOne(@NonNull PlannedRun run) {
-        return queueAndPublish(run, (runId, error) -> {
+        return queueAndPublish(run, false, (runId, error) -> {
             log.warn("Topics run queued but not published, a later plan publishes it, run '{}', project '{}'",
                     runId, run.projectId(), error);
             return Mono.just(runId);
@@ -244,7 +245,7 @@ public class TopicsRunPlanner {
      * keeps the claim, so a pod that stops meanwhile cannot turn a claimed run into a 503.
      */
     private Mono<UUID> queueByHand(PlannedRun run) {
-        return queueAndPublish(run, (runId, error) -> {
+        return queueAndPublish(run, true, (runId, error) -> {
             log.warn("Topics run by hand not published, dropping it, run '{}', project '{}'", runId,
                     run.projectId(), error);
             return store.dropUnclaimed(run.workspaceId(), run.projectId(), runId)
@@ -272,11 +273,13 @@ public class TopicsRunPlanner {
     }
 
     /** Queues the run and publishes it; empty when the project has a run in flight. */
-    private Mono<UUID> queueAndPublish(PlannedRun run, BiFunction<UUID, Throwable, Mono<UUID>> onPublishError) {
+    private Mono<UUID> queueAndPublish(PlannedRun run, boolean byHand,
+            BiFunction<UUID, Throwable, Mono<UUID>> onPublishError) {
         return store.queue(run.workspaceId(), run.projectId(), run.mode())
                 .flatMap(runId -> publisher.publish(run.message(runId))
                         .thenReturn(runId)
-                        .onErrorResume(error -> onPublishError.apply(runId, error)));
+                        .onErrorResume(error -> onPublishError.apply(runId, error)))
+                .doOnNext(runId -> analytics.buildQueued(run, runId, byHand));
     }
 
     private Mono<List<TopicProjectKey>> labelsDue(List<String> workspaceIds, Instant now) {
