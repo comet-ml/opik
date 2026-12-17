@@ -209,19 +209,16 @@ public class TopicsRunPlanner {
                         + "flight '{}'", workspaceId, reset.reset().size(), reset.inFlight().size()));
     }
 
-    /**
-     * {@code then} once the workspace reaches {@code stage}, checked on a bounded-elastic thread (a config and MySQL
-     * read); a {@link ConflictException} otherwise.
-     */
+    /** {@code then} if the workspace reaches {@code stage}, a config read; a {@link ConflictException} otherwise. */
     private <T> Mono<T> optedIn(String workspaceId, TopicsStage stage, Supplier<Mono<T>> then) {
-        return Mono.fromCallable(() -> workspaceService.reaches(workspaceId, stage))
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(enabled -> enabled ? then.get() : Mono.error(notOptedIn(workspaceId, stage)));
+        return Mono.defer(() -> workspaceService.reaches(workspaceId, stage)
+                ? then.get()
+                : Mono.error(notOptedIn(workspaceId, stage)));
     }
 
     private static ConflictException notOptedIn(String workspaceId, TopicsStage stage) {
         return new ConflictException(("Workspace is not opted in to topics runs: it needs to be in "
-                + "topics.enabledWorkspaces at the stage or later, and enabled in ai_label_workspaces, workspace "
+                + "topics.enabledWorkspaces at the stage or later, and in aiLabels.enabledWorkspaces, workspace "
                 + "'%s', stage '%s'").formatted(workspaceId, stage.configName()));
     }
 

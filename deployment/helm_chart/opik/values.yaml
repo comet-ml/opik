@@ -228,6 +228,7 @@ component:
       # credential as AI_LABELS_INFERENCE_CREDENTIAL from a secret (secretRefs). Requires the cut-over
       # traces table. See apps/opik-backend/docs/ai-labels-runbook.md.
       AI_LABELS_ENABLED: "false"
+      AI_LABELS_ENABLED_WORKSPACES: ""
       AI_LABELS_INFERENCE_URL: ""
     envFrom:
       - configMapRef:
