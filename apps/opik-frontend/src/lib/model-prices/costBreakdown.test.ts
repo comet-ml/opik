@@ -2,6 +2,7 @@ import {
   costsMatch,
   describeMismatch,
   describePriceType,
+  describePriceTypeSource,
   describeVersionChange,
   freshnessOf,
   groupSpanCosts,
@@ -369,6 +370,12 @@ describe("priceTypeOf", () => {
     expect(needsBuiltInPrices(alias)).toBe(false);
     expect(priceTypeOf(alias)).toEqual({ kind: "alias", target: "custom" });
     expect(describePriceType(priceTypeOf(alias)!)).toBe("Custom");
+    expect(describePriceTypeSource(priceTypeOf(alias)!)).toBe(
+      "Uses custom's prices",
+    );
+    expect(
+      describePriceTypeSource({ kind: "catalog", type: "custom" }),
+    ).toBeUndefined();
   });
 
   it("waits for the built-in prices before telling an override from a custom price", () => {

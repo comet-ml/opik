@@ -81,6 +81,32 @@ describe("SpanCostBreakdown", () => {
     resolve.mockReset();
   });
 
+  it("names the model an alias uses when its price type is hovered", async () => {
+    resolve.mockReturnValue({
+      data: {
+        ...OVERRIDE,
+        match: {
+          provider: "openai",
+          name_form: "exact",
+          row: {
+            model: "gpt-4.1-mini",
+            provider: "openai",
+            kind: "alias",
+            alias_of: { model: "gpt-4o", provider: "openai" },
+          },
+        },
+      },
+      isPending: false,
+    });
+    renderWithTooltips(<SpanCostBreakdown span={span} />);
+
+    fireEvent.pointerMove(screen.getByText("Custom"), { pointerType: "mouse" });
+
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 2000 }),
+    ).toHaveTextContent("Uses gpt-4o's prices");
+  });
+
   it("shows the prices the span ran with and exact amounts", () => {
     resolve.mockReturnValue({ data: OVERRIDE, isPending: false });
     render(<SpanCostBreakdown span={span} />);

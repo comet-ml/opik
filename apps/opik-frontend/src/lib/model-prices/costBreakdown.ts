@@ -415,6 +415,12 @@ export const describePriceType = (tag: PriceTypeTag) => {
   return catalogTypeLabel(tag.kind === "alias" ? "alias" : tag.type);
 };
 
+// Worded as the Cost center's table says it, so an alias names the model it uses on the card too.
+export const describePriceTypeSource = (tag: PriceTypeTag) =>
+  tag.kind === "alias" && tag.target
+    ? `Uses ${tag.target}'s prices`
+    : undefined;
+
 const HINT_LABELS: Record<UsageHint, string> = {
   audio: "audio tokens",
   image: "image tokens",

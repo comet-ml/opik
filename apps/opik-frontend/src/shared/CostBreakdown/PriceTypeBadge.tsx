@@ -1,5 +1,9 @@
 import React from "react";
-import { describePriceType, PriceTypeTag } from "@/lib/model-prices";
+import {
+  describePriceType,
+  describePriceTypeSource,
+  PriceTypeTag,
+} from "@/lib/model-prices";
 import { TagProps } from "@/ui/tag";
 import PriceFromTag from "./PriceFromTag";
 
@@ -22,6 +26,7 @@ const PriceTypeBadge: React.FC<PriceTypeBadgeProps> = ({
     <PriceFromTag
       type={typeOf(tag)}
       label={describePriceType(tag)}
+      tooltip={describePriceTypeSource(tag)}
       size={size}
       variant={tag.kind === "none" ? "default" : undefined}
       className="max-w-40 shrink-0"
