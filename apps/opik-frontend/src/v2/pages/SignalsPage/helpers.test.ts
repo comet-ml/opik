@@ -84,7 +84,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
-        guidanceEnabled: true,
+        canEditGuidance: true,
         showJobControls: false,
       }),
     ).toEqual({ settings: true, run: false });
@@ -95,30 +95,30 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
-        guidanceEnabled: true,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual({ settings: true, run: true });
   });
 
-  it("offers Settings for guidance without configure permission, but not Run", () => {
+  it("offers Settings to guidance editors without configure permission, but not Run", () => {
     expect(
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
-        guidanceEnabled: true,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual({ settings: true, run: false });
   });
 
-  it("offers neither without configure permission or on Closed issues", () => {
+  it("offers neither to callers who can neither configure nor edit guidance, or on Closed issues", () => {
     const none = { settings: false, run: false };
     expect(
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
-        guidanceEnabled: false,
+        canEditGuidance: false,
         showJobControls: true,
       }),
     ).toEqual(none);
@@ -126,7 +126,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: true,
         canConfigure: true,
-        guidanceEnabled: true,
+        canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual(none);

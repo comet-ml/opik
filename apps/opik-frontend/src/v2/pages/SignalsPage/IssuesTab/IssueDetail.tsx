@@ -39,6 +39,7 @@ type IssueDetailProps = {
   // Enables "Close as Not useful" (guidance feature toggle): Close then asks
   // Resolved or Not useful; without it, Close resolves in one click.
   canCloseAsNotUseful?: boolean;
+  canChangeStatus?: boolean;
 };
 
 type StatusChange = {
@@ -100,6 +101,7 @@ const IssueDetail: React.FC<IssueDetailProps> = ({
   issue,
   projectId,
   canCloseAsNotUseful = false,
+  canChangeStatus = false,
 }) => {
   const { data: detail } = useAgentInsightsIssue({
     issueId: issue.id,
@@ -216,6 +218,10 @@ const IssueDetail: React.FC<IssueDetailProps> = ({
   };
 
   const renderActions = () => {
+    if (!canChangeStatus) {
+      return null;
+    }
+
     if (!isOpen) {
       return (
         <Button

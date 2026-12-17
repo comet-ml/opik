@@ -17,6 +17,7 @@ import IdCell from "@/shared/DataTableCells/IdCell";
 import SearchInput from "@/shared/SearchInput/SearchInput";
 import { Button } from "@/ui/button";
 import useAppStore from "@/store/AppStore";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { FeedbackDefinition } from "@/types/feedback-definitions";
 import {
   COLUMN_ID_ID,
@@ -139,6 +140,10 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
       },
     );
 
+  const {
+    permissions: { canAnnotateTraceSpanThread },
+  } = usePermissions();
+
   const feedbackDefinitions = useMemo(
     () => data?.content ?? [],
     [data?.content],
@@ -184,11 +189,11 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
           selectedColumns,
         },
       ),
-      generateActionsColumDef({
-        cell: FeedbackDefinitionsRowActionsCell,
-      }),
+      ...(canAnnotateTraceSpanThread
+        ? [generateActionsColumDef({ cell: FeedbackDefinitionsRowActionsCell })]
+        : []),
     ];
-  }, [columnsOrder, selectedColumns]);
+  }, [columnsOrder, selectedColumns, canAnnotateTraceSpanThread]);
 
   const resizeConfig = useMemo(
     () => ({
@@ -212,14 +217,16 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
     <div>
       <div className="mb-4 flex items-center justify-between">
         <h2 className="comet-title-xs">Feedback definitions</h2>
-        <Button
-          variant="default"
-          size="xs"
-          onClick={handleNewFeedbackDefinitionClick}
-        >
-          <Plus className="mr-1 size-4" />
-          Create feedback definition
-        </Button>
+        {canAnnotateTraceSpanThread && (
+          <Button
+            variant="default"
+            size="xs"
+            onClick={handleNewFeedbackDefinitionClick}
+          >
+            <Plus className="mr-1 size-4" />
+            Create feedback definition
+          </Button>
+        )}
       </div>
       <div className="mb-4 flex items-center justify-between gap-8">
         <SearchInput
@@ -231,8 +238,14 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
         ></SearchInput>
 
         <div className="flex items-center gap-2">
-          <FeedbackDefinitionsActionsPanel feedbackDefinitions={selectedRows} />
-          <Separator orientation="vertical" className="mx-2 h-4" />
+          {canAnnotateTraceSpanThread && (
+            <>
+              <FeedbackDefinitionsActionsPanel
+                feedbackDefinitions={selectedRows}
+              />
+              <Separator orientation="vertical" className="mx-2 h-4" />
+            </>
+          )}
           <ColumnsButton
             columns={DEFAULT_COLUMNS}
             selectedColumns={selectedColumns}
@@ -258,12 +271,14 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
               title="No feedback definitions yet"
               description="Create a feedback definition to start evaluating your agent."
             >
-              <button
-                onClick={handleNewFeedbackDefinitionClick}
-                className="comet-body-s underline underline-offset-4 hover:text-primary"
-              >
-                Add feedback definition
-              </button>
+              {canAnnotateTraceSpanThread && (
+                <button
+                  onClick={handleNewFeedbackDefinitionClick}
+                  className="comet-body-s underline underline-offset-4 hover:text-primary"
+                >
+                  Add feedback definition
+                </button>
+              )}
             </DataTableEmptyContent>
           ) : (
             <DataTableNoMatchingData />

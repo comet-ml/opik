@@ -51,7 +51,7 @@ public class AgentInsightsJobsResource {
             @ApiResponse(responseCode = "404", description = "Project not found"),
             @ApiResponse(responseCode = "409", description = "Job already exists")
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
     public Response create(@PathParam("projectId") @NotNull UUID projectId, @Context UriInfo uriInfo) {
         AgentInsightsJob job = service.create(projectId);
 
@@ -77,7 +77,7 @@ public class AgentInsightsJobsResource {
             @ApiResponse(responseCode = "200", description = "Job updated", content = @Content(schema = @Schema(implementation = AgentInsightsJob.class))),
             @ApiResponse(responseCode = "404", description = "Job not found")
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
     public Response update(@PathParam("projectId") @NotNull UUID projectId,
             @Valid @NotNull AgentInsightsJobUpdate update) {
         AgentInsightsJob job = service.update(projectId, update.status());
@@ -93,7 +93,7 @@ public class AgentInsightsJobsResource {
             @ApiResponse(responseCode = "404", description = "Project not found, or guidance not enabled", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Guidance missing or over the length limit", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
     public Response updateGuidance(@PathParam("projectId") @NotNull UUID projectId,
             @Valid @NotNull AgentInsightsGuidanceUpdate update) {
         AgentInsightsJob job = service.updateGuidance(projectId, update.guidance());
@@ -107,7 +107,7 @@ public class AgentInsightsJobsResource {
             @ApiResponse(responseCode = "202", description = "Run accepted"),
             @ApiResponse(responseCode = "404", description = "Job not found")
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions(WorkspaceUserPermission.WORKSPACE_SETTINGS_CONFIGURE)
     public Response trigger(@PathParam("projectId") @NotNull UUID projectId) {
         service.triggerNow(projectId);
 

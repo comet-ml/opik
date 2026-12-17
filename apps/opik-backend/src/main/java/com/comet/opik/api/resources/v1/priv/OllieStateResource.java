@@ -5,6 +5,8 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.ollie.OllieStateService;
 import com.comet.opik.infrastructure.OllieStateConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -56,6 +58,7 @@ public class OllieStateResource {
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "429", description = "Rate limit exceeded", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response upload(@HeaderParam(HttpHeaders.CONTENT_LENGTH) Long contentLength,
             InputStream inputStream) throws IOException {
         int maxSize = ollieStateConfig.getMaxUploadSizeBytes();
@@ -98,6 +101,7 @@ public class OllieStateResource {
             @ApiResponse(responseCode = "204", description = "No content"),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response delete() {
         String userName = requestContext.get().getUserName();
         log.info("Delete ollie state for user '{}'", userName);
