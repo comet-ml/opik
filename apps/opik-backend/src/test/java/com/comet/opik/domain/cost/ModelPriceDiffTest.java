@@ -192,4 +192,46 @@ class ModelPriceDiffTest {
                 .customRatesOmitted(false)
                 .build());
     }
+
+    @Test
+    void ofARowStoredUnderTheRequestedProviderWinsOverOneUnderItsAlias() {
+        var draft = requested("model-" + randomName(), "1.00");
+        var canonicalPrice = draft.price().toBuilder().provider("moonshot").build();
+        var alias = stored(draft.price().modelName(), "1.00").toBuilder()
+                .price(canonicalPrice.toBuilder().provider("moonshot_ai").build())
+                .build();
+        var canonical = stored(draft.price().modelName(), "1.00").toBuilder().price(canonicalPrice).build();
+
+        var diff = ModelPriceDiff.of(List.of(alias, canonical),
+                List.of(draft.toBuilder().price(canonicalPrice).build()));
+
+        assertThat(diff).isEqualTo(ModelPriceDiff.builder()
+                .created(List.of())
+                .updated(List.of())
+                .deleted(List.of(alias))
+                .unchanged(List.of(canonical))
+                .build());
+    }
+
+    @Test
+    void keepOmittedRatesTakesThemFromTheRowUnderTheRequestedProviderOverItsAlias() {
+        var aliasRate = CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("40")).build();
+        var canonicalRate = CustomRate.builder().fieldKey("audio_input_tokens").rate(new BigDecimal("20")).build();
+        var draft = requested("model-" + randomName(), "1.00");
+        var canonicalPrice = draft.price().toBuilder().provider("moonshot").build();
+        var alias = stored(draft.price().modelName(), "1.00").toBuilder()
+                .price(canonicalPrice.toBuilder().provider("moonshot_ai").customRates(List.of(aliasRate)).build())
+                .build();
+        var canonical = stored(draft.price().modelName(), "1.00").toBuilder()
+                .price(canonicalPrice.toBuilder().customRates(List.of(canonicalRate)).build())
+                .build();
+        var omitted = draft.toBuilder().price(canonicalPrice).customRatesOmitted(true).build();
+
+        var complete = ModelPriceDiff.keepOmittedRates(List.of(alias, canonical), List.of(omitted));
+
+        assertThat(complete).containsExactly(omitted.toBuilder()
+                .price(canonicalPrice.toBuilder().customRates(List.of(canonicalRate)).build())
+                .customRatesOmitted(false)
+                .build());
+    }
 }

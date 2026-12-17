@@ -7,6 +7,7 @@ import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -102,7 +103,8 @@ public record ModelPriceDiff(
         return storedByKey;
     }
 
-    // The row spelled exactly as requested wins: renaming another row to that spelling would break the unique key.
+    // The row spelled exactly as requested wins, model then provider: renaming another row to that spelling would break
+    // the unique key, and a row under a provider alias must not take the place of the row under the provider it names.
     private static @Nullable ModelPriceRow takeMatch(Map<Key, List<ModelPriceRow>> storedByKey,
             CustomModelPrice price) {
         List<ModelPriceRow> candidates = storedByKey.get(Key.of(price));
@@ -110,9 +112,10 @@ public record ModelPriceDiff(
             return null;
         }
         ModelPriceRow match = candidates.stream()
-                .filter(candidate -> candidate.price().modelName().equals(price.modelName()))
-                .findFirst()
-                .orElse(candidates.getFirst());
+                .min(Comparator.comparing((ModelPriceRow candidate) -> !candidate.price().modelName()
+                        .equals(price.modelName()))
+                        .thenComparing(candidate -> !candidate.price().provider().equalsIgnoreCase(price.provider())))
+                .orElseThrow();
         candidates.remove(match);
         return match;
     }
