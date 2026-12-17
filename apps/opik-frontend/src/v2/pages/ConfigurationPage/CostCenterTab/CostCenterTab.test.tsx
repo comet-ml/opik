@@ -1957,23 +1957,15 @@ describe("CostCenterTab", () => {
       });
     });
 
-    it("says which cache prices fall back to the input price", () => {
+    it("adds no cache billing sentence to a new model, with or without a cache price", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      expect(
-        screen.getByText(
-          "Cache reads and writes are billed at the input price unless you add their own price.",
-        ),
-      ).toBeVisible();
+      expect(screen.queryByText(/billed at the input price/)).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
       fireEvent.change(priceInput("Cache read"), { target: { value: "0.1" } });
-      expect(
-        screen.getByText(
-          "Cache writes are billed at the input price unless you add a cache write price.",
-        ),
-      ).toBeVisible();
+      expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
 
     it("turns down a cache price of 0, saying what an empty one means", () => {

@@ -33,7 +33,6 @@ import { formatDate } from "@/lib/date";
 import {
   ANY_PROVIDER_LABEL,
   BuiltInPrice,
-  CACHE_FIELDS,
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
@@ -151,15 +150,6 @@ const MODEL_LABEL_ID = "model-price-model";
 const ALIAS_PROVIDER_LABEL_ID = "model-price-alias-provider";
 const ALIAS_MODEL_LABEL_ID = "model-price-alias-model";
 const COPY_FROM_LABEL_ID = "model-price-copy-from";
-
-const CACHE_HINTS: Record<string, string> = {
-  "cache_read_price,cache_write_price":
-    "Cache reads and writes are billed at the input price unless you add their own price.",
-  cache_read_price:
-    "Cache reads are billed at the input price unless you add a cache read price.",
-  cache_write_price:
-    "Cache writes are billed at the input price unless you add a cache write price.",
-};
 
 const modelsMatching = (
   pricedModels: PricedModel[],
@@ -675,7 +665,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const pricedBy = loaded.row ? undefined : entry?.pricedBy;
   const isOrganizationOnly = type === "custom" || type === "alias";
   const keepsBuiltIn = Boolean(builtIn);
-  const isCustomPrice = !keepsBuiltIn && showsPrices;
   const readOnly = !canEdit;
 
   const values = useMemo(() => {
@@ -1241,13 +1230,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     (problem) =>
       problem.code !== "no_price" && !isShownByItsField(problem.field),
   );
-  const unpricedCache = CACHE_FIELDS.filter(
-    (field) =>
-      !lines.some(
-        (line) => line.field === field && canonicalPrice(line.value) !== "",
-      ),
-  );
-  const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
   const title = entry ? entry.model : "New model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
@@ -1570,11 +1552,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             <div>
               <h4 className="comet-body-s-accented">Prices</h4>
               <p className="comet-body-xs text-muted-slate">{helpText}</p>
-              {canEdit && isCustomPrice && cacheHint && (
-                <p className="comet-body-xs mt-1 text-light-slate">
-                  {cacheHint}
-                </p>
-              )}
             </div>
             {lines.map((line) => {
               const builtInValue = builtIn?.[line.field];
