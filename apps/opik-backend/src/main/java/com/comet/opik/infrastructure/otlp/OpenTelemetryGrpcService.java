@@ -1,10 +1,8 @@
 package com.comet.opik.infrastructure.otlp;
 
-import com.comet.opik.api.validation.MaxSpans;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.ratelimit.RateLimitEnforcer;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
 import com.google.inject.Key;
@@ -18,12 +16,10 @@ import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import io.opentelemetry.proto.collector.trace.v1.TraceServiceGrpc;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
-import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.WebApplicationException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.core5.http.HttpStatus;
 
 import java.util.List;
 import java.util.Map;
@@ -43,7 +39,6 @@ import java.util.Map;
 class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
 
     private final @NonNull OpenTelemetryService openTelemetryService;
-    private final @NonNull RateLimitEnforcer rateLimitEnforcer;
 
     @Override
     public void export(ExportTraceServiceRequest request,
@@ -61,12 +56,6 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
-            long spans = RateLimitEnforcer.countSpans(request);
-            if (spans > MaxSpans.MAX) {
-                throw new ClientErrorException("The request body " + MaxSpans.MESSAGE,
-                        HttpStatus.SC_UNPROCESSABLE_ENTITY);
-            }
-            rateLimitEnforcer.enforce(spans);
             openTelemetryService
                     .parseAndStoreSpans(request, fallbackProjectName)
                     .transform(Offload::subscribeOnOriginal)
@@ -79,24 +68,16 @@ class OpenTelemetryGrpcService extends TraceServiceGrpc.TraceServiceImplBase {
                                 responseObserver.onNext(ExportTraceServiceResponse.getDefaultInstance());
                                 responseObserver.onCompleted();
                             },
-                            exception -> responseObserver.onError(toStatusException(exception, context)));
+                            exception -> responseObserver.onError(toStatusException(exception)));
         } catch (RuntimeException exception) {
-            responseObserver.onError(toStatusException(exception, context));
+            responseObserver.onError(toStatusException(exception));
         }
     }
 
-    /**
-     * A 429 from the rate limit carries {@code RateLimit-Reset} in the request context, which becomes the
-     * {@code RetryInfo} delay.
-     */
-    private static StatusRuntimeException toStatusException(Throwable exception, RequestContext context) {
+    private static StatusRuntimeException toStatusException(Throwable exception) {
         if (exception instanceof WebApplicationException webApplicationException) {
             int httpStatus = webApplicationException.getResponse().getStatus();
             log.warn("Rejected spans batch via OpenTelemetry gRPC with HTTP status '{}'", httpStatus);
-            var retryAfter = context.getHeaders().get(RequestContext.RATE_LIMIT_RESET);
-            if (httpStatus == HttpStatus.SC_TOO_MANY_REQUESTS && retryAfter != null && !retryAfter.isEmpty()) {
-                return OtlpRetryInfo.unavailable(exception.getMessage(), Long.parseLong(retryAfter.getFirst()));
-            }
             return OtlpGrpcStatus.fromHttpStatus(httpStatus)
                     .withDescription(exception.getMessage())
                     .asRuntimeException();

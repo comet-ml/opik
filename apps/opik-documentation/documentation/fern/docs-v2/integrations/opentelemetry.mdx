@@ -116,7 +116,7 @@ The endpoint has no path: a gRPC exporter adds the service and method name itsel
 of the backend. Opik answers a rejected request with the gRPC status that OpenTelemetry pairs with the HTTP status of
 the HTTP endpoint: `UNAUTHENTICATED` for a missing or wrong API key, `PERMISSION_DENIED` for a workspace the key has no
 access to, and `RESOURCE_EXHAUSTED` once the span quota of the workspace is reached. It also answers
-`UNAVAILABLE` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later with backoff. Exported spans count against the workspace rate limit, as the spans of a batch do. Over it, the HTTP endpoint answers `429` with a `RateLimit-Reset` header, and the gRPC endpoint answers `UNAVAILABLE` with the same delay as `RetryInfo`, which the exporter waits before it retries.
+`UNAVAILABLE` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later with backoff.
 
 With the Helm chart, set `otlpGrpc.enabled: true` instead of the variables: the chart sets `OTLP_GRPC_ENABLED` and
 `OTLP_GRPC_PORT` from `otlpGrpc.enabled` and `otlpGrpc.port`, and refuses them in `component.backend.env`. It opens

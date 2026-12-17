@@ -17,10 +17,7 @@ public class RateLimitModule extends DropwizardAwareModule<OpikConfiguration> {
         var requestContext = getProvider(RequestContext.class);
         var httpRequest = getProvider(HttpServletRequest.class);
 
-        var rateLimitEnforcer = new RateLimitEnforcer(requestContext, rateLimit, config);
-        bind(RateLimitEnforcer.class).toInstance(rateLimitEnforcer);
-
-        var rateLimitInterceptor = new RateLimitInterceptor(requestContext, config, httpRequest, rateLimitEnforcer);
+        var rateLimitInterceptor = new RateLimitInterceptor(requestContext, rateLimit, config, httpRequest);
 
         bindInterceptor(Matchers.any(), Matchers.annotatedWith(RateLimited.class), rateLimitInterceptor);
     }
