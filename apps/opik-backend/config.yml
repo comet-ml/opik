@@ -557,7 +557,7 @@ otlpGrpc:
   port: ${OTLP_GRPC_PORT:-4317}
   # Default: 256
   # Description: Most exports the server processes at once, each on its own virtual thread. A call over the limit is
-  # rejected with RESOURCE_EXHAUSTED before authentication and before its body is read, so the client retries it
+  # rejected with UNAVAILABLE before authentication and before its body is read, so the client retries it
   # later and nothing queues on the server. Bounds the heap the bodies take. 1 to 4096
   maxConcurrentExports: ${OTLP_GRPC_MAX_CONCURRENT_EXPORTS:-256}
   # Default: 30s

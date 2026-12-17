@@ -13,7 +13,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Admits at most {@code otlpGrpc.maxConcurrentExports} calls at once and answers {@code RESOURCE_EXHAUSTED} to the
+ * Admits at most {@code otlpGrpc.maxConcurrentExports} calls at once and answers {@code UNAVAILABLE} to the
  * next ones right away, before authentication and before the server asks for their message. So a burst of calls,
  * authenticated or not, takes no heap and no queue slot beyond the admitted calls, and the client retries the rejected
  * export later.
@@ -36,7 +36,7 @@ class ExportAdmissionInterceptor implements ServerInterceptor {
         if (!permits.tryAcquire()) {
             log.debug("Rejected OTLP gRPC call over the concurrent exports limit, method '{}'",
                     call.getMethodDescriptor().getFullMethodName());
-            call.close(Status.RESOURCE_EXHAUSTED.withDescription("Too many concurrent exports, retry later"),
+            call.close(Status.UNAVAILABLE.withDescription("Too many concurrent exports, retry later"),
                     new Metadata());
             return new ServerCall.Listener<>() {
             };

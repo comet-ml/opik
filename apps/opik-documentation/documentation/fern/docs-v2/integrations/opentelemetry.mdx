@@ -116,7 +116,7 @@ The endpoint has no path: a gRPC exporter adds the service and method name itsel
 of the backend. Opik answers a rejected request with the gRPC status that OpenTelemetry pairs with the HTTP status of
 the HTTP endpoint: `UNAUTHENTICATED` for a missing or wrong API key, `PERMISSION_DENIED` for a workspace the key has no
 access to, and `RESOURCE_EXHAUSTED` once the span quota of the workspace is reached. It also answers
-`RESOURCE_EXHAUSTED` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later.
+`UNAVAILABLE` to an export over `OTLP_GRPC_MAX_CONCURRENT_EXPORTS`, which the exporter retries later with backoff.
 
 With Docker Compose, export `OTLP_GRPC_ENABLED=true` before you start Opik. The backend port is not published by
 default, so exporters in other containers of the Compose network reach it at `http://backend:4317`. To reach it from

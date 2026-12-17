@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  * ingress or load balancer in front, as for the HTTP connector.
  * <p>
  * {@link ExportAdmissionInterceptor} admits at most {@code otlpGrpc.maxConcurrentExports} calls at once and rejects the
- * rest with {@code RESOURCE_EXHAUSTED}, so nothing queues. Admitted calls run on virtual threads, the entry point's own
+ * rest with {@code UNAVAILABLE}, so nothing queues. Admitted calls run on virtual threads, the entry point's own
  * executor, which blocks while the span chain runs on {@code Offload.virtualThreads()}, as a resource method does on a
  * Jetty thread. The largest message is {@code jacksonConfig.maxRequestSizeBytes}, the HTTP endpoint's limit.
  */

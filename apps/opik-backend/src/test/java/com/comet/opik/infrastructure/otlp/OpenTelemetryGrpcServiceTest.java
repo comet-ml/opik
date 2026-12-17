@@ -244,8 +244,8 @@ class OpenTelemetryGrpcServiceTest {
     }
 
     @Test
-    @DisplayName("answers RESOURCE_EXHAUSTED to a call over the concurrent exports limit, and admits calls once it frees")
-    void exportOverConcurrencyLimitIsResourceExhausted() {
+    @DisplayName("answers UNAVAILABLE to a call over the concurrent exports limit, and admits calls once it frees")
+    void exportOverConcurrencyLimitIsUnavailable() {
         var apiKey = UUID.randomUUID().toString();
         var workspaceName = UUID.randomUUID().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
@@ -271,7 +271,7 @@ class OpenTelemetryGrpcServiceTest {
                 var actual = catchThrowableOfType(StatusRuntimeException.class,
                         () -> stub(apiKey, workspaceName, projectName).export(request(List.of(span))));
                 assertThat(actual).isNotNull();
-                assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED);
+                assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
             });
         } finally {
             heldCall.cancel("test done", null);
