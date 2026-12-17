@@ -985,7 +985,9 @@ class TestPlanLabels:
     def test_deployment_label__self_hosted_comet(self):
         assert "Self-hosted Comet" in install._deployment_label(False, True, "acme-ai")
 
-    def test_deployment_label__open_source_under_opik_root_path(self):
+    def test_deployment_label__open_source_under_opik_root_path__names_open_source(
+        self,
+    ):
         assert install._deployment_label(False, True, None, open_source=True) == (
             "Open-source Opik"
         )
