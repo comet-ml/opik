@@ -22,6 +22,11 @@ from .dashboards.client import AsyncDashboardsClient, DashboardsClient
 from .datasets.client import AsyncDatasetsClient, DatasetsClient
 from .environment import OpikApiEnvironment
 from .environments.client import AsyncEnvironmentsClient, EnvironmentsClient
+from .evaluation_starter_build_reports.client import (
+    AsyncEvaluationStarterBuildReportsClient,
+    EvaluationStarterBuildReportsClient,
+)
+from .evaluation_starters.client import AsyncEvaluationStartersClient, EvaluationStartersClient
 from .experiments.client import AsyncExperimentsClient, ExperimentsClient
 from .feedback_definitions.client import AsyncFeedbackDefinitionsClient, FeedbackDefinitionsClient
 from .guardrail_models.client import AsyncGuardrailModelsClient, GuardrailModelsClient
@@ -125,6 +130,7 @@ class OpikApi:
         self.agent_insights_enrollment = AgentInsightsEnrollmentClient(client_wrapper=self._client_wrapper)
         self.system_analytics_queries = SystemAnalyticsQueriesClient(client_wrapper=self._client_wrapper)
         self.system_dashboard_saved_queries = SystemDashboardSavedQueriesClient(client_wrapper=self._client_wrapper)
+        self.evaluation_starter_build_reports = EvaluationStarterBuildReportsClient(client_wrapper=self._client_wrapper)
         self.topics = TopicsClient(client_wrapper=self._client_wrapper)
         self.system_usage = SystemUsageClient(client_wrapper=self._client_wrapper)
         self.agent_configs = AgentConfigsClient(client_wrapper=self._client_wrapper)
@@ -142,6 +148,7 @@ class OpikApi:
         self.dashboards = DashboardsClient(client_wrapper=self._client_wrapper)
         self.datasets = DatasetsClient(client_wrapper=self._client_wrapper)
         self.environments = EnvironmentsClient(client_wrapper=self._client_wrapper)
+        self.evaluation_starters = EvaluationStartersClient(client_wrapper=self._client_wrapper)
         self.experiments = ExperimentsClient(client_wrapper=self._client_wrapper)
         self.feedback_definitions = FeedbackDefinitionsClient(client_wrapper=self._client_wrapper)
         self.guardrail_models = GuardrailModelsClient(client_wrapper=self._client_wrapper)
@@ -291,6 +298,9 @@ class AsyncOpikApi:
         self.system_dashboard_saved_queries = AsyncSystemDashboardSavedQueriesClient(
             client_wrapper=self._client_wrapper
         )
+        self.evaluation_starter_build_reports = AsyncEvaluationStarterBuildReportsClient(
+            client_wrapper=self._client_wrapper
+        )
         self.topics = AsyncTopicsClient(client_wrapper=self._client_wrapper)
         self.system_usage = AsyncSystemUsageClient(client_wrapper=self._client_wrapper)
         self.agent_configs = AsyncAgentConfigsClient(client_wrapper=self._client_wrapper)
@@ -308,6 +318,7 @@ class AsyncOpikApi:
         self.dashboards = AsyncDashboardsClient(client_wrapper=self._client_wrapper)
         self.datasets = AsyncDatasetsClient(client_wrapper=self._client_wrapper)
         self.environments = AsyncEnvironmentsClient(client_wrapper=self._client_wrapper)
+        self.evaluation_starters = AsyncEvaluationStartersClient(client_wrapper=self._client_wrapper)
         self.experiments = AsyncExperimentsClient(client_wrapper=self._client_wrapper)
         self.feedback_definitions = AsyncFeedbackDefinitionsClient(client_wrapper=self._client_wrapper)
         self.guardrail_models = AsyncGuardrailModelsClient(client_wrapper=self._client_wrapper)
