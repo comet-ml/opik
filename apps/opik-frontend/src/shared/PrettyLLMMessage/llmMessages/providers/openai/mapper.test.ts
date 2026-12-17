@@ -66,6 +66,36 @@ describe("mapOpenAIMessages", () => {
       }
     });
 
+    it("should map the custom input when the messages are not valid OpenAI messages", () => {
+      const data = {
+        input: [{ role: "user", text: "What is 2+2?", files: [] }],
+        messages: [{ role: "narrator", content: "Not an OpenAI message" }],
+      };
+
+      const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+      expect(result).toEqual({
+        messages: [
+          {
+            id: "input-0",
+            role: "user",
+            label: undefined,
+            blocks: [
+              {
+                blockType: "text",
+                component: PrettyLLMMessage.TextBlock,
+                props: {
+                  children: "What is 2+2?",
+                  role: "user",
+                  showMoreButton: true,
+                },
+              },
+            ],
+          },
+        ],
+      });
+    });
+
     it("should handle multimodal content in custom input format", () => {
       const data = {
         input: [

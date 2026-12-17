@@ -16,6 +16,7 @@ import {
 } from "../../types";
 import { MessageRole } from "@/shared/PrettyLLMMessage/types";
 import { isPlaceholder } from "../../utils";
+import { hasOpenAIInputFormat } from "./detector";
 
 /**
  * OpenAI message content item types
@@ -88,10 +89,6 @@ interface OpenAIChoice {
   finish_reason?: string;
 }
 
-/**
- * Input key the backend stores the OpenTelemetry GenAI `gen_ai.system_instructions` attribute under,
- * beside the `messages`.
- */
 const GENAI_SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions";
 
 interface OpenAIInputData {
@@ -612,14 +609,10 @@ const mapOpenAIMessage = (
   };
 };
 
-/**
- * Maps the GenAI system instructions to a system message. The semantic conventions log them as a
- * list of parts, a plain string is read as one text part. Returns undefined when there is nothing
- * to show.
- */
 const mapGenAISystemInstructions = (
   instructions: unknown,
 ): LLMMessageDescriptor | undefined => {
+  // A plain string is read as one text part
   const parts = isString(instructions)
     ? [{ type: "text", content: instructions }]
     : instructions;
@@ -634,8 +627,7 @@ const mapGenAISystemInstructions = (
 };
 
 /**
- * Maps OpenAI input format to LLMMapperResult. On input, the GenAI system instructions logged
- * beside the messages come first, as a system message.
+ * Maps OpenAI input format to LLMMapperResult
  */
 const mapOpenAIInput = (
   data: OpenAIInputData,
@@ -787,8 +779,7 @@ export const mapOpenAIMessages: FormatMapper = (data, prettifyConfig) => {
 
     // Standard format { messages: [...] }, checked first like the detector does: such inputs can
     // also carry an unrelated top-level `input` (e.g. GenAI spans from some apps)
-    const { messages } = data as OpenAIInputData;
-    if (isArray(messages) && messages.length > 0) {
+    if (hasOpenAIInputFormat(data)) {
       return mapOpenAIInput(data as OpenAIInputData);
     }
 
