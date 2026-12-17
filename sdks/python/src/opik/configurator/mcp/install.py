@@ -210,7 +210,12 @@ def setup_mcp_server(
     display.plan(
         # Without a key the workspace is whichever the user signs in to.
         deployment=_deployment_label(
-            use_local, self_hosted_comet, workspace if api_key else None
+            use_local,
+            self_hosted_comet,
+            workspace if api_key else None,
+            # Only open-source Opik serves a hosted server with no sign-in.
+            open_source=isinstance(server_spec, mcp_spec.RemoteServerSpec)
+            and not server_spec.needs_sign_in,
         ),
         transport=_transport_label(server_spec),
         # Only the hosted server has a sign-in step, and how it gets triggered is
@@ -369,11 +374,17 @@ def _remove_stale_tool_install(display: mcp_view.InstallView) -> str:
 
 
 def _deployment_label(
-    use_local: bool, self_hosted_comet: bool, workspace: Optional[str]
+    use_local: bool,
+    self_hosted_comet: bool,
+    workspace: Optional[str],
+    open_source: bool = False,
 ) -> str:
     """A one-line answer to "which Opik am I being connected to?"."""
     if use_local:
         return "Local Opik"
+    if open_source:
+        # Under a `/opik` root path it looks like Comet, so the probe decides.
+        return "Open-source Opik"
     environment = "Self-hosted Comet" if self_hosted_comet else "Opik Cloud"
     return f"{environment} · workspace {workspace}" if workspace else environment
 

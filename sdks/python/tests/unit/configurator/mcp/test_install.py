@@ -566,6 +566,7 @@ def test_setup_mcp_server__open_source_opik_under_opik_root_path__installs_it_wi
         url="https://opik.example.com/opik/api/v1/mcp", needs_sign_in=False
     )
     assert args["view"]._needs_sign_in is False
+    assert args["view"].plans == [("Open-source Opik", "Hosted server, no sign-in")]
 
 
 def test_setup_mcp_server__open_source_opik_without_it__installs_the_local_server(
@@ -983,6 +984,11 @@ class TestPlanLabels:
 
     def test_deployment_label__self_hosted_comet(self):
         assert "Self-hosted Comet" in install._deployment_label(False, True, "acme-ai")
+
+    def test_deployment_label__open_source_under_opik_root_path(self):
+        assert install._deployment_label(False, True, None, open_source=True) == (
+            "Open-source Opik"
+        )
 
     def test_deployment_label__local_needs_no_workspace(self):
         assert install._deployment_label(True, False, None) == "Local Opik"

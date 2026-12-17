@@ -15,6 +15,8 @@ wrote, and reports what came back. What "works" means depends on the transport:
 - Hosted (HTTP + OAuth): nothing to exercise — the AI host performs the browser
   flow on first connect. We only confirm the endpoint is there and challenges an
   unauthenticated caller, which is the healthy answer.
+- Hosted (HTTP, no sign-in): open-source Opik. There is no sign-in to challenge
+  with, so the healthy answer is a JSON-RPC reply to ``initialize``.
 """
 
 import dataclasses
