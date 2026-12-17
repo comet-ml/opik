@@ -1,0 +1,5 @@
+## LiteLLM Is Now Optional in the Python SDK
+
+`pip install opik` no longer installs LiteLLM. Tracing and the heuristic metrics are unaffected, but the LLM-as-a-judge metrics, `evaluate_prompt`, the simulated user and test suites with assertions — including creating or reading one — reach their model through LiteLLM and now need `pip install "opik[evaluation]"`.
+
+Most Opik users only trace, and LiteLLM pulled in a large dependency tree that those installs never used. Install the extra when you upgrade if you use any of those features; without it they raise an `ImportError` that names the command.
