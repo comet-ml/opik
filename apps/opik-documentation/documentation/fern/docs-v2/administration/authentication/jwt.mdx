@@ -312,11 +312,34 @@ const client = new Opik({
 
 ### JWKS caching
 
-Opik caches JWKS responses to improve performance:
+Opik caches the keys from your JWKS endpoint to improve performance:
 
-- **Cache duration**: Keys are cached and periodically refreshed.
-- **Automatic refresh**: Keys are fetched on cache expiry or when a new `kid` is encountered.
-- **Fallback**: If JWKS endpoint is temporarily unavailable, cached keys are used.
+- **Scheduled refresh**: Keys are refreshed every hour by default. Keys you no longer publish are removed.
+- **New keys**: A token with an unknown `kid` is rejected until the next refresh. Publish a new key before you sign tokens with it, or [refresh the keys yourself](#revoke-a-key-immediately).
+- **Fallback**: If the JWKS endpoint is temporarily unavailable, cached keys are used.
+
+### Revoke a key immediately
+
+If a signing key is compromised, don't wait for the next scheduled refresh:
+
+1. Remove the key from your JWKS.
+2. In the **JWT Authentication** settings, click **Refresh keys** under the JWKS URI. You must be an organization admin.
+3. Check that the compromised key's ID isn't in the list of accepted key IDs. If it is, your JWKS endpoint may be behind a cache that still serves the old version: check what it returns, then refresh again.
+
+You can also refresh through the REST API, for example when the UI is unavailable:
+
+```bash wordWrap
+curl -X POST "https://www.comet.com/api/rest/v2/write/organization/<organization-id>/jwt-config/refresh-jwks" \
+  -H "Authorization: <your-api-key>"
+```
+
+The organization ID is in the admin dashboard's URL, after `/organizations/`. On a self-hosted deployment, replace `www.comet.com` with your own host. The response lists the key IDs that are now accepted.
+
+<Warning>
+If the refresh fails, the previous keys, including the compromised one, are **still accepted**. Make sure your JWKS endpoint is reachable and try again, or turn off JWT authentication in the meantime.
+</Warning>
+
+Opik also caches successful authentication for a short time, so a token signed by a revoked key can keep working for up to 5 seconds by default on on-premises deployments, and up to a minute on Opik Cloud.
 
 ### Configuration options (on-premises)
 
@@ -324,8 +347,9 @@ On-premises deployments can configure caching behavior:
 
 | Environment variable | Description | Default |
 | --- | --- | --- |
-| `JWKS_CACHE_UPDATE_SECONDS` | How often to refresh the cache | 300 (5 minutes) |
-| `JWKS_FETCH_TIMEOUT_MS` | Timeout for JWKS fetch requests | 5000 (5 seconds) |
+| `JWKS_CACHE_UPDATE_SECONDS` | How often to refresh the cache | 3600 (1 hour) |
+| `JWKS_FETCH_TIMEOUT_MS` | Timeout for JWKS fetch requests | 60000 (1 minute) |
+| `AUTH_API_KEY_RESOLUTION_CACHE_TTL_IN_SEC` | How long the Opik backend caches a successful authentication | 5 (5 seconds) |
 
 ## Troubleshooting
 
@@ -335,7 +359,7 @@ On-premises deployments can configure caching behavior:
 | --- | --- | --- |
 | "Invalid token signature" | Key mismatch | Verify JWKS endpoint returns correct keys |
 | "Token expired" | `exp` claim in the past | Issue tokens with appropriate expiration |
-| "Unknown key ID" | `kid` not in JWKS | Ensure token `kid` matches a key in JWKS |
+| "Unknown key ID" | `kid` not in JWKS, or published since the last refresh | Ensure token `kid` matches a key in JWKS, then click **Refresh keys** |
 | "Invalid issuer" | `iss` not in allowed list | Add issuer to allowed issuers or remove restriction |
 | "Invalid audience" | `aud` not in allowed list | Add audience to allowed audiences or remove restriction |
 | "User not found" | Subject doesn't map to user | Verify subject claim contains valid email/username |
@@ -383,7 +407,7 @@ Before integrating, verify your tokens:
 
 - **Short expiration**: Use short-lived tokens (e.g., 1 hour).
 - **Refresh tokens**: Implement token refresh for long-running processes.
-- **Revocation**: Have a process to rotate keys if compromised.
+- **Revocation**: Have a process to rotate keys if compromised, including [revoking the old key immediately](#revoke-a-key-immediately).
 
 ### Key management
 
