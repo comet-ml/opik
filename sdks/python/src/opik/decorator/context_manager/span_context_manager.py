@@ -141,25 +141,31 @@ def start_as_current_span(
 
         # Don't pass attachments to update() since they're already set on span_data
         # and _update_attachments would duplicate them
-        span_creation_result.span_data.init_end_time().update(
-            **end_arguments.to_kwargs(ignore_keys=["attachments"]),
-        )
-        client.__internal_api__span__(**span_creation_result.span_data.as_parameters)
+        span_kwargs = end_arguments.to_kwargs(ignore_keys=["attachments"])
+        # ``{}`` is an explicit clear. ``update`` would turn it into ``None``, and
+        # a missing input is omitted from the write. The start message, sent by
+        # default, already stored the original input, and a later write that
+        # leaves the field out keeps that value. An empty dict is sent and
+        # replaces it.
+        explicit_empty_input = span_kwargs.get("input") == {}
+        if explicit_empty_input:
+            del span_kwargs["input"]
+        span_data = span_creation_result.span_data.init_end_time()
+        span_data.update(**span_kwargs)
+        if explicit_empty_input:
+            span_data.input = {}
+        client.__internal_api__span__(**span_data.as_parameters)
 
         if span_creation_result.trace_data is not None:
             trace_data = span_creation_result.trace_data.init_end_time()
             trace_kwargs = end_arguments.to_kwargs(
                 ignore_keys=["usage", "model", "provider"]
             )
-            # An explicit empty input clears the trace. ``update`` merges dicts
-            # and treats ``{}`` as no new data, which would keep the input copied
-            # onto this trace when the root span was created.
-            explicit_empty_input = trace_kwargs.get("input") == {}
             if explicit_empty_input:
                 del trace_kwargs["input"]
             trace_data.update(**trace_kwargs)
             if explicit_empty_input:
-                trace_data.input = None
+                trace_data.input = {}
             client.__internal_api__trace__(**trace_data.as_parameters)
 
         # Clean up span and trace from context. ``_try_acquire_project_name``
