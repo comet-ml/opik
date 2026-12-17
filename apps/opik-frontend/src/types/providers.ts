@@ -468,6 +468,7 @@ export enum PROVIDER_MODEL_TYPE {
   META_LLAMA_LLAMA_GUARD_4_12B = "meta-llama/llama-guard-4-12b",
   META_LLAMA_LLAMA_GUARD_4_12B_FREE = "meta-llama/llama-guard-4-12b:free",
   META_MUSE_EMBER = "meta/muse-ember",
+  META_MUSE_EMBER_1_1 = "meta/muse-ember-1.1",
   META_MUSE_EMBER_1_1_FREE = "meta/muse-ember-1.1:free",
   META_MUSE_GLIMMER_30B = "meta/muse-glimmer-30b",
   META_MUSE_GLIMMER_30B_BATCH = "meta/muse-glimmer-30b:batch",

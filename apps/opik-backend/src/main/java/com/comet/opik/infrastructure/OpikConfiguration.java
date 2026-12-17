@@ -232,6 +232,9 @@ public class OpikConfiguration extends JobConfiguration {
     private EnvironmentConfig environment = EnvironmentConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
+    private EvaluationStartersConfig evaluationStarters = EvaluationStartersConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();
 
     @Valid @NotNull @JsonProperty

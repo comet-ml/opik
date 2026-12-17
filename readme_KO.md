@@ -393,7 +393,13 @@ def my_llm_function(user_question: str) -> str:
 
 Python Opik SDK에는 LLM 애플리케이션 평가를 돕는 LLM as a judge 지표가 여럿 들어 있습니다. 자세한 내용은 [지표 문서](https://www.comet.com/docs/opik/evaluation/metrics/overview/?from=llm&utm_source=opik&utm_medium=github&utm_content=metrics_2_link&utm_campaign=opik)를 참고하세요.
 
-필요한 지표를 import하고 `score` 함수를 호출하면 됩니다.
+이 지표들은 LiteLLM을 통해 LLM을 호출합니다. LiteLLM은 SDK의 선택적 의존성이므로 먼저 설치해야 합니다.
+
+```bash
+pip install "opik[evaluation]"
+```
+
+그런 다음 필요한 지표를 import하고 `score` 함수를 호출하면 됩니다.
 
 ```python
 from opik.evaluation.metrics import Hallucination

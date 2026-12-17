@@ -90,12 +90,14 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -1150,6 +1152,86 @@ class OpenTelemetryResourceTest {
                     .findFirst()
                     .orElseThrow();
             assertThat(rootSpanFromDb.metadata().get("thread_id").asText()).isEqualTo(threadId);
+        }
+
+        @Test
+        @DisplayName("input and output attributes holding chat messages land at the top level, with the thread id")
+        void inputAndOutputMessageAttributesLandAtTheTopLevel() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+
+            var projectName = "project-" + UUID.randomUUID();
+            var threadId = RandomStringUtils.secure().nextAlphanumeric(20);
+            // The shape a client logs around an OpenAI-compatible call, such as one to OpenRouter
+            var input = JsonUtils.createObjectNode();
+            input.putArray("messages")
+                    .add(JsonUtils.createObjectNode().put("role", "system")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(20)))
+                    .add(JsonUtils.createObjectNode().put("role", "user")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(20)));
+            var output = JsonUtils.createObjectNode();
+            output.putArray("messages")
+                    .add(JsonUtils.createObjectNode().put("role", "assistant")
+                            .put("content", RandomStringUtils.secure().nextAlphanumeric(40)));
+
+            var name = RandomStringUtils.secure().nextAlphanumeric(10);
+            var startTime = Instant.ofEpochMilli(System.currentTimeMillis() - 1_000);
+            var endTime = startTime.plusMillis(500);
+            var otelSpanId = RandomUtils.insecure().randomBytes(8);
+            var root = Span.newBuilder()
+                    .setName(name)
+                    .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                    .setSpanId(ByteString.copyFrom(otelSpanId))
+                    .setStartTimeUnixNano(startTime.toEpochMilli() * 1_000_000L)
+                    .setEndTimeUnixNano(endTime.toEpochMilli() * 1_000_000L)
+                    .addAttributes(attribute("input", input.toString()))
+                    .addAttributes(attribute("output", output.toString()))
+                    .addAttributes(attribute("thread_id", threadId))
+                    .build();
+            sendProtobufTraces(List.of(root), projectName, workspaceName, okApikey, true, null);
+
+            var opikTraceId = opikTraceIdOf(root);
+            var metadata = JsonUtils.createObjectNode().put("thread_id", threadId);
+            var expectedSpan = com.comet.opik.api.Span.builder()
+                    .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpanId, startTime.toEpochMilli()))
+                    .traceId(opikTraceId)
+                    .name(name)
+                    .type(SpanType.general)
+                    .source(Source.SDK)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .input(input)
+                    .output(output)
+                    .metadata(metadata)
+                    .environment("")
+                    .build();
+            assertThat(spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, okApikey)
+                    .content())
+                    .usingRecursiveComparison()
+                    .ignoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .isEqualTo(List.of(expectedSpan));
+
+            var expectedTrace = Trace.builder()
+                    .id(opikTraceId)
+                    .name(name)
+                    .startTime(startTime)
+                    .endTime(endTime)
+                    .input(input)
+                    .output(output)
+                    .metadata(metadata)
+                    .threadId(threadId)
+                    .source(Source.SDK)
+                    .environment("")
+                    .visibilityMode(VisibilityMode.DEFAULT)
+                    .build();
+            // The shared ignore list skips threadId, which this test is about
+            var ignoredTraceFields = Arrays.stream(TraceAssertions.IGNORED_FIELDS_TRACES)
+                    .filter(field -> !"threadId".equals(field))
+                    .toArray(String[]::new);
+            assertThat(traceResourceClient.getById(opikTraceId, workspaceName, okApikey))
+                    .usingRecursiveComparison()
+                    .ignoringFields(ignoredTraceFields)
+                    .isEqualTo(expectedTrace);
         }
 
         @Test
@@ -3116,6 +3198,81 @@ class OpenTelemetryResourceTest {
                 case METADATA -> expectedSpanBuilder.metadata(expectedNode).build();
             };
 
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        Stream<Arguments> textThatStartsLikeJsonIsStoredWhole() {
+            var quote = "\"To be, or not to be\" is the opening line of Hamlet's soliloquy.";
+            var citations = "[1] According to the report, revenue grew by 12%. [2] Costs fell.";
+            var jsonLines = "{\"name\":\"search\"}\n{\"name\":\"fetch\"}";
+            return Stream.of(
+                    arguments(quote, quote),
+                    arguments(citations, citations),
+                    arguments(jsonLines, jsonLines),
+                    arguments("\"12 people attended.\"", "12 people attended."));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a text that only starts with a JSON value is stored whole in the trace and the span")
+        void textThatStartsLikeJsonIsStoredWhole(String sentText, String storedText) {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-%s".formatted(UUID.randomUUID());
+            var value = AnyValue.newBuilder().setStringValue(sentText).build();
+            var otelSpan = topLevelSpan(List.of(
+                    KeyValue.newBuilder().setKey("input.value").setValue(value).build(),
+                    KeyValue.newBuilder().setKey("output.value").setValue(value).build()));
+
+            sendProtobufTraces(List.of(otelSpan), projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedNode = JsonUtils.createObjectNode().put("value", storedText);
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var trace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertThat(trace.input()).isEqualTo(expectedNode);
+            assertThat(trace.output()).isEqualTo(expectedNode);
+
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .input(expectedNode)
+                    .output(expectedNode)
+                    .build();
+            var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
+                    okApikey).content();
+            assertThat(actualSpans)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                    .containsExactly(expectedSpan);
+        }
+
+        @Test
+        @DisplayName("metadata and tags that only start with a JSON value are stored whole in the trace and the span")
+        void metadataAndTagsThatStartLikeJsonAreStoredWhole() {
+            String workspaceName = UUID.randomUUID().toString();
+            mockTargetWorkspace(okApikey, workspaceName);
+            var projectName = "project-%s".formatted(UUID.randomUUID());
+            var metadata = "{\"team\":\"search\"}\n{\"team\":\"billing\"}";
+            var otelSpan = topLevelSpan(List.of(
+                    KeyValue.newBuilder().setKey("opik.metadata")
+                            .setValue(AnyValue.newBuilder().setStringValue(metadata)).build(),
+                    KeyValue.newBuilder().setKey("opik.tags")
+                            .setValue(AnyValue.newBuilder().setStringValue("[1], checkout, [2]")).build()));
+
+            sendProtobufTraces(List.of(otelSpan), projectName, workspaceName, okApikey, HttpStatus.SC_OK, null);
+
+            var expectedMetadata = JsonUtils.createObjectNode().put("opik.metadata", metadata);
+            var expectedTags = Set.of("[1]", "checkout", "[2]");
+            var opikTraceId = opikTraceIdOf(otelSpan);
+            var trace = traceResourceClient.getById(opikTraceId, workspaceName, okApikey);
+            assertThat(trace.metadata()).isEqualTo(expectedMetadata);
+            assertThat(trace.tags()).isEqualTo(expectedTags);
+
+            var expectedSpan = expectedTopLevelSpan(otelSpan, opikTraceId).toBuilder()
+                    .metadata(expectedMetadata)
+                    .tags(expectedTags)
+                    .build();
             var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName,
                     okApikey).content();
             assertThat(actualSpans)

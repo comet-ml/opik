@@ -37,6 +37,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     ollieEnabled: core.serialization.boolean(),
     agentInsightsEnabled: core.serialization.boolean(),
     agentInsightsGuidanceEnabled: core.serialization.boolean(),
+    evaluationStartersEnabled: core.serialization.boolean(),
     projectHomepageEnabled: core.serialization.boolean(),
     annotationQueueAutomationEnabled: core.serialization.boolean(),
     eventBridgeAlertsEnabled: core.serialization.boolean(),
@@ -76,6 +77,7 @@ export declare namespace ServiceTogglesConfig {
         ollieEnabled: boolean;
         agentInsightsEnabled: boolean;
         agentInsightsGuidanceEnabled: boolean;
+        evaluationStartersEnabled: boolean;
         projectHomepageEnabled: boolean;
         annotationQueueAutomationEnabled: boolean;
         eventBridgeAlertsEnabled: boolean;

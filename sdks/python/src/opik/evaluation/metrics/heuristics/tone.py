@@ -128,7 +128,12 @@ class Tone(BaseMetric):
         sentiment_score = self._compute_sentiment(tokens)
         upper_ratio = _uppercase_ratio(output)
         exclamation_count = output.count("!")
-        forbidden_hit = any(phrase in revealed.lower() for phrase in self._forbidden)
+        # The spaced text covers an invisible character used in place of a space.
+        spaced = _text_normalization.reveal_hidden_text(output, separator=" ")
+        phrase_texts = [revealed.lower(), spaced.lower()]
+        forbidden_hit = any(
+            phrase in text for phrase in self._forbidden for text in phrase_texts
+        )
 
         passes = (
             sentiment_score >= self._min_sentiment
