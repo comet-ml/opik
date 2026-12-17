@@ -65,6 +65,9 @@ import {
   fieldsOf,
   findBuiltIn,
   findField,
+  findKnownUsageKey,
+  KNOWN_USAGE_KEYS,
+  knownFieldOf,
   followInheritedCache,
   identityOf,
   isSetAsideRow,
@@ -337,6 +340,7 @@ const draftKeyOf = (draft: Draft) =>
 const NEW_FIELD_OPTION = "new";
 const PRICE_OPTION = "price:";
 const FIELD_OPTION = "field:";
+const KNOWN_KEY_OPTION = "known:";
 
 const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   setOpen,
@@ -466,10 +470,25 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         field.unit,
       )}`,
     });
+    const known = canRateMore
+      ? KNOWN_USAGE_KEYS.flatMap((usageKey) => {
+          const saved = findField(fields, usageKey.key);
+          return !isRatedElsewhere(line, usageKey.key) &&
+            matches(usageKey.label, usageKey.key, saved?.label ?? "")
+            ? [{ usageKey, saved }]
+            : [];
+        })
+      : [];
+    const shownAsKnown = new Set(
+      known.flatMap(({ saved }) =>
+        saved ? [saved.field_key.toLowerCase()] : [],
+      ),
+    );
     const open = canRateMore
       ? fields.filter(
           (field) =>
             !isRatedElsewhere(line, field.field_key) &&
+            !shownAsKnown.has(field.field_key.toLowerCase()) &&
             matches(field.label, field.field_key),
         )
       : [];
@@ -488,6 +507,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       {
         heading: "Built-in fields",
         options: open.filter((field) => field.built_in).map(fieldOption),
+      },
+      {
+        heading: "Provider keys",
+        options: known.map(({ usageKey, saved }) =>
+          saved
+            ? { ...fieldOption(saved), label: usageKey.label }
+            : {
+                ...fieldOption(knownFieldOf(usageKey)),
+                value: `${KNOWN_KEY_OPTION}${usageKey.key}`,
+              },
+        ),
       },
       {
         heading: "Your fields",
@@ -512,7 +542,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ) {
       return { key, field: undefined, isNew: false };
     }
-    const field = withEdit(newFieldOf(key));
+    const usageKey = findKnownUsageKey(key);
+    const field = withEdit(usageKey ? knownFieldOf(usageKey) : newFieldOf(key));
     return {
       key,
       field: { ...field, category: fieldCategoryOf(key, field.unit) },
@@ -899,6 +930,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       openFieldEditor(line.id, key);
       return;
     }
+    if (option.value.startsWith(KNOWN_KEY_OPTION)) {
+      if (focusRate) setFocusRateId(line.id);
+      changeRate(line.id, {
+        fieldKey: option.value.slice(KNOWN_KEY_OPTION.length),
+        isTyped: true,
+        pickedAsNew: true,
+      });
+      return;
+    }
     if (focusRate) setFocusRateId(line.id);
     changeRate(
       line.id,
@@ -944,6 +984,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       key &&
       !isTokenName &&
       !findField(fields, key) &&
+      !findKnownUsageKey(key) &&
       !isRatedElsewhere(line, key)
     ) {
       const field = newFieldOf(key);

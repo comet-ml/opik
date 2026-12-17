@@ -5193,7 +5193,7 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("lists token prices, built-in fields and the organization's fields, and hides those the model has", () => {
+    it("lists token prices, built-in fields, provider keys and the organization's fields, and hides those the model has", () => {
       withRates();
       renderTab(ADMIN);
 
@@ -5209,6 +5209,7 @@ describe("CostCenterTab", () => {
         "Cache read",
         "Cache write",
         "Audio input tokens",
+        "Web searches · Anthropic",
         "Web searches",
       ]);
       expect(list).toHaveTextContent(
@@ -5312,14 +5313,14 @@ describe("CostCenterTab", () => {
         renderTab(ADMIN);
 
         openRow("acme-llama-70b");
-        const name = addPrice("web");
+        const name = addPrice("audio");
         expect(
-          screen.getByRole("option", { name: /Add “web” as a new field/ }),
+          screen.getByRole("option", { name: /Add “audio” as a new field/ }),
         ).toBeInTheDocument();
         fireEvent.keyDown(name, { key: "Enter" });
 
-        expect(rateLine("Web searches")).toHaveTextContent(
-          "web_search_requests",
+        expect(rateLine("Audio input tokens")).toHaveTextContent(
+          "audio_input_tokens",
         );
       });
 
@@ -5331,7 +5332,7 @@ describe("CostCenterTab", () => {
           fields: [
             ...(loaded.fields ?? []),
             {
-              field_key: "server_tool_use.web_search_requests",
+              field_key: "team_web_searches",
               label: "Web searches",
               category: "request",
               unit: "request",
@@ -5352,13 +5353,11 @@ describe("CostCenterTab", () => {
 
         fireEvent.focus(name);
         fireEvent.change(name, {
-          target: { value: "server_tool_use.web_search_requests" },
+          target: { value: "team_web_searches" },
         });
         fireEvent.keyDown(name, { key: "Enter" });
 
-        expect(rateLine("Web searches")).toHaveTextContent(
-          "server_tool_use.web_search_requests",
-        );
+        expect(rateLine("Web searches")).toHaveTextContent("team_web_searches");
       });
 
       it("picks the option moved to with the arrow keys", () => {
@@ -5373,6 +5372,93 @@ describe("CostCenterTab", () => {
         expect(
           screen.getByRole("textbox", { name: /^Rate for Web searches/ }),
         ).toBeInTheDocument();
+      });
+    });
+
+    describe("provider keys in the field picker", () => {
+      const providerKey = () =>
+        screen.getByRole("option", { name: /^Web searches · Anthropic/ });
+
+      it("adds Anthropic's web search key as a field quoted per 1K requests", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        addPrice("anthropic");
+        expect(providerKey()).toHaveTextContent(
+          "server_tool_use.web_search_requests · per 1K requests",
+        );
+        fireEvent.click(providerKey());
+        fireEvent.change(rateInput("Web searches · Anthropic"), {
+          target: { value: "10" },
+        });
+        await saveDrawer();
+
+        const { request } = mutateAsync.mock.lastCall![0];
+        expect(request.fields).toContainEqual({
+          field_key: "server_tool_use.web_search_requests",
+          label: "Web searches · Anthropic",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        });
+        expect(request.rows[0].custom_rates).toContainEqual({
+          field_key: "server_tool_use.web_search_requests",
+          rate: "10",
+        });
+      });
+
+      it("offers the key as itself, not as a new field, when it is typed in full", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        const name = addPrice("server_tool_use.web_search_requests");
+
+        expect(providerKey()).toBeInTheDocument();
+        expect(
+          screen.queryByRole("option", { name: /as a new field/ }),
+        ).toBeNull();
+        fireEvent.keyDown(name, { key: "Enter" });
+        expect(rateLine("Web searches · Anthropic")).toHaveTextContent(
+          "/1K requests",
+        );
+      });
+
+      it("reuses the organization's field for the key in another letter case, listed once", async () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          fields: [
+            ...(loaded.fields ?? []),
+            {
+              field_key: "Server_Tool_Use.Web_Search_Requests",
+              label: "Searches",
+              category: "request",
+              unit: "request",
+              rate_per: 1,
+            },
+          ],
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        addPrice("searches");
+        expect(screen.queryByRole("option", { name: /^Searches/ })).toBeNull();
+        expect(providerKey()).toHaveTextContent(
+          "Server_Tool_Use.Web_Search_Requests · per request",
+        );
+        fireEvent.click(providerKey());
+        fireEvent.change(rateInput("Searches"), { target: { value: "0.01" } });
+        await saveDrawer();
+
+        const { request } = mutateAsync.mock.lastCall![0];
+        expect(request.fields).toBeUndefined();
+        expect(request.rows[0].custom_rates).toContainEqual({
+          field_key: "Server_Tool_Use.Web_Search_Requests",
+          rate: "0.01",
+        });
       });
     });
 

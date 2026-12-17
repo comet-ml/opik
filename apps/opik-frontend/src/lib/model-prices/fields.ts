@@ -281,6 +281,37 @@ export const newFieldOf = (
   };
 };
 
+export type KnownUsageKey = {
+  label: string;
+  key: string;
+  unit: PricedFieldUnit;
+  per: number;
+};
+
+// Usage keys a provider's spans are confirmed to send, checked against its SDK and Opik's integration. EM keeps the
+// same list.
+export const KNOWN_USAGE_KEYS: KnownUsageKey[] = [
+  {
+    label: "Web searches · Anthropic",
+    key: "server_tool_use.web_search_requests",
+    unit: "request",
+    per: 1000,
+  },
+];
+
+export const findKnownUsageKey = (typed: string): KnownUsageKey | undefined => {
+  const key = canonicalFieldKey(typed).toLowerCase();
+  return KNOWN_USAGE_KEYS.find((known) => known.key.toLowerCase() === key);
+};
+
+export const knownFieldOf = (known: KnownUsageKey): ModelPriceFieldDef => ({
+  field_key: known.key,
+  label: known.label,
+  category: fieldCategoryOf(known.key, known.unit),
+  unit: known.unit,
+  rate_per: known.per,
+});
+
 // The backend refuses a field whose key differs from another's only by case, and one on a built-in key in any
 // spelling, so a key typed that way means that field.
 export const findField = (
