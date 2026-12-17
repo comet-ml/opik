@@ -1,3 +1,9 @@
+## LiteLLM Is Now Optional in the Python SDK
+
+Starting with `opik` 2.5.0, `pip install opik` no longer installs LiteLLM. Tracing and the heuristic metrics are unaffected, but the LLM-as-a-judge metrics, `evaluate_prompt`, the simulated user and test suites with assertions — including creating or reading one — reach their model through LiteLLM and now need `pip install "opik[evaluation]"`.
+
+Most Opik users only trace, and LiteLLM pulled in a large dependency tree that those installs never used. Install the extra when you upgrade to 2.5.0 or later if you use any of those features; without it they raise an `ImportError` that names the command.
+
 ## Python SDK Encodes with meteorjson Instead of orjson
 
 The Python SDK's optional JSON accelerator is now [meteorjson](https://github.com/trailofbits/meteorjson) rather than `orjson`. Installing or upgrading `opik` pulls in `meteorjson` on the platforms that have a wheel; nothing in your code changes, and uploads keep the same speed.
