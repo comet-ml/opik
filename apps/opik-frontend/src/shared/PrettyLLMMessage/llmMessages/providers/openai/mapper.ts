@@ -682,12 +682,17 @@ const systemMessageText = (message: OpenAIMessage): string => {
  */
 const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
   const instructions = data["gen_ai.system_instructions"];
-  // Only object parts render, so stray entries must not leave an empty system message behind
-  const parts = isArray(instructions)
-    ? (instructions.filter(isObject) as GenAIPart[])
-    : isString(instructions)
-      ? [{ type: "text", content: instructions }]
-      : [];
+  // Only object parts with content render, so stray entries and blank text must not leave an empty system message
+  const parts = (
+    isArray(instructions)
+      ? (instructions.filter(isObject) as GenAIPart[])
+      : isString(instructions)
+        ? [{ type: "text", content: instructions }]
+        : []
+  ).filter(
+    (part) =>
+      !isGenAITextPart(part, ["text"]) || normalizedText([part.content]) !== "",
+  );
   if (parts.length === 0) {
     return data.messages;
   }

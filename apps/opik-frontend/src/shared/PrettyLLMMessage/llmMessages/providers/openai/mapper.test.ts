@@ -1228,6 +1228,36 @@ describe("mapOpenAIMessages", () => {
       ]);
     });
 
+    it.each([
+      ["an empty string", ""],
+      ["a blank string", "  "],
+      ["an empty text part", [{ type: "text", content: "" }]],
+    ])(
+      "should not add a system message for gen_ai.system_instructions of %s",
+      (_, instructions) => {
+        const data = {
+          messages: [
+            { role: "user", parts: [{ type: "text", content: "Hi" }] },
+          ],
+          "gen_ai.system_instructions": instructions,
+        };
+
+        const result = mapOpenAIMessages(data, { fieldType: "input" });
+
+        expect(
+          result.messages.map((message) => [
+            message.role,
+            message.blocks.map((block) => [block.blockType, block.props]),
+          ]),
+        ).toEqual([
+          [
+            "user",
+            [["text", { children: "Hi", role: "user", showMoreButton: true }]],
+          ],
+        ]);
+      },
+    );
+
     it("should show gen_ai.system_instructions that differ from the system message before it", () => {
       const data = {
         messages: [
