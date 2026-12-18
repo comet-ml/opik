@@ -76,7 +76,7 @@ setup(
         "tenacity",
         "tenacity<=9.2.1",
         "tqdm",
-        "tqdm<=4.70.1",
+        "tqdm<=4.70.2",
         "uuid6",
         "uuid6<=2025.0.1",
         # Optional accelerator for JSON encoding; see opik/json_helpers.py. Guarded
