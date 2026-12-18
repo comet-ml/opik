@@ -6104,6 +6104,47 @@ class DatasetsResourceTest {
             assertThat(stillExists.tags()).containsExactlyInAnyOrder("keep-me", "tag3");
         }
 
+        Stream<Arguments> deleteDatasetItems__whenFilterValueHasUrlCharacters__thenOnlyDeletesItsMatch() {
+            return Stream.of("a+b", "50%25", "100%")
+                    .flatMap(value -> Stream.of(
+                            Arguments.of(value, DatasetItemField.DATA, "build"),
+                            Arguments.of(value, DatasetItemField.TAGS, null)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("Success: delete by a filter value with a plus or a percent only deletes the items with this value")
+        void deleteDatasetItems__whenFilterValueHasUrlCharacters__thenOnlyDeletesItsMatch(String value,
+                DatasetItemField field, String key) {
+            var items = Stream.of("a+b", "a b", "50%25", "50%", "100%")
+                    .map(text -> DatasetResourceClient.buildDatasetItem(factory).toBuilder()
+                            .data(Map.of("build", TextNode.valueOf(text)))
+                            .tags(Set.of(text))
+                            .build())
+                    .toList();
+            var batch = DatasetResourceClient.buildDatasetItemBatch(factory).toBuilder()
+                    .items(items)
+                    .datasetId(null)
+                    .build();
+            putAndAssert(batch, TEST_WORKSPACE, API_KEY);
+            var datasetId = datasetResourceClient.getDatasetItem(items.getFirst().id(), API_KEY, TEST_WORKSPACE)
+                    .datasetId();
+
+            var filter = new DatasetItemFilter(field, Operator.EQUAL, key, value);
+            datasetResourceClient.deleteDatasetItemsByFilters(datasetId, List.of(filter), API_KEY, TEST_WORKSPACE);
+
+            var expectedItems = items.stream()
+                    .filter(item -> !item.tags().equals(Set.of(value)))
+                    .toList();
+            var actualItems = datasetResourceClient.getDatasetItems(datasetId, Map.of("size", 10), API_KEY,
+                    TEST_WORKSPACE).content();
+            // The deletion creates a dataset version, which copies the remaining items under new ids
+            assertThat(actualItems)
+                    .usingRecursiveFieldByFieldElementComparatorIgnoringFields("id", "datasetItemId", "datasetId",
+                            "createdAt", "lastUpdatedAt", "createdBy", "lastUpdatedBy")
+                    .containsExactlyInAnyOrderElementsOf(expectedItems);
+        }
+
         @Test
         @DisplayName("Success: delete by filters with dataset_id prevents cross-dataset deletion")
         void deleteDatasetItems__whenUsingFiltersWithDatasetId__thenOnlyDeletesFromTargetDataset() {
