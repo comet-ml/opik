@@ -29,4 +29,9 @@ public class TemplateParseUtils {
     public static String render(@NonNull String template, @NonNull Map<String, ?> context, @NonNull PromptType type) {
         return parsers.get(type).render(template, context);
     }
+
+    public static String renderMediaUrl(@NonNull String template, @NonNull Map<String, ?> context,
+            @NonNull PromptType type) {
+        return parsers.get(type).renderMediaUrl(template, context);
+    }
 }

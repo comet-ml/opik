@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -13,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -223,6 +225,60 @@ class MustacheParserTest {
             assertThatThrownBy(() -> mustacheParser.render("{{x}}{{x}}!", Map.of("x", value)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+        }
+
+        @Test
+        @DisplayName("should keep a media URL that is a single variable as stored, whatever its size")
+        void shouldKeepSingleVariableMediaUrlAsStored() {
+            var value = "data:image/png;base64,%s".formatted("A".repeat(MAX_RENDERED_CHARS));
+
+            var actual = mustacheParser.renderMediaUrl("{{ image }}", Map.of("image", value));
+
+            assertThat(actual).isEqualTo(value);
+        }
+
+        @Test
+        @DisplayName("should limit a media URL template that is not a single variable")
+        void shouldLimitMediaUrlTemplateThatIsNotSingleVariable() {
+            var value = "A".repeat(MAX_RENDERED_CHARS / 2);
+
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}{{image}}!", Map.of("image", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+        }
+
+        static Stream<Arguments> singleVariableTemplates() {
+            return Stream.of(
+                    Arguments.of("{{image}}", Optional.of("image")),
+                    Arguments.of("  {{ image }}  ", Optional.of("image")),
+                    Arguments.of("{{{image}}}", Optional.of("image")),
+                    Arguments.of("{{{ image }}}", Optional.of("image")),
+                    Arguments.of("{{& image}}", Optional.of("image")),
+                    Arguments.of("{{input.image}}", Optional.of("input.image")),
+                    Arguments.of("{{#image}}x{{/image}}", Optional.empty()),
+                    Arguments.of("{{^image}}", Optional.empty()),
+                    Arguments.of("{{> image}}", Optional.empty()),
+                    Arguments.of("{{! note}}", Optional.empty()),
+                    Arguments.of("{{&}}", Optional.empty()),
+                    Arguments.of("{{ }}", Optional.empty()),
+                    Arguments.of("https://cdn/{{image}}", Optional.empty()),
+                    Arguments.of("{{a}}{{b}}", Optional.empty()));
+        }
+
+        @ParameterizedTest
+        @MethodSource("singleVariableTemplates")
+        @DisplayName("should recognise templates made of one variable")
+        void shouldRecogniseSingleVariableTemplates(String template, Optional<String> expected) {
+            assertThat(MustacheParser.singleVariableName(template)).isEqualTo(expected);
+        }
+
+        @Test
+        @Timeout(5)
+        @DisplayName("should recognise single variables in time linear in the template length")
+        void shouldRecogniseSingleVariablesInLinearTime() {
+            var padded = "{{{x%s}}".formatted(" ".repeat(1_000_000));
+
+            assertThat(MustacheParser.singleVariableName(padded)).isEmpty();
         }
 
         @Test

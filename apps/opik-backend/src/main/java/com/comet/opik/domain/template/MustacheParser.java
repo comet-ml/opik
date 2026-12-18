@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Singleton
@@ -33,10 +34,64 @@ public class MustacheParser implements TemplateParser {
 
     private static final MustacheFactory MF = createFactory();
 
+    private static final Pattern SINGLE_TAG = Pattern.compile("\\{\\{\\{([^{}]*)}}}|\\{\\{([^{}]*)}}");
+
+    private static final String NON_VARIABLE_TAG_PREFIXES = "#^/!>=&";
+
     private static volatile int maxRenderedChars;
 
     public static void setConfig(@NonNull TemplateConfig config) {
         maxRenderedChars = config.getMaxRenderedChars();
+    }
+
+    /** Applies the render limit to content built from a template by other means than {@link #render}. */
+    public static void requireWithinRenderLimit(long chars) {
+        int limit = configuredLimit();
+        if (chars > limit) {
+            throw new RenderLimitExceededException(limit);
+        }
+    }
+
+    /** The variable a template consists of alone, such as {@code {{image}}}, {@code {{{image}}}} or {@code {{& image}}}. */
+    public static Optional<String> singleVariableName(@NonNull String template) {
+        var matcher = SINGLE_TAG.matcher(template.strip());
+        if (!matcher.matches()) {
+            return Optional.empty();
+        }
+        if (matcher.group(1) != null) {
+            return Optional.of(matcher.group(1).strip()).filter(name -> !name.isEmpty());
+        }
+        var tag = matcher.group(2).strip();
+        var name = tag.startsWith("&") ? tag.substring(1).strip() : tag;
+        if (name.isEmpty() || NON_VARIABLE_TAG_PREFIXES.indexOf(name.charAt(0)) >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(name);
+    }
+
+    /**
+     * A URL that is a single variable takes its stored value as is: one substitution can't multiply content, and
+     * inline media data can be far larger than the render limit while costing few tokens. Any other URL template
+     * renders within the limit.
+     */
+    @Override
+    public String renderMediaUrl(String template, Map<String, ?> context) {
+        if (template == null) {
+            return "";
+        }
+        return singleVariableName(template)
+                .map(context::get)
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .orElseGet(() -> render(template, context));
+    }
+
+    private static int configuredLimit() {
+        int limit = maxRenderedChars;
+        if (limit < 1) {
+            throw new IllegalStateException("Template limits are not configured");
+        }
+        return limit;
     }
 
     /**
@@ -116,10 +171,6 @@ public class MustacheParser implements TemplateParser {
             return "";
         }
 
-        if (maxRenderedChars < 1) {
-            throw new IllegalStateException("Template limits are not configured");
-        }
-
         try {
             Mustache mustache = MF.compile(new StringReader(template), "template");
             return renderTemplate(context, mustache);
@@ -138,7 +189,7 @@ public class MustacheParser implements TemplateParser {
     }
 
     private String renderTemplate(Map<String, ?> context, Mustache mustache) {
-        try (Writer writer = mustache.execute(new BoundedWriter(maxRenderedChars), context)) {
+        try (Writer writer = mustache.execute(new BoundedWriter(configuredLimit()), context)) {
             writer.flush();
             return writer.toString();
         } catch (IOException e) {

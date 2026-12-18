@@ -25,16 +25,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 class ExperimentMessageRenderer {
 
     private static final List<String> MEDIA_URL_FIELDS = List.of("image_url", "video_url", "audio_url");
-
-    private static final Pattern SINGLE_VARIABLE = Pattern.compile(
-            "^\\s*(?:\\{\\{\\{\\s*([^{}]+?)\\s*}}}|\\{\\{\\s*&?\\s*([^{}#^/!>=&][^{}]*?)\\s*}})\\s*$");
 
     private final @NonNull MustacheParser mustacheParser;
     private final @NonNull LlmProviderFactory llmProviderFactory;
@@ -93,7 +89,9 @@ class ExperimentMessageRenderer {
 
         String template = part.get(field.get()).get("url").asText();
         List<String> urls = getListFromSingleVariable(template, context)
-                .orElseGet(() -> List.of(mustacheParser.render(template, context)));
+                .orElseGet(() -> List.of(mustacheParser.renderMediaUrl(template, context)));
+        long repeatedChars = part.toString().length() - template.length();
+        MustacheParser.requireWithinRenderLimit(repeatedChars * urls.size());
 
         return urls.stream()
                 .<JsonNode>map(url -> {
@@ -109,12 +107,8 @@ class ExperimentMessageRenderer {
      * uploads store every cell as text.
      */
     private Optional<List<String>> getListFromSingleVariable(String template, Map<String, Object> context) {
-        var matcher = SINGLE_VARIABLE.matcher(template);
-        if (!matcher.matches()) {
-            return Optional.empty();
-        }
-        String name = Optional.ofNullable(matcher.group(1)).orElse(matcher.group(2));
-        if (!(context.get(name) instanceof String value) || !value.strip().startsWith("[")) {
+        var name = MustacheParser.singleVariableName(template);
+        if (name.isEmpty() || !(context.get(name.get()) instanceof String value) || !value.strip().startsWith("[")) {
             return Optional.empty();
         }
 

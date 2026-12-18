@@ -25,12 +25,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -206,6 +208,35 @@ class ExperimentMessageRendererTest {
             var content = rendered.getFirst().content();
             assertThat(content).hasSize(1);
             assertThat(content.get(0).get("text").asText()).isEqualTo("Nothing to classify");
+        }
+
+        @Test
+        @DisplayName("should keep inline images larger than the render limit, alone or in a list")
+        void renderMessagesWhenInlineImagesExceedLimitKeepsThem() {
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+            var largeImage = "data:image/png;base64,%s".formatted("A".repeat(maxRenderedChars));
+            var images = List.of(largeImage, largeImage);
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    "image", new TextNode(largeImage), "images", JsonUtils.valueToTree(images))));
+
+            var rendered = renderer.renderMessages(
+                    List.of(userMessage(imagePart("{{image}}"), imagePart("{{images}}"))), context);
+
+            assertThat(imageUrls(rendered.getFirst().content())).containsExactly(largeImage, largeImage, largeImage);
+        }
+
+        @Test
+        @DisplayName("should reject a list expansion larger than the render limit")
+        void renderMessagesWhenListExpansionExceedsLimitThrows() {
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+            var urls = Collections.nCopies(50, "https://example.com/1.png");
+            var context = renderer.buildTemplateContext(datasetItem(Map.of("images", JsonUtils.valueToTree(urls))));
+            var image = imagePart("{{images}}");
+            ((ObjectNode) image.get("image_url")).put("detail", "x".repeat(maxRenderedChars / 40));
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(image)), context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
         }
 
         static Stream<Arguments> nonListValues() {
