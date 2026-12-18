@@ -972,16 +972,13 @@ class RemoteAuthServiceTest {
         return Stream.of(arguments(HttpStatus.SC_UNAUTHORIZED), arguments(HttpStatus.SC_FORBIDDEN));
     }
 
-    /**
-     * Public projects and datasets are not a feature: a denied caller is rejected on every endpoint, including
-     * the reads that used to fall back to a public visitor. The workspace is never looked up by name and no
-     * visibility is set, so nothing can be served without authentication.
-     */
     @ParameterizedTest
     @MethodSource("deniedAuthStatuses")
     void auth__whenDeniedOnFormerlyPublicEndpoint__thenRejectedWithoutPublicFallback(int deniedStatus) {
         WIRE_MOCK.server().stubFor(post("/opik/auth")
                 .willReturn(aResponse().withStatus(deniedStatus)));
+        // Answered on purpose: if the old public-visitor fallback came back, this lookup would succeed and the
+        // request would be served instead of rejected.
         WIRE_MOCK.server().stubFor(get(urlPathEqualTo("/workspaces/workspace-id"))
                 .willReturn(ok(UUID.randomUUID().toString())));
 
