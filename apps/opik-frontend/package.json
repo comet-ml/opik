@@ -85,7 +85,7 @@
     "file-saver": "^2.0.5",
     "flattie": "^1.1.1",
     "json-2-csv": "^5.5.6",
-    "jsonpath-plus": "^10.3.0",
+    "jsonpath-plus": "^11.0.0",
     "linkify-react": "^4.3.2",
     "linkifyjs": "^4.3.2",
     "lodash": "^4.17.21",
