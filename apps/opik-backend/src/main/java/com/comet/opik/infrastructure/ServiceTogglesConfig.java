@@ -90,6 +90,8 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
     @JsonProperty
+    @NotNull boolean optimizationStudioRunsEnabled = true;
+    @JsonProperty
     @NotNull boolean eventBridgeAlertsEnabled;
 
     @JsonProperty

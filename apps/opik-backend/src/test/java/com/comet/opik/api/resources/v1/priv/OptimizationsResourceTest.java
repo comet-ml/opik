@@ -43,19 +43,24 @@ import com.comet.opik.domain.OptimizationStudioJobMessage;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.google.common.eventbus.EventBus;
+import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import org.apache.commons.collections4.SetUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -184,9 +189,10 @@ class OptimizationsResourceTest {
     private ProjectResourceClient projectResourceClient;
     private TraceResourceClient traceResourceClient;
     private SpanResourceClient spanResourceClient;
+    private ServiceTogglesConfig serviceToggles;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, Injector injector) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
 
@@ -206,6 +212,7 @@ class OptimizationsResourceTest {
         this.projectResourceClient = new ProjectResourceClient(this.client, baseURI, podamFactory);
         this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.serviceToggles = injector.getInstance(OpikConfiguration.class).getServiceToggles();
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE_NAME, WORKSPACE_ID);
     }
@@ -263,6 +270,51 @@ class OptimizationsResourceTest {
 
     static Stream<Instant> getLastUpdatedAt() {
         return Stream.of(null, Instant.now());
+    }
+
+    @Nested
+    @DisplayName("Optimization Studio runs paused")
+    class StudioRunsPausedTest {
+
+        @BeforeEach
+        void pauseStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(false);
+        }
+
+        @AfterEach
+        void resumeStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(true);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"POST", "PUT"})
+        @DisplayName("A new Studio run is refused with 503 before anything is saved or queued")
+        void newStudioRunIsRefused(String method) {
+            var optimization = optimizationResourceClient.createPartialOptimization()
+                    .studioConfig(optimizationResourceClient.createStudioConfig())
+                    .build();
+
+            try (var response = "POST".equals(method)
+                    ? optimizationResourceClient.callCreate(optimization, API_KEY, TEST_WORKSPACE_NAME)
+                    : optimizationResourceClient.callUpsert(optimization, API_KEY, TEST_WORKSPACE_NAME)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+                assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(new ErrorMessage(
+                        HttpStatus.SC_SERVICE_UNAVAILABLE, OptimizationsResource.STUDIO_RUNS_PAUSED));
+            }
+
+            optimizationResourceClient.get(optimization.id(), API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_NOT_FOUND);
+            assertThat(OptimizationStudioJobTestUtils.findJobHash(redisClient, optimization.id())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("An optimization logged from the SDK is still created")
+        void sdkOptimizationIsStillCreated() {
+            var optimization = optimizationResourceClient.createPartialOptimization().build();
+
+            var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME);
+
+            assertThat(optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_OK)).isNotNull();
+        }
     }
 
     @Nested

@@ -33,6 +33,7 @@ import { buildDocsUrl } from "@/v2/lib/utils";
 import emptyOptStudioLightUrl from "/images/empty-optimization-studio-light.svg";
 import emptyOptStudioDarkUrl from "/images/empty-optimization-studio-dark.svg";
 import StudioTemplates from "@/v2/pages-shared/optimizations/StudioTemplates";
+import StudioRunsPausedNotice from "@/v2/pages-shared/optimizations/StudioRunsPausedNotice";
 import { Separator } from "@/ui/separator";
 import { useOptimizationsView } from "@/hooks/useOptimizationsView";
 import { useOptimizationsExistence } from "@/hooks/useOptimizationsExistence";
@@ -294,6 +295,7 @@ const OptimizationsPage: React.FunctionComponent = () => {
           Optimization runs
         </h1>
       </div>
+      <StudioRunsPausedNotice className="mb-4" />
       {isEmpty ? (
         canUseOptimizationStudio ? (
           <OptimizationsEmptyState
