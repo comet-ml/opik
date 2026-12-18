@@ -26,9 +26,11 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.llm.LlmModule;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -84,6 +86,12 @@ import static org.mockito.Mockito.when;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class TraceThreadOnlineScoringAgenticToolsE2ETest {
+
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+
+    private static RenderBudget renderBudget() {
+        return new RenderBudget(TEMPLATE_CONFIG.maxRenderedChars());
+    }
 
     private static final String API_KEY = "apiKey-" + UUID.randomUUID();
     private static final String WORKSPACE_NAME = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
@@ -231,8 +239,8 @@ class TraceThreadOnlineScoringAgenticToolsE2ETest {
         var expected = toolsPath
                 ? OnlineScoringEngine.prepareThreadLlmRequestWithTools(code, traces.stream()
                         .map(trace -> traceResourceClient.getById(trace.id(), WORKSPACE_NAME, API_KEY))
-                        .toList(), strategy)
-                : OnlineScoringEngine.prepareThreadLlmRequest(code, traces, strategy, List.of());
+                        .toList(), strategy, renderBudget())
+                : OnlineScoringEngine.prepareThreadLlmRequest(code, traces, strategy, List.of(), renderBudget());
         assertThat(actual.messages()).isEqualTo(expected.messages());
     }
 
