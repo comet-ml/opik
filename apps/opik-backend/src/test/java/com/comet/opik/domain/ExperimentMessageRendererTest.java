@@ -219,10 +219,15 @@ class ExperimentMessageRendererTest {
             var context = renderer.buildTemplateContext(datasetItem(Map.of(
                     "image", new TextNode(largeImage), "images", JsonUtils.valueToTree(images))));
 
-            var rendered = renderer.renderMessages(
-                    List.of(userMessage(imagePart("{{image}}"), imagePart("{{images}}"))), context);
+            var listPart = imagePart("{{images}}");
+            ((ObjectNode) listPart.get("image_url")).put("detail", "low");
 
-            assertThat(imageUrls(rendered.getFirst().content())).containsExactly(largeImage, largeImage, largeImage);
+            var actual = renderer.renderMessages(List.of(userMessage(imagePart("{{image}}"), listPart)), context);
+
+            var expectedListItem = imagePart(largeImage);
+            ((ObjectNode) expectedListItem.get("image_url")).put("detail", "low");
+            var expected = List.of(userMessage(imagePart(largeImage), expectedListItem, expectedListItem.deepCopy()));
+            assertThat(actual).isEqualTo(expected);
         }
 
         @Test
