@@ -6,6 +6,7 @@ import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguratio
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
@@ -41,6 +42,12 @@ class SpanCostCalculatorUnitRatesTest {
             .fieldKey("web_search_requests")
             .rate(new BigDecimal("10"))
             .ratePer(1_000)
+            .build();
+
+    private static final UnitRate GATEWAY_REQUESTS = UnitRate.builder()
+            .fieldKey("gateway_requests")
+            .rate(new BigDecimal("0.001"))
+            .ratePer(1)
             .build();
 
     private static SpanUsage spanUsage(String provider, Object... keysAndValues) {
@@ -135,36 +142,89 @@ class SpanCostCalculatorUnitRatesTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
-    void aKeyMatchesInAnyLetterCase(String description, SpanUsage usage, String expectedCost) {
+    void aKeyMatchesInAnySpelling(String description, SpanUsage usage, String expectedCost) {
         ModelPrice price = withRates(ModelPrice.empty(), WEB_SEARCHES);
 
         assertThat(SpanCostCalculator.unitRatesCost(price, usage)).isEqualByComparingTo(expectedCost);
     }
 
-    static Stream<Arguments> aKeyMatchesInAnyLetterCase() {
+    static Stream<Arguments> aKeyMatchesInAnySpelling() {
         return Stream.of(
                 Arguments.of("another case", spanUsage("openai", "Web_Search_Requests", 3), "0.03"),
                 Arguments.of("another case under original_usage", spanUsage("openai", "prompt_tokens", 10,
                         "original_usage.prompt_tokens", 10, "original_usage.WEB_SEARCH_REQUESTS", 4), "0.04"),
+                Arguments.of("camelCase", spanUsage("openai", "webSearchRequests", 3), "0.03"),
+                Arguments.of("dashes", spanUsage("openai", "web-search-requests", 3), "0.03"),
                 Arguments.of("the exact key wins", spanUsage("openai", "WEB_SEARCH_REQUESTS", 5,
                         "web_search_requests", 3), "0.03"),
                 Arguments.of("the exact key next to original_usage wins", spanUsage("openai", "prompt_tokens", 10,
                         "web_search_requests", 3, "original_usage.prompt_tokens", 10,
                         "original_usage.Web_Search_Requests", 4), "0.03"),
-                Arguments.of("several variants: the first in sorted order, not their sum", spanUsage("openai",
-                        "Web_Search_Requests", 7, "WEB_SEARCH_REQUESTS", 5), "0.05"),
-                Arguments.of("only the case: camelCase is another key", spanUsage("openai", "webSearchRequests", 3),
-                        "0"));
+                Arguments.of("several spellings: the first in sorted order, not their sum", spanUsage("openai",
+                        "Web_Search_Requests", 7, "WEB_SEARCH_REQUESTS", 5, "webSearchRequests", 9), "0.05"),
+                Arguments.of("no word boundary: another name, as for token keys",
+                        spanUsage("openai", "websearchrequests", 3), "0"));
+    }
+
+    // 1,000 × $2/1M in + 100 × $8/1M out = $0.0028, plus 2 requests × $0.001.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void aRequestRateBillsTheKeyHoweverItIsSpelled(String description, SpanUsage usage, String expectedCost) {
+        ModelPrice price = ModelPrice.defaultBuilder()
+                .inputPrice(new BigDecimal("0.000002"))
+                .outputPrice(new BigDecimal("0.000008"))
+                .calculator(SpanCostCalculator::textGenerationCost)
+                .unitRates(List.of(GATEWAY_REQUESTS))
+                .build();
+
+        assertThat(total(price, usage)).isEqualByComparingTo(expectedCost);
+    }
+
+    static Stream<Arguments> aRequestRateBillsTheKeyHoweverItIsSpelled() {
+        return Stream.of(
+                Arguments.of("gateway_requests", requestUsage("gateway_requests"), "0.0048"),
+                Arguments.of("Gateway_Requests", requestUsage("Gateway_Requests"), "0.0048"),
+                Arguments.of("original_usage.gateway_requests", spanUsage("openai", "prompt_tokens", 1_000,
+                        "completion_tokens", 100, "original_usage.prompt_tokens", 1_000,
+                        "original_usage.completion_tokens", 100, "original_usage.gateway_requests", 2), "0.0048"),
+                Arguments.of("gateway-requests", requestUsage("gateway-requests"), "0.0048"),
+                Arguments.of("gatewayRequests", requestUsage("gatewayRequests"), "0.0048"),
+                Arguments.of("GATEWAY-REQUESTS", requestUsage("GATEWAY-REQUESTS"), "0.0048"),
+                Arguments.of("another key", requestUsage("gateway_request"), "0.0028"),
+                Arguments.of("no key", spanUsage("openai", "prompt_tokens", 1_000, "completion_tokens", 100),
+                        "0.0028"));
+    }
+
+    private static SpanUsage requestUsage(String requestsKey) {
+        return spanUsage("openai", "prompt_tokens", 1_000, "completion_tokens", 100, requestsKey, 2);
     }
 
     @Test
-    void aBuiltInPerUnitKeyMatchesInAnyLetterCase() {
+    void twoRatesWhoseKeysNormalizeToOneNameBillItOnce() {
+        UnitRate camelCase = GATEWAY_REQUESTS.toBuilder().fieldKey("gatewayRequests").rate(new BigDecimal("0.005"))
+                .build();
+        ModelPrice price = withRates(ModelPrice.empty(), GATEWAY_REQUESTS, camelCase);
+
+        assertThat(SpanCostCalculator.unitCharges(price, spanUsage("openai", "gateway_requests", 2)))
+                .extracting(charge -> charge.rate().fieldKey())
+                .containsExactly("gatewayRequests");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Video_Duration_Seconds, Input_Characters", "videoDurationSeconds, inputCharacters",
+            "video-duration-seconds, input-characters"})
+    void aBuiltInPerUnitKeyMatchesInAnySpelling(String durationKey, String charactersKey) {
         ModelPrice video = ModelPrice.defaultBuilder()
                 .videoOutputPrice(new BigDecimal("0.10"))
                 .calculator(SpanCostCalculator.VIDEO_GENERATION_CALCULATOR)
                 .build();
+        ModelPrice speech = ModelPrice.defaultBuilder()
+                .audioInputCharacterPrice(new BigDecimal("0.000015"))
+                .calculator(SpanCostCalculator.AUDIO_SPEECH_CALCULATOR)
+                .build();
 
-        assertThat(total(video, spanUsage("openai", "Video_Duration_Seconds", 8))).isEqualByComparingTo("0.8");
+        assertThat(total(video, spanUsage("openai", durationKey, 8))).isEqualByComparingTo("0.8");
+        assertThat(total(speech, spanUsage("openai", charactersKey, 1_000))).isEqualByComparingTo("0.015");
     }
 
     @Test

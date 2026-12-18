@@ -108,6 +108,35 @@ describe("priceSpan with custom rates", () => {
     ).toBe(true);
   });
 
+  it("adds up when the span spells the rated key another way", () => {
+    const breakdown = priceSpan(
+      {
+        ...span(0),
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 500,
+          total_tokens: 1500,
+          webSearchRequests: 3,
+        },
+        total_estimated_cost: 0.05,
+      },
+      { ...resolution(3), cost: "0.05", unit_lines: [searchLine(3)] },
+    );
+
+    expect(
+      breakdown.lines.map((line) => [line.name, line.tokens, line.cost]),
+    ).toEqual([
+      ["input", 1000, 0.01],
+      ["cache_read", 0, 0],
+      ["cache_write", 0, 0],
+      ["output", 500, 0.01],
+    ]);
+    expect(
+      breakdown.units.map((unit) => [unit.fieldKey, unit.amount, unit.cost]),
+    ).toEqual([["web_search_requests", 3, 0.03]]);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
   it("has no custom rate lines when the backend sends none", () => {
     const breakdown = priceSpan(span(0), {
       ...resolution(0),

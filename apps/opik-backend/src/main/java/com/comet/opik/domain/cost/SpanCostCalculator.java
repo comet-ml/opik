@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import com.comet.opik.domain.token_usage.model.AnthropicNativeUsage;
 import com.comet.opik.domain.token_usage.model.BedrockConverseNativeUsage;
 import com.comet.opik.domain.token_usage.model.GeminiNativeUsage;
@@ -17,6 +18,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -290,11 +292,14 @@ class SpanCostCalculator {
     // built-in audio and reasoning slices, nothing is taken out of the text.
     public static List<UnitCharge> unitCharges(@NonNull ModelPrice modelPrice, @NonNull SpanUsage usage) {
         var charges = new ArrayList<UnitCharge>();
+        var billedNames = new HashSet<String>();
         for (UnitRate rate : modelPrice.unitRates().stream()
                 .sorted(Comparator.comparing(UnitRate::fieldKey))
                 .toList()) {
             long amount = originalCount(usage, rate.fieldKey());
-            if (amount > 0) {
+            // Fields saved before keys were matched by normalized name can still collapse to one (gatewayRequests and
+            // gateway_requests): only the first bills, so one count is never charged twice.
+            if (amount > 0 && billedNames.add(BilledUsageKeys.normalize(rate.fieldKey()))) {
                 charges.add(UnitCharge.builder().rate(rate).amount(amount).cost(rateCost(rate, amount)).build());
             }
         }
@@ -357,20 +362,22 @@ class SpanCostCalculator {
                 : total.divide(BigDecimal.valueOf(rate.ratePer()), MathContext.DECIMAL128);
     }
 
-    // A key in another letter case counts too, as the priced fields refuse two keys that differ only by case. Several
-    // case variants aren't summed: the original keys are sorted, so the first one is picked the same way every time.
+    // Another spelling counts too (gatewayRequests, gateway-requests), normalized as token keys are, since the priced
+    // fields refuse two keys that normalize to one name. Several spellings aren't summed: the original keys are
+    // sorted, so the first one is picked the same way every time.
     private static long originalCount(SpanUsage usage, String name) {
         OriginalUsage original = usage.original();
+        String normalized = BilledUsageKeys.normalize(name);
         return Optional.ofNullable(original.keys().get(name))
                 .or(() -> Optional.ofNullable(original.outerKeys().get(name)))
-                .or(() -> countIgnoringCase(original.keys(), name))
-                .or(() -> countIgnoringCase(original.outerKeys(), name))
+                .or(() -> countByNormalizedName(original.keys(), normalized))
+                .or(() -> countByNormalizedName(original.outerKeys(), normalized))
                 .orElse(0);
     }
 
-    private static Optional<Integer> countIgnoringCase(Map<String, Integer> keys, String name) {
+    private static Optional<Integer> countByNormalizedName(Map<String, Integer> keys, String normalized) {
         return keys.entrySet().stream()
-                .filter(entry -> entry.getKey().equalsIgnoreCase(name))
+                .filter(entry -> BilledUsageKeys.normalize(entry.getKey()).equals(normalized))
                 .map(Map.Entry::getValue)
                 .findFirst();
     }

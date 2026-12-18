@@ -312,18 +312,18 @@ export const knownFieldOf = (known: KnownUsageKey): ModelPriceFieldDef => ({
   rate_per: known.per,
 });
 
-// The backend refuses a field whose key differs from another's only by case, and one on a built-in key in any
-// spelling, so a key typed that way means that field.
+// The backend refuses a field whose key differs from another's only by case or normalizes to the same name, and one
+// on a built-in key in any spelling, so a key typed that way means that field.
 export const findField = (
   fields: ModelPriceFieldDef[],
   typed: string,
 ): ModelPriceFieldDef | undefined => {
   const key = canonicalFieldKey(typed);
   if (!key) return undefined;
-  return fields.find((field) =>
-    field.built_in
-      ? normalizeFieldKey(field.field_key) === normalizeFieldKey(key)
-      : field.field_key.toLowerCase() === key.toLowerCase(),
+  return fields.find(
+    (field) =>
+      normalizeFieldKey(field.field_key) === normalizeFieldKey(key) ||
+      (!field.built_in && field.field_key.toLowerCase() === key.toLowerCase()),
   );
 };
 

@@ -168,17 +168,24 @@ class PricedFieldChecks {
             return List.of();
         }
         int errorsBefore = errors.size();
-        Map<String, Integer> firstByKey = new LinkedHashMap<>();
+        Map<String, Integer> firstByLowerCase = new HashMap<>();
+        Map<String, Integer> firstByNormalized = new HashMap<>();
         var fields = new ArrayList<ModelPriceField>();
         for (int i = 0; i < nodes.size(); i++) {
             String path = "%s[%d]".formatted(FIELDS, i);
             parseField(path, nodes.get(i), errors).ifPresent(field -> {
-                // Keys that differ only by case read as the same field to anyone choosing one.
-                Integer first = firstByKey.putIfAbsent(field.fieldKey().toLowerCase(Locale.ROOT), fields.size());
+                // Keys that differ only by case read as the same field to anyone choosing one, and keys that normalize
+                // to one name (gateway_requests, gatewayRequests) bill the same usage key.
+                String lowerCase = field.fieldKey().toLowerCase(Locale.ROOT);
+                String normalized = BilledUsageKeys.normalize(field.fieldKey());
+                Integer first = Optional.ofNullable(firstByLowerCase.get(lowerCase))
+                        .orElseGet(() -> firstByNormalized.get(normalized));
                 if (first != null) {
                     errors.add(problem(null, path + "." + FIELD_KEY, Code.DUPLICATE_FIELD,
                             "Another field already reads '%s'".formatted(fields.get(first).fieldKey())));
                 } else {
+                    firstByLowerCase.put(lowerCase, fields.size());
+                    firstByNormalized.put(normalized, fields.size());
                     fields.add(field);
                 }
             });
