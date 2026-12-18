@@ -45,6 +45,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -84,6 +85,7 @@ class SpanOrganizationPricesTest {
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = ProjectService.DEFAULT_WORKSPACE_NAME;
     private static final String CUSTOM_PROVIDER = "ollama:local";
+    private static final String CUSTOM_LLM = "custom-llm";
     // A real model, so the built-in price has a cache read rate the free row has to override.
     private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
     private static final String WEB_SEARCHES = "web_search_requests";
@@ -411,6 +413,53 @@ class SpanOrganizationPricesTest {
         spanResourceClient.batchCreateSpans(List.of(span), API_KEY, WORKSPACE_NAME);
 
         assertCost(span.id(), "0.30");
+    }
+
+    // The playground and experiments log a custom provider's model by the id Opik routes it with, the online evaluation
+    // judge by the name the provider answers with.
+    @ParameterizedTest
+    @ValueSource(strings = {"", CUSTOM_LLM})
+    void customProvidersModelIsPricedByARowWithItsPlainNameWhicheverFeatureLoggedIt(String rowProvider) {
+        var model = randomModelName();
+        savePricesWith(fixedPrice(model, rowProvider, "1.00", "2.00"));
+        var playground = span("custom-llm/local/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(playground, judge), API_KEY, WORKSPACE_NAME);
+
+        assertCost(playground.id(), "3.00");
+        assertCost(judge.id(), "3.00");
+    }
+
+    // A row named meta-llama/... with no provider is filed under meta-llama, so it names the custom provider instead.
+    @ParameterizedTest
+    @CsvSource({"false,''", "true,custom-llm"})
+    void customProvidersModelWithASlashInItsNameIsPricedByARowWithItsPlainName(boolean rowKeepsVendor,
+            String rowProvider) {
+        var name = randomModelName();
+        var model = "meta-llama/" + name;
+        savePricesWith(fixedPrice(rowKeepsVendor ? model : name, rowProvider, "1.00", "2.00"));
+        var named = span("custom-llm/vllm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var unnamed = span("custom-llm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(named, unnamed, judge), API_KEY, WORKSPACE_NAME);
+
+        assertCost(named.id(), "3.00");
+        assertCost(unnamed.id(), "3.00");
+        assertCost(judge.id(), "3.00");
+    }
+
+    @Test
+    void rowNamedAsTheCustomProvidersSpanWinsOverARowWithItsPlainName() {
+        var model = randomModelName();
+        savePricesWith(fixedPrice(model, "", "1.00", "2.00"),
+                fixedPrice("custom-llm/local/" + model, "", "5.00", "6.00"));
+        var playground = span("custom-llm/local/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(playground), API_KEY, WORKSPACE_NAME);
+
+        assertCost(playground.id(), "11.00");
     }
 
     @Test
