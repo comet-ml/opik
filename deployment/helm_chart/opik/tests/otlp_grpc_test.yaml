@@ -191,3 +191,12 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: otlpGrpc.port 8080 is already the backend http port; pick another
+
+  - it: a timeout outside 1s to 1h fails instead of an nginx that will not start
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: true
+      otlpGrpc.readTimeout: 2h
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.readTimeout must be a duration from 1s to 1h, such as 300s, 5m or 1h, got 2h

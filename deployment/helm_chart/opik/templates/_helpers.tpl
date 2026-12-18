@@ -440,6 +440,18 @@ truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which w
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* nginx refuses a bad duration at startup, which would take the whole frontend down */ -}}
+{{- range $key := list "readTimeout" "sendTimeout" -}}
+{{- $t := toString (index $g $key | default "300s") -}}
+{{- $seconds := 0 -}}
+{{- if regexMatch "^[1-9][0-9]*[smh]$" $t -}}
+{{- $unit := substr (sub (len $t) 1 | int) (len $t) $t -}}
+{{- $seconds = mul (atoi (trimSuffix $unit $t)) (get (dict "s" 1 "m" 60 "h" 3600) $unit) -}}
+{{- end -}}
+{{- if or (lt (int $seconds) 1) (gt (int $seconds) 3600) -}}
+{{- fail (printf "otlpGrpc.%s must be a duration from 1s to 1h, such as 300s, 5m or 1h, got %v" $key (index $g $key)) -}}
+{{- end -}}
+{{- end -}}
 true
 {{- end -}}
 {{- end }}
