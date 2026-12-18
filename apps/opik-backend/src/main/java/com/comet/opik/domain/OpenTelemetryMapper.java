@@ -22,6 +22,7 @@ import io.opentelemetry.proto.trace.v1.Status;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -143,7 +144,9 @@ public class OpenTelemetryMapper {
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
-                otelSpan.getName(), otelSpan.getLinksList(), explicitMetadataKeys);
+                otelSpan.getName(), otelSpan.getLinksList(), explicitMetadataKeys,
+                Hex.encodeHexString(otelSpan.getTraceId().toByteArray()),
+                Hex.encodeHexString(otelSpanId.toByteArray()));
 
         extractErrorInfo(otelSpan).ifPresent(spanBuilder::errorInfo);
 
@@ -178,6 +181,10 @@ public class OpenTelemetryMapper {
     private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
     private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
 
+    // Opik ids derive from the OTel ids one way, so search finds a trace or span by its OTel id through these keys
+    static final String OTEL_TRACE_ID_METADATA_KEY = "otel.trace_id";
+    static final String OTEL_SPAN_ID_METADATA_KEY = "otel.span_id";
+
     // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
 
@@ -185,13 +192,16 @@ public class OpenTelemetryMapper {
      * Namespaced metadata keys Opik acts on. Resource attributes, which apply to every span of the service, are
      * copied only when namespaced and not one of these, so that they can't change how a span is processed: the
      * Google pricing variant, the agent-run marker that retypes a span, and the stored span events and links. Plain keys
-     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule.
+     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule. The OTel id keys are skipped
+     * too: a resource value would replace the real ids on every span of the service.
      */
     private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Set.of(
             GeneralMappingRules.SERVER_ADDRESS_ATTR,
             GenAIMappingRules.OPERATION_NAME_ATTR,
             OpenTelemetryEventsMapper.METADATA_EVENTS_KEY,
-            OpenTelemetryLinksMapper.METADATA_LINKS_KEY);
+            OpenTelemetryLinksMapper.METADATA_LINKS_KEY,
+            OTEL_TRACE_ID_METADATA_KEY,
+            OTEL_SPAN_ID_METADATA_KEY);
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -203,12 +213,12 @@ public class OpenTelemetryMapper {
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName) {
         enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of(),
-                explicitMetadataKeys(attributes));
+                explicitMetadataKeys(attributes), null, null);
     }
 
     private static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links,
-            Set<String> explicitMetadataKeys) {
+            Set<String> explicitMetadataKeys, String otelTraceId, String otelSpanId) {
         Map<String, Integer> usage = new HashMap<>();
         ObjectNode input = JsonUtils.createObjectNode();
         ObjectNode output = JsonUtils.createObjectNode();
@@ -359,6 +369,10 @@ public class OpenTelemetryMapper {
         // Process events and add them to metadata
         processEvents(events, metadata);
         processLinks(links, metadata);
+        // A key the span already sets in metadata keeps its value, as a span attribute wins over the scope and
+        // resource values stored under the same key.
+        putIfAbsent(metadata, OTEL_TRACE_ID_METADATA_KEY, otelTraceId);
+        putIfAbsent(metadata, OTEL_SPAN_ID_METADATA_KEY, otelSpanId);
 
         // Claude Code emits the tool result as a `tool.output` span event (Bash carries it on
         // `output`, file tools on `content`). Surface it as the tool span's output instead of
@@ -427,6 +441,12 @@ public class OpenTelemetryMapper {
         }
         if (!tags.isEmpty()) {
             spanBuilder.tags(tags);
+        }
+    }
+
+    private static void putIfAbsent(ObjectNode node, String key, String value) {
+        if (StringUtils.isNotEmpty(value) && !node.has(key)) {
+            node.put(key, value);
         }
     }
 

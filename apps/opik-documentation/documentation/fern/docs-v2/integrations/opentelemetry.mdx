@@ -160,6 +160,11 @@ plain text or a JSON list, is stored under an `input` or `output` key.
 OpenTelemetry sends spans only. Opik creates a trace from the root span of each OpenTelemetry trace: the span that has
 no parent span. The name, input, output, metadata, tags and errors of the root span become the values of the trace.
 
+Opik trace and span ids are UUIDv7, so they differ from the OpenTelemetry ids. Opik keeps the OpenTelemetry ids, as
+lowercase hex, in the metadata of each span under `otel.trace_id` and `otel.span_id`, and the trace keeps
+`otel.trace_id`. To find a trace by its OpenTelemetry trace id, paste the id in the search box of the **Traces** tab.
+A span that sets one of these keys itself, for example with `opik.metadata.otel.trace_id`, keeps its own value.
+
 Opik treats a span as a root span when one of these conditions is true:
 
 - The `parentSpanId` of the span is empty.

@@ -4,6 +4,8 @@ import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.utils.WorkspaceUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.protobuf.ByteString;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.KeyValue;
@@ -262,7 +264,7 @@ class OpenTelemetrySpansMapper {
                 .duration(rootSpan.duration())
                 .input(rootSpan.input())
                 .output(rootSpan.output())
-                .metadata(rootSpan.metadata())
+                .metadata(traceMetadata(rootSpan.metadata()))
                 .tags(rootSpan.tags())
                 .errorInfo(rootSpan.errorInfo())
                 .environment(rootSpan.environment())
@@ -284,6 +286,17 @@ class OpenTelemetrySpansMapper {
             }
         }
         return null;
+    }
+
+    /** The root span's OTel span id identifies that span, not the trace. */
+    private static JsonNode traceMetadata(JsonNode rootSpanMetadata) {
+        if (rootSpanMetadata == null || !rootSpanMetadata.has(OpenTelemetryMapper.OTEL_SPAN_ID_METADATA_KEY)) {
+            return rootSpanMetadata;
+        }
+        // A copy: the root span is stored with its metadata whole
+        var metadata = (ObjectNode) rootSpanMetadata.deepCopy();
+        metadata.remove(OpenTelemetryMapper.OTEL_SPAN_ID_METADATA_KEY);
+        return metadata.isEmpty() ? null : metadata;
     }
 
     /** The earliest span start per OTel trace, which the Opik trace id derives from. */
