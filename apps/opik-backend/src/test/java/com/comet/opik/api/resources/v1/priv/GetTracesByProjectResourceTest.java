@@ -5981,9 +5981,10 @@ class GetTracesByProjectResourceTest {
                     unexpectedTraces, apiKey, List.of(), Set.of(Trace.TraceField.FEEDBACK_SCORES));
         }
 
-        @Test
-        @DisplayName("should handle filter with percent characters in value correctly")
-        void shouldHandleTracesWithPercentCharactersInName() {
+        @ParameterizedTest
+        @MethodSource("specialCharacterFilterCases")
+        @DisplayName("should not URL-decode filter values a second time")
+        void shouldNotUrlDecodeFilterValues(TraceField field, String targetValue, String decoyValue) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5991,25 +5992,69 @@ class GetTracesByProjectResourceTest {
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
             var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var traceName = "test%";
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
 
-            // Create a trace with % characters in the name
-            var traces = List.of(setCommonTraceDefaults(createTrace().toBuilder())
-                    .projectName(projectName)
-                    .name(traceName)
-                    .build());
+            var targetTrace = buildTraceForSpecialCharFilter(projectName, field, key, targetValue);
+            var decoyTrace = buildTraceForSpecialCharFilter(projectName, field, key, decoyValue);
+            var traces = List.of(targetTrace, decoyTrace);
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Create a filter to search for the trace by name
-            var filter = TraceFilter.builder()
-                    .field(TraceField.NAME)
-                    .operator(Operator.EQUAL)
-                    .value(traceName)
-                    .build();
+            var filter = switch (field) {
+                case NAME -> TraceFilter.builder()
+                        .field(TraceField.NAME)
+                        .operator(Operator.EQUAL)
+                        .value(targetValue)
+                        .build();
+                case TAGS -> TraceFilter.builder()
+                        .field(TraceField.TAGS)
+                        .operator(Operator.CONTAINS)
+                        .value(targetValue)
+                        .build();
+                case METADATA -> TraceFilter.builder()
+                        .field(TraceField.METADATA)
+                        .operator(Operator.EQUAL)
+                        .key(key)
+                        .value(targetValue)
+                        .build();
+                case CUSTOM -> TraceFilter.builder()
+                        .field(CUSTOM)
+                        .operator(Operator.EQUAL)
+                        .key("input." + key)
+                        .value(targetValue)
+                        .build();
+                default -> throw new IllegalArgumentException("Unexpected field: " + field);
+            };
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces, traces, List.of(),
-                    apiKey, null, Set.of());
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        private Trace buildTraceForSpecialCharFilter(String projectName, TraceField field, String key, String value) {
+            var builder = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName);
+            return switch (field) {
+                case NAME -> builder.name(value).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+                case METADATA -> builder
+                        .metadata(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+                case CUSTOM -> builder
+                        .input(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+                default -> throw new IllegalArgumentException("Unexpected field: " + field);
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterFilterCases() {
+            return Stream.of(TraceField.NAME, TraceField.TAGS, TraceField.METADATA, CUSTOM)
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), "%s".formatted(prefix)));
+                    });
         }
     }
 

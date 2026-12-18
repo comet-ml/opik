@@ -149,7 +149,7 @@ public class FiltersFactory {
                 .toList();
     }
 
-    // Filter values are used as received: query params are already decoded by JAX-RS, and JSON bodies are not URL-encoded
+    // Values are used as sent: JAX-RS already decodes query params, and JSON bodies aren't URL-encoded
     private Filter toValid(Filter filter) {
         if (filterQueryBuilder.toAnalyticsDbOperator(filter) == null) {
             throw new BadRequestException("Invalid operator '%s' for field '%s' of type '%s'"

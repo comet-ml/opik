@@ -194,6 +194,7 @@ import static com.comet.opik.api.resources.utils.TestUtils.getIdFromLocation;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.WireMockUtils.WireMockRuntime;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItem;
+import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInAnyOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.ignoredFieldsPlus;
 import static com.comet.opik.api.resources.v1.priv.OptimizationsResourceTest.OPTIMIZATION_IGNORED_FIELDS;
@@ -5993,6 +5994,71 @@ class DatasetsResourceTest {
                                 filter.field().getQueryParamField(),
                                 filter.field().getType()));
             }
+        }
+
+        @ParameterizedTest
+        @MethodSource("specialCharacterDeleteFilterCases")
+        @DisplayName("Success: delete by filter does not URL-decode filter values")
+        void deleteDatasetItems__whenFilterValueHasSpecialCharacters__thenDeletesOnlyTarget(
+                DatasetItemField field, String targetValue, String decoyValue) {
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
+            var targetItem = buildItemForSpecialCharFilter(field, key, targetValue);
+            var decoyItem = buildItemForSpecialCharFilter(field, key, decoyValue);
+
+            var batch = DatasetResourceClient.buildDatasetItemBatch(factory).toBuilder()
+                    .items(List.of(targetItem, decoyItem))
+                    .datasetId(null)
+                    .build();
+            putAndAssert(batch, TEST_WORKSPACE, API_KEY);
+
+            var storedDecoy = datasetResourceClient.getDatasetItem(decoyItem.id(), API_KEY, TEST_WORKSPACE);
+            var datasetId = storedDecoy.datasetId();
+
+            var filter = switch (field) {
+                case DATA -> new DatasetItemFilter(DatasetItemField.DATA, Operator.EQUAL, key, targetValue);
+                case TAGS -> new DatasetItemFilter(DatasetItemField.TAGS, Operator.CONTAINS, null, targetValue);
+                default -> throw new IllegalArgumentException("Unexpected field: " + field);
+            };
+
+            var deleteRequest = DatasetItemsDelete.builder()
+                    .datasetId(datasetId)
+                    .filters(List.of(filter))
+                    .build();
+
+            try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
+                    .path("items")
+                    .path("delete")
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, API_KEY)
+                    .header(WORKSPACE_HEADER, TEST_WORKSPACE)
+                    .post(Entity.json(deleteRequest))) {
+
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+            }
+
+            var remaining = datasetResourceClient.getDatasetItems(datasetId, Map.of("size", 100), API_KEY,
+                    TEST_WORKSPACE);
+            assertDatasetItemsInAnyOrder(remaining.content(), storedDecoy);
+        }
+
+        private DatasetItem buildItemForSpecialCharFilter(DatasetItemField field, String key, String value) {
+            var builder = DatasetResourceClient.buildDatasetItem(factory).toBuilder();
+            return switch (field) {
+                case DATA -> builder.data(Map.of(key, TextNode.valueOf(value))).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+                default -> throw new IllegalArgumentException("Unexpected field: " + field);
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterDeleteFilterCases() {
+            return Stream.of(DatasetItemField.DATA, DatasetItemField.TAGS)
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), "%s".formatted(prefix)));
+                    });
         }
 
         @Test
