@@ -380,6 +380,8 @@ public enum OpenRouterModelName implements StructuredOutputSupported {
     MISTRALAI_MINISTRAL_8B("mistralai/ministral-8b"),
     MISTRALAI_MINISTRAL_8B_2512("mistralai/ministral-8b-2512"),
     MISTRALAI_MINISTRAL_8B_2512_BATCH("mistralai/ministral-8b-2512:batch"),
+    MISTRALAI_MISTRAL_5_FLASH("mistralai/mistral-5-flash"),
+    MISTRALAI_MISTRAL_5_NANO("mistralai/mistral-5-nano"),
     MISTRALAI_MISTRAL_7B_INSTRUCT("mistralai/mistral-7b-instruct"),
     MISTRALAI_MISTRAL_7B_INSTRUCT_V0_1("mistralai/mistral-7b-instruct-v0.1"),
     MISTRALAI_MISTRAL_7B_INSTRUCT_V0_2("mistralai/mistral-7b-instruct-v0.2"),
