@@ -166,6 +166,6 @@ class PythonTemplateParserTest {
 
         assertThatThrownBy(() -> parser.render("{x}{x}!", Map.of("x", value)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
     }
 }

@@ -246,7 +246,7 @@ class ExperimentMessageRendererTest {
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(message, message), context))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
         }
 
         @Test
@@ -259,7 +259,7 @@ class ExperimentMessageRendererTest {
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(parts)), context))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
         }
 
         @Test
@@ -273,7 +273,7 @@ class ExperimentMessageRendererTest {
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(image)), context))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
         }
 
         static Stream<Arguments> nonListValues() {

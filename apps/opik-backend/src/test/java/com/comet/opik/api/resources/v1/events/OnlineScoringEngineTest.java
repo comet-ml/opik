@@ -941,7 +941,7 @@ class OnlineScoringEngineTest {
         assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(
                 List.of(message, message), Map.of("text", "input.text"), trace))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
     }
 
     @Test

@@ -33,6 +33,6 @@ public class RenderLimit {
     }
 
     static RenderLimitExceededException exceeded(int limit) {
-        return new RenderLimitExceededException("Rendered template exceeds '%d' characters".formatted(limit));
+        return new RenderLimitExceededException("Rendered template exceeds max characters '%d'".formatted(limit));
     }
 }

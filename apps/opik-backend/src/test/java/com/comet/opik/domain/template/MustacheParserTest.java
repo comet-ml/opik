@@ -224,7 +224,7 @@ class MustacheParserTest {
 
             assertThatThrownBy(() -> mustacheParser.render("{{x}}{{x}}!", Map.of("x", value)))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
         }
 
         @Test
@@ -245,7 +245,7 @@ class MustacheParserTest {
             assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}{{image}}!", Map.of("image", value),
                     new RenderBudget()))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
         }
 
         @Test
@@ -257,7 +257,7 @@ class MustacheParserTest {
 
             assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}?", Map.of("image", value), budget))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
         }
 
         @Test
@@ -271,7 +271,7 @@ class MustacheParserTest {
 
             assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}", context, budget))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
         }
 
         static Stream<Arguments> singleVariableTemplates() {
