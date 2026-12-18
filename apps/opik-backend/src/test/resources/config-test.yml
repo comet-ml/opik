@@ -1446,6 +1446,10 @@ serviceToggles:
   # Default: false
   # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
   evaluationStartersEnabled: "false"
+  # Default: false
+  # Description: Whether Opik Connect is available. On here so the runner and bridge tests exercise the feature;
+  #   the disabled behaviour is covered by tests that switch it off.
+  opikConnectEnabled: "true"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be

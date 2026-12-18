@@ -86,6 +86,8 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean evaluationStartersEnabled;
     @JsonProperty
+    @NotNull boolean opikConnectEnabled;
+    @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;

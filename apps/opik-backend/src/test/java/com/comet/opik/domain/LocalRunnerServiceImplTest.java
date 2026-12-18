@@ -16,7 +16,9 @@ import com.comet.opik.api.runner.LocalRunnerJobResultRequest;
 import com.comet.opik.api.runner.LocalRunnerJobStatus;
 import com.comet.opik.api.runner.LocalRunnerLogEntry;
 import com.comet.opik.api.runner.RunnerType;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.LocalRunnerConfig;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
@@ -69,6 +71,7 @@ class LocalRunnerServiceImplTest {
     private RedissonClient redisClient;
     private StringRedisClient stringRedis;
     private LocalRunnerConfig runnerConfig;
+    private OpikConfiguration opikConfiguration;
     private IdGenerator idGenerator;
     private ProjectService projectService;
     private RunnerServiceImpl runnerService;
@@ -109,18 +112,23 @@ class LocalRunnerServiceImplTest {
                 .workspaceId(WORKSPACE_ID)
                 .userName(USER_NAME)
                 .build();
+        opikConfiguration = new OpikConfiguration();
+        opikConfiguration.getServiceToggles().setOpikConnectEnabled(true);
+        FeatureFlags featureFlags = new FeatureFlags(opikConfiguration);
         runnerService = new RunnerServiceImpl(stringRedis, idGenerator, projectService, runnerConfig,
                 () -> endpointJobService, () -> connectBridgeService, () -> requestContext,
-                Mockito.mock(AnalyticsService.class));
+                Mockito.mock(AnalyticsService.class), featureFlags);
         endpointJobService = new EndpointJobServiceImpl(stringRedis, redisClient.reactive(), idGenerator,
                 runnerService, runnerConfig, Mockito.mock(AnalyticsService.class));
-        connectBridgeService = new ConnectBridgeServiceImpl(stringRedis, idGenerator, runnerService, runnerConfig);
+        connectBridgeService = new ConnectBridgeServiceImpl(stringRedis, idGenerator, runnerService, runnerConfig,
+                featureFlags);
     }
 
     @BeforeEach
     void clearDatabase() {
         redisClient.getKeys().flushdb();
         uuidCounter = 0;
+        opikConfiguration.getServiceToggles().setOpikConnectEnabled(true);
     }
 
     @AfterAll
@@ -693,7 +701,10 @@ class LocalRunnerServiceImplTest {
     // ========== Bridge Command Tests ==========
 
     private UUID connectRunnerWithBridge(String workspaceId, String userName, String runnerName) {
-        UUID runnerId = connectRunner(workspaceId, userName, runnerName);
+        stubNextId();
+        UUID runnerId = idGenerator.generateId();
+        runnerService.activateFromPairing(workspaceId, userName, PROJECT_ID, runnerId, runnerName,
+                RunnerType.CONNECT);
         runnerService.heartbeat(runnerId, workspaceId, userName, List.of("jobs", "bridge"));
         return runnerId;
     }
@@ -1310,6 +1321,22 @@ class LocalRunnerServiceImplTest {
 
     @Nested
     class BridgeReaper {
+
+        @Test
+        void opikConnectOff_removesConnectRunnersAtOnceAndKeepsEndpointRunners() {
+            UUID connectRunnerId = connectRunnerWithBridge(WORKSPACE_ID, USER_NAME, RUNNER_NAME);
+            UUID commandId = submitTestBridgeCommand(connectRunnerId, WORKSPACE_ID, USER_NAME);
+            connectBridgeService.nextBridgeCommands(connectRunnerId, WORKSPACE_ID, USER_NAME, 10).block();
+            UUID endpointRunnerId = connectRunner(WORKSPACE_ID, USER_NAME, "endpoint-runner");
+            opikConfiguration.getServiceToggles().setOpikConnectEnabled(false);
+
+            runnerService.reapDeadRunners();
+
+            RMap<String, String> cmdMap = stringRedis.getMap("opik:runners:bridge:command:" + commandId);
+            assertThat(cmdMap.get("status")).isEqualTo("timed_out");
+            assertThat(runnerService.isRunnerOwnedByUser(connectRunnerId, WORKSPACE_ID, USER_NAME)).isFalse();
+            assertThat(runnerService.isRunnerOwnedByUser(endpointRunnerId, WORKSPACE_ID, USER_NAME)).isTrue();
+        }
 
         @Test
         void deadRunner_marksCommandsTimedOut() throws InterruptedException {
