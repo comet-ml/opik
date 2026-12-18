@@ -2,9 +2,11 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.topics.TopicWorkspaceService;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.TopicsStage;
+import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -33,6 +35,8 @@ public class ServiceTogglesResource {
     private final @NonNull OpikConfiguration config;
     private final @NonNull TopicWorkspaceService topicWorkspaces;
     private final @NonNull Provider<RequestContext> requestContext;
+    private final @NonNull FeatureFlags featureFlags;
+    private final @NonNull OrganizationResolver organizationResolver;
 
     @GET
     @Operation(operationId = "getServiceToggles", summary = "Get Service Toggles", description = "Get Service Toggles", responses = {
@@ -41,7 +45,9 @@ public class ServiceTogglesResource {
         ServiceTogglesConfig toggles = config.getServiceToggles();
         return Response.ok()
                 .entity(toggles.withCustomChartsEnabledForWorkspace(config.getCustomCharts().isEnabled(toggles))
-                        .withTopicsEnabled(isTopicsEnabled()))
+                        .withTopicsEnabled(isTopicsEnabled())
+                        .withCostCenterEnabled(featureFlags.isModelPricesEnabled()
+                                && !organizationResolver.organizationsManagedByComet()))
                 .build();
     }
 

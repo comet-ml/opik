@@ -44,6 +44,11 @@ public class FixedOrganizationResolver implements OrganizationResolver {
         return organizationId();
     }
 
+    @Override
+    public boolean organizationsManagedByComet() {
+        return true;
+    }
+
     public int lookups() {
         return lookups.get();
     }
