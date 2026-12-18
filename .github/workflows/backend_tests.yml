@@ -177,6 +177,9 @@ jobs:
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
+                # The integration groups run in 2 JVMs, each with its own database on shared servers: the
+                # "database-per-fork" profile of the pom
+                DATABASE_PER_FORK: ${{ startsWith(matrix.name, 'Integration') }}
                 SCHEMA_SNAPSHOT_DIR: ${{ runner.temp }}/clickhouse-schema
               run: >-
                 mvn clean test
@@ -187,6 +190,7 @@ jobs:
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
+                -Dopik.test.databasePerFork="$DATABASE_PER_FORK"
 
             # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
             # push the caches of other workflows out of the store. The first job to finish saves it.

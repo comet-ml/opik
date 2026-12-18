@@ -3,6 +3,7 @@ package com.comet.opik.db;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClickHouseSchemaSnapshot;
 import com.comet.opik.api.resources.utils.MigrationUtils;
+import com.comet.opik.utils.template.TemplateUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -41,8 +42,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClickHouseSchemaSnapshotTest {
 
-    private static final String DATABASES = "('default', '%s')".formatted(DATABASE_NAME);
-
     /** {@code -- next statement} separates the statements of a snapshot file; it is not run as SQL. */
     private static final String SMALL_SNAPSHOT = """
             CREATE DATABASE opik
@@ -57,8 +56,9 @@ class ClickHouseSchemaSnapshotTest {
      */
     private static final List<String> SCHEMA_QUERIES = List.of("""
             SELECT database, name, engine, engine_full, create_table_query, as_select, comment
-            FROM system.tables WHERE database IN %s AND NOT startsWith(name, '.inner') ORDER BY database, name
-            """.formatted(DATABASES), """
+            FROM system.tables WHERE database IN (<databases:{database | '<database>'}; separator=", ">)
+            AND NOT startsWith(name, '.inner') ORDER BY database, name
+            """, """
             SELECT name, engine FROM system.databases
             WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') ORDER BY name
             """, """
@@ -102,32 +102,35 @@ class ClickHouseSchemaSnapshotTest {
                     not a statement""",
             // Loads, then the changelog fails on it
             """
-                    CREATE DATABASE opik
+                    CREATE DATABASE <database>
                     -- next statement
-                    CREATE TABLE opik.replayed (id UInt8)
-                    ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}') ORDER BY id
+                    CREATE TABLE <database>.replayed (id UInt8)
+                    ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/<database>/replayed', '{replica}') ORDER BY id
                     -- next statement
                     CREATE TABLE default.left_by_the_snapshot (id UInt8) ENGINE = MergeTree ORDER BY id"""})
     void badSnapshotIsReplacedAndTheServerEmptiedBeforeTheReplay(String badSnapshot, @TempDir Path directory)
             throws Exception {
-        execute(emptied, "DROP DATABASE IF EXISTS opik SYNC",
+        execute(emptied, withDatabase("DROP DATABASE IF EXISTS <database> SYNC"),
                 "DROP TABLE IF EXISTS default.DATABASECHANGELOGLOCK SYNC");
-        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), badSnapshot);
+        // The database of this test JVM, which differs between JVMs
+        Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), withDatabase(badSnapshot));
 
         // A short changelog stands in for the real one, whose replay the test above covers. The table is replicated
         // as the real ones are: the replay only works if emptying the server also removed its replica from ZooKeeper
         ClickHouseSchemaSnapshot.migrate(emptied, snapshot, () -> execute(emptied,
-                "CREATE DATABASE opik",
-                """
-                        CREATE TABLE opik.replayed (id UInt8)
-                        ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/opik/replayed', '{replica}')
+                withDatabase("CREATE DATABASE <database>"),
+                withDatabase("""
+                        CREATE TABLE <database>.replayed (id UInt8)
+                        ENGINE = ReplicatedMergeTree('/clickhouse/tables/{shard}/<database>/replayed', '{replica}')
                         ORDER BY id
-                        """,
+                        """),
                 "CREATE TABLE default.DATABASECHANGELOGLOCK (ID Int64, LOCKED UInt8) ENGINE = MergeTree ORDER BY ID"));
 
-        assertThat(query(emptied, "SELECT database, name FROM system.tables WHERE database IN %s ORDER BY ALL"
-                .formatted(DATABASES)))
-                .containsExactly("default\tDATABASECHANGELOGLOCK", "opik\treplayed");
+        assertThat(query(emptied, TemplateUtils.newST("""
+                SELECT database, name FROM system.tables
+                WHERE database IN (<databases:{database | '<database>'}; separator=", ">) ORDER BY ALL""")
+                .add("databases", ClickHouseSchemaSnapshot.databases(emptied)).render()))
+                .containsExactly("default\tDATABASECHANGELOGLOCK", String.join("\t", DATABASE_NAME, "replayed"));
         assertThat(Files.readString(snapshot)).contains("replayed").doesNotContain("left_by_the_snapshot");
     }
 
@@ -145,7 +148,10 @@ class ClickHouseSchemaSnapshotTest {
     void twoMigrationsOfOneServerAtOnceLoadTheSnapshotOnce(@TempDir Path directory) throws Exception {
         execute(shared, "DROP DATABASE IF EXISTS opik SYNC");
         // Both migrations find the server empty before either one loads a table
-        String slowSnapshot = "SELECT sleep(2)\n-- next statement\n%s".formatted(SMALL_SNAPSHOT);
+        String slowSnapshot = TemplateUtils.newST("""
+                SELECT sleep(2)
+                -- next statement
+                <snapshot>""").add("snapshot", SMALL_SNAPSHOT).render();
         Path snapshot = Files.writeString(directory.resolve("snapshot.sql"), slowSnapshot);
         // Works on the loaded schema and on an empty server; it adds no row, so a replay leaves the table empty
         Runnable changelog = () -> execute(shared, "CREATE DATABASE IF NOT EXISTS opik",
@@ -195,6 +201,11 @@ class ClickHouseSchemaSnapshotTest {
                 .doesNotHaveDuplicates();
     }
 
+    // The database of this test JVM
+    private static String withDatabase(String template) {
+        return TemplateUtils.newST(template).add("database", DATABASE_NAME).render();
+    }
+
     private static ClickHouseContainer withConfig(ClickHouseContainer server, Path config) {
         return server.withCopyFileToContainer(MountableFile.forHostPath(config),
                 "/etc/clickhouse-server/config.d/extra.xml");
@@ -211,15 +222,18 @@ class ClickHouseSchemaSnapshotTest {
 
     private static List<String> describe(ClickHouseContainer server) throws SQLException {
         List<String> description = new ArrayList<>();
+        List<String> databases = ClickHouseSchemaSnapshot.databases(server);
         for (String query : SCHEMA_QUERIES) {
-            description.addAll(query(server, query));
+            description.addAll(query(server, TemplateUtils.newST(query).add("databases", databases).render()));
         }
-        for (String table : query(server, """
+        for (String table : query(server, TemplateUtils.newST("""
                 SELECT concat('`', database, '`.`', name, '`') FROM system.tables
-                WHERE database IN %s AND NOT startsWith(name, '.inner')
-                ORDER BY database, name""".formatted(DATABASES))) {
+                WHERE database IN (<databases:{database | '<database>'}; separator=", ">)
+                AND NOT startsWith(name, '.inner')
+                ORDER BY database, name""").add("databases", databases).render())) {
             description.add(table);
-            description.addAll(query(server, "SELECT * FROM %s ORDER BY ALL".formatted(table)));
+            description.addAll(query(server,
+                    TemplateUtils.newST("SELECT * FROM <table> ORDER BY ALL").add("table", table).render()));
         }
         return description;
     }
