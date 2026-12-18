@@ -139,6 +139,9 @@ class ExperimentTracePersistence {
             if (u.totalTokens() != null) {
                 usage.put("total_tokens", u.totalTokens());
             }
+            if (u.completionTokensDetails() != null && u.completionTokensDetails().reasoningTokens() != null) {
+                usage.put("completion_tokens_details.reasoning_tokens", u.completionTokensDetails().reasoningTokens());
+            }
         }
 
         var resolvedModelInfo = llmProviderFactory.getResolvedModelInfo(ctx.prompt().model());

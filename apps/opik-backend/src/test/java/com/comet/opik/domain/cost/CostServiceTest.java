@@ -1238,6 +1238,32 @@ class CostServiceTest {
                 Arguments.of("perplexity/sonar", "custom-llm", "0.0012"));
     }
 
+    // Gemini 3.8 Flash: $0.75 in and $3.75 out per 1M, its reasoning rate the output's. The backend reports Gemini's
+    // thinking inside the completion, as its reasoning tokens.
+    @ParameterizedTest(name = "{0} via provider={1}: {2}")
+    @MethodSource
+    void calculateCostBillsGeminiThinkingAtTheOutputRate(String model, String provider, Map<String, Integer> usage,
+            String expectedCost) {
+        BigDecimal cost = CostService.calculateCost(model, provider, usage, null);
+
+        assertThat(cost).isEqualByComparingTo(expectedCost);
+    }
+
+    static Stream<Arguments> calculateCostBillsGeminiThinkingAtTheOutputRate() {
+        return Stream.of(
+                // 28 x 0.75 + 600 x 3.75 per 1M
+                Arguments.of("gemini-3.8-flash", "gemini", Map.of("prompt_tokens", 28, "completion_tokens", 600,
+                        "total_tokens", 628, "completion_tokens_details.reasoning_tokens", 543), "0.002271"),
+                Arguments.of("gemini-3.8-flash", "gemini", Map.of("prompt_tokens", 28, "completion_tokens", 600,
+                        "total_tokens", 628), "0.002271"),
+                // 24 x 0.75 + 418 x 3.75 per 1M
+                Arguments.of("vertex_ai/gemini-3.8-flash", "vertex-ai", Map.of("prompt_tokens", 24,
+                        "completion_tokens", 418, "total_tokens", 442,
+                        "completion_tokens_details.reasoning_tokens", 376), "0.0015855"),
+                Arguments.of("vertex_ai/gemini-3.8-flash", "vertex-ai", Map.of("prompt_tokens", 24,
+                        "completion_tokens", 418, "total_tokens", 442), "0.0015855"));
+    }
+
     // 1000 input and 1000 output tokens. OpenRouter's deepseek/deepseek-chat is 2.574e-7 / 1.0287e-6 per token,
     // DeepSeek's own row of the same name 2.8e-7 / 4.2e-7, and claude-haiku-4.5 is 1e-6 / 5e-6 on both.
     @ParameterizedTest(name = "{0} via provider={1}")

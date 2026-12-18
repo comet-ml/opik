@@ -1,5 +1,6 @@
 package com.comet.opik.domain.evaluation;
 
+import com.comet.opik.infrastructure.llm.TokenUsageMapper;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
@@ -29,9 +30,10 @@ public final class LlmUsageExtractor {
      * Prompt/completion/total tokens are read from the generic {@link TokenUsage} interface, so they
      * are captured for <b>every</b> provider Opik supports (Anthropic, OpenAI chat + Responses,
      * Gemini, Vertex AI, and the OpenAI-compatible providers — OpenRouter, Ollama, custom-llm, free —
-     * which all return either {@link OpenAiTokenUsage} or the base {@link TokenUsage}). The
-     * per-provider switch below only <i>adds</i> the prompt-cache token counts, which each SDK exposes
-     * under a different subtype.
+     * which all return either {@link OpenAiTokenUsage} or the base {@link TokenUsage}). Gemini's
+     * thinking, which its usage types report apart from the answer, is added to the completion as
+     * OpenAI counts it. The per-provider switch below only <i>adds</i> the prompt-cache token counts,
+     * which each SDK exposes under a different subtype.
      */
     public static Map<String, Integer> toUsageMap(@NonNull ChatResponse response) {
         var tokenUsage = response.tokenUsage();
@@ -42,12 +44,14 @@ public final class LlmUsageExtractor {
         if (tokenUsage.inputTokenCount() != null) {
             usage.put("prompt_tokens", tokenUsage.inputTokenCount());
         }
-        if (tokenUsage.outputTokenCount() != null) {
-            usage.put("completion_tokens", tokenUsage.outputTokenCount());
+        Integer completionTokens = TokenUsageMapper.completionTokens(tokenUsage);
+        if (completionTokens != null) {
+            usage.put("completion_tokens", completionTokens);
         }
         if (tokenUsage.totalTokenCount() != null) {
             usage.put("total_tokens", tokenUsage.totalTokenCount());
         }
+        putPositive(usage, "completion_tokens_details.reasoning_tokens", TokenUsageMapper.reasoningTokens(tokenUsage));
         addCacheTokens(tokenUsage, usage);
         return usage.isEmpty() ? null : usage;
     }
