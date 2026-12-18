@@ -182,3 +182,12 @@ tests:
     asserts:
       - notExists:
           path: spec.template.spec.containers[0].env
+
+  - it: a port the backend or frontend already listens on fails instead of a duplicate Service port
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: true
+      otlpGrpc.port: 8080
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.port 8080 is already the backend http port; pick another

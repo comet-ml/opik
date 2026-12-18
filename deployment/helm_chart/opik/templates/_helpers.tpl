@@ -433,6 +433,13 @@ truthy) or a bad port, and on OTLP_GRPC_* keys in component.backend.env, which w
 {{- if not (and (or (kindIs "float64" $p) (kindIs "int" $p) (kindIs "int64" $p)) (eq (float64 $p) (float64 (int $p))) (ge (int $p) 1) (le (int $p) 65535)) -}}
 {{- fail (printf "otlpGrpc.port must be an integer from 1 to 65535, got %v" $p) -}}
 {{- end -}}
+{{- range $name := list "backend" "frontend" -}}
+{{- range ((index $.Values.component $name).service | default dict).ports -}}
+{{- if or (eq (int .port) (int $p)) (eq (int .targetPort) (int $p)) -}}
+{{- fail (printf "otlpGrpc.port %v is already the %s %s port; pick another" $p $name .name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 true
 {{- end -}}
 {{- end }}
