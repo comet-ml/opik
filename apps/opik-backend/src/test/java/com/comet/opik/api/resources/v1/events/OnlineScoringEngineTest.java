@@ -47,7 +47,6 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.TemplateConfig;
-import com.comet.opik.infrastructure.llm.MediaContentUtils;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
@@ -966,7 +965,7 @@ class OnlineScoringEngineTest {
 
         var expected = UserMessage.builder();
         urlTemplates
-                .forEach(url -> expected.addContent(MediaContentUtils.toImageContent(url.replace("{{image}}", value))));
+                .forEach(url -> expected.addContent(ImageContent.from(url.replace("{{image}}", value))));
         assertThat(actual).isEqualTo(List.of(expected.build()));
     }
 
