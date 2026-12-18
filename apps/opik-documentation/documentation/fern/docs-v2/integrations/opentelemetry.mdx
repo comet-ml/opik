@@ -60,6 +60,34 @@ metrics, logs) need to be sent to different endpoints:
 export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://<YOUR-OPIK-INSTANCE>/api/v1/private/otel/v1/traces"
 ```
 
+### Payload size limit
+
+An export request has the same size limits as the Opik batch endpoints, such as `/api/v1/private/traces/batch`, in
+both protobuf and JSON. In a self-hosted deployment the defaults are:
+
+- The Opik nginx accepts a request body up to 500 MB with the Helm chart (`component.frontend.clientMaxBodySize`) and
+  up to 2 GB with Docker Compose.
+- The backend accepts a request body up to 512 MiB (`JACKSON_MAX_REQUEST_SIZE_BYTES`), and a decompressed body up to
+  512 MiB (`JACKSON_MAX_DOCUMENT_LENGTH`). The second limit also applies to a request sent with
+  `Content-Encoding: gzip`.
+
+A larger request gets an HTTP `413 Content Too Large` error. OTLP exporters do not retry a 413 error, so the spans of
+that batch are lost. To keep each request under the limit, send fewer spans in each batch:
+
+- OpenTelemetry SDKs: set `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` (default `512`), or the `max_export_batch_size` argument of
+  the `BatchSpanProcessor`.
+- OpenTelemetry Collector: set `send_batch_max_size` in the `batch` processor, and keep `compression: gzip` (the
+  default) on the `otlphttp` exporter.
+
+```yaml
+processors:
+  batch:
+    send_batch_size: 256
+    send_batch_max_size: 256
+```
+
+Spans with large attributes, such as base64 images in the input or output, need smaller batches.
+
 ## Custom via OpenTelemetry SDKs
 
 You can use any OpenTelemetry SDK to send traces directly to Opik. OpenTelemetry
