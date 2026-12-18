@@ -1,0 +1,159 @@
+---
+description: Learn how to integrate Hopscotch with Opik using the OpenAI SDK wrapper to trace and evaluate LLM calls across 500+ models.
+headline: Hopscotch
+og:description: Learn how to integrate Hopscotch with Opik using the OpenAI SDK wrapper to log and evaluate LLM calls across 500+ models.
+og:site_name: Opik Documentation
+og:title: Integrate Hopscotch with Opik for LLM Observability
+title: Observability for Hopscotch with Opik
+---
+
+[Hopscotch](https://hopscotchlabs.ai/) is an OpenAI-compatible LLM router with 500+ models behind one API key.
+
+## Gateway Overview
+
+Hopscotch provides a single OpenAI-compatible endpoint for multi-model applications:
+
+- **Unified API**: Access models from many labs through `https://api.hopscotchlabs.ai/v1` with the OpenAI SDK.
+- **Pinned model IDs**: Model IDs take the form `provider/model`, where the part before the first slash names the provider serving the model, for example `z-ai/glm-5.3` or `anthropic/claude-haiku-5-5`. A bare model name without the provider prefix is rejected with HTTP 400.
+- **Chat only**: Hopscotch does not serve an embeddings endpoint, so use a separate provider for embeddings.
+
+For the full list of model IDs your key can call, request `GET https://api.hopscotchlabs.ai/v1/models` with your API key.
+
+## Account Setup
+
+[Comet](https://www.comet.com/site?from=llm&utm_source=opik&utm_medium=colab&utm_content=hopscotch&utm_campaign=opik) provides a hosted version of the Opik platform. [Simply create an account](https://www.comet.com/signup?from=llm&utm_source=opik&utm_medium=colab&utm_content=hopscotch&utm_campaign=opik) and grab your API Key.
+
+> You can also run the Opik platform locally, see the [installation guide](/self-host/overview) for more information.
+
+## Getting Started
+
+### Installation
+
+First, ensure you have both `opik` and `openai` packages installed:
+
+```bash wordWrap
+pip install opik openai
+```
+
+### Configuring Opik
+
+Configure the Opik Python SDK for your deployment type. See the [Python SDK Configuration guide](/tracing/advanced/sdk_configuration) for detailed instructions on:
+
+- **CLI configuration**: `opik configure`
+- **Code configuration**: `opik.configure()`
+- **Self-hosted vs Cloud vs Enterprise** setup
+- **Configuration files** and environment variables
+
+### Configuring Hopscotch
+
+You'll need a Hopscotch API key, which you can create on the [Hopscotch keys page](https://platform.hopscotchlabs.ai/keys) (see the [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview)).
+
+Set your API key as an environment variable:
+
+```bash wordWrap
+export HOPSCOTCH_API_KEY="YOUR_HOPSCOTCH_API_KEY"
+```
+
+Or set it programmatically:
+
+```python wordWrap
+import os
+import getpass
+
+if "HOPSCOTCH_API_KEY" not in os.environ:
+    os.environ["HOPSCOTCH_API_KEY"] = getpass.getpass("Enter your Hopscotch API key: ")
+```
+
+## Logging LLM Calls
+
+Since Hopscotch provides an OpenAI-compatible API, you can use the [Opik OpenAI SDK wrapper](/integrations/openai) to automatically log Hopscotch calls as generations in Opik. Passing `provider="hopscotch"` records Hopscotch as the provider on each LLM span instead of the base URL host (see [Setting the provider name](/integrations/openai#setting-the-provider-name)).
+
+### Simple LLM Call
+
+```python wordWrap
+import os
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+# Create an OpenAI client pointed at Hopscotch's base URL
+client = OpenAI(
+    api_key=os.environ["HOPSCOTCH_API_KEY"],
+    base_url="https://api.hopscotchlabs.ai/v1",
+)
+
+# Wrap the client with Opik tracking
+client = track_openai(client, project_name="hopscotch-integration-demo", provider="hopscotch")
+
+# Make a chat completion request
+response = client.chat.completions.create(
+    model="z-ai/glm-5.3",
+    max_tokens=1024,
+    messages=[
+        {"role": "system", "content": "You are a helpful AI assistant."},
+        {"role": "user", "content": "What is the largest city in France?"},
+    ],
+)
+
+print(response.choices[0].message.content)
+```
+
+## Advanced Usage
+
+### Using with the `@track` decorator
+
+If you have multiple steps in your LLM pipeline, you can use the `@track` decorator to group nested Hopscotch calls into a single trace:
+
+```python wordWrap
+import os
+from opik import track
+from opik.integrations.openai import track_openai
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["HOPSCOTCH_API_KEY"],
+    base_url="https://api.hopscotchlabs.ai/v1",
+)
+client = track_openai(client, provider="hopscotch")
+
+
+@track
+def generate_response(prompt: str):
+    response = client.chat.completions.create(
+        model="z-ai/glm-5.3",
+        max_tokens=1024,
+        messages=[
+            {"role": "system", "content": "You are a helpful AI assistant."},
+            {"role": "user", "content": prompt},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track
+def refine_response(initial_response: str):
+    response = client.chat.completions.create(
+        model="anthropic/claude-haiku-5-5",
+        max_tokens=1024,
+        messages=[
+            {"role": "system", "content": "Summarize text clearly in one sentence."},
+            {"role": "user", "content": f"Summarize this: {initial_response}"},
+        ],
+    )
+    return response.choices[0].message.content
+
+
+@track(project_name="hopscotch-integration-demo")
+def generate_and_refine(prompt: str):
+    initial = generate_response(prompt)
+    return refine_response(initial)
+
+
+result = generate_and_refine("Explain quantum computing in two sentences.")
+print(result)
+```
+
+The trace will show both model calls as nested LLM spans under the `generate_and_refine` trace.
+
+## Further Improvements
+
+If you have suggestions for improving the Hopscotch integration, please let us know by opening an issue on [GitHub](https://github.com/comet-ml/opik/issues).
