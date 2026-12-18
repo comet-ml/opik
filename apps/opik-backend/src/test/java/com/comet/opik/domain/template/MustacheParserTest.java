@@ -1,5 +1,6 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.infrastructure.TemplateConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -21,13 +22,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("MustacheParser Test")
 class MustacheParserTest {
 
-    private static final int MAX_RENDERED_CHARS = 1_000_000;
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+    private static final int MAX_RENDERED_CHARS = TEMPLATE_CONFIG.getMaxRenderedChars();
 
     private MustacheParser mustacheParser;
 
     @BeforeEach
     void setUp() {
-        MustacheParser.setConfig(TemplateConfig.builder().maxRenderedChars(MAX_RENDERED_CHARS).build());
+        MustacheParser.setConfig(TEMPLATE_CONFIG);
         mustacheParser = new MustacheParser();
     }
 
