@@ -468,10 +468,82 @@ class BaseTrackDecorator(abc.ABC):
         generator object and log `<generator object ...>`. Detecting at call time
         (after `_streams_handler`) keeps context managers and stream wrappers
         unchanged: they do not return a raw generator.
+
+        Returns None when `result` is not a generator, or when this call owns
+        nothing to hand over; the call is then ended as a regular call. A tracking
+        failure is logged, and the raw `result` is returned.
         """
         if not inspect.isgenerator(result) and not inspect.isasyncgen(result):
             return None
 
+        span_before = context_storage.top_span_data()
+        trace_before = context_storage.get_trace_data()
+        try:
+            return self.__track_returned_generator_unsafe(
+                result, track_options, should_process_span_data
+            )
+        except Exception as exception:
+            LOGGER.error(
+                logging_messages.UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION,
+                result,
+                str(exception),
+                exc_info=True,
+            )
+            self._release_context_after_failed_generator_handover(
+                should_process_span_data, span_before, trace_before
+            )
+            return result
+
+    def _release_context_after_failed_generator_handover(
+        self,
+        should_process_span_data: bool,
+        span_before: Optional[span.SpanData],
+        trace_before: Optional[trace.TraceData],
+    ) -> None:
+        """Take this call's span/trace off the context if the failed handover left it there."""
+        try:
+            if should_process_span_data:
+                if (
+                    span_before is not None
+                    and context_storage.top_span_data() is span_before
+                ):
+                    context_storage.pop_span_data(ensure_id=span_before.id)
+                    context_storage.release_context_project_name_if_owner(
+                        span_before.id
+                    )
+                    self._release_own_trace_if_current(trace_before)
+            else:
+                self._release_own_trace_if_current(trace_before)
+        except Exception as exception:
+            LOGGER.error(
+                logging_messages.UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION,
+                None,
+                str(exception),
+                exc_info=True,
+            )
+
+    @staticmethod
+    def _release_own_trace_if_current(
+        trace_before: Optional[trace.TraceData],
+    ) -> None:
+        # Same conditions as `pop_end_candidate_trace_data`, done on the context
+        # directly so the cleanup does not depend on that function.
+        if (
+            trace_before is not None
+            and context_storage.span_data_stack_empty()
+            and context_storage.get_trace_data() is trace_before
+            and trace_before.id in TRACES_CREATED_BY_DECORATOR
+        ):
+            context_storage.pop_trace_data(ensure_id=trace_before.id)
+            TRACES_CREATED_BY_DECORATOR.discard(trace_before.id)
+            context_storage.release_context_project_name_if_owner(trace_before.id)
+
+    def __track_returned_generator_unsafe(
+        self,
+        result: Any,
+        track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool,
+    ) -> Optional[Any]:
         span_data: Optional[span.SpanData]
         if should_process_span_data:
             span_data, trace_data = pop_end_candidates()
@@ -484,38 +556,20 @@ class BaseTrackDecorator(abc.ABC):
             if trace_data is None:
                 # Nothing of this call is owned here; end it as a regular call.
                 return None
-        # start_span_arguments are unused after attach_started_span; rebuild from
-        # the live span so SyncTrackedGenerator's required constructor stays intact.
-        if span_data is not None:
-            start_span_arguments = arguments_helpers.StartSpanParameters(
-                type=span_data.type,
-                name=span_data.name,
-                tags=span_data.tags,
-                metadata=span_data.metadata,
-                input=span_data.input,
-                project_name=span_data.project_name,
-                model=span_data.model,
-                provider=span_data.provider,
-            )
-        else:
-            assert trace_data is not None
-            start_span_arguments = arguments_helpers.StartSpanParameters(
-                type=track_options.type,
-                name=trace_data.name,
-                tags=trace_data.tags,
-                metadata=trace_data.metadata,
-                input=trace_data.input,
-                project_name=trace_data.project_name,
-            )
+
+        # Once a span or trace is attached, the wrapper never reads these arguments.
+        start_span_arguments = arguments_helpers.StartSpanParameters(
+            name=track_options.name or "",
+            type=track_options.type,
+        )
+        tracked: generator_wrappers.BaseTrackedGenerator
         if inspect.isgenerator(result):
-            tracked: generator_wrappers.BaseTrackedGenerator = (
-                generator_wrappers.SyncTrackedGenerator(
-                    generator=result,
-                    start_span_arguments=start_span_arguments,
-                    opik_distributed_trace_headers=None,
-                    track_options=track_options,
-                    finally_callback=self._after_call,
-                )
+            tracked = generator_wrappers.SyncTrackedGenerator(
+                generator=result,
+                start_span_arguments=start_span_arguments,
+                opik_distributed_trace_headers=None,
+                track_options=track_options,
+                finally_callback=self._after_call,
             )
         else:
             tracked = generator_wrappers.AsyncTrackedGenerator(
@@ -587,7 +641,8 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData] = None,
         flush: bool = False,
         should_process_span_data: bool = True,
-        generator_finished: bool = False,
+        *,
+        end_handed_over_trace_only: bool = False,
     ) -> None:
         try:
             self.__after_call_unsafe(
@@ -598,7 +653,7 @@ class BaseTrackDecorator(abc.ABC):
                 generators_trace_to_end=generators_trace_to_end,
                 flush=flush,
                 should_process_span_data=should_process_span_data,
-                generator_finished=generator_finished,
+                end_handed_over_trace_only=end_handed_over_trace_only,
             )
         except Exception as exception:
             LOGGER.error(
@@ -617,10 +672,11 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData],
         flush: bool,
         should_process_span_data: bool,
-        generator_finished: bool = False,
+        *,
+        end_handed_over_trace_only: bool = False,
     ) -> None:
         span_data_to_end: Optional[span.SpanData] = None
-        if generator_finished:
+        if end_handed_over_trace_only:
             # A generator that owns only its trace (top-level call with
             # create_duplicate_root_span=False) hands over no span.
             span_data_to_end, trace_data_to_end = (
