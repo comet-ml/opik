@@ -3,14 +3,14 @@ import logging
 import math
 import random
 import statistics
-from typing import Dict, List, TYPE_CHECKING
+from typing import Dict, List, TYPE_CHECKING, Union
 
 from opik.evaluation.metrics import score_result
 
-from . import consistency
+from . import _item_scores
 
 if TYPE_CHECKING:
-    from opik.evaluation import test_result, types
+    from opik.evaluation import evaluation_result, test_result, types
 
 LOGGER = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ _LOWEST_BIT = bytes(value & 1 for value in range(256))
 def _item_means(
     test_results: List["test_result.TestResult"], metric_name: str
 ) -> Dict[str, float]:
-    item_values = consistency.values_by_item(test_results, metric_name)
+    item_values = _item_scores.values_by_item(test_results, metric_name)
     return {
         item_id: statistics.fmean(values)
         for item_id, values in item_values.items()
@@ -72,13 +72,35 @@ def _sign_flip_p_value(differences: List[float]) -> float:
     return (at_least_as_far + 1) / (_SAMPLED_PATTERNS + 1)
 
 
+def _baseline_test_results(
+    baseline: Union[
+        "evaluation_result.EvaluationResult", List["test_result.TestResult"]
+    ],
+) -> List["test_result.TestResult"]:
+    if isinstance(baseline, (list, tuple)):
+        return list(baseline)
+    # Read by attribute: importing evaluation_result here would be circular.
+    test_results = getattr(baseline, "test_results", None)
+    if isinstance(test_results, list):
+        return test_results
+    raise ValueError(
+        "baseline must be the EvaluationResult of an earlier run or its "
+        f".test_results, got {type(baseline).__name__}"
+    )
+
+
 def versus_baseline(
-    *, metric_name: str, baseline: List["test_result.TestResult"]
+    *,
+    metric_name: str,
+    baseline: Union[
+        "evaluation_result.EvaluationResult", List["test_result.TestResult"]
+    ],
 ) -> "types.ExperimentScoreFunction":
     """Experiment-level comparison of one metric with an earlier run on the same
     dataset items, for ``evaluate(experiment_scoring_functions=...)``.
 
-    ``baseline`` is the ``test_results`` of the earlier ``EvaluationResult``.
+    ``baseline`` is the earlier run's ``EvaluationResult``, or its
+    ``test_results``.
     Returns two scores. ``<metric_name>_vs_baseline`` is the mean, over the items
     both runs scored, of this run's value minus the baseline's, so it is positive
     when the metric went up. ``<metric_name>_vs_baseline_p_value`` is the
@@ -88,15 +110,17 @@ def versus_baseline(
     items only one run scored; with no item left, both scores are failed.
 
     Raises:
-        ValueError: If ``baseline`` has no usable score named ``metric_name``.
-            This is checked here, before the new run starts.
+        ValueError: If ``baseline`` is neither of the above, or has no usable
+            score named ``metric_name``. This is checked here, before the new
+            run starts.
     """
-    baseline_means = _item_means(baseline, metric_name)
+    baseline_results = _baseline_test_results(baseline)
+    baseline_means = _item_means(baseline_results, metric_name)
     if not baseline_means:
         raise ValueError(
             "Can't compare with the baseline. "
             + (
-                consistency.missing_score_reason(baseline, metric_name)
+                _item_scores.missing_score_reason(baseline_results, metric_name)
                 or f"Every {metric_name!r} score in it is failed or not finite."
             )
         )
@@ -114,7 +138,7 @@ def versus_baseline(
 
         all_items = {
             result.test_case.dataset_item_id
-            for results in (baseline, test_results)
+            for results in (baseline_results, test_results)
             for result in results
         }
         skipped = len(all_items) - len(paired)
@@ -126,7 +150,7 @@ def versus_baseline(
         }
 
         if not paired:
-            reason = consistency.missing_score_reason(test_results, metric_name) or (
+            reason = _item_scores.missing_score_reason(test_results, metric_name) or (
                 f"No dataset item has a usable {metric_name!r} score in both runs, "
                 f"so there is nothing to compare. Run both on the same dataset."
             )

@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from opik.evaluation import test_case, test_result
+from opik.evaluation import evaluation_result, test_case, test_result
 from opik.evaluation.metrics import score_result
 from opik.evaluation.scorers import comparison
 
@@ -44,6 +44,19 @@ def _compare(baseline, current):
         pytest.param([0, 0, 0], [1, 1, 1], 1.0, 2 / 8, id="3-of-3-higher"),
         pytest.param([0] * 6, [1] * 6, 1.0, 2 / 64, id="6-of-6-higher"),
         pytest.param([1] * 6, [0] * 6, -1.0, 2 / 64, id="6-of-6-lower"),
+        # The most items that are still enumerated. Sampled, the p-value could not
+        # go below 1 / 10_001.
+        pytest.param([0] * 16, [1] * 16, 1.0, 2 / 2**16, id="16-of-16-higher"),
+        # Changes of +3 -1 +2 +1 -2 +4 +1 -1 +3 +2 -3 +1 +2 -1 +1 +2, total 14.
+        # Counted with subset sums over the sizes: 7976 of the 2**16 patterns
+        # total 14 or more, up or down. A sign test (11 up, 5 down) gives 0.21.
+        pytest.param(
+            [5] * 16,
+            [8, 4, 7, 6, 3, 9, 6, 4, 8, 7, 2, 6, 7, 4, 6, 7],
+            14 / 16,
+            7976 / 2**16,
+            id="16-items-of-different-sizes",
+        ),
         # 4 up and 1 down: (5 + 1) patterns with 4 or more up, doubled.
         pytest.param([0] * 4 + [1], [1] * 4 + [0], 0.6, 12 / 32, id="4-up-1-down"),
         pytest.param([0, 1], [1, 0], 0.0, 1.0, id="1-up-1-down"),
@@ -97,6 +110,36 @@ def test_versus_baseline__many_changed_items__p_value_close_to_exact(
     assert p_value == pytest.approx(expected, abs=0.01)
     # The same two runs give the same answer.
     assert p_value == _compare(baseline, current)[P_VALUE].value
+
+
+def test_versus_baseline__many_changed_items_of_different_sizes__sizes_count():
+    # Up by 10 on one item and down by 0.1 on 16: every sign pattern totals at
+    # least 10 - 1.6 = 8.4 away from zero, so the p-value is exactly 1. A sign
+    # test, which sees 1 up and 16 down, would give under 0.001.
+    scores = _compare(_results([0] * 17), _results([10] + [-0.1] * 16))
+
+    assert scores[DIFFERENCE].value == pytest.approx(8.4 / 17)
+    assert scores[P_VALUE].value == 1.0
+
+
+def test_versus_baseline__20_changed_items_of_different_sizes__p_value_close_to_exact():
+    # The 16 changes of the exact case above, then +5 -4 +2 -1: total 16. Counted
+    # with subset sums, 175770 of the 2**20 patterns reach it, about 0.168. A
+    # sign test (13 up, 7 down) gives about 0.263.
+    changes = [3, -1, 2, 1, -2, 4, 1, -1, 3, 2, -3, 1, 2, -1, 1, 2, 5, -4, 2, -1]
+
+    scores = _compare(_results([5] * 20), _results([5 + change for change in changes]))
+
+    assert scores[DIFFERENCE].value == pytest.approx(16 / 20)
+    assert scores[P_VALUE].value == pytest.approx(175770 / 2**20, abs=0.01)
+
+
+def test_versus_baseline__17_changed_items__sampled():
+    # Enumerated, 17 items all higher would give 2 / 2**17. Sampled, the observed
+    # pattern always counts, so the p-value is at least 1 / 10_001.
+    p_value = _compare(_results([0] * 17), _results([1] * 17))[P_VALUE].value
+
+    assert 1 / 10_001 <= p_value < 0.001
 
 
 def test_versus_baseline__many_items_all_higher__p_value_is_small_but_not_zero():
@@ -188,4 +231,34 @@ def test_versus_baseline__nothing_to_compare__both_scores_failed_and_warned(
 )
 def test_versus_baseline__unusable_baseline__raises_before_the_run(baseline, message):
     with pytest.raises(ValueError, match=message):
+        comparison.versus_baseline(metric_name="quality", baseline=baseline)
+
+
+def test_versus_baseline__evaluation_result_as_baseline__same_as_its_test_results():
+    baseline = _results([0, 0, 0.1])
+    current = _results([0.3, 0.2, 0])
+    whole_result = evaluation_result.EvaluationResult(
+        experiment_id="experiment-id",
+        dataset_id="dataset-id",
+        experiment_name="baseline",
+        test_results=baseline,
+        experiment_url=None,
+        trial_count=1,
+    )
+
+    from_result = comparison.versus_baseline(
+        metric_name="quality", baseline=whole_result
+    )(current)
+    from_test_results = comparison.versus_baseline(
+        metric_name="quality", baseline=baseline
+    )(current)
+
+    assert from_result == from_test_results
+
+
+@pytest.mark.parametrize("baseline", [None, "experiment-name", {"quality": 1.0}])
+def test_versus_baseline__baseline_of_another_type__raises_naming_test_results(
+    baseline,
+):
+    with pytest.raises(ValueError, match=r"EvaluationResult .* or its \.test_results"):
         comparison.versus_baseline(metric_name="quality", baseline=baseline)
