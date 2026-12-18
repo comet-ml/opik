@@ -1,5 +1,6 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.github.mustachejava.Code;
 import com.github.mustachejava.DefaultMustacheFactory;
 import com.github.mustachejava.Mustache;
@@ -100,7 +101,8 @@ public class MustacheParser implements TemplateParser {
             collectVariables(mustache.getCodes(), variables);
             return variables;
         } catch (MustacheException | IllegalArgumentException ex) {
-            log.warn("Failed to parse Mustache template for variable extraction", ex);
+            log.warn("Failed to parse Mustache template for variable extraction, error type '{}'",
+                    ProviderFailures.rootType(ex), ProviderFailures.redacted(ex));
             return Set.of();
         }
     }
@@ -181,7 +183,7 @@ public class MustacheParser implements TemplateParser {
         try {
             return MF.compile(new StringReader(template), "template");
         } catch (MustacheException ex) {
-            throw new IllegalArgumentException("Invalid Mustache template", ex);
+            throw invalidTemplate(ex);
         }
     }
 
@@ -193,10 +195,15 @@ public class MustacheParser implements TemplateParser {
             if (budget.isExceeded()) {
                 throw budget.exceededException();
             }
-            throw new IllegalArgumentException("Invalid Mustache template", ex);
+            throw invalidTemplate(ex);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to render template", e);
         }
+    }
+
+    /** Mustache messages quote the template, which is user content: keep the exception types, not the text. */
+    private static IllegalArgumentException invalidTemplate(MustacheException ex) {
+        return new IllegalArgumentException("Invalid Mustache template", ProviderFailures.redacted(ex));
     }
 
     private static void collectVariables(Code[] codes, Set<String> variables) {
