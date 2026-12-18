@@ -2502,6 +2502,102 @@ def test_evaluate__2_trials_lead_to_2_experiment_items_per_dataset_item(
         assert_equal(EXPECTED_TRACE_DATASET_ITEM_2, trace)
 
 
+# The vertical border rich draws around the evaluation summary panel.
+SUMMARY_PANEL_BORDER = chr(0x2502)
+
+
+def _evaluate_and_read_summary(capsys, monkeypatch, experiment_scores):
+    # rich wraps at the terminal width; keep each summary line on one line.
+    monkeypatch.setenv("COLUMNS", "200")
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="item-1", input={"message": "say hello"}, reference="hello"
+            )
+        ]
+    )
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        evaluation.evaluate(
+            dataset=mock_dataset,
+            task=lambda item: {"output": "hello"},
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            experiment_scoring_functions=[lambda test_results: experiment_scores],
+        )
+
+    return [
+        line.strip(SUMMARY_PANEL_BORDER + " ")
+        for line in capsys.readouterr().out.splitlines()
+    ]
+
+
+@pytest.mark.parametrize(
+    "reason, expected_lines",
+    [
+        (
+            "needs at least 10 test results, got 1",
+            ["needs at least 10 test results, got 1"],
+        ),
+        ("first line\nsecond line", ["first line", "second line"]),
+        ("[bold]not markup[/bold]", ["[bold]not markup[/bold]"]),
+    ],
+)
+def test_evaluate__failed_experiment_score_with_reason__reason_shown_under_it_in_summary(
+    fake_backend, capsys, monkeypatch, reason, expected_lines
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [
+            score_result.ScoreResult(
+                name="coverage", value=0.0, scoring_failed=True, reason=reason
+            )
+        ],
+    )
+
+    failed_line = lines.index("coverage: failed")
+    assert lines[failed_line + 1 : failed_line + 1 + len(expected_lines)] == (
+        expected_lines
+    )
+
+
+@pytest.mark.parametrize("reason", [None, ""])
+def test_evaluate__failed_experiment_score_without_reason__only_failed_shown_in_summary(
+    fake_backend, capsys, monkeypatch, reason
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [
+            score_result.ScoreResult(
+                name="coverage", value=0.0, scoring_failed=True, reason=reason
+            ),
+            score_result.ScoreResult(name="accuracy", value=0.5),
+        ],
+    )
+
+    failed_line = lines.index("coverage: failed")
+    assert lines[failed_line + 1] == "accuracy: 0.5000"
+
+
+def test_evaluate__successful_experiment_score__reason_not_shown_in_summary(
+    fake_backend, capsys, monkeypatch
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [score_result.ScoreResult(name="accuracy", value=0.5, reason="all good")],
+    )
+
+    assert "accuracy: 0.5000" in lines
+    assert "all good" not in lines
+
+
 @pytest.mark.parametrize("trial_count", [1, 3])
 def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_trial(
     fake_backend, trial_count
