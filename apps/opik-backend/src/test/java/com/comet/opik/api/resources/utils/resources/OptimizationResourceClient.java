@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.utils.resources;
 
+import com.comet.opik.api.CountResponse;
 import com.comet.opik.api.DeleteIdsHolder;
 import com.comet.opik.api.Optimization;
 import com.comet.opik.api.OptimizationStatus;
@@ -22,6 +23,7 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -233,6 +235,36 @@ public class OptimizationResourceClient {
             assertThat(response.getStatus()).isEqualTo(expectedStatus);
 
             return response.readEntity(Optimization.OptimizationPage.class);
+        }
+    }
+
+    public CountResponse count(String apiKey, String workspaceName, Map<String, Object> queryParams,
+            int expectedStatus) {
+        return count(client.target(RESOURCE_PATH.formatted(baseURI)).path("count"), apiKey, workspaceName,
+                queryParams, expectedStatus);
+    }
+
+    public CountResponse countByProject(UUID projectId, String apiKey, String workspaceName,
+            Map<String, Object> queryParams, int expectedStatus) {
+        return count(client.target("%s/v1/private/projects/%s/optimizations/count".formatted(baseURI, projectId)),
+                apiKey, workspaceName, queryParams, expectedStatus);
+    }
+
+    private CountResponse count(WebTarget webTarget, String apiKey, String workspaceName,
+            Map<String, Object> queryParams, int expectedStatus) {
+        for (var queryParam : queryParams.entrySet()) {
+            webTarget = webTarget.queryParam(queryParam.getKey(), queryParam.getValue());
+        }
+
+        try (var response = webTarget
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .get()) {
+
+            assertThat(response.getStatus()).isEqualTo(expectedStatus);
+
+            return response.readEntity(CountResponse.class);
         }
     }
 

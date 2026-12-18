@@ -66,6 +66,8 @@ public interface OptimizationService {
 
     Mono<Optimization.OptimizationPage> find(int page, int size, OptimizationSearchCriteria searchCriteria);
 
+    Mono<Long> count(OptimizationSearchCriteria searchCriteria);
+
     Mono<Void> delete(@NonNull Set<UUID> ids);
 
     Flux<DatasetLastOptimizationCreated> getMostRecentCreatedOptimizationFromDatasets(Set<UUID> datasetIds);
@@ -153,6 +155,16 @@ class OptimizationServiceImpl implements OptimizationService {
                         return Mono.just(optimizationPage.toBuilder()
                                 .content(enrichedOptimizations).build());
                     });
+        });
+    }
+
+    @Override
+    @WithSpan
+    public Mono<Long> count(@NonNull OptimizationSearchCriteria searchCriteria) {
+        return Mono.deferContextual(ctx -> {
+            var resolvedCriteria = resolveDatasetNameFilter(searchCriteria, ctx.get(RequestContext.WORKSPACE_ID));
+
+            return resolvedCriteria == null ? Mono.just(0L) : optimizationDAO.count(resolvedCriteria);
         });
     }
 

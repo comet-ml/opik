@@ -19,7 +19,7 @@ function useOnboardingCountQuery(
   key: string,
   endpoint: string,
   enabled: boolean,
-  params?: Record<string, string | number>,
+  params?: Record<string, string>,
 ): UseQueryResult<number> {
   return useQuery({
     queryKey: [key, "onboarding-count", endpoint, params],
@@ -45,8 +45,8 @@ function useOnboardingCountQuery(
 
 /**
  * Lightweight counts used by the assistant sidebar to understand
- * where the user is in their onboarding journey. Each query reads only the
- * `total` field, so it asks for the smallest page its endpoint accepts.
+ * where the user is in their onboarding journey. Each query fetches
+ * size=1 and reads the `total` field, minimizing data transfer.
  *
  * Returns `undefined` when no projectId is provided so the caller
  * can distinguish "no project" from "zero activity".
@@ -72,9 +72,8 @@ export default function useProjectOnboardingStats(
   const { data: optimizationTotal, isFetched: optimizationsFetched } =
     useOnboardingCountQuery(
       OPTIMIZATIONS_KEY,
-      `${PROJECTS_REST_ENDPOINT}${projectId}/optimizations`,
+      `${PROJECTS_REST_ENDPOINT}${projectId}/optimizations/count`,
       enabled,
-      { size: 0 },
     );
 
   // Memoize so consumers (e.g. the bridge context) get a stable reference

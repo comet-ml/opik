@@ -12,16 +12,17 @@ import useProjectOnboardingStats from "./useProjectOnboardingStats";
 const WORKSPACE = "workspace";
 const PROJECT_ID = "project-id";
 const OPTIMIZATIONS_URL = `/v1/private/projects/${PROJECT_ID}/optimizations`;
+const COUNT_URL = `${OPTIMIZATIONS_URL}/count`;
 
 const get = vi.spyOn(api, "get");
 
 const mockTotal = (total: number) =>
   get.mockResolvedValue({ data: { content: [], sortable_by: [], total } });
 
-const optimizationsParams = () =>
+const optimizationsCalls = () =>
   get.mock.calls
-    .filter(([url]) => url === OPTIMIZATIONS_URL)
-    .map(([, config]) => config?.params);
+    .filter(([url]) => String(url).startsWith(OPTIMIZATIONS_URL))
+    .map(([url, config]) => [url, config?.params]);
 
 const render = <T,>(hook: () => T) => {
   const client = new QueryClient({
@@ -53,13 +54,13 @@ describe("optimization queries that read only the total", () => {
 
       await waitFor(() => expect(result.current.isPending).toBe(false));
       expect(result.current.isEmpty).toBe(isEmpty);
-      expect(optimizationsParams()).toEqual([
-        expect.objectContaining({ page: 1, size: 0 }),
+      expect(optimizationsCalls()).toEqual([
+        [COUNT_URL, { workspace_name: WORKSPACE }],
       ]);
     },
   );
 
-  it("active-run probe asks for the total, the list keeps its page size", async () => {
+  it("active-run probe reads the count, the list keeps its page size", async () => {
     mockTotal(3);
 
     const { result } = render(() =>
@@ -73,16 +74,19 @@ describe("optimization queries that read only the total", () => {
     );
 
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(optimizationsParams()).toEqual([
-      expect.objectContaining({
-        ...processFilters(ACTIVE_OPTIMIZATION_FILTER),
-        size: 0,
-      }),
-      expect.objectContaining({ size: 100 }),
+    expect(optimizationsCalls()).toEqual([
+      [
+        COUNT_URL,
+        {
+          workspace_name: WORKSPACE,
+          ...processFilters(ACTIVE_OPTIMIZATION_FILTER),
+        },
+      ],
+      [OPTIMIZATIONS_URL, expect.objectContaining({ size: 100 })],
     ]);
   });
 
-  it("onboarding stats ask for the optimizations total only", async () => {
+  it("onboarding stats read the optimizations count", async () => {
     mockTotal(3);
 
     const { result } = render(() => useProjectOnboardingStats(PROJECT_ID));
@@ -94,6 +98,6 @@ describe("optimization queries that read only the total", () => {
         optimizationCount: 3,
       }),
     );
-    expect(optimizationsParams()).toEqual([{ size: 0, page: 1 }]);
+    expect(optimizationsCalls()).toEqual([[COUNT_URL, expect.anything()]]);
   });
 });

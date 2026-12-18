@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.CountResponse;
 import com.comet.opik.api.Optimization;
 import com.comet.opik.api.filter.FiltersFactory;
 import com.comet.opik.api.filter.OptimizationFilter;
@@ -62,25 +63,14 @@ public class ProjectOptimizationsResource {
     public Response find(
             @PathParam("projectId") UUID projectId,
             @QueryParam("page") @Min(1) @DefaultValue("1") int page,
-            @QueryParam("size") @Min(0) @DefaultValue("10") @Schema(description = "Page size. 0 returns only the total, with empty content") int size,
+            @QueryParam("size") @Min(1) @DefaultValue("10") int size,
             @QueryParam("dataset_id") UUID datasetId,
             @QueryParam("dataset_name") String datasetName,
             @QueryParam("name") @Schema(description = "Filter optimizations by name (partial match, case insensitive)") String name,
             @QueryParam("dataset_deleted") Boolean datasetDeleted,
             @QueryParam("filters") String filters) {
 
-        List<OptimizationFilter> parsedFilters = (List<OptimizationFilter>) filtersFactory.newFilters(filters,
-                OptimizationFilter.LIST_TYPE_REFERENCE);
-
-        var searchCriteria = OptimizationSearchCriteria.builder()
-                .datasetId(datasetId)
-                .datasetName(datasetName)
-                .name(name)
-                .datasetDeleted(datasetDeleted)
-                .projectId(projectId)
-                .filters(parsedFilters)
-                .entityType(EntityType.TRACE)
-                .build();
+        var searchCriteria = searchCriteria(projectId, datasetId, datasetName, name, datasetDeleted, filters);
 
         log.info("Finding optimizations by project '{}', page '{}', size '{}'", projectId, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
@@ -90,5 +80,48 @@ public class ProjectOptimizationsResource {
         log.info("Found optimizations by project '{}', count '{}', page '{}', size '{}'",
                 projectId, optimizations.size(), page, size);
         return Response.ok().entity(optimizations).build();
+    }
+
+    @GET
+    @Path("/count")
+    @Operation(operationId = "countOptimizationsByProject", summary = "Count optimizations by project", description = "Count the optimizations of a project matching the same filters as the list, without loading them", responses = {
+            @ApiResponse(responseCode = "200", description = "Optimizations count", content = @Content(schema = @Schema(implementation = CountResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+    })
+    @RequiredPermissions(WorkspaceUserPermission.OPTIMIZATION_RUN_VIEW)
+    public Response count(
+            @PathParam("projectId") UUID projectId,
+            @QueryParam("dataset_id") UUID datasetId,
+            @QueryParam("dataset_name") String datasetName,
+            @QueryParam("name") @Schema(description = "Filter optimizations by name (partial match, case insensitive)") String name,
+            @QueryParam("dataset_deleted") Boolean datasetDeleted,
+            @QueryParam("filters") String filters) {
+
+        var searchCriteria = searchCriteria(projectId, datasetId, datasetName, name, datasetDeleted, filters);
+
+        log.info("Counting optimizations by project '{}'", projectId);
+        long total = optimizationService.count(searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
+
+        log.info("Counted optimizations by project '{}', total '{}'", projectId, total);
+        return Response.ok().entity(CountResponse.builder().total(total).build()).build();
+    }
+
+    private OptimizationSearchCriteria searchCriteria(UUID projectId, UUID datasetId, String datasetName,
+            String name, Boolean datasetDeleted, String filters) {
+        List<OptimizationFilter> parsedFilters = (List<OptimizationFilter>) filtersFactory.newFilters(filters,
+                OptimizationFilter.LIST_TYPE_REFERENCE);
+
+        return OptimizationSearchCriteria.builder()
+                .datasetId(datasetId)
+                .datasetName(datasetName)
+                .name(name)
+                .datasetDeleted(datasetDeleted)
+                .projectId(projectId)
+                .filters(parsedFilters)
+                .entityType(EntityType.TRACE)
+                .build();
     }
 }

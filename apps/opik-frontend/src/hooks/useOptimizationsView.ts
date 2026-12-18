@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { RowSelectionState } from "@tanstack/react-table";
 import useOptimizationsList from "@/api/optimizations/useOptimizationsList";
+import useOptimizationsCount from "@/api/optimizations/useOptimizationsCount";
 import { Optimization } from "@/types/optimizations";
 import { Filters } from "@/types/filters";
 import {
@@ -42,15 +43,12 @@ export const useOptimizationsView = ({
 }: UseOptimizationsViewParams) => {
   // Workspace-wide probe: keepPreviousData holds only the current page, so a
   // RUNNING run on another page wouldn't otherwise keep the poll alive.
-  // Only the total is read, hence size=0.
-  const { data: activeData } = useOptimizationsList(
+  const { data: activeData } = useOptimizationsCount(
     {
       workspaceName,
       projectId,
-      datasetId: datasetId || "",
+      datasetId,
       filters: ACTIVE_OPTIMIZATION_FILTER,
-      page: 1,
-      size: 0,
     },
     {
       enabled: pollWhileInProgress,

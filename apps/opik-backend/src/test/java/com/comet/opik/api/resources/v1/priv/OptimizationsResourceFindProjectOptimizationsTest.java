@@ -1,7 +1,12 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.CountResponse;
 import com.comet.opik.api.Dataset;
 import com.comet.opik.api.Optimization;
+import com.comet.opik.api.OptimizationStatus;
+import com.comet.opik.api.filter.Operator;
+import com.comet.opik.api.filter.OptimizationField;
+import com.comet.opik.api.filter.OptimizationFilter;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
@@ -13,28 +18,29 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
-import com.google.inject.Injector;
-import io.r2dbc.spi.ConnectionFactory;
-import io.r2dbc.spi.Result;
-import org.awaitility.Awaitility;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Find project optimizations")
@@ -60,15 +66,13 @@ class OptimizationsResourceFindProjectOptimizationsTest {
     private OptimizationResourceClient optimizationResourceClient;
     private DatasetResourceClient datasetResourceClient;
     private ProjectResourceClient projectResourceClient;
-    private ConnectionFactory connectionFactory;
 
     @BeforeAll
-    void setUpAll(ClientSupport client, Injector injector) {
+    void setUpAll(ClientSupport client) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.optimizationResourceClient = new OptimizationResourceClient(client, baseURI, factory);
         this.datasetResourceClient = new DatasetResourceClient(client, baseURI);
         this.projectResourceClient = new ProjectResourceClient(client, baseURI, factory);
-        this.connectionFactory = injector.getInstance(ConnectionFactory.class);
 
         ClientSupportUtils.config(client);
     }
@@ -208,44 +212,78 @@ class OptimizationsResourceFindProjectOptimizationsTest {
         assertThat(page.content()).isEmpty();
     }
 
-    @Test
-    @DisplayName("when size is 0, then return the filtered total without running the list query")
-    void whenSizeIsZero__thenReturnTotalWithoutListQuery() {
-        var apiKey = UUID.randomUUID().toString();
-        var workspaceName = UUID.randomUUID().toString();
-        var workspaceId = UUID.randomUUID().toString();
-        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("countCases")
+    @DisplayName("when counting optimizations, then return the total of the matching scope")
+    void whenCountingOptimizations__thenReturnTotalOfMatchingScope(
+            String scope, Function<CountFixture, CountResponse> count, long expectedTotal) {
+        var fixture = createCountFixture();
 
-        var projectName = "project-" + UUID.randomUUID();
+        var actual = count.apply(fixture);
+
+        assertThat(actual).isEqualTo(CountResponse.builder().total(expectedTotal).build());
+    }
+
+    Stream<Arguments> countCases() {
+        var runningFilter = OptimizationFilter.builder()
+                .field(OptimizationField.STATUS)
+                .operator(Operator.EQUAL)
+                .value(OptimizationStatus.RUNNING.getValue())
+                .build();
+        return Stream.of(
+                countCase("project", f -> optimizationResourceClient.countByProject(
+                        f.projectId(), f.apiKey(), f.workspaceName(), Map.of(), 200), 2),
+                countCase("workspace", f -> optimizationResourceClient.count(
+                        f.apiKey(), f.workspaceName(), Map.of(), 200), 3),
+                countCase("workspace by project_id", f -> optimizationResourceClient.count(
+                        f.apiKey(), f.workspaceName(), Map.of("project_id", f.projectId()), 200), 2),
+                countCase("project by name", f -> optimizationResourceClient.countByProject(
+                        f.projectId(), f.apiKey(), f.workspaceName(), Map.of("name", f.matchingName()), 200), 1),
+                countCase("workspace by status filter", f -> optimizationResourceClient.count(
+                        f.apiKey(), f.workspaceName(),
+                        Map.of("filters", TestUtils.toURLEncodedQueryParam(List.of(runningFilter))), 200), 1),
+                countCase("dataset_name matching no dataset", f -> optimizationResourceClient.count(
+                        f.apiKey(), f.workspaceName(),
+                        Map.of("dataset_name", RandomStringUtils.secure().nextAlphanumeric(32)), 200), 0),
+                countCase("project with no optimizations", f -> optimizationResourceClient.countByProject(
+                        f.emptyProjectId(), f.apiKey(), f.workspaceName(), Map.of(), 200), 0));
+    }
+
+    private static Arguments countCase(String scope, Function<CountFixture, CountResponse> count,
+            long expectedTotal) {
+        return arguments(scope, count, expectedTotal);
+    }
+
+    private record CountFixture(String apiKey, String workspaceName, UUID projectId, UUID emptyProjectId,
+            String matchingName) {
+    }
+
+    /**
+     * A workspace with two optimizations in one project (one with a distinct name, one running), one in a second
+     * project and none in a third, so each count scope expects a different total.
+     */
+    private CountFixture createCountFixture() {
+        var apiKey = RandomStringUtils.secure().nextAlphanumeric(32);
+        var workspaceName = RandomStringUtils.secure().nextAlphanumeric(32);
+        mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
+
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
         var projectId = projectResourceClient.createProject(projectName, apiKey, workspaceName);
+        var otherProjectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        projectResourceClient.createProject(otherProjectName, apiKey, workspaceName);
+        var emptyProjectId = projectResourceClient.createProject(
+                "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)), apiKey, workspaceName);
 
-        var matchingName = "matching-" + UUID.randomUUID();
-        optimizationResourceClient.create(
-                optimizationResourceClient.createPartialOptimization().name(matchingName).projectName(projectName)
-                        .build(),
-                apiKey, workspaceName);
-        optimizationResourceClient.create(
-                optimizationResourceClient.createPartialOptimization().projectName(projectName).build(),
-                apiKey, workspaceName);
+        var matchingName = "matching-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        List.of(
+                optimizationResourceClient.createPartialOptimization()
+                        .name(matchingName).projectName(projectName).build(),
+                optimizationResourceClient.createPartialOptimization()
+                        .status(OptimizationStatus.RUNNING).projectName(projectName).build(),
+                optimizationResourceClient.createPartialOptimization().projectName(otherProjectName).build())
+                .forEach(optimization -> optimizationResourceClient.create(optimization, apiKey, workspaceName));
 
-        var actualProjectPage = optimizationResourceClient.findByProject(
-                projectId, apiKey, workspaceName, 1, 0, null, null, null, 200);
-        var actualFilteredPage = optimizationResourceClient.findByProject(
-                projectId, apiKey, workspaceName, 1, 0, null, matchingName, null, 200);
-        var actualWorkspacePage = optimizationResourceClient.find(
-                apiKey, workspaceName, 1, 0, null, null, null, 200);
-
-        var expectedPage = new Optimization.OptimizationPage(1, 0, 2, List.of(), List.of());
-        assertThat(actualProjectPage).isEqualTo(expectedPage);
-        assertThat(actualFilteredPage).isEqualTo(expectedPage.toBuilder().total(1).build());
-        assertThat(actualWorkspacePage).isEqualTo(expectedPage);
-
-        // The size=1 read comes last, so once its list query is logged, one of the reads above would be too.
-        optimizationResourceClient.findByProject(projectId, apiKey, workspaceName, 1, 1, null, null, null, 200);
-        Awaitility.await()
-                .atMost(Duration.ofSeconds(30))
-                .untilAsserted(() -> assertThat(listQueryComments(workspaceId))
-                        .singleElement().asString().contains("size=1"));
+        return new CountFixture(apiKey, workspaceName, projectId, emptyProjectId, matchingName);
     }
 
     @Test
@@ -276,22 +314,6 @@ class OptimizationsResourceFindProjectOptimizationsTest {
 
         assertThat(page.total()).isEqualTo(1);
         assertOptimizationsMatch(page.content(), List.of(matched));
-    }
-
-    private List<String> listQueryComments(String workspaceId) {
-        return Mono.from(connectionFactory.create())
-                .flatMapMany(connection -> Flux.from(connection.createStatement("SYSTEM FLUSH LOGS").execute())
-                        .flatMap(Result::getRowsUpdated)
-                        .thenMany(Flux.from(connection.createStatement("""
-                                SELECT log_comment
-                                FROM system.query_log
-                                WHERE type = 'QueryFinish' AND is_initial_query
-                                AND log_comment LIKE 'find_optimizations%'
-                                AND position(log_comment, :workspace_id) > 0
-                                """).bind("workspace_id", workspaceId).execute()))
-                        .flatMap(result -> result.map((row, metadata) -> row.get("log_comment", String.class))))
-                .collectList()
-                .block();
     }
 
     /**
