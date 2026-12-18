@@ -34,20 +34,6 @@ requires_meteorjson = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def stdlib(monkeypatch):
-    """Force the standard-library branch. Runs everywhere."""
-    monkeypatch.setattr(json_helpers, "_meteorjson", None)
-
-
-@pytest.fixture
-def accelerated(monkeypatch):
-    """Force the meteorjson branch, skipping where there is none to force."""
-    if meteorjson is None:
-        pytest.skip("meteorjson ships no wheel for this platform")
-    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
-
-
 def flexible(value):
     if isinstance(value, datetime.datetime):
         return value.isoformat()
@@ -135,6 +121,39 @@ def test_dumps__no_default__unserialisable_value_still_raises(mode, request):
 # --------------------------------------------------------------------------- #
 # the fallback: meteorjson's own refusal versus a failure inside `default`
 # --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("sort_keys", [False, True])
+def test_dumps__successful_conversion__skips_normalization(
+    accelerated, monkeypatch, sort_keys
+):
+    def unexpected_decode(*args, **kwargs):
+        pytest.fail("A successful accelerated encoding needs no JSON round trip")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", unexpected_decode)
+        encoded = json_helpers.dumps(
+            {"when": datetime.datetime(2024, 1, 2)},
+            default=flexible,
+            sort_keys=sort_keys,
+        )
+
+    assert encoded == b'{"when":"2024-01-02T00:00:00"}'
+
+
+@pytest.mark.parametrize("depth", [254, 255, 300])
+def test_dumps__deep_default_chain__normalizes_fragment_separators(accelerated, depth):
+    calls = 0
+
+    def convert(node):
+        nonlocal calls
+        calls += 1
+        return object() if calls < depth else {"a": [1, 2]}
+
+    result = json_helpers.dumps({"x": [object()]}, default=convert, sort_keys=False)
+
+    assert result == b'{"x":[{"a":[1,2]}]}'
+    assert calls == depth
+
+
 def test_dumps__integer_beyond_range__falls_back_without_calling_default(accelerated):
     """meteorjson refuses these before consulting `default`, so the retry must not either."""
     calls = []
@@ -149,42 +168,76 @@ def test_dumps__integer_beyond_range__falls_back_without_calling_default(acceler
     assert calls == [], "`default` has no say in an out-of-range integer"
 
 
+_OPAQUE = object()
+
+
 @pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
 @pytest.mark.parametrize("sort_keys", [False, True])
-@pytest.mark.parametrize("number", [42, 2**64, -(2**63) - 1])
-@pytest.mark.parametrize("position", ["before", "between", "after", "converted"])
+@pytest.mark.parametrize(
+    "value,extra,expected",
+    [
+        case
+        for number in (42, 2**64, -(2**63) - 1)
+        for case in (
+            ([number, _OPAQUE, _OPAQUE], {}, [number, {"serial": 1}, {"serial": 2}]),
+            ([_OPAQUE, number, _OPAQUE], {}, [{"serial": 1}, number, {"serial": 2}]),
+            ([_OPAQUE, _OPAQUE, number], {}, [{"serial": 1}, {"serial": 2}, number]),
+            (
+                [_OPAQUE, _OPAQUE],
+                {"number": number},
+                [{"serial": 1, "number": number}, {"serial": 2, "number": number}],
+            ),
+        )
+    ],
+)
 def test_dumps__integer_fallback__preserves_each_default_occurrence(
-    mode, sort_keys, number, position, request
+    mode, sort_keys, value, extra, expected, request
 ):
     request.getfixturevalue(mode)
     calls = []
-    opaque = object()
 
-    def counting(value):
-        assert value is opaque
-        calls.append(value)
-        result = {"serial": len(calls)}
-        if position == "converted":
-            result["number"] = number
-        return result
-
-    if position == "before":
-        value = [number, opaque, opaque]
-        expected = [number, {"serial": 1}, {"serial": 2}]
-    elif position == "between":
-        value = [opaque, number, opaque]
-        expected = [{"serial": 1}, number, {"serial": 2}]
-    elif position == "after":
-        value = [opaque, opaque, number]
-        expected = [{"serial": 1}, {"serial": 2}, number]
-    else:
-        value = [opaque, opaque]
-        expected = [{"serial": 1, "number": number}, {"serial": 2, "number": number}]
+    def counting(item):
+        assert item is _OPAQUE
+        calls.append(item)
+        return {"serial": len(calls), **extra}
 
     encoded = json_helpers.dumps(value, default=counting, sort_keys=sort_keys)
 
     assert json.loads(encoded) == expected
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("number", [42, 2**64])
+def test_dumps__nested_and_direct_references__preserves_each_conversion(
+    accelerated, number
+):
+    class Choice(enum.Enum):
+        ITEM = _OPAQUE
+
+    class Sequence(tuple):
+        pass
+
+    calls = []
+
+    def convert(item):
+        if isinstance(item, enum.Enum):
+            return item.value
+        if isinstance(item, Sequence):
+            return list(item)
+        assert item is _OPAQUE
+        calls.append(item)
+        return {"serial": len(calls)}
+
+    value = [Choice.ITEM, _OPAQUE, Sequence((_OPAQUE,)), number]
+    encoded = json_helpers.dumps(value, default=convert, sort_keys=False)
+
+    assert json.loads(encoded) == [
+        {"serial": 1},
+        {"serial": 2},
+        [{"serial": 3}],
+        number,
+    ]
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("mode", ["stdlib", "accelerated"])

@@ -4,8 +4,22 @@ import threading
 import pytest
 import logging
 
+from opik import json_helpers
 from opik.api_objects import opik_client
 from opik.message_processing.replay import replay_manager
+
+
+@pytest.fixture
+def stdlib(monkeypatch):
+    """Force the standard-library branch. Runs everywhere."""
+    monkeypatch.setattr(json_helpers, "_meteorjson", None)
+
+
+@pytest.fixture
+def accelerated(monkeypatch):
+    """Force the meteorjson branch, skipping where there is none to force."""
+    meteorjson = pytest.importorskip("meteorjson")
+    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
 
 
 @pytest.fixture(autouse=True)

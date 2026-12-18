@@ -28,7 +28,7 @@ import datetime
 import enum
 import json
 import uuid
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Optional
 
 try:
     import meteorjson as _meteorjson
@@ -146,6 +146,83 @@ def _replay_conversions(
     return restore(value)
 
 
+# meteorjson accepts 255 nested default calls and rejects the 256th.
+_MAX_DEFAULT_DEPTH = 255
+
+
+class _Encoder:
+    def __init__(self, default: Optional[Callable[[Any], Any]], sort_keys: bool):
+        self.default = default
+        self.sort_keys = sort_keys
+        self.options = _SORTED_OPTIONS if sort_keys else _BASE_OPTIONS
+        self.needs_normalization = False
+
+    def convert(self, item: Any, depth: int) -> bytes:
+        if self.default is None:
+            raise TypeError(
+                f"Object of type {type(item).__name__} is not JSON serializable"
+            )
+        result = self.default(item)
+        # Follow same-type replacements without holding an encoder frame per call.
+        # Keep intermediate objects alive while later conversions run.
+        replacements: list[Any] = []
+        while depth < _MAX_DEFAULT_DEPTH and type(result) is type(item):
+            replacements.append(result)
+            depth += 1
+            result = self.default(result)
+        if depth >= _MAX_DEFAULT_DEPTH:
+            # The standard library takes over as meteorjson would refuse a deeper chain.
+            self.needs_normalization = True
+            return json.dumps(
+                result, default=self.default, sort_keys=self.sort_keys
+            ).encode("utf-8")
+        return self.encode(result, depth)
+
+    def encode(self, value: Any, depth: int = 0) -> bytes:
+        # Each nested encode can retry independently. Only replay its own conversions.
+        converted: dict[int, tuple[Any, list[bytes]]] = {}
+        raised_by_default: list[BaseException] = []
+
+        def guarded_default(item: Any) -> Any:
+            try:
+                encoded = self.convert(item, depth + 1)
+            except BaseException as exception:
+                # meteorjson reports both its own refusal and a failed default as
+                # TypeError, replacing the caller's exception with a generic message.
+                raised_by_default.append(exception)
+                raise
+            # Capture mutable results as bytes, once per occurrence. Hold the
+            # original too, so its identity cannot be reused during this encode.
+            identity = id(item)
+            if identity not in converted:
+                converted[identity] = (item, [])
+            converted[identity][1].append(encoded)
+            return _meteorjson.Fragment(encoded)
+
+        try:
+            return _meteorjson.dumps(
+                value, default=guarded_default, option=self.options
+            )
+        except TypeError:
+            if raised_by_default:
+                raise raised_by_default[0]
+            # meteorjson refuses integers outside -2**63 .. 2**64-1 before
+            # consulting default, so the stdlib must retry the whole value.
+            if depth or converted:
+                self.needs_normalization = True
+            if converted and self.default is not None:
+                snapshots = {
+                    key: list(reversed(results))
+                    for key, (_, results) in converted.items()
+                }
+                value = _replay_conversions(
+                    value, snapshots, self.sort_keys, self.default
+                )
+            return json.dumps(
+                value, default=self.default, sort_keys=self.sort_keys
+            ).encode("utf-8")
+
+
 def dumps(
     value: Any,
     *,
@@ -168,71 +245,9 @@ def dumps(
     if _meteorjson is None:
         return json.dumps(value, default=default, sort_keys=sort_keys).encode("utf-8")
 
-    options = _SORTED_OPTIONS if sort_keys else _BASE_OPTIONS
-    default_depth = 0
-    used_default = False
-
-    def encode(current: Any) -> bytes:
-        nonlocal used_default
-        converted: dict[int, tuple[Any, list[bytes]]] = {}
-        raised_by_default: List[BaseException] = []
-
-        def guarded_default(unencodable: Any) -> Any:
-            nonlocal default_depth, used_default
-            if default is None:
-                raise TypeError(
-                    f"Object of type {type(unencodable).__name__} is not JSON serializable"
-                )
-            identity = id(unencodable)
-            previous_depth = default_depth
-            default_depth += 1
-            try:
-                used_default = True
-                result = default(unencodable)
-                # A result of the same unsupported type goes back to default.
-                # Follow those links without holding an encoder frame per call.
-                # Keep the original handoff to stdlib after 255 conversions.
-                # Retain replacements for as long as the nested calls would.
-                replacements: list[Any] = []
-                while default_depth < 255 and type(result) is type(unencodable):
-                    replacements.append(result)
-                    default_depth += 1
-                    result = default(result)
-                if default_depth >= 255:
-                    encoded = json.dumps(
-                        result, default=default, sort_keys=sort_keys
-                    ).encode("utf-8")
-                else:
-                    encoded = encode(result)
-            except BaseException as exception:
-                raised_by_default.append(exception)
-                raise
-            finally:
-                default_depth = previous_depth
-            # Bytes capture mutable results with the encoder's own type dispatch.
-            # Retain the original to prevent identity reuse, and every occurrence.
-            if identity not in converted:
-                converted[identity] = (unencodable, [])
-            converted[identity][1].append(encoded)
-            return _meteorjson.Fragment(encoded)
-
-        try:
-            return _meteorjson.dumps(current, default=guarded_default, option=options)
-        except TypeError:
-            if raised_by_default:
-                raise raised_by_default[0]
-            snapshots = {
-                key: list(reversed(results)) for key, (_, results) in converted.items()
-            }
-            replayed = current
-            if snapshots and default is not None:
-                replayed = _replay_conversions(current, snapshots, sort_keys, default)
-            return json.dumps(replayed, default=default, sort_keys=sort_keys).encode(
-                "utf-8"
-            )
-
-    encoded = encode(value)
-    if not used_default:
+    encoder = _Encoder(default, sort_keys)
+    encoded = encoder.encode(value)
+    if not encoder.needs_normalization:
         return encoded
 
     # A fragment can contain a stdlib fallback (e.g. a large integer). Encode the
@@ -240,7 +255,7 @@ def dumps(
     # typed dataset items and their stored form keep the same content hash.
     normalized = json.loads(encoded)
     try:
-        return _meteorjson.dumps(normalized, option=options)
+        return _meteorjson.dumps(normalized, option=encoder.options)
     except TypeError:
         return json.dumps(normalized, sort_keys=sort_keys).encode("utf-8")
 
