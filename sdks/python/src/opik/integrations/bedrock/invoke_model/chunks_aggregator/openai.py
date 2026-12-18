@@ -25,10 +25,15 @@ def _apply_tool_call_delta(
         return
 
     index = fragment.get("index")
-    if isinstance(index, bool) or not isinstance(index, int):
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
         return
 
     function = fragment.get("function")
+    name = function.get("name") if isinstance(function, dict) else None
+    arguments = function.get("arguments") if isinstance(function, dict) else None
+    usable_values = (fragment.get("id"), fragment.get("type"), name, arguments)
+    if not any(isinstance(value, str) and value for value in usable_values):
+        return
 
     tool_call = tool_calls.setdefault(
         index,
@@ -43,10 +48,8 @@ def _apply_tool_call_delta(
         if tool_call[key] is None and isinstance(value, str) and value:
             tool_call[key] = value
     if isinstance(function, dict):
-        name = function.get("name")
         if tool_call["function"]["name"] is None and isinstance(name, str) and name:
             tool_call["function"]["name"] = name
-        arguments = function.get("arguments")
         if isinstance(arguments, str):
             tool_call["function"]["arguments"] += arguments
 

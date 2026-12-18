@@ -489,3 +489,71 @@ def test_aggregate_chunks__malformed_tool_call_fragments__skipped_without_raisin
         ],
     }
     assert response.usage == {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
+
+
+def test_aggregate_chunks__negative_tool_call_index__fragment_skipped() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": -1,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":"Paris"}',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+
+
+def test_aggregate_chunks__fieldless_tool_call_fragment__entry_not_created() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {"tool_calls": [{"index": 0}]},
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
