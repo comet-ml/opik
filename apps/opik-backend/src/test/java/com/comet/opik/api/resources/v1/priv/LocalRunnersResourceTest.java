@@ -1592,9 +1592,8 @@ class LocalRunnersResourceTest {
             assertThat(page.content()).extracting(LocalRunner::id).containsExactly(endpointRunnerId);
             assertThat(page.total()).isEqualTo(1);
 
-            // The scheduled reaper may remove the runner first: then GET is 404, and heartbeat is still 410.
             try (var response = runnersClient.callGetRunner(connectRunnerId, ctx.apiKey, ctx.workspace)) {
-                assertThat(response.getStatus()).isIn(404, 410);
+                assertThat(response.getStatus()).isEqualTo(404);
             }
             try (var response = runnersClient.callHeartbeat(connectRunnerId, ctx.apiKey, ctx.workspace)) {
                 assertThat(response.getStatus()).isEqualTo(410);

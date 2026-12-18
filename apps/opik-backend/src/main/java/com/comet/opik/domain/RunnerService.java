@@ -218,12 +218,9 @@ class RunnerServiceImpl implements RunnerService {
     public LocalRunner getRunner(@NonNull String workspaceId, @NonNull String userName, @NonNull UUID runnerId) {
         validateRunnerOwnership(runnerId, workspaceId, userName);
         LocalRunner runner = loadRunner(runnerId, workspaceId);
-        if (runner == null) {
+        // A connect runner is hidden here too while Opik Connect is off, as in the list.
+        if (runner == null || (runner.type() == RunnerType.CONNECT && !featureFlags.isOpikConnectEnabled())) {
             throw new NotFoundException("Runner not found: " + runnerId);
-        }
-        if (runner.type() == RunnerType.CONNECT) {
-            // 410 ends the CLI's wait for a pairing that can no longer complete; it retries 404 until the TTL.
-            featureFlags.checkOpikConnectEnabled(Response.Status.GONE);
         }
         return runner;
     }
