@@ -4,6 +4,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 import java.util.Set;
@@ -99,6 +101,26 @@ class MustacheParserTest {
         Set<String> variables = mustacheParser.extractVariables("");
 
         assertThat(variables).isEmpty();
+    }
+
+    @Nested
+    @DisplayName("templates are self-contained")
+    class SelfContainedTemplates {
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "Hello {{> banner.txt}} {{name}}",
+                "Hello {{< banner.txt}}{{/banner.txt}} {{name}}",
+                "{{=<% %>=}}Hello <%> banner.txt%> <%name%>"})
+        @DisplayName("should reject templates that include other templates")
+        void shouldRejectTemplatesThatIncludeOtherTemplates(String template) {
+            Map<String, Object> context = Map.of("name", "John");
+
+            assertThatThrownBy(() -> mustacheParser.render(template, context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Invalid Mustache template");
+            assertThat(mustacheParser.extractVariables(template)).isEmpty();
+        }
     }
 
     @Nested
