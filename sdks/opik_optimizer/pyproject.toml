@@ -126,6 +126,7 @@ module = [
     "opik.*",
     "deap.*",
     "litellm.*",
+    "httpx.*",
     "rich.*",
     "pydantic.*",
     "optuna.*",
