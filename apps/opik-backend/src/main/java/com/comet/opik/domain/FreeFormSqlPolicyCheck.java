@@ -67,8 +67,8 @@ class FreeFormSqlPolicyCheck {
         return entries.stream()
                 .filter(entry -> !entry.workspaceId().equals(workspaceId) || !entry.projectId().equals(projectId))
                 .findFirst()
-                .map(entry -> "%s ran with workspace '%s' and project '%s', expected workspace '%s' and project '%s'"
-                        .formatted(entry.initial() ? "the query" : "a shard read", entry.workspaceId(),
+                .map(entry -> "entry '%s', workspace '%s', project '%s', expected workspace '%s', expected project '%s'"
+                        .formatted(entry.initial() ? "query" : "shard read", entry.workspaceId(),
                                 entry.projectId(), workspaceId, projectId));
     }
 

@@ -166,27 +166,27 @@ class FreeFormSqlPolicyCheckTest {
     static Stream<Arguments> scopeMismatches() {
         String other = UUID.randomUUID().toString();
         return Stream.of(
-                arguments("another workspace", PROJECT, List.of(scoped(true, other, PROJECT)), "the query", other,
+                arguments("another workspace", PROJECT, List.of(scoped(true, other, PROJECT)), "query", other,
                         PROJECT),
-                arguments("another project", PROJECT, List.of(scoped(true, WORKSPACE, other)), "the query",
+                arguments("another project", PROJECT, List.of(scoped(true, WORKSPACE, other)), "query",
                         WORKSPACE, other),
                 arguments("every project when one was requested", PROJECT,
-                        List.of(scoped(true, WORKSPACE, ALL_PROJECTS)), "the query", WORKSPACE, ALL_PROJECTS),
+                        List.of(scoped(true, WORKSPACE, ALL_PROJECTS)), "query", WORKSPACE, ALL_PROJECTS),
                 arguments("one project when every project was requested", ALL_PROJECTS,
-                        List.of(scoped(true, WORKSPACE, PROJECT)), "the query", WORKSPACE, PROJECT),
-                arguments("no scope logged", PROJECT, List.of(scoped(true, "", "")), "the query", "", ""),
+                        List.of(scoped(true, WORKSPACE, PROJECT)), "query", WORKSPACE, PROJECT),
+                arguments("no scope logged", PROJECT, List.of(scoped(true, "", "")), "query", "", ""),
                 arguments("a shard read in another workspace than the query's", PROJECT,
-                        List.of(scoped(true, WORKSPACE, PROJECT), scoped(false, other, PROJECT)), "a shard read",
+                        List.of(scoped(true, WORKSPACE, PROJECT), scoped(false, other, PROJECT)), "shard read",
                         other, PROJECT));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
-    @DisplayName("an entry that ran with any other scope is a mismatch, naming what ran and what was expected")
+    @DisplayName("an entry that ran with any other scope is a mismatch, naming the entry, its scope and the expected one")
     void scopeMismatches(String name, String projectId, List<FreeFormSqlQueryLogEntry> entries, String ran,
             String ranWorkspace, String ranProject) {
         assertThat(FreeFormSqlPolicyCheck.scopeMismatch(WORKSPACE, projectId, entries))
-                .contains("%s ran with workspace '%s' and project '%s', expected workspace '%s' and project '%s'"
+                .contains("entry '%s', workspace '%s', project '%s', expected workspace '%s', expected project '%s'"
                         .formatted(ran, ranWorkspace, ranProject, WORKSPACE, projectId));
     }
 

@@ -42,6 +42,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -113,11 +115,15 @@ class FreeFormSqlQueryServiceTest {
 
     private void givenQueryLog(String user, List<String> tables, List<String> policies) {
         // Stubbed for the account the query runs as only; checksTheExecutedQuery pins the query id.
-        when(queryLogReader.entries(anyString(), eq(user)))
-                .thenAnswer(invocation -> CompletableFuture.completedFuture(List.of(
-                        FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
-                                .policyCoveredTables(policies).workspaceId(executedWith(1))
-                                .projectId(executedWith(2)).build())));
+        doAnswer(invocation -> CompletableFuture.completedFuture(List.of(
+                logEntry(user, tables, policies, executedWith(1), executedWith(2)))))
+                .when(queryLogReader).entries(anyString(), eq(user));
+    }
+
+    private static FreeFormSqlQueryLogEntry logEntry(String user, List<String> tables, List<String> policies,
+            String workspaceId, String projectId) {
+        return FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
+                .policyCoveredTables(policies).workspaceId(workspaceId).projectId(projectId).build();
     }
 
     /** An argument of the query's execution: its log entry reports the scope it was executed with. */
@@ -129,11 +135,9 @@ class FreeFormSqlQueryServiceTest {
 
     /** The query's log entry, under its policy, reports that it ran with the given scope. */
     private void givenQueryRanWith(String workspaceId, String projectId) {
-        when(queryLogReader.entries(anyString(), eq(STANDARD_USER)))
-                .thenReturn(CompletableFuture.completedFuture(List.of(
-                        FreeFormSqlQueryLogEntry.builder().initial(true).user(STANDARD_USER)
-                                .tables(List.of("opik.traces")).policyCoveredTables(List.of("opik.traces"))
-                                .workspaceId(workspaceId).projectId(projectId).build())));
+        doReturn(CompletableFuture.completedFuture(List.of(logEntry(STANDARD_USER, List.of("opik.traces"),
+                List.of("opik.traces"), workspaceId, projectId))))
+                .when(queryLogReader).entries(anyString(), eq(STANDARD_USER));
     }
 
     private static DatabaseAnalyticsReadOnlyFreeFormSqlConfig account(String user) {
@@ -236,7 +240,7 @@ class FreeFormSqlQueryServiceTest {
                 .thenReturn(CompletableFuture.completedFuture(List.of("QUERY id: 0", "  JOIN TREE",
                         "    QUERY id: 3, alias: __table1, is_subquery: 1", "      JOIN TREE",
                         "        TABLE id: 5, table_name: opik.traces",
-                        "      SETTINGS SQL_workspace_id=" + UUID.randomUUID())));
+                        "      SETTINGS SQL_workspace_id=%s".formatted(UUID.randomUUID()))));
 
         assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
                 .cause().satisfies(error -> {

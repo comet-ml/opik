@@ -407,21 +407,21 @@ public class FreeFormSqlQueryService {
         String user = users.get(account);
         return freeFormSqlQueryDAO.explainPlan(account, workspaceId, projectScope, query)
                 .thenCompose(plan -> queryLogReader.entries(queryId, user)
-                        .thenApply(entries -> checkEntries(account, workspaceId, projectScope, queryId, entries,
-                                plan, subqueryReads)));
+                        .thenApply(entries -> checkEntries(account, user, workspaceId, projectScope, queryId,
+                                entries, plan, subqueryReads)));
     }
 
-    private CheckOutcome checkEntries(FreeFormSqlAccount account, String workspaceId, String projectScope,
-            String queryId, List<FreeFormSqlQueryLogEntry> entries, String plan,
+    private CheckOutcome checkEntries(FreeFormSqlAccount account, String user, String workspaceId,
+            String projectScope, String queryId, List<FreeFormSqlQueryLogEntry> entries, String plan,
             FreeFormSqlSubqueries.SubqueryReads subqueryReads) {
         var scopeMismatch = FreeFormSqlPolicyCheck.scopeMismatch(workspaceId, projectScope, entries);
         if (scopeMismatch.isPresent()) {
             // As loud as a missing policy: the query was bounded to a scope other than the caller's.
-            log.error("Free-form SQL post-run policy check found 'scope_mismatch' for account '{}', query '{}': {}",
+            log.error("Free-form SQL post-run policy check found 'scope_mismatch', account '{}', query '{}', {}",
                     account, queryId, scopeMismatch.get());
             return CheckOutcome.SCOPE_MISMATCH;
         }
-        return FreeFormSqlPolicyCheck.violation(database, users.get(account), entries, plan, subqueryReads)
+        return FreeFormSqlPolicyCheck.violation(database, user, entries, plan, subqueryReads)
                 .map(found -> {
                     // Not the query's fault: a row policy did not apply where it should. Loud on purpose. The query
                     // text is left out: it is the caller's, and the id finds it in query_log.
