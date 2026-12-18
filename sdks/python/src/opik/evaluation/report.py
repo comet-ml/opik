@@ -46,6 +46,8 @@ def display_experiment_results(
     total_time: float,
     test_results: List[test_result.TestResult],
     experiment_scores: Optional[List[score_result.ScoreResult]] = None,
+    *,
+    resumed: bool = False,
 ) -> None:
     average_scores, failed_scores = _compute_average_scores(test_results)
     nb_runs = len(test_results)
@@ -58,7 +60,8 @@ def display_experiment_results(
     }
     nb_items = len(unique_item_ids) if unique_item_ids else nb_runs
 
-    time_text = text.Text(f"Total time:        {_format_time(total_time)}")
+    duration_label = "Resume time:" if resumed else "Total time:"
+    time_text = text.Text(f"{duration_label:19}{_format_time(total_time)}")
     time_text.stylize("bold", 0, 18)
     time_text = align.Align.left(time_text)
 
