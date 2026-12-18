@@ -9,6 +9,7 @@ import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.ParamResolver;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
+import com.comet.opik.domain.template.MustacheParser;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FreeModelConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -175,6 +176,7 @@ class WireBodyTableTest {
 
         var config = TestConfigUtils.loadConfigTest();
         EncryptionUtils.setConfig(config);
+        MustacheParser.setConfig(config.getTemplates());
         var registryConfig = config.getLlmModelRegistry();
         registryConfig.setDefaultResource("wire-body/llm-models.yaml");
 

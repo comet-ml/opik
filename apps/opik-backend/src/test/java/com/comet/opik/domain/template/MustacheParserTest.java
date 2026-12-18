@@ -1,5 +1,6 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.infrastructure.TemplateConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -20,10 +21,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("MustacheParser Test")
 class MustacheParserTest {
 
+    private static final int MAX_RENDERED_CHARS = 1_000_000;
+
     private MustacheParser mustacheParser;
 
     @BeforeEach
     void setUp() {
+        MustacheParser.setConfig(TemplateConfig.builder().maxRenderedChars(MAX_RENDERED_CHARS).build());
         mustacheParser = new MustacheParser();
     }
 
@@ -182,6 +186,52 @@ class MustacheParserTest {
             String result = mustacheParser.render(template, context);
 
             assertThat(result).isEqualTo("a;b;x,y,nonemissingblankon John");
+        }
+    }
+
+    @Nested
+    @DisplayName("render limits")
+    class RenderLimits {
+
+        @Test
+        @DisplayName("should reject a template whose name selects the included template at render time")
+        void shouldRejectDynamicInclude() {
+            Map<String, Object> context = Map.of("name", "banner.txt");
+
+            assertThatThrownBy(() -> mustacheParser.render("Hello {{>*name}}", context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Invalid Mustache template");
+        }
+
+        @Test
+        @DisplayName("should render output up to the limit")
+        void shouldRenderOutputUpToLimit() {
+            var value = "A".repeat(MAX_RENDERED_CHARS / 2);
+
+            var actual = mustacheParser.render("{{x}}{{x}}", Map.of("x", value));
+
+            assertThat(actual).isEqualTo(value + value);
+        }
+
+        @Test
+        @DisplayName("should reject output over the limit")
+        void shouldRejectOutputOverLimit() {
+            var value = "A".repeat(MAX_RENDERED_CHARS / 2);
+
+            assertThatThrownBy(() -> mustacheParser.render("{{x}}{{x}}!", Map.of("x", value)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+        }
+
+        @Test
+        @DisplayName("should reject templates nested too deeply")
+        void shouldRejectTemplatesNestedTooDeeply() {
+            var template = "{{#a}}".repeat(20_000) + "{{/a}}".repeat(20_000);
+
+            assertThatThrownBy(() -> mustacheParser.render(template, Map.of("a", "1")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Invalid Mustache template");
+            assertThat(mustacheParser.extractVariables(template)).isEmpty();
         }
     }
 

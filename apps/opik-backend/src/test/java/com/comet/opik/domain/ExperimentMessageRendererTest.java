@@ -1,5 +1,6 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.LlmProvider;
@@ -41,6 +42,7 @@ class ExperimentMessageRendererTest {
 
     @BeforeEach
     void setUp() {
+        MustacheParser.setConfig(TestConfigUtils.loadConfigTest().getTemplates());
         llmProviderFactory = Mockito.mock(LlmProviderFactory.class);
         renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory);
     }

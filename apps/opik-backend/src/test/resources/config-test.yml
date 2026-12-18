@@ -699,6 +699,13 @@ optimizerJobCredential:
   # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: ""
 
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Largest rendered template, in characters. A render that would exceed it fails, which bounds the
+  # memory one render can take. 4,000,000 characters is about a million tokens, more than any model's context window.
+  maxRenderedChars: 4000000
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
