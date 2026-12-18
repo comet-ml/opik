@@ -1153,6 +1153,9 @@ navigation:
           - page: LLM model registry
             path: ./docs-v2/self-host/configure/llm-model-registry.mdx
             slug: llm-model-registry
+          - page: MCP server
+            path: ./docs-v2/self-host/configure/mcp-server.mdx
+            slug: mcp-server
           - page: MCP OAuth
             path: ./docs-v2/self-host/configure/mcp-oauth.mdx
             slug: mcp-oauth

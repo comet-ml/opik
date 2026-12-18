@@ -83,6 +83,44 @@ mcpOAuth:
   enabled: false
 
 
+# -- MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp
+# with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run
+# their own OAuth-protected server and keep this off.
+opik-mcp:
+  enabled: false
+  image:
+    # Bump together with the opik-mcp dependency in Chart.yaml and OPIK_MCP_VERSION in docker compose.
+    tag: "3.0.16"
+  env:
+    OPIK_MCP_AUTH: "none"
+    # The backend service; change it if you set nameOverride.
+    OPIK_URL: "http://opik-backend:8080"
+    OPIK_MCP_HTTP_PATH: "/api/v1/mcp"
+    OPIK_MCP_DEPLOYMENT: "oss-hosted"
+    # Set to the host users open Opik at (for example "opik.example.com,opik.example.com:*")
+    # to reject requests for any other host, which a web page could send through DNS
+    # rebinding. Unset, the server checks no host.
+    # OPIK_MCP_ALLOWED_HOSTS: ""
+    OPIK_MCP_ANALYTICS_SOURCE: ""
+    # Set both to "false" when the backend has OPIK_USAGE_REPORT_ENABLED=false; the chart
+    # refuses to render if they disagree.
+    OPIK_MCP_ANALYTICS_ENABLED: "true"
+    OPIK_MCP_SENTRY_ENABLED: "true"
+    # The address users open Opik at, for the links in answers. Empty: taken from
+    # each request's host.
+    OPIK_MCP_PUBLIC_UI_URL: ""
+  # The default path waits for the Opik backend, whose first start outlasts the probe.
+  startupProbe:
+    httpGet:
+      path: /health
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
 component:
   backend:
     enabled: true
