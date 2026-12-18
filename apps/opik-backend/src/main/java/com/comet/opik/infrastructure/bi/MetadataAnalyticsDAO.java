@@ -44,6 +44,7 @@ class MetadataAnalyticsDAOImpl implements MetadataAnalyticsDAO {
             <if(daily)>
             WHERE last_updated_at BETWEEN toDateTime64(toStartOfDay(yesterday()), 9) AND toDateTime64(toStartOfDay(NOW64()) - INTERVAL 1 NANOSECOND, 9)
             <endif>
+            SETTINGS max_execution_time = 0
             ;
             """;
 

@@ -6,6 +6,7 @@ import io.dropwizard.util.Duration;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -35,6 +36,9 @@ public class DatabaseAnalyticsFactory {
     private static final String ASYNC_INSERT_BUSY_TIMEOUT_MIN_MS = "async_insert_busy_timeout_min_ms";
     private static final String ASYNC_INSERT_MAX_DATA_SIZE = "async_insert_max_data_size";
     private static final String HTTP_HEADERS_PROGRESS_INTERVAL_MS = "http_headers_progress_interval_ms";
+    private static final String MAX_EXECUTION_TIME = "max_execution_time";
+    // The driver's 100-header cap is reached after this many progress intervals; see httpHeadersProgressIntervalMs.
+    private static final long PROGRESS_HEADER_BUDGET_INTERVALS = 90;
     // Shared by the @Min bound and the range check in r2dbcOnlyServerSettings(), so the two cannot disagree.
     private static final int MIN_PROGRESS_HEADER_CADENCE_MS = 1;
     private static final String KEY_VALUE_FORMAT = "%s=%s";
@@ -107,6 +111,15 @@ public class DatabaseAnalyticsFactory {
      */
     private @Min(MIN_PROGRESS_HEADER_CADENCE_MS) @Max(10_000) int httpHeadersProgressIntervalMs;
 
+    /**
+     * Time limit for every statement of {@link #build()}, sent as {@code max_execution_time} rounded up to whole
+     * seconds; {@code 0s} sends nothing and leaves the ClickHouse user's or server's limit. Cancelling a request does
+     * not stop its query, since the driver keeps its HTTP request open, so this is what stops a read the proxy in front
+     * of the backend has given up on. A statement with its own {@code max_execution_time} in {@code SETTINGS} overrides
+     * it, which is how the reads that run long by design keep their own limit.
+     */
+    private @NotNull Duration maxExecutionTime;
+
     private Duration healthCheckTimeout = Duration.seconds(1);
 
     // Optional socket timeout, applied in buildClient() only when set (null = library default of 0/no timeout).
@@ -136,6 +149,19 @@ public class DatabaseAnalyticsFactory {
      * storage (OSS Docker); on only once the {@code cold_s3} S3 disk is activated.
      */
     private boolean coldStorageDiskHealthCheckEnabled;
+
+    /**
+     * A limit above the progress-header budget would let a long query fail to parse before ClickHouse stops it, which
+     * reaches callers as a connectivity error instead of a timeout.
+     */
+    @AssertTrue(message = "databaseAnalytics.maxExecutionTime must not be above httpHeadersProgressIntervalMs x 90") public boolean isMaxExecutionTimeWithinProgressHeaderBudget() {
+        return maxExecutionTimeSeconds() * 1000 <= (long) httpHeadersProgressIntervalMs
+                * PROGRESS_HEADER_BUDGET_INTERVALS;
+    }
+
+    private long maxExecutionTimeSeconds() {
+        return maxExecutionTime == null ? 0 : Math.ceilDiv(maxExecutionTime.toMilliseconds(), 1000);
+    }
 
     public ConnectionFactory build() {
         var queryParametersOverrides = getQueryParametersOverrides(queryParameters, r2dbcOnlyServerSettings());
@@ -247,7 +273,8 @@ public class DatabaseAnalyticsFactory {
     }
 
     /**
-     * Settings applied to {@link #build()} only. The progress-header guard belongs here rather than in
+     * Settings applied to {@link #build()} only. The time limit is here because the v2 client carries bulk inserts and
+     * the read-only factory's user may not change it per query. The progress-header guard belongs here rather than in
      * {@link #configurableServerSettings()} for two independent reasons: the defect it guards is clickhouse-r2dbc's
      * alone — the v2 client never sets {@code send_progress_in_http_headers} — and
      * {@code DatabaseAnalyticsModule#buildReadOnlyClient} builds a bare factory for a user running under
@@ -261,9 +288,15 @@ public class DatabaseAnalyticsFactory {
      * settings profile, and an unconfigured factory has no business speaking for one.
      */
     private Map<String, String> r2dbcOnlyServerSettings() {
-        return httpHeadersProgressIntervalMs < MIN_PROGRESS_HEADER_CADENCE_MS
-                ? Map.of()
-                : Map.of(HTTP_HEADERS_PROGRESS_INTERVAL_MS, String.valueOf(httpHeadersProgressIntervalMs));
+        var settings = new LinkedHashMap<String, String>();
+        if (httpHeadersProgressIntervalMs >= MIN_PROGRESS_HEADER_CADENCE_MS) {
+            settings.put(HTTP_HEADERS_PROGRESS_INTERVAL_MS, String.valueOf(httpHeadersProgressIntervalMs));
+        }
+        // ClickHouse reads an explicit 0 as unlimited, overriding the user's or server's own limit.
+        if (maxExecutionTimeSeconds() > 0) {
+            settings.put(MAX_EXECUTION_TIME, String.valueOf(maxExecutionTimeSeconds()));
+        }
+        return settings;
     }
 
     private String serialize(Map<String, String> driverOptions, Map<String, String> serverSettings) {

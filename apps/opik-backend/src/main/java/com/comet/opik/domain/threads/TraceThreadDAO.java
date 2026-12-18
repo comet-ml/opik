@@ -249,7 +249,7 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             GROUP BY tt.workspace_id, tt.project_id
             ORDER BY min(tt.latest_updated_at)
             LIMIT :limit
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             """;
 
     private static final String OPEN_CLOSURE_THREADS_SQL = """

@@ -254,3 +254,35 @@ tests:
       - equal:
           path: data.REDIS_URL
           value: redis://:a%20b%2Bc%40d@opik-redis-master:6379/ # betterleaks:allow — fake test password
+
+  - it: the backend's ClickHouse time limit follows nginx's proxy_read_timeout, 60s by default
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.ANALYTICS_DB_MAX_EXECUTION_TIME
+          value: 60s
+
+  - it: a bare-number proxy_read_timeout is given seconds for the backend
+    set:
+      component.frontend.upstreamConfig.proxy_read_timeout: 90
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.ANALYTICS_DB_MAX_EXECUTION_TIME
+          value: 90s
+
+  - it: an explicit backend env value wins over the proxy timeout
+    set:
+      component.frontend.upstreamConfig.proxy_read_timeout: 2m
+      component.backend.env.ANALYTICS_DB_MAX_EXECUTION_TIME: 0s
+    documentSelector:
+      path: metadata.name
+      value: opik-backend
+    asserts:
+      - equal:
+          path: data.ANALYTICS_DB_MAX_EXECUTION_TIME
+          value: 0s

@@ -358,7 +358,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                 ) AS duration_percentiles,
                 count(DISTINCT id) as trace_count
             FROM traces_data
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -422,7 +422,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                     )
                 ) AS usage_total_tokens_percentiles
             FROM spans_agg
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -498,7 +498,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                 :experiment_id as experiment_id,
                 (SELECT mapFromArrays(groupArray(name), groupArray(percentiles)) FROM feedback_percentiles) AS feedback_scores_percentiles,
                 (SELECT mapFromArrays(groupArray(name), groupArray(avg_value)) FROM feedback_avg) AS feedback_scores_avg
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -573,7 +573,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
                 sumIf(item_passed, has_assertions) AS passed_count,
                 countIf(has_assertions) AS total_count
             FROM items
-            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -609,7 +609,7 @@ class ExperimentAggregatesDAOImpl implements ExperimentAggregatesDAO {
             SELECT
                 :experiment_id as experiment_id,
                 (SELECT mapFromArrays(groupArray(name), groupArray(avg_value)) FROM assertion_avg) AS assertion_scores_avg
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 

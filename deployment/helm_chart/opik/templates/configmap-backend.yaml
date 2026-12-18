@@ -47,9 +47,17 @@ data:
   {{- $da := $.Values.databaseAnalytics }}
   {{- $dm := $.Values.databaseAnalyticsDataModel }}
   {{- $pm := $.Values.partitionMetrics }}
+  {{- /* The backend stops a ClickHouse read after the frontend nginx's proxy_read_timeout (nginx's own
+         default 60s when unset), so a read nginx gave up on does not keep running. A bare number is seconds
+         in nginx and is given its unit for the backend. */}}
+  {{- $proxyReadTimeout := toString (dig "proxy_read_timeout" "60" ($.Values.component.frontend.upstreamConfig | default dict)) }}
+  {{- if regexMatch "^[0-9]+$" $proxyReadTimeout }}
+  {{- $proxyReadTimeout = printf "%ss" $proxyReadTimeout }}
+  {{- end }}
   {{- range $k, $v := dict
         "ANALYTICS_DB_CLUSTER_HEALTH_CHECK_ENABLED" $.Values.clickhouse.sharding.enabled
         "ANALYTICS_DB_COLD_STORAGE_DISK_HEALTH_CHECK_ENABLED" $da.coldStorageDiskHealthCheckEnabled
+        "ANALYTICS_DB_MAX_EXECUTION_TIME" $proxyReadTimeout
         "UUID_VALIDATION_ENABLED" $da.uuidV7ValidationEnabled
         "UUID_VALIDATION_AUDIT_ONLY" $da.uuidV7ValidationAuditOnly
         "UUID_VALIDATION_WINDOW" $da.uuidV7ValidationWindow

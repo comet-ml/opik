@@ -102,6 +102,14 @@ databaseAnalytics:
   #   of range and fails startup rather than silently reinstating the bug - which is why the docker-compose passthrough
   #   carries the literal instead of ':-'.
   httpHeadersProgressIntervalMs: 3000
+  #  Default: 0s
+  #  Description: Time limit for every ClickHouse statement the backend runs through its main connection, sent as
+  #   max_execution_time and rounded up to whole seconds. 0s sends none, so the ClickHouse user's or server's limit
+  #   applies. Cancelling a request does not stop its query, so set this a little below the read timeout of the proxy
+  #   in front of the backend (nginx proxy_read_timeout), leaving room for the other queries of the same request.
+  #   Statements that run long by design set their own limit and are not affected. A query stopped by it answers 503
+  #   with Retry-After. Must not be above httpHeadersProgressIntervalMs x 90.
+  maxExecutionTime: 0s
   #  Default: 1s
   #  Description: Timeout for the ClickHouse health check query (e.g. 1s, 500ms, 2 minutes)
   healthCheckTimeout: 1s
@@ -1716,14 +1724,6 @@ agentConfig:
   # Default: 5000ms
   # Description: Duration of the distributed lock held during blueprint create/update operations
   blueprintLockDuration: 5000ms
-
-# Configuration for reading optimizations
-optimizations:
-  # Default: 0s (no limit sent; the one of the ClickHouse user or server applies)
-  # Description: ClickHouse max_execution_time of the optimizations list query, whole seconds up to 4m. The query goes on
-  #   after the client or a proxy gives up on the request, so set it near the shortest proxy timeout in front of the
-  #   backend to stop queries nobody waits for
-  listMaxExecutionTime: 0s
 
 # Stalled Optimization Studio run reaper configuration
 optimizationStalledReaper:

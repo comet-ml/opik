@@ -1523,7 +1523,7 @@ public class SpanDAO {
                 AND trace_id >= :lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 
@@ -1555,7 +1555,7 @@ public class SpanDAO {
                 AND trace_id >= :min_lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 
@@ -1567,7 +1567,7 @@ public class SpanDAO {
             WHERE workspace_id IN :workspace_ids
             AND trace_id >= :lower_bound
             AND trace_id \\< :cutoff_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -1581,7 +1581,7 @@ public class SpanDAO {
             WHERE workspace_id = :workspace_id
             AND trace_id >= :lower_bound
             AND trace_id \\< :cutoff_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2032,7 +2032,7 @@ public class SpanDAO {
              FROM spans
              WHERE created_at BETWEEN toStartOfDay(yesterday()) AND toStartOfDay(today())
              GROUP BY workspace_id, project_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2067,7 +2067,7 @@ public class SpanDAO {
              FROM spans
              WHERE created_at BETWEEN toStartOfDay(yesterday()) AND toStartOfDay(today())
              GROUP BY workspace_id, project_id, created_by
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
