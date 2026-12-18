@@ -756,9 +756,10 @@ jacksonConfig:
   #   so raising it well above the 100MB default means sizing the heap to match.
   maxStringLength: ${JACKSON_MAX_STRING_LENGTH:-104857600}
   # Default: 536870912 (512MB)
-  # Description: Maximum size of an entire JSON document (the whole decompressed batch). Unlike
-  #   maxStringLength (a single string value), this caps the whole document, catching an oversized
-  #   batch built from many small values. Must stay above maxStringLength.
+  # Description: Maximum size of an entire JSON document or OTLP protobuf body (the whole
+  #   decompressed batch). Unlike maxStringLength (a single string value), this caps the whole
+  #   document, catching an oversized batch built from many small values. Must stay above
+  #   maxStringLength.
   maxDocumentLength: ${JACKSON_MAX_DOCUMENT_LENGTH:-536870912}
   # Default: 536870912 (512MB)
   # Description: Maximum incoming request body size, checked against the Content-Length header and

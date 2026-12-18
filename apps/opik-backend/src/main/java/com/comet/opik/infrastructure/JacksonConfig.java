@@ -44,9 +44,9 @@ public class JacksonConfig {
     private int maxStringLength = StreamReadConstraints.DEFAULT_MAX_STRING_LEN;
 
     /**
-     * Maximum decompressed document size (whole batch), enforced mid-parse -> 413; catches a batch of many
-     * small values that {@link #maxStringLength} misses. {@code <= 0} = unlimited (hence the custom
-     * {@link #isMaxDocumentLengthValid()} instead of {@code @Min}/{@code @Max}).
+     * Maximum decompressed document size (whole batch) of a JSON or OTLP protobuf body, enforced mid-parse -> 413;
+     * catches a batch of many small values that {@link #maxStringLength} misses. {@code <= 0} = unlimited (hence
+     * the custom {@link #isMaxDocumentLengthValid()} instead of {@code @Min}/{@code @Max}).
      */
     @JsonProperty
     private long maxDocumentLength;
