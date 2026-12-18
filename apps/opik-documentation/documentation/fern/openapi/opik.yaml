@@ -24080,7 +24080,7 @@ components:
             $ref: "#/components/schemas/CustomModelPriceLine"
         unit_lines:
           type: array
-          description: What each custom rate added; absent when none applied
+          description: What each custom rate billed; absent when none applied
           items:
             $ref: "#/components/schemas/CustomModelPriceUnitLine"
         row_providers:
@@ -24110,13 +24110,17 @@ components:
           format: int64
         amount:
           type: integer
-          description: The amount the usage carries under the key
+          description: "The amount billed at the rate: the usage's count under the\
+            \ key, or for a built-in token slice the tokens split out of the input\
+            \ or output"
           format: int64
         cost:
           type: string
           description: "amount × rate ÷ rate_per, in USD"
-      description: What one of the organization's custom rates added on top of the
-        token cost
+      description: "What one of the organization's custom rates billed. A rate on\
+        \ a built-in token slice (audio_input_tokens, audio_output_tokens, reasoning_tokens)\
+        \ bills tokens the input or output already count, so its cost is part of the\
+        \ token cost; every other rate bills on top of it"
     CustomModelPriceResolveRequest:
       required:
       - model
