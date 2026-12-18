@@ -13,8 +13,9 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     """Abstract base class for anonymizing sensitive data in various data structures.
 
     This class provides a framework for recursively anonymizing text content within
-    nested data structures such as dictionaries, lists, and strings. Subclasses must
-    implement the anonymize_text() method to define the specific anonymization logic.
+    nested data structures such as dictionaries, lists, tuples, sets, and strings.
+    Subclasses must implement the anonymize_text() method to define the specific
+    anonymization logic.
     """
 
     def __init__(self, max_depth: int = 10):
@@ -90,5 +91,51 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                 )
                 for i, item in enumerate(data)
             ]
+        elif isinstance(data, tuple):
+            if hasattr(data, "_fields") and callable(
+                getattr(type(data), "_make", None)
+            ):
+                return type(data)._make(  # type: ignore[attr-defined]
+                    self._recursive_anonymize(
+                        item,
+                        depth + 1,
+                        field_name=f"{field_name}.{name}",
+                        _depth_warning=_depth_warning,
+                        **kwargs,
+                    )
+                    for name, item in zip(data._fields, data)  # type: ignore[attr-defined]
+                )
+            return tuple(
+                self._recursive_anonymize(
+                    item,
+                    depth + 1,
+                    field_name=f"{field_name}.{i}",
+                    _depth_warning=_depth_warning,
+                    **kwargs,
+                )
+                for i, item in enumerate(data)
+            )
+        elif isinstance(data, set):
+            return {
+                self._recursive_anonymize(
+                    item,
+                    depth + 1,
+                    field_name=f"{field_name}.{i}",
+                    _depth_warning=_depth_warning,
+                    **kwargs,
+                )
+                for i, item in enumerate(data)
+            }
+        elif isinstance(data, frozenset):
+            return frozenset(
+                self._recursive_anonymize(
+                    item,
+                    depth + 1,
+                    field_name=f"{field_name}.{i}",
+                    _depth_warning=_depth_warning,
+                    **kwargs,
+                )
+                for i, item in enumerate(data)
+            )
         else:
             return data
