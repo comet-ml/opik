@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.v1.events.tools.StringTruncator;
 import com.comet.opik.domain.evaluators.python.PythonScoreResult;
 import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest;
 import com.comet.opik.domain.llm.structuredoutput.StructuredOutputStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.llm.MediaContentUtils;
 import com.comet.opik.infrastructure.log.LogContextAware;
 import com.comet.opik.utils.JsonUtils;
@@ -122,22 +123,22 @@ public class OnlineScoringEngine {
      */
     public static ChatRequest prepareLlmRequest(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace,
-            StructuredOutputStrategy structuredOutputStrategy, @NonNull List<Span> spans) {
-        return prepareLlmRequest(evaluatorCode, trace, structuredOutputStrategy, PromptType.MUSTACHE, spans);
+            StructuredOutputStrategy structuredOutputStrategy, @NonNull List<Span> spans, RenderBudget budget) {
+        return prepareLlmRequest(evaluatorCode, trace, structuredOutputStrategy, PromptType.MUSTACHE, spans, budget);
     }
 
     public static ChatRequest prepareLlmRequest(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace,
             StructuredOutputStrategy structuredOutputStrategy, @NonNull PromptType promptType,
-            @NonNull List<Span> spans) {
-        return prepareLlmRequest(evaluatorCode, trace, structuredOutputStrategy, promptType, spans, null);
+            @NonNull List<Span> spans, RenderBudget budget) {
+        return prepareLlmRequest(evaluatorCode, trace, structuredOutputStrategy, promptType, spans, null, budget);
     }
 
     public static ChatRequest prepareLlmRequest(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace,
             StructuredOutputStrategy structuredOutputStrategy, @NonNull PromptType promptType,
-            @NonNull List<Span> spans, String traceStructureJson) {
-        var renderedMessages = renderTraceMessages(evaluatorCode, trace, promptType, spans, traceStructureJson);
+            @NonNull List<Span> spans, String traceStructureJson, RenderBudget budget) {
+        var renderedMessages = renderTraceMessages(evaluatorCode, trace, promptType, spans, traceStructureJson, budget);
         return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
     }
 
@@ -148,17 +149,17 @@ public class OnlineScoringEngine {
      */
     public static List<ChatMessage> renderTraceMessages(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace, @NonNull PromptType promptType,
-            @NonNull List<Span> spans, String traceStructureJson) {
+            @NonNull List<Span> spans, String traceStructureJson, RenderBudget budget) {
         Map<String, String> replacements = toReplacements(evaluatorCode.variables(), trace);
         injectSpansIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), promptType, spans);
         injectTraceIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), promptType, traceStructureJson);
-        return renderMessagesWithReplacements(evaluatorCode.messages(), replacements, promptType);
+        return renderMessagesWithReplacements(evaluatorCode.messages(), replacements, promptType, budget);
     }
 
     /**
-     * Variant of {@link #prepareLlmRequest(LlmAsJudgeCode, Trace, StructuredOutputStrategy, PromptType, List)}
+     * Variant of {@link #prepareLlmRequest(LlmAsJudgeCode, Trace, StructuredOutputStrategy, PromptType, List, budget)}
      * that caps sentinel variable substitutions (e.g. {@code {{spans}}}) at {@code maxReplacementChars}
      * while leaving user-mapped variables (e.g. {@code output}, {@code expected_output}) uncapped.
      *
@@ -170,16 +171,29 @@ public class OnlineScoringEngine {
     public static ChatRequest prepareLlmRequest(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace,
             StructuredOutputStrategy structuredOutputStrategy, @NonNull PromptType promptType,
-            int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans) {
+            int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans, RenderBudget budget) {
         return prepareLlmRequest(evaluatorCode, trace, structuredOutputStrategy, promptType,
-                maxReplacementChars, drillDownHint, spans, null);
+                maxReplacementChars, drillDownHint, spans, null, budget);
     }
 
     public static ChatRequest prepareLlmRequest(
             @NonNull LlmAsJudgeCode evaluatorCode, Trace trace,
             StructuredOutputStrategy structuredOutputStrategy, @NonNull PromptType promptType,
             int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans,
-            String traceStructureJson) {
+            String traceStructureJson, RenderBudget budget) {
+        return buildChatRequest(renderCappedTraceMessages(evaluatorCode, trace, promptType, maxReplacementChars,
+                drillDownHint, spans, traceStructureJson, budget), evaluatorCode.schema(), structuredOutputStrategy);
+    }
+
+    /**
+     * Renders what {@link #prepareLlmRequest(LlmAsJudgeCode, Trace, StructuredOutputStrategy, PromptType, int, String,
+     * List, String, RenderBudget)} sends, so a caller that needs requests for several output strategies renders the
+     * messages once, within one budget.
+     */
+    public static List<ChatMessage> renderCappedTraceMessages(
+            @NonNull LlmAsJudgeCode evaluatorCode, Trace trace, @NonNull PromptType promptType,
+            int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans,
+            String traceStructureJson, @NonNull RenderBudget budget) {
         Map<String, String> replacements = toReplacements(evaluatorCode.variables(), trace);
         injectSpansIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), promptType, spans);
@@ -188,8 +202,7 @@ public class OnlineScoringEngine {
         Set<String> userMappedKeys = userMappedVariableKeys(evaluatorCode.variables());
         Map<String, String> capped = capReplacements(replacements, maxReplacementChars,
                 drillDownHint, userMappedKeys);
-        var renderedMessages = renderMessagesWithReplacements(evaluatorCode.messages(), capped, promptType);
-        return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
+        return renderMessagesWithReplacements(evaluatorCode.messages(), capped, promptType, budget);
     }
 
     /**
@@ -416,13 +429,13 @@ public class OnlineScoringEngine {
     public static ChatRequest prepareSpanLlmRequest(
             @NonNull AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode evaluatorCode,
             @NonNull Span span,
-            @NonNull StructuredOutputStrategy structuredOutputStrategy) {
-        var renderedMessages = renderMessages(evaluatorCode.messages(), evaluatorCode.variables(), span);
+            @NonNull StructuredOutputStrategy structuredOutputStrategy, RenderBudget budget) {
+        var renderedMessages = renderMessages(evaluatorCode.messages(), evaluatorCode.variables(), span, budget);
         return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
     }
 
     /**
-     * Tool-mode variant of {@link #prepareSpanLlmRequest(AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode, Span, StructuredOutputStrategy)}
+     * Tool-mode variant of {@link #prepareSpanLlmRequest(AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode, Span, StructuredOutputStrategy, budget)}
      * used by the span scorer's agentic-tools path: injects the pre-built {@code {{span}}} structure
      * (span id + the span's own attachment {@code file_name}s) and caps sentinel variable substitutions
      * (e.g. {@code {{span}}}) at {@code maxReplacementChars} while leaving user-mapped variables
@@ -432,23 +445,32 @@ public class OnlineScoringEngine {
             @NonNull AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode evaluatorCode,
             @NonNull Span span,
             @NonNull StructuredOutputStrategy structuredOutputStrategy,
-            int maxReplacementChars, @NonNull String drillDownHint, String spanStructureJson) {
+            int maxReplacementChars, @NonNull String drillDownHint, String spanStructureJson, RenderBudget budget) {
+        return buildChatRequest(renderCappedSpanMessages(evaluatorCode, span, maxReplacementChars, drillDownHint,
+                spanStructureJson, budget), evaluatorCode.schema(), structuredOutputStrategy);
+    }
+
+    /** The span counterpart of {@link #renderCappedTraceMessages}. */
+    public static List<ChatMessage> renderCappedSpanMessages(
+            @NonNull AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode evaluatorCode, @NonNull Span span,
+            int maxReplacementChars, @NonNull String drillDownHint, String spanStructureJson,
+            @NonNull RenderBudget budget) {
         Map<String, String> replacements = toReplacements(evaluatorCode.variables(), span);
         injectSpanIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), PromptType.MUSTACHE, spanStructureJson);
         Set<String> userMappedKeys = userMappedVariableKeys(evaluatorCode.variables());
         Map<String, String> capped = capReplacements(replacements, maxReplacementChars,
                 drillDownHint, userMappedKeys);
-        var renderedMessages = renderMessagesWithReplacements(evaluatorCode.messages(), capped, PromptType.MUSTACHE);
-        return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
+        return renderMessagesWithReplacements(evaluatorCode.messages(), capped, PromptType.MUSTACHE,
+                budget);
     }
 
     /**
      * Common implementation for building ChatRequest from rendered messages.
      * Extracted to reduce duplication between prepareLlmRequest, prepareSpanLlmRequest, and prepareThreadLlmRequest.
      */
-    private static ChatRequest buildChatRequest(
-            List<ChatMessage> renderedMessages,
+    public static ChatRequest buildChatRequest(
+            @NonNull List<ChatMessage> renderedMessages,
             List<LlmAsJudgeOutputSchema> schema,
             StructuredOutputStrategy structuredOutputStrategy) {
         var chatRequestBuilder = ChatRequest.builder().messages(renderedMessages);
@@ -468,9 +490,9 @@ public class OnlineScoringEngine {
     public static ChatRequest prepareThreadLlmRequest(
             @NonNull TraceThreadLlmAsJudgeCode evaluatorCode, @NonNull List<Trace> traces,
             @NonNull StructuredOutputStrategy structuredOutputStrategy,
-            @NonNull List<Span> spans) {
+            @NonNull List<Span> spans, RenderBudget budget) {
         var renderedMessages = renderThreadMessages(evaluatorCode.messages(),
-                Map.of(TraceThreadLlmAsJudgeCode.CONTEXT_VARIABLE_NAME, ""), traces, spans);
+                Map.of(TraceThreadLlmAsJudgeCode.CONTEXT_VARIABLE_NAME, ""), traces, spans, budget);
         return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
     }
 
@@ -494,7 +516,7 @@ public class OnlineScoringEngine {
      */
     public static ChatRequest prepareThreadLlmRequestWithTools(
             @NonNull TraceThreadLlmAsJudgeCode evaluatorCode, @NonNull List<Trace> traces,
-            @NonNull StructuredOutputStrategy structuredOutputStrategy) {
+            @NonNull StructuredOutputStrategy structuredOutputStrategy, RenderBudget budget) {
         String skeleton;
         try {
             skeleton = OBJECT_MAPPER.writeValueAsString(toThreadSkeleton(traces));
@@ -508,7 +530,7 @@ public class OnlineScoringEngine {
                 + skeleton + "\n\n" + drillDownHint;
 
         var renderedMessages = renderThreadMessagesWithReplacement(evaluatorCode.messages(),
-                TraceThreadLlmAsJudgeCode.CONTEXT_VARIABLE_NAME, contextValue);
+                TraceThreadLlmAsJudgeCode.CONTEXT_VARIABLE_NAME, contextValue, budget);
         return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
     }
 
@@ -568,18 +590,18 @@ public class OnlineScoringEngine {
      * stays in one place.
      */
     private static List<ChatMessage> renderThreadMessagesWithReplacement(
-            List<LlmAsJudgeMessage> templateMessages, String variableName, String contextValue) {
+            List<LlmAsJudgeMessage> templateMessages, String variableName, String contextValue, RenderBudget budget) {
         if (hasMultimodalTemplate(templateMessages)) {
             throw new UnsupportedOperationException(
                     "Multimodal thread message content is not supported on the agentic-tools path");
         }
         Map<String, String> replacements = Map.of(variableName, contextValue);
-        return renderMessagesWithReplacements(templateMessages, replacements);
+        return renderMessagesWithReplacements(templateMessages, replacements, budget);
     }
 
     static List<ChatMessage> renderThreadMessages(
             List<LlmAsJudgeMessage> templateMessages, Map<String, String> variablesMap, List<Trace> traces,
-            List<Span> spans) {
+            List<Span> spans, RenderBudget budget) {
         // prepare the map of replacements to use in all messages
         Map<String, String> replacements = variablesMap.keySet().stream()
                 .map(variableName -> switch (variableName) {
@@ -605,7 +627,7 @@ public class OnlineScoringEngine {
         // Rendering itself is identical to trace / span flows once replacements are built —
         // delegate so role-fan-out, multimodal handling, and prompt-type defaults stay in
         // one place. The thread-specific bit is just the replacements assembly above.
-        return renderMessagesWithReplacements(templateMessages, replacements);
+        return renderMessagesWithReplacements(templateMessages, replacements, budget);
     }
 
     /**
@@ -626,9 +648,10 @@ public class OnlineScoringEngine {
      * @return a list of AI messages, with templates rendered
      */
     static List<ChatMessage> renderMessages(
-            List<LlmAsJudgeMessage> templateMessages, Map<String, String> variablesMap, Trace trace) {
+            List<LlmAsJudgeMessage> templateMessages, Map<String, String> variablesMap, Trace trace,
+            RenderBudget budget) {
         Map<String, String> replacements = toReplacements(variablesMap, trace);
-        return renderMessagesWithReplacements(templateMessages, replacements);
+        return renderMessagesWithReplacements(templateMessages, replacements, budget);
     }
 
     /**
@@ -641,9 +664,10 @@ public class OnlineScoringEngine {
      * @return a list of AI messages, with templates rendered
      */
     static List<ChatMessage> renderMessages(
-            List<LlmAsJudgeMessage> templateMessages, Map<String, String> variablesMap, Span span) {
+            List<LlmAsJudgeMessage> templateMessages, Map<String, String> variablesMap, Span span,
+            RenderBudget budget) {
         Map<String, String> replacements = toReplacements(variablesMap, span);
-        return renderMessagesWithReplacements(templateMessages, replacements);
+        return renderMessagesWithReplacements(templateMessages, replacements, budget);
     }
 
     /**
@@ -651,12 +675,13 @@ public class OnlineScoringEngine {
      * This method handles the actual message rendering logic that is shared between traces and spans.
      */
     private static List<ChatMessage> renderMessagesWithReplacements(
-            List<LlmAsJudgeMessage> templateMessages, Map<String, String> replacements) {
-        return renderMessagesWithReplacements(templateMessages, replacements, PromptType.MUSTACHE);
+            List<LlmAsJudgeMessage> templateMessages, Map<String, String> replacements, RenderBudget budget) {
+        return renderMessagesWithReplacements(templateMessages, replacements, PromptType.MUSTACHE, budget);
     }
 
     private static List<ChatMessage> renderMessagesWithReplacements(
-            List<LlmAsJudgeMessage> templateMessages, Map<String, String> replacements, PromptType promptType) {
+            List<LlmAsJudgeMessage> templateMessages, Map<String, String> replacements, PromptType promptType,
+            RenderBudget budget) {
         // render the message templates from evaluator rule
         return templateMessages.stream()
                 .map(templateMessage -> {
@@ -664,7 +689,7 @@ public class OnlineScoringEngine {
                     if (templateMessage.isStringContent()) {
                         // String format: plain text content
                         var txtContent = templateMessage.asString();
-                        var renderedMessage = TemplateParseUtils.render(txtContent, replacements, promptType);
+                        var renderedMessage = TemplateParseUtils.render(txtContent, replacements, promptType, budget);
                         return switch (templateMessage.role()) {
                             case USER -> UserMessage.from(renderedMessage);
                             case SYSTEM -> SystemMessage.from(renderedMessage);
@@ -677,14 +702,14 @@ public class OnlineScoringEngine {
                         // Array format: structured content parts
                         return switch (templateMessage.role()) {
                             case USER -> buildUserMessageFromContentParts(
-                                    templateMessage.asContentList(), replacements, promptType);
+                                    templateMessage.asContentList(), replacements, promptType, budget);
                             case SYSTEM -> {
                                 // For SYSTEM messages with array content, extract first text part
                                 var textContent = templateMessage.asContentList().stream()
                                         .filter(part -> "text".equals(part.type()))
                                         .map(LlmAsJudgeMessageContent::text)
                                         .filter(Objects::nonNull)
-                                        .map(text -> TemplateParseUtils.render(text, replacements, promptType))
+                                        .map(text -> TemplateParseUtils.render(text, replacements, promptType, budget))
                                         .findFirst()
                                         .orElse("");
                                 yield SystemMessage.from(textContent);
@@ -826,19 +851,15 @@ public class OnlineScoringEngine {
      * Supports text, image_url, video_url, and audio_url content types.
      */
     private UserMessage buildUserMessageFromContentParts(
-            List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements) {
-        return buildUserMessageFromContentParts(contentParts, replacements, PromptType.MUSTACHE);
-    }
-
-    private UserMessage buildUserMessageFromContentParts(
-            List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements, PromptType promptType) {
+            List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements, PromptType promptType,
+            RenderBudget budget) {
         var builder = UserMessage.builder();
 
         for (var part : contentParts) {
             switch (part.type()) {
                 case "text" -> {
                     if (part.text() != null) {
-                        var renderedText = TemplateParseUtils.render(part.text(), replacements, promptType);
+                        var renderedText = TemplateParseUtils.render(part.text(), replacements, promptType, budget);
                         if (StringUtils.isNotBlank(renderedText)) {
                             builder.addContent(TextContent.from(renderedText));
                         }
@@ -846,19 +867,22 @@ public class OnlineScoringEngine {
                 }
                 case "image_url" -> {
                     if (part.imageUrl() != null && part.imageUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.imageUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.imageUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toImageContent(url));
                     }
                 }
                 case "video_url" -> {
                     if (part.videoUrl() != null && part.videoUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.videoUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.videoUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toVideoContent(url));
                     }
                 }
                 case "audio_url" -> {
                     if (part.audioUrl() != null && part.audioUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.audioUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.audioUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toAudioContent(url));
                     }
                 }
@@ -1738,10 +1762,16 @@ public class OnlineScoringEngine {
      * <p>The {@code idLabel} parameter ({@code "traceId"} / {@code "threadId"}) and {@code id}
      * are formatted with single-quoted placeholders per the backend logging convention.
      */
+    /**
+     * The user-facing line names the reason when the rule itself can't be rendered (a rejected template or a request
+     * over the render budget): those messages are fixed texts, at most with the configured limit. Any other failure
+     * stays generic, since its message may come from a library and carry data.
+     */
     public static void logPreparingLlmRequestError(@NonNull Logger userFacingLogger,
             @NonNull Logger internalLogger, @NonNull String idLabel, @NonNull Object id,
             @NonNull Exception exception) {
-        userFacingLogger.error("Error preparing LLM request for {} '{}'", idLabel, id);
+        var reason = exception instanceof IllegalArgumentException ? exception.getMessage() : "unexpected error";
+        userFacingLogger.error("Error preparing LLM request for {} '{}', reason '{}'", idLabel, id, reason);
         internalLogger.error("Error preparing LLM request for {} '{}'", idLabel, id, exception);
     }
 
