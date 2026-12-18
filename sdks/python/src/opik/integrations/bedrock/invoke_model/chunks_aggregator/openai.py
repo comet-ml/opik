@@ -17,6 +17,40 @@ def _tokens(counts: Any, key: str, current: int) -> int:
     return updated_token_count(value, current)
 
 
+def _apply_tool_call_delta(
+    tool_calls: Dict[int, Dict[str, Any]], fragment: Any
+) -> None:
+    """Append one well-formed indexed tool-call fragment."""
+    if not isinstance(fragment, dict):
+        return
+
+    index = fragment.get("index")
+    if isinstance(index, bool) or not isinstance(index, int):
+        return
+
+    function = fragment.get("function")
+
+    tool_call = tool_calls.setdefault(
+        index,
+        {
+            "id": None,
+            "type": None,
+            "function": {"name": None, "arguments": ""},
+        },
+    )
+    for key in ("id", "type"):
+        value = fragment.get(key)
+        if tool_call[key] is None and isinstance(value, str) and value:
+            tool_call[key] = value
+    if isinstance(function, dict):
+        name = function.get("name")
+        if tool_call["function"]["name"] is None and isinstance(name, str) and name:
+            tool_call["function"]["name"] = name
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            tool_call["function"]["arguments"] += arguments
+
+
 class OpenAIAggregator(ChunkAggregator):
     """
     Aggregator for the OpenAI chat completion streaming format.
@@ -25,6 +59,7 @@ class OpenAIAggregator(ChunkAggregator):
 
     OpenAI chunk structure:
     - choices[0].delta.content: Generated text
+    - choices[0].delta.tool_calls: Indexed tool-call fragments
     - choices[0].finish_reason: Stop reason
     - usage: Token usage in last chunk (prompt_tokens, completion_tokens)
     - amazon-bedrock-invocationMetrics: Bedrock metrics in last chunk
@@ -38,6 +73,7 @@ class OpenAIAggregator(ChunkAggregator):
         output_tokens = 0
         model_id = None
         completion_id = None
+        tool_calls: Dict[int, Dict[str, Any]] = {}
 
         for item in items:
             if "chunk" not in item:
@@ -62,8 +98,13 @@ class OpenAIAggregator(ChunkAggregator):
             choice = choices[0] if isinstance(choices, list) and choices else None
             if isinstance(choice, dict):
                 delta = choice.get("delta")
-                if isinstance(delta, dict) and isinstance(delta.get("content"), str):
-                    content += delta["content"]
+                if isinstance(delta, dict):
+                    if isinstance(delta.get("content"), str):
+                        content += delta["content"]
+                    tool_call_fragments = delta.get("tool_calls")
+                    if isinstance(tool_call_fragments, list):
+                        for fragment in tool_call_fragments:
+                            _apply_tool_call_delta(tool_calls, fragment)
                 finish_reason = choice.get("finish_reason") or finish_reason
 
             usage = chunk_data.get("usage")
@@ -79,6 +120,10 @@ class OpenAIAggregator(ChunkAggregator):
             {"prompt_tokens": input_tokens, "completion_tokens": output_tokens}
         )
 
+        message: Dict[str, Any] = {"role": "assistant", "content": content}
+        if tool_calls:
+            message["tool_calls"] = [tool_calls[index] for index in sorted(tool_calls)]
+
         return {
             "id": completion_id,
             "object": "chat.completion",
@@ -86,7 +131,7 @@ class OpenAIAggregator(ChunkAggregator):
             "choices": [
                 {
                     "index": 0,
-                    "message": {"role": "assistant", "content": content},
+                    "message": message,
                     "finish_reason": finish_reason,
                 }
             ],
