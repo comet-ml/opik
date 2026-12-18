@@ -76,7 +76,7 @@ metric = MyCustomMetric()
 metric.score(input="What is the capital of France?", output="Paris")
 ```
 
-Also, this metric can now be used in the `evaluate` function as explained here: [Evaluating LLMs](/evaluation/advanced/evaluate_your_llm).
+Also, this metric can now be used in the `evaluate` function as explained here: [Evaluating LLMs](/evaluation/run-benchmark#run-an-experiment).
 
 #### Example: Accessing trajectory data in a custom metric
 
@@ -103,7 +103,7 @@ class MyCustomMetric(base_metric.BaseMetric):
 <Tip>
   In order to access the full trajectory data, make sure you have integrated your evaluation task
   with Opik's tracing features. You learn more about how to evaluate agent trajectories in the
-  [Evaluate Agent Trajectory](/evaluation/advanced/evaluate_agent_trajectory) guide.
+  [Evaluate Agent Trajectory](/evaluation/score-agents#score-agent-trajectories) guide.
 </Tip>
 
 
@@ -345,6 +345,91 @@ metric = LLMJudgeMetric()
 metric.score(output="Paris is the capital of France")
 ```
 
+## Write a scoring function
+
+A scoring function is a plain function that you pass to `evaluate` with `scoring_functions`, instead of a metric class. It receives the whole dataset item and the task output, so you do not need `scoring_key_mapping`.
+
+To score the spans that the task produced, write a [task span scoring function](/evaluation/metrics/task_span_metrics#task-span-scoring-functions).
+
+Plain scoring functions receive dataset inputs and task outputs, making them ideal for evaluating the final results of your LLM application:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from typing import Dict, Any
+from opik.evaluation.metrics import score_result
+
+def custom_equals_scorer(
+    dataset_item: Dict[str, Any],
+    task_outputs: Dict[str, Any]
+) -> score_result.ScoreResult:
+    """
+    Custom scoring function that compares expected output with actual output.
+
+    Args:
+        dataset_item: Data from the dataset item (includes expected outputs)
+        task_outputs: Outputs from the evaluation task
+    """
+    expected = dataset_item.get("expected_output")
+    actual = task_outputs.get("output")
+
+    if expected == actual:
+        score = 1.0
+        reason = "Perfect match"
+    else:
+        score = 0.0
+        reason = f"Mismatch: expected '{expected}', got '{actual}'"
+
+    return score_result.ScoreResult(
+        name="custom_equals_scorer",
+        value=score,
+        reason=reason
+    )
+```
+</CodeBlocks>
+
+You can use your custom scoring functions alongside built-in metrics:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+import opik
+from opik import evaluate
+from opik.evaluation.metrics import Hallucination
+
+opik_client = opik.Opik()
+
+# Create dataset
+dataset = opik_client.create_dataset("custom_evaluation_dataset", project_name="my-project")
+dataset.insert([
+    {
+        "input": "What is the capital of France?",
+        "expected_output": "Paris"
+    },
+    {
+        "input": "What is 2 + 2?",
+        "expected_output": "4"
+    }
+])
+
+# Define evaluation task
+def evaluation_task(item):
+    # Your LLM application logic here
+    return {"output": your_llm_application(item["input"])}
+
+# Run evaluation with custom scoring functions
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_functions=[
+        custom_equals_scorer
+    ],
+    scoring_metrics=[
+        Hallucination()  # Mix with built-in metrics
+    ],
+    experiment_name="Custom Scoring Experiment"
+)
+```
+</CodeBlocks>
+
 ## Creating a custom metric using G-Eval
 
 [G-eval](/evaluation/metrics/g_eval) allows you to specify a set of criteria for your metric and it will use a Chain of Thought prompting technique to create some evaluation steps and return a score.
@@ -418,7 +503,6 @@ Creating custom metrics is just the beginning of building a comprehensive evalua
 
 From here, you might want to:
 
-- **Evaluate your LLM application** following the [Evaluate your LLM application](/evaluation/advanced/evaluate_your_llm) guide
-- **Evaluate conversation threads** using the [Evaluate Threads guide](/evaluation/evaluate_threads)
+- **Evaluate your LLM application** following the [Evaluate your LLM application](/evaluation/run-benchmark#run-an-experiment) guide
 - **Explore built-in metrics** in the [Metrics overview](/evaluation/metrics/overview)
 - **Alert on your custom metric in production** with [feedback score alerts](/production/alerts/alerts#alerting-on-custom-metrics)

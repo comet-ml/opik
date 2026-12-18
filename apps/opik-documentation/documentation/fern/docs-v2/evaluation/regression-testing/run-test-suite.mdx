@@ -1,0 +1,180 @@
+---
+title: Run a test suite
+headline: Run a test suite | Opik Documentation
+og:title: Run a test suite - Opik
+og:description: Run your agent on a test suite with your coding assistant, in the Opik UI or with the SDK, and choose the model that evaluates assertions
+og:site_name: Opik Documentation
+---
+
+Run your agent on every test case of a suite to check that a change did not break a behavior that worked before. Each run creates an experiment with a pass or fail result for each test case.
+
+## With your coding assistant
+
+Your coding assistant can run the suite with the Opik skills and the Opik MCP server, then fix your agent and run the suite again. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then run my customer-support-qa Opik test suite against this agent, and show me the pass rate and the reason for each test case that failed. Fix the agent and run the suite again after each change, until the suite passes.
+```
+
+## In the Opik UI
+
+To test a prompt on a suite, use the Prompt playground:
+
+1. Click **Prompt playground** in the **Development** section of the sidebar.
+2. Click **Run experiment**, then select **Test suite**.
+3. Select your suite.
+4. Click **Run**.
+5. When the run is complete, click **View experiment** in the message that appears, to see the result of each test case.
+
+You can also open a suite and click the **Run in** icon, then select **Open in Playground**.
+
+To run your agent and not a prompt, use your coding assistant or the SDK.
+
+You can also ask [Ollie](/ollie) about the results. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Which test cases in my customer-support-qa test suite failed in the last run, and why?
+```
+
+## With the SDK
+
+The examples use the `suite` object from [Create a test suite](/evaluation/create-test-suite#create-a-suite). The task function receives each item's `data` and must return an object with `input` and `output` keys:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  import opik
+  from openai import OpenAI
+  from opik.integrations.openai import track_openai
+
+  openai_client = track_openai(OpenAI())
+
+  def make_task(system_prompt):
+      def task(item):
+          response = openai_client.chat.completions.create(
+              model="gpt-4o-mini",
+              messages=[
+                  {"role": "system", "content": system_prompt},
+                  {"role": "user", "content": f"Question: {item['question']}\n\nContext:\n{item['context']}"},
+              ],
+          )
+          return {"input": item, "output": response.choices[0].message.content}
+      return task
+
+  PROMPT_V1 = "You are a helpful assistant. Be as detailed as possible."
+  PROMPT_V2 = "You are a concise assistant. Answer based ONLY on the provided context."
+
+  result_v1 = opik.run_tests(test_suite=suite, task=make_task(PROMPT_V1))
+  result_v2 = opik.run_tests(test_suite=suite, task=make_task(PROMPT_V2))
+
+  print(f"v1 pass rate: {result_v1.pass_rate:.0%}")
+  print(f"v2 pass rate: {result_v2.pass_rate:.0%}")
+  ```
+
+  ```ts title="Typescript" wordWrap
+  import { runTests } from "opik";
+  import OpenAI from "openai";
+
+  const openai = new OpenAI();
+
+  function makeTask(systemPrompt: string) {
+    return async (item: Record<string, unknown>) => {
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `Question: ${item.question}\n\nContext:\n${item.context}` },
+        ],
+      });
+      return { input: item, output: response.choices[0].message.content };
+    };
+  }
+
+  const PROMPT_V1 = "You are a helpful assistant. Be as detailed as possible.";
+  const PROMPT_V2 = "You are a concise assistant. Answer based ONLY on the provided context.";
+
+  const resultV1 = await runTests({ testSuite: suite, task: makeTask(PROMPT_V1) });
+  const resultV2 = await runTests({ testSuite: suite, task: makeTask(PROMPT_V2) });
+
+  console.log(`v1 pass rate: ${((resultV1.passRate ?? 0) * 100).toFixed(0)}%`);
+  console.log(`v2 pass rate: ${((resultV2.passRate ?? 0) * 100).toFixed(0)}%`);
+
+  await client.flush();
+  ```
+</CodeBlocks>
+
+Each run creates a separate experiment in Opik, making it easy to compare results in the dashboard.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
+</Frame>
+
+<Note>
+  Put in `input` only the data that your agent received. The assertion model reads `input` and
+  `output`. If `input` includes a field such as `expected_answer`, the assertion model can use it
+  to pass assertions that must fail.
+</Note>
+
+## Choose the model that evaluates assertions
+
+The assertion model is the LLM that reads each run of your agent and decides if each assertion
+holds. The model that Opik uses depends on where you run the suite.
+
+**From the SDK** (`opik.run_tests` / `runTests`), the assertion model runs in your own process,
+with your own provider credentials:
+
+- In Python, the SDK calls the assertion model through LiteLLM. Install it with `pip install "opik[evaluation]"`.
+- The default assertion model is `gpt-6-luna`, so you must set `OPENAI_API_KEY`.
+- To use a different model, pass `model`.
+  - **Python:** any [LiteLLM model name](https://docs.litellm.ai/docs/providers) works, for example
+    `claude-haiku-4-5`, `bedrock/...` or `azure/...`.
+  - **TypeScript:** OpenAI (`gpt-*`, `o1*`, `o3*`, `chatgpt-*`, with `OPENAI_API_KEY`), Anthropic
+    (`claude-*`, with `ANTHROPIC_API_KEY`) or Google Gemini (`gemini-*`, `gemma-*`, with
+    `GOOGLE_API_KEY`) model IDs.
+- **Python only:** to check tool calls and intermediate steps, the assertion model can open the
+  spans of the trace with tools. With the default `scoring_tool_strategy="auto"`, only the models that Opik has
+  profiled do this, such as `gpt-5-mini`, `gpt-4o`, `claude-haiku-4-5` and the Claude Opus models.
+  The default `gpt-6-luna` reads only `input` and `output`, in a single call. For assertions about
+  intermediate steps, pass one of the profiled models, or set `scoring_tool_strategy="always"`.
+- **Python only:** Opik finds the profiled models by their plain names. A name with a provider prefix,
+  such as `anthropic/claude-haiku-4-5`, `bedrock/...` or `azure/...`, uses a single call with
+  `"auto"`. For assertions about intermediate steps, also pass `scoring_tool_strategy="always"`.
+- In TypeScript, the assertion model reads only `input` and `output`, in a single call.
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  result = opik.run_tests(
+      test_suite=suite,
+      task=make_task(PROMPT_V2),
+      model="claude-haiku-4-5",
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  const result = await runTests({
+    testSuite: suite,
+    task: makeTask(PROMPT_V2),
+    model: "claude-haiku-4-5",
+  });
+  ```
+</CodeBlocks>
+
+**From the Prompt playground**, Opik runs the assertion model for you. Opik uses the first AI
+provider in this list that is configured in your workspace:
+
+| Configured provider | Assertion model |
+|---|---|
+| Anthropic | `claude-haiku-4-5` |
+| OpenAI | `gpt-4o-mini` |
+| Gemini | `gemini-2.0-flash` |
+| Vertex AI | `gemini-2.5-flash` |
+
+If none of these providers is configured, the assertion model is the model of the prompt that you
+test. In the Playground, the assertion model always reads the trace with tools, so the model must
+support tool calling. If the provider does not support it (for example a custom OpenAI-compatible
+endpoint or Ollama), the assertion model uses a single call, and it cannot check assertions about
+intermediate steps.
+
+## Next steps
+
+- [Compare experiments](/evaluation/compare-experiments): See which items pass in one run and fail in another
+- [Write assertions](/evaluation/write-assertions): Change what the assertion model checks

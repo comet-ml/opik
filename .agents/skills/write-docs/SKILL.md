@@ -176,7 +176,7 @@ Root-relative, slug-based paths only (`/section/page`).
 
 - **Never** link internal docs pages with full `https://www.comet.com/docs/opik/...` URLs. Full URLs bypass the Fern preview build, and they 404 in the link checker when the target page ships in the same PR. Use the root-relative slug path instead.
 - No file-relative paths (`../foo`) either.
-- Build the path from `navigation:` in `fern/docs.yml`, including every nested `section:` slug. Example: the "Manage datasets" page sits inside an `advanced` section, so the path is `/evaluation/advanced/manage_datasets`, not `/evaluation/manage_datasets`.
+- Build the path from `navigation:` in `fern/docs.yml`, including every nested `section:` slug and skipping sections marked `skip-slug: true`. Example: the "Log traces" page sits inside the `advanced` section of Observability, so the path is `/tracing/advanced/log_traces`, not `/tracing/log_traces`. The "Create a dataset" page sits inside "Benchmarking agents" > "Prepare a dataset", but both sections skip their slug, so the path is `/evaluation/prepare-dataset#create-a-dataset`.
 
 ```mdx
 [Python SDK](/reference/python-sdk/overview)

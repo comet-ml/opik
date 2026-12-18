@@ -1,189 +1,57 @@
 ---
-headline: Getting Started with Evaluation
-og:description: Get started evaluating your LLM application with Opik using Test
-  Suites or dataset-driven metrics
+headline: Evaluation quickstart | Opik Documentation
+og:description: Run your first evaluation in Opik. Test your agent for regressions
+  with a test suite, or benchmark it on a dataset with metrics.
 og:site_name: Opik Documentation
-og:title: Getting Started with Evaluation — Opik
-title: Getting started with Evaluation
+og:title: Evaluation quickstart - Opik
+title: Evaluation quickstart
 ---
 
-Opik provides two approaches to evaluation. Choose the one that fits your use case:
+Start from the question you want to answer about your agent:
 
-- **Test Suites**: Define assertions in natural language and let an LLM judge test them. Best for pass/fail behavioral testing.
-- **Datasets & Metrics**: Score outputs against a dataset using quantitative metrics. Best for measuring quality across many traces.
+| Your goal | Use | You get |
+|---|---|---|
+| Check that a change did not break your agent | [A test suite](#test-your-agent-for-regressions) | Pass or fail for each test case |
+| Measure how well your agent performs, or compare models and prompts | [A dataset and metrics](#benchmark-your-agent) | A score for each metric |
 
-## Quick start
+You can use both on the same agent.
 
-<Tabs>
-  <Tab title="Test Suites">
-    Test Suites let you define expected behaviors as natural-language assertions and run them
-    against your agent. An LLM judge checks each assertion automatically.
+The fastest way to start is to give a prompt to your coding assistant. The prompts below work in Claude Code, Codex, Cursor and other coding assistants that support skills. If the Opik skills are not installed, the prompt tells your assistant to install them with `uvx opik mcp configure`, which needs [`uv`](https://docs.astral.sh/uv/).
 
-    <CodeBlocks>
-      ```python title="Python" wordWrap
-      import opik
-      from openai import OpenAI
-      from opik.integrations.openai import track_openai
+## Test your agent for regressions
 
-      openai_client = track_openai(OpenAI())
-      opik_client = opik.Opik()
+Use a test suite when you know how your agent must behave and you want to check that each change keeps that behavior. You write the expected behavior as assertions in plain language. An LLM, the assertion model, checks each assertion and gives a pass or a fail.
 
-      # Create a suite with assertions
-      suite = opik_client.get_or_create_test_suite(
-          name="my-agent-tests",
-          project_name="my-agent",
-          global_assertions=[
-              "The response directly addresses the user's question",
-              "The response is concise (3 sentences or fewer)",
-          ],
-          global_execution_policy={"runs_per_item": 2, "pass_threshold": 2},
-      )
+Give this prompt to your coding assistant:
 
-      # Add test cases
-      suite.insert([
-          {"data": {"question": "How do I create a new project?", "context": "Go to Dashboard and click 'New Project'."}},
-          {"data": {"question": "What are the pricing tiers?", "context": "Free ($0/month), Pro ($29/month), Enterprise (custom)."}},
-      ])
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then use the opik-evaluate skill to create an Opik test suite for this agent. Add test cases from its recent traces, and write assertions in plain language for the behavior it must keep. Run the suite and show me the pass rate and the assertions that failed.
+```
 
-      # Define the task
-      def task(item):
-          response = openai_client.chat.completions.create(
-              model="gpt-4o-mini",
-              messages=[
-                  {"role": "system", "content": "Answer based ONLY on the provided context."},
-                  {"role": "user", "content": f"Question: {item['question']}\n\nContext:\n{item['context']}"},
-              ],
-          )
-          return {"input": item, "output": response.choices[0].message.content}
+Each run creates an experiment in Opik. The experiment shows which test cases passed, which failed, and why the assertion model failed each assertion.
 
-      # Run the evaluation
-      result = opik.run_tests(test_suite=suite, task=task)
-      print(f"Pass rate: {result.pass_rate:.0%}")
-      ```
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
+</Frame>
 
-      ```ts title="Typescript" wordWrap
-      import { Opik, TestSuite, runTests } from "opik";
-      import OpenAI from "openai";
+When you change your agent, run the suite again. When a new bug appears in production, add it to the suite as a test case, so the suite catches it next time.
 
-      const client = new Opik();
-      const openai = new OpenAI();
+To do each step with the SDK, read [Create a test suite](/evaluation/create-test-suite), [Write assertions](/evaluation/write-assertions) and [Run a test suite](/evaluation/run-test-suite).
 
-      // Create a suite with assertions
-      const suite = await TestSuite.getOrCreate(client, {
-          name: "my-agent-tests",
-          projectName: "my-agent",
-          globalAssertions: [
-              "The response directly addresses the user's question",
-              "The response is concise (3 sentences or fewer)",
-          ],
-          globalExecutionPolicy: { runsPerItem: 2, passThreshold: 2 },
-      });
+## Benchmark your agent
 
-      // Add test cases
-      await suite.insert([
-          { data: { question: "How do I create a new project?", context: "Go to Dashboard and click 'New Project'." } },
-          { data: { question: "What are the pricing tiers?", context: "Free ($0/month), Pro ($29/month), Enterprise (custom)." } },
-      ]);
+Use a benchmark when you want a number for the quality of your agent, for example to choose between two models or two prompts. You run your agent on a dataset, and metrics give a score to each output.
 
-      // Define the task
-      const task = async (item: Record<string, string>) => {
-          const response = await openai.chat.completions.create({
-              model: "gpt-4o-mini",
-              messages: [
-                  { role: "system", content: "Answer based ONLY on the provided context." },
-                  { role: "user", content: `Question: ${item.question}\n\nContext:\n${item.context}` },
-              ],
-          });
-          return { input: item, output: response.choices[0].message.content };
-      };
+Give this prompt to your coding assistant:
 
-      // Run the evaluation
-      const result = await runTests({ testSuite: suite, task });
-      console.log(`Pass rate: ${((result.passRate ?? 0) * 100).toFixed(0)}%`);
-      ```
-    </CodeBlocks>
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then use the opik-evaluate skill to benchmark this agent. Create an Opik dataset from its recent traces, pick metrics that measure the quality of its answers, and run an experiment. Then try a different model, run the experiment again, and compare the scores of the two experiments.
+```
 
-    Each run creates an experiment in the Opik dashboard for easy comparison.
+Each run creates an experiment in Opik, with the score of each output and the average score for each metric. To compare two experiments yourself, select them in Opik and click **Compare**.
 
-    <Frame>
-      <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
-    </Frame>
+<Frame>
+  <img src="/img/v2/evaluation/experiments-comparison.png" alt="Two experiments compared side by side" />
+</Frame>
 
-    See the [Building Test Suites](/evaluation/advanced/building-test-suites) guide for the full walkthrough.
-  </Tab>
-  <Tab title="Datasets & Metrics">
-    Dataset-based evaluation scores your agent's outputs using quantitative metrics like
-    hallucination detection, answer relevance, or custom scoring functions.
-
-    <CodeBlocks>
-      ```python title="Python" wordWrap
-      import opik
-      from opik.evaluation import evaluate
-      from opik.evaluation.metrics import Hallucination
-
-      opik.configure()
-      client = opik.Opik()
-
-      # Create a dataset
-      dataset = client.get_or_create_dataset(name="my-eval-dataset")
-      dataset.insert([
-          {"input": "What is the capital of France?", "expected_output": "Paris"},
-          {"input": "What is 2+2?", "expected_output": "4"},
-      ])
-
-      # Define the task
-      def task(item):
-          # Your LLM call here
-          result = call_llm(item["input"])
-          return {"output": result}
-
-      # Run evaluation with metrics
-      evaluate(
-          dataset=dataset,
-          task=task,
-          scoring_metrics=[Hallucination()],
-          experiment_name="my-experiment-v1",
-      )
-      ```
-
-      ```ts title="Typescript" wordWrap
-      import { Opik, evaluate, Hallucination } from "opik";
-
-      const client = new Opik();
-
-      // Create a dataset
-      const dataset = await client.getOrCreateDataset("my-eval-dataset");
-      await dataset.insert([
-          { input: "What is the capital of France?", expectedOutput: "Paris" },
-          { input: "What is 2+2?", expectedOutput: "4" },
-      ]);
-
-      // Run evaluation with metrics
-      await evaluate({
-          dataset,
-          task: async (item) => {
-              const result = await callLlm(item.input);
-              return { output: result };
-          },
-          scoringMetrics: [new Hallucination()],
-          experimentName: "my-experiment-v1",
-      });
-      ```
-    </CodeBlocks>
-
-    See the [Datasets & Experiments](/evaluation/advanced/evaluate_your_llm) guide for the full walkthrough
-    and the [Metrics](/evaluation/metrics/overview) section for all available metrics.
-  </Tab>
-</Tabs>
-
-<Tip>
-  **Recommended if you build with an AI coding assistant.** Either approach can be run by your
-  assistant rather than by you. One command — `opik configure` — installs both the
-  [MCP server](/mcp-server) and the Opik skills, and evaluation becomes part of its development
-  loop: it changes the code, runs the suite or the evaluation, reads the scores, and iterates.
-
-  An example prompt:
-
-  *"Set up an Opik evaluation for this agent, then improve the agent and re-run the evaluation after
-  each change, showing me the scores each time."*
-</Tip>
+To do each step with the SDK, read [Prepare a dataset](/evaluation/prepare-dataset), [Run a benchmark](/evaluation/run-benchmark) and [Score agents](/evaluation/score-agents). To pick metrics, read the [Metrics](/evaluation/metrics/overview) section.

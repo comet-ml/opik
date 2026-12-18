@@ -1,0 +1,81 @@
+---
+title: Testing agents for regressions
+headline: Testing agents for regressions | Opik Documentation
+og:title: Testing agents for regressions - Opik
+og:description: Use Opik test suites to check that each change to your agent keeps the behaviors that already work, and track the pass rate over time
+og:site_name: Opik Documentation
+---
+
+A change to a prompt, a model or a tool can fix one case and break another. A test suite holds the cases that your agent must keep getting right. Run it after each change, and you know in minutes if the change broke a behavior that used to work.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-ui.png" alt="A test suite with its items and the Add Item panel with assertions and pass criteria" />
+</Frame>
+
+## Why use a test suite
+
+Test suites test your agent for regressions. We recommend a suite of about 20 test cases that you run on every change to your agent, before you ship it. Each test case is an input your agent must handle, with the behavior it must keep.
+
+You write that behavior as assertions in plain language, for example *"The agent checks the order status before it offers a refund"*. An LLM, the assertion model, checks each assertion. With an [assertion model that can read the trace](/evaluation/run-test-suite#choose-the-model-that-evaluates-assertions), it checks the whole agent trajectory, not only the final answer: the tool calls, the intermediate steps and the response. Each test case passes or fails, and the assertion model tells you why it failed.
+
+Your suite grows with your agent. When a bug appears in production, add the trace to the suite as a test case, so the same bug cannot come back without you knowing. If the output of your agent changes from run to run, run each test case more than one time and [set how many runs must pass](/evaluation/write-assertions#pass-criteria). To test a full conversation, let a [simulated user talk to your agent](/evaluation/evaluate_multi_turn_agents) and check the conversation as a whole.
+
+## Run it from your coding assistant or Ollie
+
+Your coding assistant can build and run test suites for you with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then create an Opik test suite for this agent from its recent traces that have errors, with one assertion for each type of failure. Run the suite, then fix the agent until the suite passes. Run the suite again after each change and show me the pass rate.
+```
+
+You can also ask [Ollie](/ollie). Open the Ollie sidebar on any page of Opik, and give it this prompt:
+
+```text title="Prompt" wordWrap
+Create a test suite named customer-support-qa from the traces in this project that have errors, with one assertion for each type of failure.
+```
+
+<Frame>
+  <img src="/img/v2/ollie/step-6-eval-verification.png" alt="Ollie running a test suite and showing pass/fail results" />
+</Frame>
+
+## How it works
+
+1. [Create a test suite](/evaluation/create-test-suite): Add test cases from production traces, with your coding assistant, in the Opik UI or with the SDK.
+2. [Write assertions](/evaluation/write-assertions): Describe what a correct response does, for the whole suite or for one test case.
+3. [Run a test suite](/evaluation/run-test-suite): Run your agent on each test case. Each run creates an experiment with a pass or a fail for each test case.
+4. [Compare experiments](/evaluation/compare-experiments): Compare two runs to see which test cases started to fail.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-run-results.png" alt="Test suite experiment results showing pass/fail per item with assertion details" />
+</Frame>
+
+## Monitor it
+
+Each run of a suite is an experiment, so you can follow the pass rate from one change to the next:
+
+- **Dashboards:** Add a **Leaderboard** widget to a [dashboard](/tracing/dashboards/dashboards#leaderboard) and show the **Pass rate** column, filtered on your suite.
+- **History of a test case:** [Track a test case across experiments](/evaluation/test-case-history) to see when it started to fail.
+
+To find the test cases that started to fail, give this prompt to your coding assistant:
+
+```text title="Prompt" wordWrap
+Compare the last two runs of my customer-support-qa Opik test suite. List the test cases that passed before and fail now.
+```
+
+To run the suite on each pull request, give this prompt to your coding assistant:
+
+```text title="Prompt" wordWrap
+Add a CI step that runs my customer-support-qa Opik test suite on each pull request and fails the build when the pass rate is below 90%.
+```
+
+To find the test cases that fail again and again, open the Ollie sidebar in Opik and give it this prompt:
+
+```text title="Prompt" wordWrap
+Which test cases in my customer-support-qa test suite failed in each of the last 5 runs?
+```
+
+## Next steps
+
+- [Create a test suite](/evaluation/create-test-suite): Build your first suite
+- [Test multi-turn conversations](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a simulated user
+- [Benchmarking agents](/evaluation/benchmarking): Measure quality with scores instead of pass or fail

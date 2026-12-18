@@ -39,7 +39,7 @@ Start in the Opik dashboard. Browse traces, filter by error status or low feedba
 
 ### Add it to a test suite
 
-Turn the failure into a test case. Add the trace to a test suite with a natural-language assertion that captures the expected behavior — for example, *"The response must not hallucinate facts not present in the context"*. You can do this through [Ollie](/tracing/debug-agents) (Opik's AI assistant), the UI, or the SDK.
+Turn the failure into a test case. Add the trace to a test suite with an assertion in plain language for the expected behavior, for example *"The response does not invent facts that are not in the context"*. You can do this with your coding assistant, in the Opik UI or with the SDK.
 
 ### Update your agent
 
@@ -59,25 +59,44 @@ Each cycle adds a new test case. Over time, your test suite becomes a comprehens
 
 ## Two approaches to evaluation
 
-Opik provides two complementary approaches to evaluation:
+Opik gives you two ways to evaluate your agent. You can use both on the same agent.
 
-- **Test Suites**: Define natural-language assertions and let an LLM judge check them automatically. Best for pass/fail testing of specific behaviors.
-- **Datasets & Metrics**: Score your agent's outputs against a dataset using pre-built or custom metrics. Best for measuring quality across many traces with quantitative scores.
+| | Testing agents for regressions | Benchmarking agents |
+|---|---|---|
+| **You use** | A test suite | A dataset and metrics |
+| **Result** | Pass or fail for each assertion | A numeric score for each metric |
+| **How it scores** | An LLM, the assertion model, checks assertions in plain language | Heuristic or LLM-as-a-judge metrics |
+| **Best for** | Checking that a change did not break a behavior | Measuring quality and comparing models or prompts |
+| **To iterate** | Change the agent, run the suite again | Change the agent or the metrics, run the experiment again |
 
-## Key features
+For example, run a test suite while you develop to check specific behaviors, and run a benchmark in CI to track quality scores over time.
 
-- **Test Suites** with natural-language assertions and execution policies
-- **30+ pre-built metrics** for hallucination, relevance, coherence, and more
-- **Custom metrics** for domain-specific evaluation
-- **Experiment tracking** to compare versions side-by-side
-- **Annotation Queues** for human-in-the-loop review
+### Test suites
+
+A test suite has three parts:
+
+1. **Test cases**: The input data for your agent, for example a question and its context.
+2. **Assertions**: Statements in plain language about the expected behavior, for example *"The response is concise"*. Global assertions apply to every test case. Test case assertions apply to one test case, in addition to the global assertions.
+3. **Pass criteria**: How many times each test case runs, and how many of those runs must pass.
+
+A run passes if all its assertions pass. A test case passes if the number of runs that passed is equal to or more than the pass threshold. The pass rate is the number of test cases that passed, divided by the number of test cases that have assertions.
+
+### Datasets and metrics
+
+A benchmark has three parts:
+
+1. **Dataset**: The test cases, each with an input and an optional expected output.
+2. **Task**: A function that receives a dataset item and returns the output of your agent.
+3. **Metrics**: The scoring logic, for example `Hallucination`, `AnswerRelevance` or a custom metric.
+
+Each run creates an **experiment**: a record of each dataset item, the output of your agent and the metric scores. You can compare experiments side by side in Opik.
 
 ## Next steps
 
-- [Getting started](/evaluation/getting-started) — Run your first evaluation in minutes
-- [Concepts](/evaluation/concepts) — Understand Test Suites vs Datasets & Metrics
-- [Building Test Suites](/evaluation/advanced/building-test-suites) — Create and manage suites via the SDK, UI, or Ollie
-- [Evaluate multi-turn agents](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a test suite
-- [Sync test suites from a file](/evaluation/advanced/sync_test_suites): Keep the test cases in your repository, next to the agent code
-- [Debugging agents with Ollie](/tracing/debug-agents) — The full workflow for turning production failures into test cases
-- [MCP server](/mcp-server) — Let your AI coding assistant add cases to a suite and run evaluations for you
+- [Quickstart](/evaluation/getting-started): Run your first evaluation
+- [Testing agents for regressions](/evaluation/regression-testing): Turn production failures into regression tests
+- [Benchmarking agents](/evaluation/benchmarking): Measure the quality of your agent on a dataset
+- [Test multi-turn conversations](/evaluation/evaluate_multi_turn_agents): Test whole conversations with a test suite
+- [Review results in annotation queues](/evaluation/annotation_queues): Add human scores to traces and experiments
+- [Debugging agents with Ollie](/tracing/debug-agents): Turn production failures into test cases
+- [MCP server](/mcp-server): Let your AI coding assistant add cases to a suite and run evaluations for you

@@ -42,7 +42,7 @@ conversation = [
 
 Agent messages can carry an extra `context` key holding what the answer was grounded on, for example the
 documents retrieved by a RAG pipeline. It is populated by the `trace_context_transform` argument of
-[`evaluate_threads`](/evaluation/evaluate_threads). Metrics that don't need it simply ignore it - but build your prompt from
+[`evaluate_threads`](https://www.comet.com/docs/opik/python-sdk-reference/evaluation/evaluate_threads.html). Metrics that don't need it simply ignore it - but build your prompt from
 `role` and `content` explicitly rather than stringifying the message dicts, so a key you don't expect
 can never end up in front of the judge:
 
@@ -319,9 +319,8 @@ results = evaluate_threads(
 )
 ```
 
-For more details on evaluating conversation threads, see the [Evaluate Threads guide](/evaluation/evaluate_threads).
+For all the arguments, see the [`evaluate_threads` reference](https://www.comet.com/docs/opik/python-sdk-reference/evaluation/evaluate_threads.html).
 
 ## Next Steps
 
 - Learn about [built-in conversation metrics](/evaluation/metrics/conversation_threads_metrics)
-- Read the [Evaluate Threads guide](/evaluation/evaluate_threads)

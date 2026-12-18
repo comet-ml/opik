@@ -115,3 +115,9 @@
   padding-top: 0;
   padding-bottom: 0;
 }
+
+/* Wrapped code blocks break lines at spaces, not inside words */
+.code-block-line-group.word-wrap .code-block-line-content {
+  word-break: normal !important;
+  overflow-wrap: anywhere !important;
+}

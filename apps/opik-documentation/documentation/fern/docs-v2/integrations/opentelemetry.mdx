@@ -290,7 +290,7 @@ the standard OpenTelemetry API on any span.
 | `opik.span_type` | Sets the span type: `general`, `llm`, `tool` or `guardrail`. It takes precedence over the type Opik infers from the other attributes. Opik ignores any other value. |
 | `opik.tags` | Adds tags to the span. On the root span, Opik also adds the tags to the trace, so you can filter your traces by tag. |
 | `opik.metadata.<key>` | Adds `<key>` to the metadata of the span. A key with dots stays one key: `opik.metadata.app.version` adds `app.version`, not a nested `app` object. See [Filtering on a key that contains a dot](#filtering-on-a-key-that-contains-a-dot). The metadata of the root span also becomes the metadata of the trace. |
-| `thread_id` | Groups traces into one conversational thread. See [Multi-turn conversations](/evaluation/evaluate_threads). |
+| `thread_id` | Groups traces into one conversational thread. See [Log chat conversations](/tracing/advanced/log_chat_conversations). |
 | `opik.thread_tags` | Adds tags to the thread of the trace. Set it on the root span, with `thread_id`: Opik ignores it on other spans. See [Tagging threads](#tagging-threads). |
 | `opik.trace_id`, `opik.parent_span_id`, `opik.span_id` | Attaches the span to an Opik trace and parent span that already exist. The values are Opik ids, which are UUIDv7: Opik ignores any other value. The descendants of the span in the same export request go into the same trace. See [Distributed traces](/tracing/advanced/log_distributed_traces). |
 

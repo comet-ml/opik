@@ -1,0 +1,1623 @@
+---
+title: Run a benchmark
+headline: Run a benchmark | Opik Documentation
+og:title: Run a benchmark - Opik
+og:description: Run your agent on a dataset with evaluate, map data to metrics, customize the task, evaluate a subset, resume a run and log experiments you ran outside Opik
+og:site_name: Opik Documentation
+---
+
+A benchmark runs your agent on each item of a dataset and scores each output with metrics. Each run creates an experiment in Opik.
+
+<Note>
+  Datasets and experiments are project-scoped. Set a `project_name` when you create a dataset, so that it and its experiments go to the correct project. `evaluate` logs the traces of the experiment to the project of the dataset.
+</Note>
+
+- [With your coding assistant](#with-your-coding-assistant)
+- [In the Opik UI](#in-the-opik-ui)
+- [Run an experiment](#run-an-experiment)
+- [Map data to metric arguments](#map-data-to-metric-arguments)
+- [Customize the evaluation task](#customize-the-evaluation-task)
+- [Evaluate part of a dataset](#evaluate-part-of-a-dataset)
+- [Resume an interrupted evaluation](#resume-an-interrupted-evaluation)
+- [Log experiments you ran outside Opik](#log-experiments-you-ran-outside-opik)
+
+## With your coding assistant
+
+Your coding assistant can run the benchmark for you, with the Opik skills and the [Opik MCP server](/mcp-server). It changes your agent, runs the evaluation, reads the scores and continues until the scores stop improving. Each run is an experiment that you can compare with the others. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then evaluate my agent on the my-agent-benchmark Opik dataset, improve the prompt and run the evaluation again until the hallucination score stops improving. Show me the scores of each experiment.
+```
+
+## In the Opik UI
+
+To benchmark a prompt on a dataset, use the Prompt playground:
+
+1. Click **Prompt playground** in the **Development** section of the sidebar.
+2. Click **Run experiment**, then select **Dataset**.
+3. Click **Select dataset** and select your dataset.
+4. Click **Select metrics** and select the metrics. To add a metric, click **+ New metric** and write an LLM judge. See [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics#in-the-opik-ui).
+5. Click **Run**.
+6. When the run is complete, click **View experiment** in the message that appears, to see the score of each item.
+
+You can also open a dataset and click the **Run in** icon, then select **Open in Playground**.
+
+To run your agent and not a prompt, use your coding assistant or the SDK.
+
+You can also ask [Ollie](/ollie) about the results. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Compare the last two experiments on my my-agent-benchmark dataset, and show me the items where the score dropped the most.
+```
+
+## With the SDK
+
+The sections below use the Python and TypeScript SDKs.
+
+### Run an experiment
+
+Use `evaluate` to run your agent on a dataset and score each output. The same steps work for simple LLM calls and for complex applications like chains or agents.
+
+The evaluation has five steps:
+
+1. Add tracing to your LLM application
+2. Define the evaluation task
+3. Choose the `Dataset` that you would like to evaluate your application on
+4. Choose the metrics that you would like to evaluate your application with
+5. Create and run the evaluation experiment
+
+#### 1. (Optional) Add tracking to your LLM application
+
+While not required, we recommend adding tracking to your LLM application. This allows you to have
+full visibility into each evaluation run. In the example below we will use a combination of the
+`track` decorator and the `track_openai` function to trace the LLM application.
+
+<CodeBlocks>
+    ```python title="Python" language="python" wordWrap
+    from opik import track
+    from opik.integrations.openai import track_openai
+    import openai
+
+    openai_client = track_openai(openai.OpenAI())
+
+    # This method is the LLM application that you want to evaluate
+    # Typically this is not updated when creating evaluations
+    @track
+    def your_llm_application(input: str) -> str:
+        response = openai_client.chat.completions.create(
+            model="gpt-5.6-terra",
+            messages=[{"role": "user", "content": input}],
+        )
+
+        return response.choices[0].message.content
+    ```
+
+</CodeBlocks>
+
+<Tip>
+  Here we have added the `track` decorator so that this trace and all its nested
+  steps are logged to the platform for further analysis.
+</Tip>
+
+#### 2. Define the evaluation task
+
+Once you have added instrumentation to your LLM application, we can define the evaluation
+task. The evaluation task takes in as an input a dataset item and needs to return a
+dictionary with keys that match the parameters expected by the metrics you are using. In
+this example we can define the evaluation task as follows:
+
+<CodeBlocks>
+```typescript title="TypeScript" language="typescript" wordWrap
+import { EvaluationTask } from "opik";
+import { OpenAI } from "openai";
+
+// Define dataset item type
+type DatasetItem = {
+input: string;
+expected: string;
+};
+
+const llmTask: EvaluationTask<DatasetItem> = async (datasetItem) => {
+    const { input } = datasetItem;
+
+    const openai = new OpenAI();
+    const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+            { role: "system", content: "You are a coding assistant" },
+            { role: "user", content: input }
+        ],
+    });
+
+    return { output: response.choices[0].message.content };
+
+};
+
+````
+
+```python title="Python" language="python" wordWrap
+def evaluation_task(x):
+    return {
+        "output": your_llm_application(x['user_question'])
+    }
+````
+
+</CodeBlocks>
+
+<Warning>
+  If the dictionary returned does not match with the parameters expected by the
+  metrics, you will get inconsistent evaluation results.
+</Warning>
+
+#### 3. Choose the evaluation Dataset
+
+In order to create an evaluation experiment, you will need to have a Dataset that includes
+all your test cases.
+
+If you have already created a Dataset, you can use the get or create dataset methods to
+fetch it.
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" wordWrap
+    import { Opik } from "opik";
+
+    const client = new Opik();
+    const dataset = await client.getOrCreateDataset<DatasetItem>("Example dataset", "Evaluation dataset", "my-project");
+
+    // Opik deduplicates items that are inserted into a dataset so we can insert them
+    // for multiple times
+    await dataset.insert([
+        {
+            input: "Hello, world!",
+            expected: "Hello, world!"
+        },
+        {
+            input: "What is the capital of France?",
+            expected: "Paris"
+        },
+    ]);
+    ```
+
+    ```python title="Python" language="python" wordWrap
+    from opik import Opik
+
+    client = Opik()
+    dataset = client.get_or_create_dataset(name="Example dataset", project_name="my-project")
+
+    # Opik deduplicates items that are inserted into a dataset so we can insert them
+    # for multiple times
+    dataset.insert([
+        {
+            "input": "Hello, world!",
+            "expected_output": "Hello, world!"
+        },
+        {
+            "input": "What is the capital of France?",
+            "expected_output": "Paris"
+        },
+    ])
+    ```
+    </CodeBlocks>
+
+#### 4. Choose evaluation metrics
+
+Opik provides a set of built-in evaluation metrics that you can choose from. These are broken down into two main categories:
+
+1. Heuristic metrics: These metrics that are deterministic in nature, for example `equals` or `contains`
+2. LLM-as-a-judge: These metrics use an LLM to judge the quality of the output; typically these are used for detecting `hallucinations` or `context relevance`
+
+In the same evaluation experiment, you can use multiple metrics to evaluate your application:
+
+<CodeBlocks>
+```typescript title="TypeScript" language="typescript" wordWrap
+import { ExactMatch } from "opik";
+
+const exact_match_metric = new ExactMatch();
+
+````
+
+```python title="Python" language="python" wordWrap
+from opik.evaluation.metrics import Hallucination
+
+hallucination_metric = Hallucination()
+````
+
+</CodeBlocks>
+
+<Tip>
+  Each metric expects the data in a certain format. You will need to ensure that
+  the task you have defined in step 2 returns the data in the correct format.
+</Tip>
+
+#### 5. Run the evaluation
+
+Now that we have the task we want to evaluate, the dataset to evaluate on, and the metrics
+we want to evaluate with, we can run the evaluation:
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" maxLines=1000 wordWrap
+    import { EvaluationTask, Opik, ExactMatch, evaluate } from "opik";
+    import { OpenAI } from "openai";
+
+    // Define dataset item type
+    type DatasetItem = {
+        input: string;
+        expected: string;
+    };
+
+    // Define the evaluation task
+    const llmTask: EvaluationTask<DatasetItem> = async (datasetItem) => {
+        const { input } = datasetItem;
+
+        const openai = new OpenAI();
+        const response = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+                { role: "system", content: "You are a coding assistant" },
+                { role: "user", content: input }
+            ],
+        });
+
+        return { output: response.choices[0].message.content };
+    };
+
+    // Get or create the dataset - items are automatically deduplicated
+    const client = new Opik();
+    const dataset = await client.getOrCreateDataset<DatasetItem>("Example dataset", "Evaluation dataset", "my-project");
+    await dataset.insert([
+        {
+            input: "Hello, world!",
+            expected: "Hello, world!"
+        },
+        {
+            input: "What is the capital of France?",
+            expected: "Paris"
+        },
+    ]);
+
+    // Define the metric
+    const exact_match_metric = new ExactMatch();
+
+    // Run the evaluation
+    const result = await evaluate({
+        dataset,
+        task: llmTask,
+        scoringMetrics: [exact_match_metric],
+        experimentName: "Example Evaluation",
+        projectName: "my-project",
+    });
+    console.log(`Experiment ID: ${result.experimentId}`);
+    console.log(`Experiment Name: ${result.experimentName}`);
+    console.log(`Total test cases: ${result.testResults.length}`);
+    ```
+
+    ```python title="Python" language="python" maxLines=1000 wordWrap
+    import opik
+    from opik import Opik, track
+    from opik.evaluation import evaluate
+    from opik.evaluation.metrics import Equals, Hallucination
+    from opik.integrations.openai import track_openai
+    import openai
+
+    opik.configure(project_name="my-project")
+
+    # Define the task to evaluate
+    openai_client = track_openai(openai.OpenAI())
+
+    MODEL = "gpt-5.6-terra"
+
+    @track
+    def your_llm_application(input: str) -> str:
+        response = openai_client.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": input}],
+        )
+        return response.choices[0].message.content
+
+    # Define the evaluation task
+    def evaluation_task(x):
+        return {
+            "output": your_llm_application(x['input'])
+        }
+
+    # Create a simple dataset
+    client = Opik()
+    dataset = client.get_or_create_dataset(name="Example dataset", project_name="my-project")
+    dataset.insert([
+        {"input": "What is the capital of France?"},
+        {"input": "What is the capital of Germany?"},
+    ])
+
+    # Define the metrics
+    hallucination_metric = Hallucination()
+
+    evaluation = evaluate(
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        experiment_config={
+            "model": MODEL
+        }
+    )
+    ```
+
+</CodeBlocks>
+
+<Tip>
+  You can use the `experiment_config` parameter to store information about your
+  evaluation task. Typically we see teams store information about the prompt
+  template, the model used and model parameters used to evaluate the
+  application.
+</Tip>
+
+#### 6. Analyze the evaluation results
+
+Once the evaluation is complete, you will get a link to the Opik UI where you can analyze the evaluation results. You can open each test case, and [compare experiments](/evaluation/compare-experiments) side by side.
+
+<Frame>
+  <img src="/img/evaluation/evaluation_results.png" />
+</Frame>
+
+#### Linking prompts to experiments
+
+The [Opik prompt library](/development/prompt-library/getting-started) can be used to version your prompt templates.
+
+When creating an Experiment, you can link the Experiment to a specific prompt version:
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" wordWrap
+    import { Opik, evaluate, evaluatePrompt } from 'opik';
+    import { Hallucination } from 'opik';
+
+    const client = new Opik();
+
+    // Create a prompt
+    const prompt = await client.createPrompt({
+        name: "My prompt",
+        prompt: "Translate to French: {{input}}",
+        projectName: "my-project",
+    });
+
+    // Link prompt to evaluation experiment
+    await evaluatePrompt({
+        dataset: myDataset,
+        messages: [
+            { role: "user", content: "Translate to French: {{input}}" },
+        ],
+        model: "gpt-4o",
+        scoringMetrics: [new Hallucination()],
+        prompts: [prompt],
+        projectName: "my-project",
+    });
+    ```
+
+    ```python title="Python" language="python" wordWrap
+    import opik
+
+    # Create a prompt
+    prompt = opik.Prompt(
+        name="My prompt",
+        prompt="...",
+        project_name="my-project",
+    )
+
+    # Run the evaluation
+    evaluation = evaluate(
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        prompts=[prompt],
+    )
+    ```
+
+</CodeBlocks>
+
+The experiment will now be linked to the prompt allowing you to view all experiments that use a specific prompt:
+
+<Frame>
+  <img src="/img/evaluation/linked_prompt.png" />
+</Frame>
+
+#### Logging traces to a specific project
+
+In the Python SDK, evaluation traces are logged to the project of the dataset you evaluate. Set the project when you create the dataset. The `project_name` parameter of `evaluate()` is deprecated: it is ignored (with a warning) when the dataset has a project, and every dataset created through the SDK has one.
+
+In the TypeScript SDK, use the `projectName` option of `evaluate`:
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" wordWrap
+    const evaluation = await evaluate({
+        dataset,
+        task: evaluation_task,
+        scoringMetrics: [hallucination_metric],
+        projectName: "hallucination-detection",
+    })
+    ```
+
+    ```python title="Python" language="python" wordWrap
+    dataset = client.get_or_create_dataset(
+        name="Example dataset",
+        project_name="hallucination-detection",
+    )
+
+    evaluation = evaluate(
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+    )
+    ```
+
+</CodeBlocks>
+
+### Map data to metric arguments
+
+When you face the `opik.exceptions.ScoreMethodMissingArguments` exception, it means that the dataset
+item and task output dictionaries do not contain all the arguments expected by the scoring method.
+The way the evaluate function works is by merging the dataset item and task output dictionaries and
+then passing the result to the scoring method. For example, if the dataset item contains the keys
+`user_question` and `context` while the evaluation task returns a dictionary with the key `output`,
+the scoring method will be called as `scoring_method.score(user_question='...', context= '...', output= '...')`.
+This can be an issue if the scoring method expects a different set of arguments.
+
+You can solve this by either updating the dataset item or evaluation task to return the missing
+arguments or by using the `scoring_key_mapping` parameter of the `evaluate` function. In the example
+above, if the scoring method expects `input` as an argument, you can map the `user_question` key to
+the `input` key as follows:
+
+<CodeBlocks>
+```typescript title="TypeScript" language="typescript" wordWrap
+evaluation = evaluate({
+    dataset,
+    task: evaluation_task,
+    scoringMetrics: [hallucination_metric],
+    scoringKeyMapping: {"input": "user_question"},
+})
+```
+
+```python title="Python" language="python" wordWrap
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[hallucination_metric],
+    scoring_key_mapping={"input": "user_question"},
+)
+```
+
+</CodeBlocks>
+
+<Tip>
+  To write your own scoring logic that receives the whole dataset item and task output, use a [scoring function](/evaluation/metrics/custom_metric#write-a-scoring-function).
+</Tip>
+
+### Customize the evaluation task
+
+The evaluation task is the function that `evaluate` calls once for each dataset item. This section shows how to adapt it in the Python SDK.
+
+#### Using async evaluation tasks
+
+The `evaluate` function does not support `async` evaluation tasks, if you pass
+an async task you will get an error similar to:
+
+```text wordWrap
+Input should be a valid dictionary [type=dict_type, input_value='<coroutine object kyc_qu...ng_task at 0x3336d0a40>', input_type=str]
+```
+
+As it might not always be possible to convert all your LLM logic to not rely on async logic,
+we recommend using `asyncio.run` within the evaluation task:
+
+```python wordWrap
+import asyncio
+
+async def your_llm_application(input: str) -> str:
+    return "Hello, World"
+
+def evaluation_task(x):
+    # your_llm_application here is an async function
+    result = asyncio.run(your_llm_application(x['input']))
+    return {
+        "output": result
+    }
+```
+
+This should solve the issue and allow you to run the evaluation.
+
+<Tip>
+If you are running in a Jupyter notebook, you will need to add the following line to the top of your notebook:
+
+```python wordWrap
+import nest_asyncio
+nest_asyncio.apply()
+```
+
+otherwise you might get the error `RuntimeError: asyncio.run() cannot be called from a running event loop`
+
+</Tip>
+
+<Warning>
+  The `evaluate` function uses multi-threading under the hood to speed up the evaluation run. Using both
+  `asyncio` and multi-threading can lead to unexpected behavior and hard to debug errors.
+
+If you run into any issues, you can disable the multi-threading in the SDK by setting `task_threads` to 1:
+
+```python wordWrap
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[hallucination_metric],
+    task_threads=1
+)
+```
+
+</Warning>
+
+#### Disabling threading
+
+In order to evaluate datasets more efficiently, Opik uses multiple background threads to evaluate the dataset. If this is causing issues, you can disable these by setting `task_threads` and `scoring_threads` to `1` which will lead Opik to run all calculations in the main thread.
+
+#### Passing additional arguments to `evaluation_task`
+
+Sometimes your evaluation task needs extra context besides the dataset item (commonly referred to as `x`). For example, you may want to pass a model name, a system prompt, or a pre-initialized client.
+Since `evaluate` calls the task as `task(x)` for each dataset item, the recommended pattern is to create a wrapper (or use `functools.partial`) that closes over any additional arguments.
+
+Using a wrapper function:
+
+```python wordWrap
+# Extra dependencies you want to provide to the task
+MODEL = "gpt-4o"
+IMAGE_TYPE = "thumbnail"
+
+def evaluation_task(x, model, image_type, client, prompt):
+    full_response = client.get_answer(
+        x["question"],
+        x["image_paths"][image_type],
+        prompt.format(),
+        model=model,
+    )
+    response = full_response["response"]
+    return {
+        "response": response,
+        "bbox": full_response.get("bounding_boxes"),
+        "image_url": full_response.get("image_url"),
+    }
+
+def make_task(model, image_type, client, prompt):
+    # Return a unary function that evaluate() can call as task(x)
+    def _task(x):
+        return evaluation_task(x, model, image_type, client, prompt)
+    return _task
+
+task = make_task(MODEL, IMAGE_TYPE, bot, system_prompt)
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=task,  # evaluate will call task(x) for each item
+    scoring_metrics=[levenshteinratio_metric],
+    scoring_key_mapping={
+        "input": "question",
+        "output": "response",
+        "reference": "expected_answer",
+    },
+)
+```
+
+### Evaluate part of a dataset
+
+You do not have to run an experiment on every item of a dataset. Use a sample to get a fast result, or a filter to test one category of cases.
+
+#### Evaluating a subset of the dataset
+
+You can use the `nb_samples` parameter to specify the number of samples to use for the evaluation. This is useful if you only want to evaluate a subset of the dataset.
+
+<CodeBlocks>
+    ```typescript title="TypeScript" language="typescript" wordWrap
+    const evaluation = await evaluate({
+        dataset,
+        task: evaluation_task,
+        scoringMetrics: [hallucination_metric],
+        nbSamples: 10,
+    })
+    ```
+
+    ```python title="Python" language="python" wordWrap
+    evaluation = evaluate(
+        experiment_name="My experiment",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        nb_samples=10,
+    )
+    ```
+
+</CodeBlocks>
+
+#### Evaluating a filtered subset of the dataset
+
+You can evaluate only a subset of your dataset items by using the `dataset_filter_string` parameter. This is useful when you want to run experiments on specific categories of data or test particular scenarios:
+
+<CodeBlocks>
+    ```python title="Python" language="python" wordWrap
+    from opik.evaluation import evaluate
+
+    # Evaluate only items with specific tags
+    evaluation = evaluate(
+        experiment_name="Production test cases",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        dataset_filter_string='tags contains "production"',
+    )
+
+    # Evaluate items matching multiple conditions
+    evaluation = evaluate(
+        experiment_name="Hard finance questions",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        dataset_filter_string='data.category = "finance" AND data.difficulty = "hard"',
+    )
+
+    # Filter by date range
+    evaluation = evaluate(
+        experiment_name="Recent test cases",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        dataset_filter_string='created_at >= "2024-06-01T00:00:00Z"',
+    )
+    ```
+
+</CodeBlocks>
+
+The filter uses Opik Query Language (OQL) syntax. For more details on filter syntax and supported columns, see [Filtering syntax](/evaluation/prepare-dataset#filter-syntax).
+
+<Tip>
+  You can combine filtering with other parameters like `nb_samples` to evaluate a specific number of items from a filtered subset.
+</Tip>
+
+#### Sampling the dataset for evaluation
+
+You can use the `dataset_sampler` parameter to specify the instance of dataset sampler to use for sampling the dataset.
+This is useful if you want to sample the dataset differently than the default sampling strategy (accept all items).
+
+For example, you can use the `RandomDatasetSampler` to sample the dataset randomly:
+
+<CodeBlocks>
+    ```python title="Python" language="python" wordWrap
+    from opik.evaluation import samplers
+
+    evaluation = evaluate(
+        experiment_name="My experiment",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        dataset_sampler=samplers.RandomDatasetSampler(max_samples=10),
+    )
+    ```
+
+</CodeBlocks>
+
+In the example above, the evaluation will sample 10 random items from the dataset.
+
+Also, you can implement your own dataset sampler by extending the `BaseDatasetSampler` and overriding the `sample` method.
+
+<CodeBlocks>
+    ```python title="Python" language="python" wordWrap
+    import re
+    from typing import List
+
+    from opik.api_objects.dataset import dataset_item
+    from opik.evaluation import samplers
+
+    class MyDatasetSampler(samplers.BaseDatasetSampler):
+
+        def __init__(self, filter_string: str, field_name: str) -> None:
+            self.filter_regex = re.compile(filter_string)
+            self.field_name = field_name
+
+        def sample(self, dataset: List[dataset_item.DatasetItem]) -> List[dataset_item.DatasetItem]:
+            # Sample items from the dataset that match the filter string in the 'field_name' field
+            return [item for item in filter(lambda x: self.filter_regex.search(x[self.field_name]), dataset)]
+
+    # Example usage
+    evaluation = evaluate(
+        experiment_name="My experiment",
+        dataset=dataset,
+        task=evaluation_task,
+        scoring_metrics=[hallucination_metric],
+        dataset_sampler=MyDatasetSampler(filter_string="\\.*SUCCESS\\.*", field_name="output"),
+    )
+
+    ```
+
+</CodeBlocks>
+
+Implementing your own dataset sampler is useful if you want to implement a custom sampling strategy. For instance,
+you can implement a dataset sampler that samples the dataset using some filtering criteria as in the example above.
+
+#### Evaluating a specific dataset version
+
+Each experiment uses the latest version of the dataset, unless you select another one. See [Version a dataset](/evaluation/prepare-dataset#running-experiments-with-dataset-versions).
+
+### Resume an interrupted evaluation
+
+<Note>
+  `evaluate_resume` is a Python SDK feature for experiments created with
+  `opik.evaluate(...)`.
+</Note>
+
+A long evaluation can be interrupted: Ctrl-C, OOM, a metric raising, a network blip.
+`opik.evaluate_resume(experiment_id, ...)` continues from where the original `evaluate(...)`
+stopped — replaying only the runs that didn't finish, keeping the runs that did.
+
+#### Quick start
+
+```python title="Python" language="python" wordWrap
+import opik
+from opik.evaluation.metrics import Equals
+
+def my_task(item):
+    return {"output": call_my_model(item["input"])}
+
+result = opik.evaluate_resume(
+    experiment_id="<id of the experiment to resume>",
+    task=my_task,
+    scoring_metrics=[Equals()],
+)
+```
+
+The returned `EvaluationResult` covers the **whole** experiment, not just the runs this call
+executed. You don't pass `dataset`, `nb_samples`, or `experiment_name` — resume reads them
+back from the experiment.
+
+#### What resume does
+
+- **Keeps every run that already completed.** Outputs and feedback scores are preserved
+  as-is; the task is not re-invoked for them.
+- **Replays only the runs that didn't complete.** Failed task, failed scoring, never-reached
+  items, and missing runs for items with `trial_count > 1` all replay.
+- **Returns one merged result.** `EvaluationResult.test_results` covers both the kept runs
+  and the freshly replayed ones.
+
+#### When `evaluate_resume` is the wrong tool
+
+- **You want to re-score an existing experiment with new metrics.** Use
+  [`opik.evaluate_experiment(...)`](https://www.comet.com/docs/opik/python-sdk-reference/evaluation/evaluate_experiment.html)
+  — it scores existing runs without re-running the task.
+- **You want to add more items to the experiment.** Resume only iterates the items the
+  original evaluation saw. Start a fresh `evaluate()` against the larger dataset.
+- **You changed the `task` implementation or the metrics between calls.** Providing the
+  same `task` and `scoring_metrics` you used originally is the caller's responsibility.
+  Resume calls your new `task` and runs your new metrics only for the missing runs;
+  already-completed runs keep their original outputs and feedback scores. If the change
+  should affect every run, start a fresh `evaluate()`.
+
+#### Requirements
+
+To call `evaluate_resume`, the experiment must have been created by:
+
+- A Python SDK version that supports resume.
+- An `evaluate(...)` call against a **versioned dataset**.
+
+If either condition isn't met, `evaluate_resume` raises
+`opik.exceptions.ExperimentNotResumable`.
+
+If the original `evaluate(...)` used a custom `dataset_sampler` or explicit
+`dataset_item_ids`, resume also needs a local checkpoint that was written next to the
+experiment id. Run resume from the same machine that ran the original call — otherwise
+`opik.exceptions.LocalCheckpointMissing` is raised. Evaluations without a sampler or
+explicit ids do **not** need to run on the same machine.
+
+### Log experiments you ran outside Opik
+
+If you already have the outputs and scores of your agent, you can log them to Opik as an experiment. To let Opik run your agent and compute the metrics, use [`evaluate`](#run-an-experiment) instead.
+
+The process involves these key steps:
+
+1. Create a dataset with your test cases
+2. Prepare your evaluation results
+3. Log experiment items in bulk
+
+#### 1. Create a Dataset
+
+First, you'll need to create a dataset containing your test cases. This dataset will be linked to
+your experiments.
+
+<CodeBlocks>
+  ```typescript title="TypeScript" language="typescript" maxLines=1000 wordWrap
+  import { Opik } from "opik";
+
+  const client = new Opik({
+    apiKey: "your-api-key",
+    apiUrl: "https://www.comet.com/opik/api",
+    projectName: "your-project-name",
+    workspaceName: "your-workspace-name",
+  });
+  const dataset = await client.getOrCreateDataset("My dataset");
+
+  await dataset.insert([
+    {
+      user_question: "What is the capital of France?",
+      expected_output: "Paris"
+    },
+    {
+      user_question: "What is the capital of Japan?",
+      expected_output: "Tokyo"
+    },
+    {
+      user_question: "What is the capital of Brazil?",
+      expected_output: "Brasília"
+    }
+  ]);
+  ```
+
+  ```python title="Python" language="python" maxLines=1000 wordWrap
+  from opik import Opik
+  import opik
+
+  # Configure Opik
+  opik.configure()
+
+  # Create dataset items
+  dataset_items = [
+      {
+          "user_question": "What is the capital of France?",
+          "expected_output": "Paris"
+      },
+      {
+          "user_question": "What is the capital of Japan?",
+          "expected_output": "Tokyo"
+      },
+      {
+          "user_question": "What is the capital of Brazil?",
+          "expected_output": "Brasília"
+      }
+  ]
+
+  # Get or create a dataset
+  client = Opik()
+  dataset = client.get_or_create_dataset(name="geography-questions", project_name="your-project-name")
+
+  # Add dataset items
+  dataset.insert(dataset_items)
+  ```
+
+  ```bash title="REST API" maxLines=1000 wordWrap
+  # First, create the dataset
+  curl -X POST 'https://www.comet.com/opik/api/v1/private/datasets' \
+    -H 'Content-Type: application/json' \
+    -H 'Comet-Workspace: <your-workspace-name>' \
+    -H 'authorization: <your-api-key>' \
+    -d '{
+      "name": "geography-questions",
+      "description": "Geography quiz dataset"
+    }'
+
+  # Then add dataset items
+  curl -X POST 'https://www.comet.com/opik/api/v1/private/datasets/items' \
+    -H 'Content-Type: application/json' \
+    -H 'Comet-Workspace: <your-workspace-name>' \
+    -H 'authorization: <your-api-key>' \
+    -d '{
+      "dataset_name": "geography-questions",
+      "items": [
+        {
+          "user_question": "What is the capital of France?",
+          "expected_output": "Paris"
+        },
+        {
+          "user_question": "What is the capital of Japan?",
+          "expected_output": "Tokyo"
+        },
+        {
+          "user_question": "What is the capital of Brazil?",
+          "expected_output": "Brasília"
+        }
+      ]
+    }'
+  ```
+</CodeBlocks>
+
+<Tip>
+  Dataset item IDs will be automatically generated if not provided. If you do provide your own IDs, ensure they are in
+  UUID7 format.
+</Tip>
+
+#### 2. Prepare Evaluation Results
+
+Structure your evaluation results with the necessary fields. Each experiment item should include:
+
+- `dataset_item_id`: The ID of the dataset item being evaluated
+- `evaluate_task_result`: The output from your LLM application
+- `feedback_scores`: Array of evaluation metrics (optional)
+
+<CodeBlocks>
+  ```typescript title="TypeScript" language="typescript" maxLines=1000 wordWrap
+  const datasetItems = await dataset.getItems();
+
+  const mockResponses = {
+    "What is the capital of France?": "The capital of France is Paris.",
+    "What is the capital of Japan?": "Japan's capital is Tokyo.",
+    "What is the capital of Brazil?": "The capital of Brazil is Rio de Janeiro."
+  }
+
+  // This would be replaced by your specific logic, the goal is simply to have an array of
+  // evaluation items with a dataset_item_id, evaluate_task_result and feedback_scores
+  const evaluationItems = datasetItems.map(item => {  
+    const response = mockResponses[item.user_question] || "I don't know";
+      return {
+        dataset_item_id: item.id,
+        evaluate_task_result: { prediction: response },
+        feedback_scores: [{ name: "accuracy", value: response.includes(item.expected_output) ? 1.0 : 0.0, source: "sdk" }]
+      }
+  });
+  ```
+
+```python title="Python" language="python" maxLines=1000 wordWrap
+# Get dataset items from the dataset object
+dataset_items = list(dataset.get_items())
+
+# Mock LLM responses for this example
+# In a real scenario, you would call your actual LLM here
+mock_responses = {
+    "France": "The capital of France is Paris.",
+    "Japan": "Japan's capital is Tokyo.",
+    "Brazil": "The capital of Brazil is Rio de Janeiro."  # Incorrect
+}
+
+# Prepare evaluation results
+evaluation_items = []
+
+for item in dataset_items[:3]:  # Process first 3 items for this example
+    # Determine which mock response to use
+    question = item['user_question']
+    response = "I don't know"
+
+    for country, mock_response in mock_responses.items():
+        if country.lower() in question.lower():
+            response = mock_response
+            break
+
+    # Calculate accuracy (1.0 if expected answer is in response)
+    accuracy = 1.0 if item['expected_output'].lower() in response.lower() else 0.0
+
+    evaluation_items.append({
+        "dataset_item_id": item['id'],
+        "evaluate_task_result": {
+            "prediction": response
+        },
+        "feedback_scores": [
+            {
+                "name": "accuracy",
+                "value": accuracy,
+                "source": "sdk"
+            }
+        ]
+    })
+
+print(f"Prepared {len(evaluation_items)} evaluation items")
+```
+
+```bash title="REST API" wordWrap
+  {
+    "experiment_name": "geography-bot-v1",
+    "dataset_name": "geography-questions",
+    "items": [
+      {
+        "dataset_item_id": "dataset-item-id-1",
+        "evaluate_task_result": {
+          "prediction": "The capital of France is Paris."
+        },
+        "feedback_scores": [
+          {
+            "name": "accuracy",
+            "value": 1.0,
+            "source": "sdk"
+          }
+        ]
+      },
+      {
+        "dataset_item_id": "dataset-item-id-2",
+        "evaluate_task_result": {
+          "prediction": "Japan's capital is Tokyo."
+        },
+        "feedback_scores": [
+          {
+            "name": "accuracy",
+            "value": 1.0,
+            "source": "sdk"
+          }
+        ]
+      },
+      {
+        "dataset_item_id": "dataset-item-id-3",
+        "evaluate_task_result": {
+          "prediction": "The capital of Brazil is Rio de Janeiro."
+        },
+        "feedback_scores": [
+          {
+            "name": "accuracy",
+            "value": 0.0,
+            "source": "sdk"
+          }
+        ]
+      }
+    ]
+  }
+```
+
+</CodeBlocks>
+
+#### 3. Log Experiment Items in Bulk
+
+Use the bulk endpoint to efficiently log multiple evaluation results at once.
+
+<Note>
+  `project_name` sets the project for the experiment, dataset, and auto-created traces.
+  When provided, it is used — and the request fails (409) if it conflicts with the existing
+  experiment's or dataset's project. When omitted, the project is derived from the existing
+  experiment or dataset; if neither applies, it falls back to the deprecated `Default Project`
+  (the response includes an `X-Opik-Deprecation` header).
+</Note>
+
+<CodeBlocks>
+```typescript title="TypeScript" language="typescript" maxLines=1000 wordWrap
+import { Opik } from "opik";
+
+const projectName = "your-project-name";
+const client = new Opik({
+  apiKey: "your-api-key",
+  apiUrl: "https://www.comet.com/opik/api",
+  projectName,
+  workspaceName: "your-workspace-name",
+});
+
+const experimentName = "Bulk experiment upload";
+const datasetName = "geography-questions";
+const items = [
+  {
+    dataset_item_id: "dataset-item-id-1",
+    evaluate_task_result: { prediction: "The capital of France is Paris." },
+    feedback_scores: [{ name: "accuracy", value: 1.0, source: "sdk" }]
+  }
+];
+
+await client.api.experiments.experimentItemsBulk({ experimentName, datasetName, projectName, items });
+```
+
+```python title="Python" language="python" maxLines=1000 wordWrap
+experiment_name = "Bulk experiment upload"
+# Log experiment results using the bulk method
+client.rest_client.experiments.experiment_items_bulk(
+    experiment_name=experiment_name,
+    dataset_name="geography-questions",
+    project_name="your-project-name",
+    items=[
+        {
+            "dataset_item_id": item["dataset_item_id"],
+            "evaluate_task_result": item["evaluate_task_result"],
+            "feedback_scores": [
+                {**score, "source": "sdk"}
+                for score in item["feedback_scores"]
+            ]
+        }
+        for item in evaluation_items
+    ]
+)
+```
+
+```bash title="REST API" maxLines=1000 wordWrap
+curl -X PUT 'https://www.comet.com/opik/api/v1/private/experiments/items/bulk' \
+    -H 'Content-Type: application/json' \
+    -H 'Comet-Workspace: <your-workspace-name>' \
+    -H 'authorization: <your-api-key>' \
+    -d '{
+      "experiment_name": "geography-bot-v1",
+      "dataset_name": "geography-questions",
+      "project_name": "your-project-name",
+      "items": [
+        {
+          "dataset_item_id": "dataset-item-id-1",
+          "evaluate_task_result": {
+            "prediction": "The capital of France is Paris."
+          },
+          "feedback_scores": [
+            {
+              "name": "accuracy",
+              "value": 1.0,
+              "source": "sdk"
+            }
+          ]
+        },
+        {
+          "dataset_item_id": "dataset-item-id-2",
+          "evaluate_task_result": {
+            "prediction": "Japans capital is Tokyo."
+          },
+          "feedback_scores": [
+            {
+              "name": "accuracy",
+              "value": 1.0,
+              "source": "sdk"
+            }
+          ]
+        }
+      ]
+    }'
+```
+
+</CodeBlocks>
+
+<Warning>
+  **Request Size Limit**: The maximum allowed payload size is **4MB**. For larger submissions, divide the data into
+  smaller batches.
+</Warning>
+
+If you wish to divide the data into smaller batches, just add the `experiment_id` to the payload
+so experiment items can be added to an existing experiment.
+
+Below is an example of splitting the `evaluation_items` into two batches which will both be added
+to the same experiment:
+
+<CodeBlocks>
+  ```typescript title="TypeScript" language="typescript" maxLines=1000 wordWrap
+  import { generateId } from "opik";
+
+  const experimentId = generateId();
+  const experimentName = "Bulk experiment upload";
+  // Split evaluation_items into two batches
+  const mid = Math.floor(evaluationItems.length / 2);
+
+  const halves = [
+    evaluationItems.slice(0, mid),
+    evaluationItems.slice(mid)
+  ];
+
+  for (const half of halves) {
+    await client.restClient.experiments.experimentItemsBulk({
+      experimentId: experimentId,
+      experimentName: experimentName,
+      datasetName: "geography-questions",
+      projectName: "your-project-name",
+      items: half.map(item => ({
+        datasetItemId: item.datasetItemId,
+        evaluateTaskResult: item.evaluateTaskResult,
+        feedbackScores: item.feedbackScores.map(score => ({
+          ...score,
+          source: "sdk"
+        }))
+      }))
+    });
+  }
+  ```
+
+  ```python title="Python" language="python" maxLines=1000 wordWrap
+  experiment_id = str(uuid6.uuid7())
+  experiment_name = "Bulk experiment upload"
+  # Split evaluation_items into two batches
+  mid = len(evaluation_items) // 2
+
+  halves = [
+      evaluation_items[:mid],
+      evaluation_items[mid:]
+  ]
+
+  for half in halves:
+      client.rest_client.experiments.experiment_items_bulk(
+          experiment_id=experiment_id,
+          experiment_name=experiment_name,
+          dataset_name="geography-questions",
+          project_name="your-project-name",
+          items=[
+              {
+                  "dataset_item_id": item["dataset_item_id"],
+                  "evaluate_task_result": item["evaluate_task_result"],
+                  "feedback_scores": [
+                      {**score, "source": "sdk"}
+                      for score in item["feedback_scores"]
+                  ]
+              }
+              for item in half
+          ]
+      )
+  ```
+</CodeBlocks>
+
+#### 4. Analyzing the results
+
+Once you have logged your experiment items, you can analyze the results in the Opik UI and even
+compare different experiments to one another.
+
+#### Complete Example
+
+Here's a complete example that puts all the steps together:
+
+<CodeBlocks>
+  ```typescript title="TypeScript" language="typescript" wordWrap
+  import { Opik } from "opik";
+
+const projectName = "your-project-name";
+const datasetName = "geography-questions";
+
+// Configure Opik
+const client = new Opik({
+  apiKey: "your-api-key",
+  apiUrl: "https://www.comet.com/opik/api",
+  projectName,
+  workspaceName: "your-workspace-name",
+});
+
+// Step 1: Create dataset
+const dataset = await client.getOrCreateDataset(datasetName);
+
+const localDatasetItems = [
+  {
+    user_question: "What is the capital of France?",
+    expected_output: "Paris"
+  },
+  {
+    user_question: "What is the capital of Japan?",
+    expected_output: "Tokyo"
+  }
+];
+
+await dataset.insert(localDatasetItems);
+
+// Step 2: Get dataset items and prepare evaluation results
+const datasetItems = await dataset.getItems();
+
+// Helper function to get dataset item ID
+const getDatasetItem = (country: string) => {
+  return datasetItems.find(item =>
+    item.user_question.toLowerCase().includes(country.toLowerCase())
+  );
+};
+
+// Prepare evaluation results
+const evaluationItems = [
+  {
+    dataset_item_id: getDatasetItem("France")?.id,
+    evaluate_task_result: { prediction: "The capital of France is Paris." },
+    feedback_scores: [{ name: "accuracy", value: 1.0 }]
+  },
+  {
+    dataset_item_id: getDatasetItem("Japan")?.id,
+    evaluate_task_result: { prediction: "Japan's capital is Tokyo." },
+    feedback_scores: [{ name: "accuracy", value: 1.0 }]
+  }
+];
+
+// Step 3: Log experiment results
+const experimentName = `geography-bot-${Math.random().toString(36).substr(2, 4)}`;
+await client.api.experiments.experimentItemsBulk({
+  experimentName,
+  datasetName,
+  projectName,
+  items: evaluationItems.map(item => ({
+    datasetItemId: item.dataset_item_id,
+    evaluateTaskResult: item.evaluate_task_result,
+    feedbackScores: item.feedback_scores.map(score => ({
+      ...score,
+      source: "sdk"
+    }))
+  }))
+});
+
+console.log(`Experiment '${experimentName}' created successfully!`);
+```
+
+```python title="Python" language="python" wordWrap
+from opik import Opik
+import opik
+import uuid
+
+# Configure Opik
+opik.configure()
+
+dataset_name = "geography-questions"
+project_name = "your-project-name"
+
+# Step 1: Create dataset
+client = Opik()
+dataset = client.get_or_create_dataset(name=dataset_name, project_name=project_name)
+
+dataset_items = [
+    {
+        "user_question": "What is the capital of France?",
+        "expected_output": "Paris"
+    },
+    {
+        "user_question": "What is the capital of Japan?",
+        "expected_output": "Tokyo"
+    }
+]
+
+dataset.insert(dataset_items)
+
+# Step 2: Run your LLM application and collect results
+# (In a real scenario, you would call your LLM here)
+
+# Helper function to get dataset item ID
+def get_dataset_item(country):
+    items = dataset.get_items()
+    for item in items:
+        if country.lower() in item['user_question'].lower():
+            return item
+    return None
+
+# Prepare evaluation results
+evaluation_items = [
+    {
+        "dataset_item_id": get_dataset_item("France")['id'],
+        "evaluate_task_result": {"prediction": "The capital of France is Paris."},
+        "feedback_scores": [{"name": "accuracy", "value": 1.0}]
+    },
+    {
+        "dataset_item_id": get_dataset_item("Japan")['id'],
+        "evaluate_task_result": {"prediction": "Japan's capital is Tokyo."},
+        "feedback_scores": [{"name": "accuracy", "value": 1.0}]
+    }
+]
+
+# Step 3: Log experiment results
+rest_client = client.rest_client
+experiment_name = f"geography-bot-{str(uuid.uuid4())[0:4]}"
+rest_client.experiments.experiment_items_bulk(
+    experiment_name=experiment_name,
+    dataset_name=dataset_name,
+    project_name=project_name,
+    items=[
+        {
+            "dataset_item_id": item["dataset_item_id"],
+            "evaluate_task_result": item["evaluate_task_result"],
+            "feedback_scores": [
+                {**score, "source": "sdk"}
+                for score in item["feedback_scores"]
+            ]
+        }
+        for item in evaluation_items
+    ]
+)
+
+print(f"Experiment '{experiment_name}' created successfully!")
+```
+
+```bash title="REST API" wordWrap
+# Set environment variables
+export OPIK_API_KEY="your_api_key"
+export OPIK_WORKSPACE="your_workspace_name"
+# Use http://localhost:5173/api/v1/private/... for local deployments
+
+# Step 1: Create dataset
+curl -X POST "https://www.comet.com/opik/api/v1/private/datasets" \
+  -H "Content-Type: application/json" \
+  -H "Comet-Workspace: ${OPIK_WORKSPACE}" \
+  -H "authorization: ${OPIK_API_KEY}" \
+  -d '{
+    "name": "geography-questions",
+    "description": "Geography quiz dataset"
+  }'
+
+# Step 2: Add dataset items
+curl -X POST "https://www.comet.com/opik/api/v1/private/datasets/items" \
+  -H "Content-Type: application/json" \
+  -H "Comet-Workspace: ${OPIK_WORKSPACE}" \
+  -H "authorization: ${OPIK_API_KEY}" \
+  -d '{
+    "dataset_name": "geography-questions",
+    "items": [
+      {
+        "user_question": "What is the capital of France?",
+        "expected_output": "Paris"
+      },
+      {
+        "user_question": "What is the capital of Japan?",
+        "expected_output": "Tokyo"
+      }
+    ]
+  }'
+
+# Step 3: Log experiment results
+curl -X PUT "https://www.comet.com/opik/api/v1/private/experiments/items/bulk" \
+  -H "Content-Type: application/json" \
+  -H "Comet-Workspace: ${OPIK_WORKSPACE}" \
+  -H "authorization: ${OPIK_API_KEY}" \
+  -d '{
+    "experiment_name": "geography-bot-v1",
+    "dataset_name": "geography-questions",
+    "project_name": "your-project-name",
+    "items": [
+      {
+        "dataset_item_id": "dataset-item-id-1",
+        "evaluate_task_result": {
+          "prediction": "The capital of France is Paris."
+        },
+        "feedback_scores": [
+          {
+            "name": "accuracy",
+            "value": 1.0,
+            "source": "sdk"
+          }
+        ]
+      },
+      {
+        "dataset_item_id": "dataset-item-id-2",
+        "evaluate_task_result": {
+          "prediction": "Japan'\''s capital is Tokyo."
+        },
+        "feedback_scores": [
+          {
+            "name": "accuracy",
+            "value": 1.0,
+            "source": "sdk"
+          }
+        ]
+      }
+    ]
+  }'
+```
+
+</CodeBlocks>
+
+#### Advanced Usage
+
+##### Including Traces and Spans
+
+You can include full execution traces with your experiment items for complete observability, to do
+achieve this, add a `trace` and `spans` field to your experiment items:
+
+```json wordWrap
+[
+  {
+    "dataset_item_id": "your-dataset-item-id",
+    "trace": {
+      "name": "geography_query",
+      "input": { "question": "What is the capital of France?" },
+      "output": { "answer": "Paris" },
+      "metadata": { "model": "gpt-3.5-turbo" },
+      "start_time": "2024-01-01T00:00:00Z",
+      "end_time": "2024-01-01T00:00:01Z"
+    },
+    "spans": [
+      {
+        "name": "llm_call",
+        "type": "llm",
+        "start_time": "2024-01-01T00:00:00Z",
+        "end_time": "2024-01-01T00:00:01Z",
+        "input": { "prompt": "What is the capital of France?" },
+        "output": { "response": "Paris" }
+      }
+    ],
+    "feedback_scores": [{ "name": "accuracy", "value": 1.0, "source": "sdk" }]
+  }
+]
+```
+
+<Warning>Important: You may supply either `evaluate_task_result` or `trace` — not both.</Warning>
+
+##### Java Example
+
+For Java developers, here's how to integrate with Opik using Jackson and HttpClient:
+
+```java wordWrap
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+
+public class OpikExperimentLogger {
+
+    public static void main(String[] args) {
+        ObjectMapper mapper = new ObjectMapper();
+
+        String baseURI = System.getenv("OPIK_URL_OVERRIDE");
+        String workspaceName = System.getenv("OPIK_WORKSPACE");
+        String apiKey = System.getenv("OPIK_API_KEY");
+
+        String datasetName = "geography-questions";
+        String experimentName = "geography-bot-v1";
+
+        try (var client = HttpClient.newHttpClient()) {
+            // Stream dataset items
+            var streamRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(baseURI).resolve("/v1/private/datasets/items/stream"))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/octet-stream")
+                    .header("Authorization", apiKey)
+                    .header("Comet-Workspace", workspaceName)
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                        mapper.writeValueAsString(Map.of("dataset_name", datasetName))
+                    ))
+                    .build();
+
+            HttpResponse<InputStream> streamResponse = client.send(
+                streamRequest,
+                HttpResponse.BodyHandlers.ofInputStream()
+            );
+
+            List<JsonNode> experimentItems = new ArrayList<>();
+
+            try (var reader = new BufferedReader(new InputStreamReader(streamResponse.body()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    JsonNode datasetItem = mapper.readTree(line);
+                    String question = datasetItem.get("data").get("user_question").asText();
+                    UUID datasetItemId = UUID.fromString(datasetItem.get("id").asText());
+
+                    // Call your LLM application
+                    JsonNode llmOutput = callYourLLM(question);
+
+                    // Calculate metrics
+                    List<JsonNode> scores = calculateMetrics(llmOutput);
+
+                    // Build experiment item
+                    ArrayNode scoresArray = JsonNodeFactory.instance.arrayNode().addAll(scores);
+                    JsonNode experimentItem = JsonNodeFactory.instance.objectNode()
+                            .put("dataset_item_id", datasetItemId.toString())
+                            .setAll(Map.of(
+                                "evaluate_task_result", llmOutput,
+                                "feedback_scores", scoresArray
+                            ));
+
+                    experimentItems.add(experimentItem);
+                }
+            }
+
+            // Send experiment results in bulk
+            var bulkBody = JsonNodeFactory.instance.objectNode()
+                    .put("dataset_name", datasetName)
+                    .put("experiment_name", experimentName)
+                    .setAll(Map.of("items",
+                        JsonNodeFactory.instance.arrayNode().addAll(experimentItems)
+                    ));
+
+            var bulkRequest = HttpRequest.newBuilder()
+                    .uri(URI.create(baseURI).resolve("/v1/private/experiments/items/bulk"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", apiKey)
+                    .header("Comet-Workspace", workspaceName)
+                    .PUT(HttpRequest.BodyPublishers.ofString(bulkBody.toString()))
+                    .build();
+
+            HttpResponse<String> bulkResponse = client.send(
+                bulkRequest,
+                HttpResponse.BodyHandlers.ofString()
+            );
+
+            if (bulkResponse.statusCode() == 204) {
+                System.out.println("Experiment items successfully created.");
+            } else {
+                System.err.printf("Failed to create experiment items: %s %s",
+                    bulkResponse.statusCode(), bulkResponse.body());
+            }
+
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
+```
+
+##### Using the REST API with local deployments
+
+If you are using the REST API with a local deployment, you can all the endpoints using:
+
+```bash wordWrap
+# No authentication headers required for local deployments
+curl -X PUT 'http://localhost:5173/api/v1/private/experiments/items/bulk' \
+  -H 'Content-Type: application/json' \
+  -d '{ ... }'
+```
+
+#### Reference
+
+- **Endpoint**: `PUT /api/v1/private/experiments/items/bulk`
+- **Max Payload Size**: 4MB
+- **Required Fields**: `experiment_name`, `dataset_name`, `items` (with `dataset_item_id`)
+- **SDK Reference**: [ExperimentsClient.experiment_items_bulk](https://www.comet.com/docs/opik/python-sdk-reference/rest_api/clients/experiments.html#opik.rest_api.experiments.client.ExperimentsClient.experiment_items_bulk)
+- **REST API Reference**: [Experiments API](/reference/rest-api/experiments/experiment-items-bulk)
+
+## Next steps
+
+- [Score agents](/evaluation/score-agents): Score agent trajectories, add experiment-level scores, or add scores to an experiment that already ran
+- [Compare experiments](/evaluation/compare-experiments): Compare two or more experiments side by side
+- [Metrics](/evaluation/metrics/overview): See all the metrics that Opik has

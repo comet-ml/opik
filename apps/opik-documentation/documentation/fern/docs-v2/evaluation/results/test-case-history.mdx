@@ -1,11 +1,11 @@
 ---
-headline: Fetching a test case's history
+headline: Track a test case across experiments | Opik Documentation
 og:description: Fetch one dataset or test suite item's results across every experiment with the Opik Python
   SDK, to see how a single test case scored over time.
 og:site_name: Opik Documentation
-og:title: Fetching a Test Case's History - Opik
+og:title: Track a test case across experiments - Opik
 subtitle: Get one test case's results across every experiment with the Python SDK
-title: Fetching a test case's history
+title: Track a test case across experiments
 ---
 
 <Note>
@@ -57,7 +57,7 @@ for result in results:
     print(result.experiment_id, passed)
 ```
 
-If you [sync the suite from a file](/evaluation/advanced/sync_test_suites), an item keeps its id while its `data`
+If you [sync the suite from a file](/evaluation/sync-test-suites), an item keeps its id while its `data`
 does not change, so its history continues across runs.
 
 ## Narrowing to dataset versions
@@ -153,8 +153,8 @@ To see the input an experiment actually ran with, before a later edit, fetch its
 
 ## Next steps
 
-- [Exporting experiment results](/evaluation/advanced/export_experiment_results): export one experiment's full
+- [Export experiment results](/evaluation/export-experiment-results): export one experiment's full
   result set to CSV.
-- [Building test suites](/evaluation/advanced/building-test-suites): create test suites and run them.
-- [Sync test suites from a file](/evaluation/advanced/sync_test_suites): keep test cases in a file next to your code.
-- [Manage datasets](/evaluation/advanced/manage_datasets): dataset items, versions and tags.
+- [Create a test suite](/evaluation/create-test-suite): create test suites and add test cases.
+- [Keep test suites in your repository](/evaluation/sync-test-suites): keep test cases in a file next to your code.
+- [Create a dataset](/evaluation/prepare-dataset#create-a-dataset): dataset items, versions and tags.

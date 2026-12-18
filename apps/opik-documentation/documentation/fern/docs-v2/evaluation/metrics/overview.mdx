@@ -17,6 +17,26 @@ Opik provides a set of built-in evaluation metrics that you can mix and match to
 
 Heuristic metrics are ideal when you need reproducible checks such as exact matching, regex validation, or similarity scores against a reference. LLM as a Judge metrics are useful when you want richer qualitative feedback (hallucination detection, helpfulness, summarisation quality, regulatory risk, etc.).
 
+## With your coding assistant
+
+Your coding assistant can choose the metrics that fit your agent and run them, with the Opik skills and the [Opik MCP server](/mcp-server). Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then read the code of this agent and choose the Opik metrics that fit what it does. Run my agent on the my-agent-benchmark Opik dataset with those metrics, and tell me why you chose each metric.
+```
+
+## In the Opik UI
+
+In the Prompt playground and on experiments, the metrics are LLM judges that you create as online evaluation rules. Opik has templates for common judges, such as **Hallucination**, **Answer relevance**, **Moderation**, **Task completion** and **Tool correctness**. See [Write a custom LLM judge](/evaluation/custom_llm_judge_metrics#in-the-opik-ui).
+
+You can also ask [Ollie](/ollie) to create a judge. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Create a hallucination rule for this project that scores the experiment traces.
+```
+
+The metrics on the pages below are for the SDK.
+
 ## Built-in metrics
 
 ### Heuristic metrics

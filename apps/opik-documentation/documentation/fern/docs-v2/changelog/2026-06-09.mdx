@@ -17,7 +17,7 @@ result = opik.evaluate_resume(
 
 The original `evaluate(...)` call writes a resume snapshot into `experiment_config` so the exact iteration (pinned dataset version, sample count, per-item trial counts) can be reconstructed server-side. When the original call used a custom `dataset_sampler` or explicit `dataset_item_ids`, the SDK also writes a local checkpoint next to the experiment ID for those cases.
 
-👉 [Resume evaluations documentation](https://www.comet.com/docs/opik/evaluation/advanced/resume_evaluations)
+👉 [Resume evaluations documentation](/evaluation/run-benchmark#resume-an-interrupted-evaluation)
 
 ## OpenAI Responses API Support in Playground and LLM-as-a-Judge
 

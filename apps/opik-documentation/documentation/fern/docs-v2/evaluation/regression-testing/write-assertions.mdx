@@ -1,0 +1,132 @@
+---
+title: Write assertions
+headline: Write assertions | Opik Documentation
+og:title: Write assertions - Opik
+og:description: Write assertions in plain language for a test suite and set how many runs of each test case must pass
+og:site_name: Opik Documentation
+---
+
+An assertion is a sentence about what a correct response does, for example *"The response does not claim that Kubernetes is supported"*. When you run the suite, an LLM, the [assertion model](/evaluation/run-test-suite#choose-the-model-that-evaluates-assertions), reads each run of your agent and decides if each assertion holds.
+
+## Global and test case assertions
+
+- **Global assertions** apply to every test case in the suite. Use them for the rules that every response must follow, for example *"The response is 3 sentences or fewer"*.
+- **Test case assertions** apply to one test case, in addition to the global assertions. Use them for the behavior that this case checks, for example *"The response asks for the order number before it offers a refund"*.
+
+Write each assertion so that it checks one thing, and so that a person can say yes or no to it without more context.
+
+## Pass criteria
+
+Your agent can give a different output each time it runs. The pass criteria tell Opik how many times to run each test case, and how many runs must pass:
+
+- **Runs per item:** how many times Opik runs your agent on the test case. The default is 1.
+- **Pass threshold:** how many of those runs must pass. The default is 1.
+
+Opik then gives a result to each run, each test case and the suite:
+
+- A **run** passes when all its assertions pass.
+- A **test case** passes when the number of runs that passed is equal to or more than the pass threshold.
+- The **pass rate** of the suite is the number of test cases that passed, divided by the number of test cases that have assertions. A pass rate of 1.0 means that every test case passed.
+
+For example, with 3 runs per item and a pass threshold of 2, a test case passes when 2 of its 3 runs pass. Set the pass criteria for the whole suite, then change them for the test cases that need more runs.
+
+## With your coding assistant
+
+Your coding assistant can write the assertions for you with the Opik skills and the Opik MCP server. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then read the test cases in my customer-support-qa Opik test suite and write assertions for them. Add global assertions for the rules that every response must follow, and test case assertions for the behavior that each case checks. Run each test case 3 times, with 2 runs that must pass.
+```
+
+## In the Opik UI
+
+To set the global assertions and the pass criteria for the whole suite:
+
+1. Open the suite, then click the **Test settings** icon at the top of the page.
+2. Under **Global assertions**, click **Add assertion** (or **+ Assertion** if the suite has assertions) and type the assertion.
+3. Under **Pass criteria**, set the **Default runs per item** and the **Default pass threshold**.
+4. Click **Save**, then click **Save changes** at the top of the suite page to save a new version of the suite.
+
+To set the assertions and the pass criteria for one test case:
+
+1. Open the test case in the suite.
+2. Under **Assertions**, click **Add assertion** (or **+ Assertion** if the test case has assertions) and type the assertion.
+3. Under **Pass criteria**, set the **Runs for this item** and the **Pass threshold**. To use the suite values again, click the reset icon.
+4. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save a new version of the suite.
+
+You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Read the test cases in my customer-support-qa test suite and suggest a global assertion for each rule that all the responses must follow.
+```
+
+## With the SDK
+
+Set the global assertions and the pass criteria when you create the suite. In the SDK, the pass criteria are the execution policy. If a suite with this name exists, `get_or_create_test_suite` returns it with no change. To change a suite that exists, use `update_test_settings` (see below).
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite = opik_client.get_or_create_test_suite(
+      name="customer-support-qa",
+      global_assertions=["The response is 3 sentences or fewer"],
+      global_execution_policy={"runs_per_item": 3, "pass_threshold": 2},
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  const suite = await TestSuite.getOrCreate(client, {
+    name: "customer-support-qa",
+    globalAssertions: ["The response is 3 sentences or fewer"],
+    globalExecutionPolicy: { runsPerItem: 3, passThreshold: 2 },
+  });
+  ```
+</CodeBlocks>
+
+Give a test case its own assertions and execution policy when you add it:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite.insert([{
+      "data": {"question": "Is my account compromised?", "context": "..."},
+      "assertions": ["The response treats the concern as urgent"],
+      "execution_policy": {"runs_per_item": 5, "pass_threshold": 4},
+  }])
+  ```
+
+  ```ts title="Typescript" wordWrap
+  await suite.insert([{
+    data: { question: "Is my account compromised?", context: "..." },
+    assertions: ["The response treats the concern as urgent"],
+    executionPolicy: { runsPerItem: 5, passThreshold: 4 },
+  }]);
+  ```
+</CodeBlocks>
+
+To change the global assertions or the execution policy of a suite that exists:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite.update_test_settings(
+      global_assertions=[
+          "The response is grounded in the provided context",
+          "The response is concise",
+      ],
+      global_execution_policy={"runs_per_item": 5, "pass_threshold": 3},
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  await suite.updateTestSettings({
+    globalAssertions: [
+      "The response is grounded in the provided context",
+      "The response is concise",
+    ],
+    globalExecutionPolicy: { runsPerItem: 5, passThreshold: 3 },
+  });
+  ```
+</CodeBlocks>
+
+## Next steps
+
+- [Run a test suite](/evaluation/run-test-suite): Run your agent on the suite and choose the assertion model
+- [Create a test suite](/evaluation/create-test-suite): Add more test cases

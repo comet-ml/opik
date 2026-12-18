@@ -1,0 +1,191 @@
+---
+title: Create a test suite
+headline: Create a test suite | Opik Documentation
+og:title: Create a test suite - Opik
+og:description: Create a test suite and add test cases with your coding assistant, in the Opik UI or with the SDK
+og:site_name: Opik Documentation
+---
+
+A test suite holds the cases that your agent must keep passing. Each test case has the input for your agent, and the suite has assertions in plain language that an LLM checks. We recommend about 20 test cases to start, taken from the traces your agent already logged.
+
+## With your coding assistant
+
+Your coding assistant can create the suite for you with the Opik skills and the Opik MCP server. Give it this prompt:
+
+```text title="Prompt" wordWrap
+If the Opik skills are not installed, install them with `uvx opik mcp configure --ai-client <this assistant>`. Then create an Opik test suite named customer-support-qa for this agent. Add 20 test cases from its recent traces, with the traces that have errors first, and write assertions in plain language for the behavior the agent must keep.
+```
+
+## In the Opik UI
+
+The fastest way to start a suite is from the traces your agent already logged:
+
+1. Open the traces of your project, and select the traces to add. You can also open one trace.
+2. Click **Add to**, then select **Test suite**.
+3. In the **Add to test suite** dialog, select a suite. To create a suite, open the list and click **+ Add test suite** at the bottom.
+4. Optionally, add **Assertions** and change the **Pass criteria** for these test cases.
+5. Click **Add to test suite**.
+
+To add a test case by hand, open the suite and click **+ Test case**. Enter the **Data**, a JSON object with the input for your agent, then add the assertions and the pass criteria. Click **Save changes** in the panel. Opik keeps your changes as a draft. Click **Save changes** at the top of the suite page to save them as a new version of the suite.
+
+To create a suite from a CSV or JSON file, click **Test suites** in the **Evaluation** section of the sidebar. Click **+ Create test suite**, then select **Upload a file**.
+
+<Frame>
+  <img src="/img/v2/evaluation/test-suite-ui.png" alt="Test suite UI showing the test cases and the Add test case panel with assertions and pass criteria" />
+</Frame>
+
+You can also ask [Ollie](/ollie) to do it. Open the Ollie sidebar on any page of Opik, and give it a prompt:
+
+```text title="Prompt" wordWrap
+Add this trace to my customer-support-qa test suite with the assertion: the response cites a specific step from the provided context.
+```
+
+## With the SDK
+
+In Python, test suites with assertions need the `evaluation` extra, also to create or read a suite:
+
+```bash
+pip install "opik[evaluation]"
+```
+
+### Create a suite
+
+Define the quality bars you care about as suite-level assertions:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  import opik
+
+  opik_client = opik.Opik()
+
+  suite = opik_client.get_or_create_test_suite(
+      name="customer-support-qa",
+      project_name="test-suites-demo",
+      global_assertions=[
+          "The response is grounded in the provided documentation context",
+          "The response directly addresses the user's question",
+          "The response is concise (3 sentences or fewer)",
+      ],
+      global_execution_policy={"runs_per_item": 2, "pass_threshold": 2},
+  )
+  ```
+
+  ```ts title="Typescript" wordWrap
+  import { Opik, TestSuite } from "opik";
+
+  const client = new Opik();
+
+  const suite = await TestSuite.getOrCreate(client, {
+    name: "customer-support-qa",
+    projectName: "test-suites-demo",
+    globalAssertions: [
+      "The response is grounded in the provided documentation context",
+      "The response directly addresses the user's question",
+      "The response is concise (3 sentences or fewer)",
+    ],
+    globalExecutionPolicy: { runsPerItem: 2, passThreshold: 2 },
+  });
+  ```
+</CodeBlocks>
+
+### Add test cases
+
+Add one test case or a batch. A test case can have its own assertions, which the LLM checks in addition to the suite-level assertions:
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  suite.insert([
+      {
+          "data": {
+              "question": "How do I create a new project?",
+              "context": "To create a new project, go to the Dashboard and click 'New Project'.",
+          },
+      },
+      {
+          "data": {
+              "question": "Can I use this with Kubernetes?",
+              "context": "We support Docker containers and serverless functions.",
+          },
+          "assertions": [
+              "The response does NOT claim Kubernetes is supported",
+              "The response acknowledges that the information is not available",
+          ],
+          "execution_policy": {"runs_per_item": 3, "pass_threshold": 2},
+      },
+  ])
+  ```
+
+  ```ts title="Typescript" wordWrap
+  await suite.insert([
+    {
+      data: {
+        question: "How do I create a new project?",
+        context: "To create a new project, go to the Dashboard and click 'New Project'.",
+      },
+    },
+    {
+      data: {
+        question: "Can I use this with Kubernetes?",
+        context: "We support Docker containers and serverless functions.",
+      },
+      assertions: [
+        "The response does NOT claim Kubernetes is supported",
+        "The response acknowledges that the information is not available",
+      ],
+      executionPolicy: { runsPerItem: 3, passThreshold: 2 },
+    },
+  ]);
+  ```
+</CodeBlocks>
+
+<Tip>
+  To keep your test cases in a JSON or YAML file next to your code, see
+  [Keep test suites in your repository](/evaluation/sync-test-suites).
+</Tip>
+
+### Inspect suite contents
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  items = suite.get_items()
+  assertions = suite.get_global_assertions()
+  policy = suite.get_global_execution_policy()
+
+  print(f"Items: {len(items)}")
+  print(f"Assertions: {assertions}")
+  print(f"Policy: {policy}")
+  ```
+
+  ```ts title="Typescript" wordWrap
+  const items = await suite.getItems();
+  const assertions = await suite.getGlobalAssertions();
+  const policy = await suite.getGlobalExecutionPolicy();
+
+  console.log(`Items: ${items.length}`);
+  console.log(`Assertions: ${assertions}`);
+  console.log(`Policy: ${JSON.stringify(policy)}`);
+  ```
+</CodeBlocks>
+
+### Delete test cases
+
+<CodeBlocks>
+  ```python title="Python" wordWrap
+  items = suite.get_items()
+  suite.delete([items[0]["id"]])
+  ```
+
+  ```ts title="Typescript" wordWrap
+  const items = await suite.getItems();
+  await suite.delete([items[0].id]);
+  ```
+</CodeBlocks>
+
+If you keep the test cases in a file, `suite.sync` adds, updates and deletes items so that the suite matches the
+file. See [Keep test suites in your repository](/evaluation/sync-test-suites).
+
+## Next steps
+
+- [Write assertions](/evaluation/write-assertions): Write the checks and set how many runs must pass
+- [Run a test suite](/evaluation/run-test-suite): Run your agent on the suite and read the pass rate
+- [Keep test suites in your repository](/evaluation/sync-test-suites): Keep the test cases in a file next to your code
