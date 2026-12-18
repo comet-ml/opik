@@ -6054,10 +6054,11 @@ class DatasetsResourceTest {
             return Stream.of(DatasetItemField.DATA, DatasetItemField.TAGS)
                     .flatMap(field -> {
                         var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
                         return Stream.of(
                                 Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
                                 Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
-                                Arguments.of(field, "%s%%".formatted(prefix), "%s".formatted(prefix)));
+                                Arguments.of(field, "%s%%".formatted(prefix), unrelatedDecoy));
                     });
         }
 
