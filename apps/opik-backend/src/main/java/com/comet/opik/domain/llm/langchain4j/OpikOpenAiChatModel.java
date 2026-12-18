@@ -64,7 +64,7 @@ public class OpikOpenAiChatModel extends OpenAiChatModel {
      *
      * @param builder The OpenAI chat model builder with standard parameters
      * @param customParameters Additional parameters as JsonNode (will be converted to Map<String,Object> at request time)
-     * @param client The client to call, built as the parent builds its own from the same builder settings
+     * @param client The client to call in place of the parent's own
      * @param maxRetries The retries set on the builder
      */
     public OpikOpenAiChatModel(OpenAiChatModel.OpenAiChatModelBuilder builder, JsonNode customParameters,

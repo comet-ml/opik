@@ -85,7 +85,8 @@ public class CustomLlmClientGenerator implements LlmProviderClientGenerator<Open
                 .logRequests(llmProviderClientConfig.getLogRequests())
                 .logResponses(llmProviderClientConfig.getLogResponses());
 
-        readTimeout.or(() -> connectTimeout).ifPresent(builder::timeout);
+        // Applies only to the parent's own client, as both its connect and read timeout; doChat calls the client below.
+        readTimeout.ifPresent(builder::timeout);
 
         // The parent builds its own client from the builder above but keeps it private, so the judge's client is built
         // here with the configured connect/read timeouts and the parent's user agent.
