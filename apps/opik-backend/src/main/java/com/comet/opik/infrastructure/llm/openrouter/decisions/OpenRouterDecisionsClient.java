@@ -109,7 +109,7 @@ public class OpenRouterDecisionsClient implements DecisionsClient {
         return OpenRouterDecisionModel.findUnservedRegion(model,
                 OpenRouterRegion.fromUrl(llmProviderClientConfig.getOpenRouterDecisionsUrl()),
                 OpenRouterRegion.effective(config.baseUrl(), llmProviderClientConfig.getOpenRouterUrl()))
-                .map(OpenRouterDecisionModel::refusalIn);
+                .map(region -> OpenRouterDecisionModel.refusalIn(model, region));
     }
 
     private DecisionsResponse processResponse(Response response) {

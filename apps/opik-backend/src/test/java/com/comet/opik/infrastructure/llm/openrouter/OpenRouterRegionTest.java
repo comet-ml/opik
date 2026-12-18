@@ -105,8 +105,8 @@ class OpenRouterRegionTest {
     class DecisionModelAvailability {
 
         @ParameterizedTest(name = "{0}")
-        @ValueSource(strings = {"~typesafe/jev-latest", "typesafe/jev-1.13"})
-        void jevIsServedOnlyOnTheGlobalHost(String model) {
+        @ValueSource(strings = {"~typesafe/jev-latest", "typesafe/jev-1.13", "google/gemini-decision-1"})
+        void decisionModelIsServedOnlyOnTheGlobalHost(String model) {
             assertThat(OpenRouterDecisionModel.isServedIn(model, OpenRouterRegion.GLOBAL)).isTrue();
             assertThat(OpenRouterDecisionModel.isServedIn(model, OpenRouterRegion.EU)).isFalse();
             assertThat(OpenRouterDecisionModel.isServedIn(model, OpenRouterRegion.US)).isFalse();
@@ -138,12 +138,17 @@ class OpenRouterRegionTest {
 
         @Test
         void namesTheRegionInTheRefusal() {
-            assertThat(OpenRouterDecisionModel.refusalIn(OpenRouterRegion.EU))
+            assertThat(OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.EU))
                     .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_EU);
-            assertThat(OpenRouterDecisionModel.refusalIn(OpenRouterRegion.US))
+            assertThat(OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.US))
                     .isEqualTo(ProviderRequestRefusedException.Reason.JEV_NOT_IN_OPEN_ROUTER_US);
-            assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn(OpenRouterRegion.GLOBAL))
+            assertThatThrownBy(() -> OpenRouterDecisionModel.refusalIn("typesafe/jev-1.13", OpenRouterRegion.GLOBAL))
                     .isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(OpenRouterDecisionModel.refusalIn("google/gemini-decision-1", OpenRouterRegion.EU))
+                    .isEqualTo(ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU);
+            assertThat(OpenRouterDecisionModel.refusalIn("google/gemini-decision-1", OpenRouterRegion.US))
+                    .isEqualTo(ProviderRequestRefusedException.Reason.GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US);
         }
     }
 }

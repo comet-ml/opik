@@ -150,6 +150,7 @@ Field variables are not available on thread scope, where the prompt uses only `{
 A decision model answers yes or no questions about a text and returns a probability for each answer. This makes it a fast, low-cost judge for pass or fail checks. Decision model evaluators run on one of these models:
 
 - [Jev](/integrations/typesafe), TypeSafe AI's classifier, through OpenRouter: `~typesafe/jev-latest` or a pinned version such as `typesafe/jev-1.13`.
+- **Gemini Decision 1 (OpenRouter)** (`google/gemini-decision-1`) uses an OpenRouter key and the global OpenRouter endpoint.
 - GPT 6 Luna, through OpenAI's Decisions API.
 
 <Frame>
@@ -174,7 +175,7 @@ Compared with LLM-as-a-Judge, decision models do not support:
 - Integer and Number scores
 - Model settings, media and a cost limit
 
-Jev has a 32,000 token context for the text and the questions together, and GPT 6 Luna takes much longer inputs. Evaluations over the model's limit are skipped, and the reason is recorded in the evaluator logs. If this happens, point the text at narrower fields or switch to GPT 6 Luna. Each call is logged as an LLM span with its token usage and cost, so decision models appear in [cost tracking](/tracing/advanced/cost_tracking).
+Jev has a 32,000-token context and Gemini Decision 1 has a 262,144-token context for the text and the questions together. GPT 6 Luna can take longer inputs. Evaluations over the model's limit are skipped, and the reason is recorded in the evaluator logs. If this happens, point the text at narrower fields or choose a model with a larger context. Each call is logged as an LLM span with its token usage and cost, so decision models appear in [cost tracking](/tracing/advanced/cost_tracking).
 
 ## Code evaluators
 

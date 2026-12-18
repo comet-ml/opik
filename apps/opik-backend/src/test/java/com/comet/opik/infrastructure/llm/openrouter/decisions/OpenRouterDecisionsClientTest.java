@@ -207,27 +207,37 @@ class OpenRouterDecisionsClientTest {
         private static final String PROXY_DECISIONS_URL = "https://llm-proxy.example.com/api/alpha/decisions";
 
         static Stream<Arguments> refusedRegions() {
-            return Stream.of(
-                    arguments(EU_DECISIONS_URL, EU_URL, null, "EU"),
-                    arguments(US_DECISIONS_URL, US_URL, null, "US"),
-                    arguments(EU_DECISIONS_URL, GLOBAL_URL, null, "EU"),
-                    // The decisions URL was left on openrouter.ai while the server's chat traffic stays in the EU.
-                    arguments(GLOBAL_DECISIONS_URL, EU_URL, null, "EU"),
-                    arguments(GLOBAL_DECISIONS_URL, GLOBAL_URL, EU_URL, "EU"),
-                    arguments(PROXY_DECISIONS_URL, EU_URL, null, "EU"));
+            return Stream.concat(
+                    refusedRegionsFor("~typesafe/jev-latest", "TypeSafe Jev"),
+                    refusedRegionsFor("google/gemini-decision-1", "Gemini Decision 1"));
         }
 
-        @ParameterizedTest(name = "decisions {0}, server {1}, workspace {2} -> {3}")
+        private static Stream<Arguments> refusedRegionsFor(String model, String displayName) {
+            return Stream.of(
+                    arguments(model, displayName, EU_DECISIONS_URL, EU_URL, null, "EU"),
+                    arguments(model, displayName, US_DECISIONS_URL, US_URL, null, "US"),
+                    arguments(model, displayName, EU_DECISIONS_URL, GLOBAL_URL, null, "EU"),
+                    // The decisions URL was left on openrouter.ai while the server's chat traffic stays in the EU.
+                    arguments(model, displayName, GLOBAL_DECISIONS_URL, EU_URL, null, "EU"),
+                    arguments(model, displayName, GLOBAL_DECISIONS_URL, GLOBAL_URL, EU_URL, "EU"),
+                    arguments(model, displayName, PROXY_DECISIONS_URL, EU_URL, null, "EU"));
+        }
+
+        @ParameterizedTest(name = "{0}, decisions {2}, server {3}, workspace {4} -> {5}")
         @MethodSource("refusedRegions")
-        void refusesJevOutsideItsRegionsWithoutCallingOpenRouter(String decisionsUrl, String serverUrl,
-                String workspaceBaseUrl, String region) {
+        void refusesUnavailableModelsWithoutCallingOpenRouter(String model, String displayName, String decisionsUrl,
+                String serverUrl, String workspaceBaseUrl, String region) {
             var httpClient = mock(RetriableHttpClient.class);
             var client = new OpenRouterDecisionsClient(httpClient, config(decisionsUrl, serverUrl));
+            var modelRequest = request().toBuilder().model(model).build();
 
-            assertThatThrownBy(() -> client.decide(request(), apiConfig(workspaceBaseUrl)).block())
+            // Expect a refusal if either the decisions endpoint or the workspace region excludes the model.
+            assertThatThrownBy(() -> client.decide(modelRequest, apiConfig(workspaceBaseUrl)).block())
                     .isExactlyInstanceOf(ProviderRequestRefusedException.class)
+                    // Verify the message identifies the selected model and the blocking region.
                     .hasMessageStartingWith(
-                            "TypeSafe Jev is not available in OpenRouter's %s region".formatted(region));
+                            "%s is not available in OpenRouter's %s region".formatted(displayName, region));
+            // Verify the client sent no HTTP request to OpenRouter.
             verifyNoInteractions(httpClient);
         }
 

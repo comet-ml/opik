@@ -38,7 +38,15 @@ public class ProviderRequestRefusedException extends NonRetriableException {
         JEV_NOT_IN_OPEN_ROUTER_US("""
                 TypeSafe Jev is not available in OpenRouter's US region (OpenRouter serves it only on openrouter.ai), \
                 so this rule needs another model"""),
-        ;
+        GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_EU(
+                """
+                        Gemini Decision 1 is not available in OpenRouter's EU region (OpenRouter serves it only on openrouter.ai), \
+                        so this rule needs another model"""),
+        GEMINI_DECISION_1_NOT_IN_OPEN_ROUTER_US(
+                """
+                        Gemini Decision 1 is not available in OpenRouter's US region (OpenRouter serves it only on openrouter.ai), \
+                        so this rule needs another model"""),
+                ;
 
         @Getter
         private final String message;

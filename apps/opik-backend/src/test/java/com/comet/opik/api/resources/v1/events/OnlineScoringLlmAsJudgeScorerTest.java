@@ -989,6 +989,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
 
         private static final String JEV_MODEL = "~typesafe/jev-latest";
         private static final String LUNA_MODEL = "gpt-6-luna";
+        private static final String GEMINI_MODEL = "google/gemini-decision-1";
 
         private static final String JEV_EVALUATOR_JSON = """
                 {
@@ -1012,12 +1013,15 @@ class OnlineScoringLlmAsJudgeScorerTest {
         void setUpDecisionModel() {
             lenient().when(llmProviderFactory.getClientApiConfig(anyString(), eq(JEV_MODEL)))
                     .thenReturn(clientConfig);
+            lenient().when(llmProviderFactory.getClientApiConfig(anyString(), eq(GEMINI_MODEL)))
+                    .thenReturn(clientConfig);
             lenient().when(feedbackScoreService.scoreBatchOfTraces(any())).thenReturn(Mono.empty());
         }
 
-        @Test
-        void scoresEveryBooleanScoreWithOneDecisionsCall() {
-            var message = buildJevMessage("What is the capital of France?", "Paris");
+        @ParameterizedTest
+        @ValueSource(strings = {JEV_MODEL, GEMINI_MODEL})
+        void scoresEveryBooleanScoreWithOneDecisionsCall(String model) {
+            var message = buildJevMessage(evaluatorCode(model, null), "What is the capital of France?", "Paris");
             var requestCaptor = ArgumentCaptor.forClass(DecisionsRequest.class);
             when(decisionsClient.decide(requestCaptor.capture(), eq(clientConfig)))
                     .thenReturn(Mono.just(response(Map.of("q0", 0.93, "q1", 0.2))));
@@ -1025,7 +1029,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
             scorer.score(message).block();
 
             var request = requestCaptor.getValue();
-            assertThat(request.model()).isEqualTo(JEV_MODEL);
+            assertThat(request.model()).isEqualTo(model);
             assertThat(request.state())
                     .isEqualTo("Question: What is the capital of France?\nAnswer: Paris");
             // Questions are keyed by position; the stored scores carry the configured names.
@@ -1188,7 +1192,8 @@ class OnlineScoringLlmAsJudgeScorerTest {
             when(openAiDecisionsClient.decide(requestCaptor.capture(), eq(lunaConfig)))
                     .thenReturn(Mono.just(response(Map.of("q0", 0.93, "q1", 0.2))));
 
-            scorer.score(buildJevMessage(lunaCode(LlmAsJudgeModelApi.DECISIONS), "question", "answer")).block();
+            var code = evaluatorCode(LUNA_MODEL, LlmAsJudgeModelApi.DECISIONS);
+            scorer.score(buildJevMessage(code, "question", "answer")).block();
 
             assertThat(requestCaptor.getValue().model()).isEqualTo(LUNA_MODEL);
             assertThat(requestCaptor.getValue().questions()).containsOnlyKeys("q0", "q1");
@@ -1213,7 +1218,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
                              "answer_correct": {"score": false, "reason": "wrong"}}
                             """)).build());
 
-            scorer.score(buildJevMessage(lunaCode(null), "question", "answer")).block();
+            scorer.score(buildJevMessage(evaluatorCode(LUNA_MODEL, null), "question", "answer")).block();
 
             assertThat(captureStoredScores()).extracting(FeedbackScoreBatchItem::name)
                     .containsExactly("answer_relevant", "answer_correct");
@@ -1221,10 +1226,10 @@ class OnlineScoringLlmAsJudgeScorerTest {
             verifyNoInteractions(openAiDecisionsClient);
         }
 
-        private LlmAsJudgeCode lunaCode(LlmAsJudgeModelApi api) {
+        private LlmAsJudgeCode evaluatorCode(String model, LlmAsJudgeModelApi api) {
             var code = JsonUtils.readValue(JEV_EVALUATOR_JSON, LlmAsJudgeCode.class);
             return code.toBuilder()
-                    .model(code.model().toBuilder().name(LUNA_MODEL).api(api).build())
+                    .model(code.model().toBuilder().name(model).api(api).build())
                     .build();
         }
 
