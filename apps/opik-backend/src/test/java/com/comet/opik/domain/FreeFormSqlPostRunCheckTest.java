@@ -246,6 +246,16 @@ class FreeFormSqlPostRunCheckTest {
         assertThat(run(account, query)).isEqualTo(String.valueOf(expected));
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("verifiedShapes")
+    @DisplayName("with no project, the extended account's results cover every project of the workspace and are verified")
+    void verifiedShapesOverEveryProject(String name, String query, int expectedPerProject) {
+        // Workspace A holds projects A1 and A2, so every shape counts twice what one project does.
+        assertThat(service(standard, STANDARD.getUsername())
+                .executeQuery(FreeFormSqlAccount.EXTENDED, workspaceA, null, query)
+                .join().results().getFirst().get("n").asText()).isEqualTo(String.valueOf(2 * expectedPerProject));
+    }
+
     static Stream<Arguments> scalarSubqueryReadingATableIsRejected() {
         return Stream.of(
                 arguments("a table", """
@@ -291,6 +301,50 @@ class FreeFormSqlPostRunCheckTest {
                 "SELECT toJSONString(map('n', toString(count()))) AS result FROM traces").join())
                 .isInstanceOf(CompletionException.class)
                 .cause().satisfies(FreeFormSqlQueryServiceTest.withheld(500));
+    }
+
+    /** The log entries of {@code query} run in workspace A and project A1, straight through the DAO. */
+    private List<FreeFormSqlQueryLogEntry> logEntriesOf(String query) {
+        var dao = flushingDao(standard);
+        String queryId = UUID.randomUUID().toString();
+        dao.execute(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query, queryId).join();
+        return dao.fetchQueryLog(queryId, STANDARD.getUsername()).join();
+    }
+
+    @Test
+    @DisplayName("every log entry of a query, shard-side ones included, records the scope it was sent with")
+    void logEntriesRecordTheScope() {
+        var entries = logEntriesOf(count("traces"));
+
+        assertThat(entries).isNotEmpty().allSatisfy(entry -> {
+            assertThat(entry.workspaceId()).isEqualTo(workspaceA);
+            assertThat(entry.projectId()).isEqualTo(projectA.toString());
+        });
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isEmpty();
+    }
+
+    static Stream<Arguments> overriddenScopeIsAMismatch() {
+        String otherWorkspace = UUID.randomUUID().toString();
+        return Stream.of(
+                arguments("workspace", "SQL_workspace_id = '%s'".formatted(otherWorkspace), otherWorkspace, null),
+                arguments("project", "SQL_project_id = '*'", null, FreeFormSqlQueryDAO.PROJECT_ID_ALL));
+    }
+
+    /**
+     * The service rejects a SETTINGS clause before running, so the override is run through the DAO: what the check
+     * must catch if that guard is ever bypassed.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("a query overriding its scope is logged with the scope it ran with, which the check reports")
+    void overriddenScopeIsAMismatch(String name, String setting, String ranWorkspace, String ranProject) {
+        var entries = logEntriesOf("%s SETTINGS %s".formatted(count("traces"), setting));
+
+        assertThat(entries).isNotEmpty().allSatisfy(entry -> {
+            assertThat(entry.workspaceId()).isEqualTo(ranWorkspace == null ? workspaceA : ranWorkspace);
+            assertThat(entry.projectId()).isEqualTo(ranProject == null ? projectA.toString() : ranProject);
+        });
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isPresent();
     }
 
     void assertRejected(String query, Class<? extends WebApplicationException> type, String... message) {
