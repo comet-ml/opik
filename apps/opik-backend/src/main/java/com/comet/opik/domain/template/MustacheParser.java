@@ -10,12 +10,13 @@ import com.github.mustachejava.reflect.Guard;
 import com.github.mustachejava.reflect.ReflectionObjectHandler;
 import com.github.mustachejava.util.Wrapper;
 import jakarta.inject.Singleton;
+import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.util.HashSet;
@@ -24,12 +25,50 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Singleton
 public class MustacheParser implements TemplateParser {
 
     private static final MustacheFactory MF = createFactory();
+
+    private static final Pattern SINGLE_TAG = Pattern.compile("\\{\\{\\{([^{}]*)}}}|\\{\\{([^{}]*)}}");
+
+    private static final String NON_VARIABLE_TAG_PREFIXES = "#^/!>=&";
+
+    /** The variable a template consists of alone, such as {@code {{image}}}, {@code {{{image}}}} or {@code {{& image}}}. */
+    public static Optional<String> singleVariableName(@NonNull String template) {
+        var matcher = SINGLE_TAG.matcher(template.strip());
+        if (!matcher.matches()) {
+            return Optional.empty();
+        }
+        if (matcher.group(1) != null) {
+            return Optional.of(matcher.group(1).strip()).filter(name -> !name.isEmpty());
+        }
+        var tag = matcher.group(2).strip();
+        var name = tag.startsWith("&") ? tag.substring(1).strip() : tag;
+        if (name.isEmpty() || NON_VARIABLE_TAG_PREFIXES.indexOf(name.charAt(0)) >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(name);
+    }
+
+    /**
+     * A URL that is a single variable takes its stored value as is and counts as media: inline media data can be far
+     * larger than the render limit while costing few tokens. Any other URL template renders and counts as text.
+     */
+    @Override
+    public String renderMediaUrl(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
+        if (template == null) {
+            return "";
+        }
+        return singleVariableName(template)
+                .map(context::get)
+                .filter(String.class::isInstance)
+                .map(value -> budget.media((String) value))
+                .orElseGet(() -> budget.text(render(template, context)));
+    }
 
     /**
      * Renders values as written: every consumer feeds an LLM, and escaping a substituted trace input hid its
@@ -96,6 +135,9 @@ public class MustacheParser implements TemplateParser {
         } catch (MustacheException | IllegalArgumentException ex) {
             log.warn("Failed to parse Mustache template for variable extraction", ex);
             return variables; // Return empty set when parsing fails
+        } catch (StackOverflowError error) {
+            log.warn("Mustache template nests too deeply for variable extraction");
+            return Set.of();
         }
     }
 
@@ -109,17 +151,65 @@ public class MustacheParser implements TemplateParser {
             Mustache mustache = MF.compile(new StringReader(template), "template");
             return renderTemplate(context, mustache);
         } catch (MustacheException ex) {
+            var limitExceeded = ExceptionUtils.throwableOfType(ex, RenderLimit.ExceededException.class);
+            if (limitExceeded != null) {
+                log.warn("Rendered Mustache template exceeds the limit");
+                throw limitExceeded;
+            }
             log.error("Failed to parse Mustache template for rendering:", ex);
             throw new IllegalArgumentException("Invalid Mustache template", ex);
+        } catch (StackOverflowError error) {
+            log.warn("Mustache template nests too deeply for rendering");
+            throw new IllegalArgumentException("Invalid Mustache template: nested too deeply");
         }
     }
 
     private String renderTemplate(Map<String, ?> context, Mustache mustache) {
-        try (Writer writer = mustache.execute(new StringWriter(), context)) {
+        try (Writer writer = mustache.execute(new BoundedWriter(RenderLimit.max()), context)) {
             writer.flush();
             return writer.toString();
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to render template", e);
+        }
+    }
+
+    /** Fails as soon as the output would exceed the limit, so one render can't exhaust the heap. */
+    private static final class BoundedWriter extends Writer {
+
+        private final StringBuilder output = new StringBuilder();
+        private final int maxChars;
+
+        private BoundedWriter(int maxChars) {
+            this.maxChars = maxChars;
+        }
+
+        @Override
+        public void write(char[] chars, int offset, int length) {
+            if (length > maxChars - output.length()) {
+                throw new RenderLimit.ExceededException(maxChars);
+            }
+            output.append(chars, offset, length);
+        }
+
+        @Override
+        public void write(String value, int offset, int length) {
+            if (length > maxChars - output.length()) {
+                throw new RenderLimit.ExceededException(maxChars);
+            }
+            output.append(value, offset, offset + length);
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public String toString() {
+            return output.toString();
         }
     }
 
