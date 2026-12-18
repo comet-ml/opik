@@ -89,6 +89,7 @@ public class ServiceTogglesConfig {
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
+    // Defaults on so a config that omits the key keeps Studio runs as they were before this toggle existed.
     @JsonProperty
     @NotNull boolean optimizationStudioRunsEnabled = true;
     @JsonProperty
