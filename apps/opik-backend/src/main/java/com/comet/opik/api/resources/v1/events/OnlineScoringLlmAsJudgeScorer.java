@@ -28,9 +28,11 @@ import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
@@ -84,6 +86,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     private static final int MAX_LOGGED_REJECTION_LENGTH = 512;
 
     private final ChatCompletionService aiProxyService;
+
+    private final TemplateConfig templateConfig;
     private final Logger userFacingLogger;
     private final LlmProviderFactory llmProviderFactory;
     private final TestSuiteAssertionCounterService testSuiteAssertionCounterService;
@@ -102,6 +106,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
     @Inject
     public OnlineScoringLlmAsJudgeScorer(@NonNull @Config("onlineScoring") OnlineScoringConfig config,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
+            @NonNull @Config("templates") TemplateConfig templateConfig,
             @NonNull RedissonReactiveClient redisson,
             @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull ChatCompletionService aiProxyService,
@@ -120,6 +125,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
             @NonNull ModelPriceService modelPriceService) {
         super(config, redisson, feedbackScoreService, traceService, spanService,
                 LLM_AS_JUDGE, Constants.LLM_AS_JUDGE);
+        this.templateConfig = templateConfig;
         this.modelPriceService = modelPriceService;
         this.aiProxyService = aiProxyService;
         this.userFacingLogger = UserFacingLoggingFactory.getLogger(OnlineScoringLlmAsJudgeScorer.class);
@@ -547,7 +553,8 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                 userFacingLogger.info("Evaluating with decision model traceId '{}' sampled by rule '{}'", trace.id(),
                         message.ruleName());
                 var request = decisionScoringService.buildRequest(code.model().name(),
-                        OnlineScoringEngine.renderTraceMessages(code, trace, message.promptType(), spans, null),
+                        OnlineScoringEngine.renderTraceMessages(code, trace, message.promptType(), spans, null,
+                                new RenderBudget(templateConfig.maxRenderedChars())),
                         code.schema());
                 // Test-suite assertions key their scores as assertion_N; log the names the user configured.
                 var unsupported = DecisionScoringService.unsupportedScoreNames(code.schema()).stream()
@@ -649,7 +656,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             message.llmAsJudgeCode(), trace,
                             InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
                             message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
-                            traceStructureJson);
+                            traceStructureJson, new RenderBudget(templateConfig.maxRenderedChars()));
                     // The post-tool-loop wrap-up must use the provider-native structured-output
                     // strategy (e.g. response_format=json_schema on OpenAI). InstructionStrategy
                     // is a soft prompt and Anthropic in particular often returns conversational
@@ -659,7 +666,7 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             message.llmAsJudgeCode(), trace,
                             llmProviderFactory.getStructuredOutputStrategy(modelName),
                             message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
-                            traceStructureJson);
+                            traceStructureJson, new RenderBudget(templateConfig.maxRenderedChars()));
                 } else if (referencesTrace) {
                     // Inline fallback for a {{trace}} rule on a non-tool-calling provider: the structure was
                     // built at FULL tier for the (unavailable) tools path, and there are no read/jq tools to
@@ -671,13 +678,14 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             llmProviderFactory.getStructuredOutputStrategy(modelName),
                             message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), INLINE_TRUNCATION_HINT,
                             spans,
-                            traceStructureJson);
+                            traceStructureJson, new RenderBudget(templateConfig.maxRenderedChars()));
                     structuredRequest = scoreRequest;
                 } else {
                     scoreRequest = OnlineScoringEngine.prepareLlmRequest(
                             message.llmAsJudgeCode(), trace,
                             llmProviderFactory.getStructuredOutputStrategy(modelName),
-                            message.promptType(), spans, traceStructureJson);
+                            message.promptType(), spans, traceStructureJson,
+                            new RenderBudget(templateConfig.maxRenderedChars()));
                     structuredRequest = scoreRequest;
                 }
             } catch (Exception exception) {

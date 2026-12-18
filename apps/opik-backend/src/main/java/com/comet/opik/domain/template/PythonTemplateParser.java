@@ -1,5 +1,6 @@
 package com.comet.opik.domain.template;
 
+import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
@@ -37,7 +38,7 @@ public class PythonTemplateParser implements TemplateParser {
     }
 
     @Override
-    public String render(String template, Map<String, ?> context) {
+    public String render(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
         if (template == null) {
             return "";
         }
@@ -51,13 +52,19 @@ public class PythonTemplateParser implements TemplateParser {
             String varName = matcher.group(1);
             Object value = safeContext.get(varName);
             String replacement = value != null ? value.toString() : matcher.group(0);
-            RenderLimit.require((long) result.length() + (matcher.start() - templateOffset) + replacement.length());
+            budget.charge((long) (matcher.start() - templateOffset) + replacement.length());
             matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
             templateOffset = matcher.end();
         }
-        RenderLimit.require((long) result.length() + (template.length() - templateOffset));
+        budget.charge(template.length() - templateOffset);
         matcher.appendTail(result);
 
         return result.toString();
+    }
+
+    /** Python templates have no single-variable form, so a media URL renders and counts as text. */
+    @Override
+    public String renderMediaUrl(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
+        return render(template, context, budget);
     }
 }

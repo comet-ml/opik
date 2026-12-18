@@ -7,13 +7,14 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.langchain4j.OpikUserMessage;
 import com.comet.opik.domain.template.MustacheParser;
-import com.comet.opik.domain.template.RenderLimit;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.SystemMessage;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -40,14 +41,18 @@ import static org.mockito.Mockito.when;
 @DisplayName("ExperimentMessageRenderer Test")
 class ExperimentMessageRendererTest {
 
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+    private static final int MAX_RENDERED_CHARS = TEMPLATE_CONFIG.maxRenderedChars();
+    private static final String LIMIT_MESSAGE = "Rendered template exceeds max characters '%d'"
+            .formatted(MAX_RENDERED_CHARS);
+
     private LlmProviderFactory llmProviderFactory;
     private ExperimentMessageRenderer renderer;
 
     @BeforeEach
     void setUp() {
-        RenderLimit.setConfig(TestConfigUtils.loadConfigTest().getTemplates());
         llmProviderFactory = Mockito.mock(LlmProviderFactory.class);
-        renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory);
+        renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory, TEMPLATE_CONFIG);
     }
 
     @Nested
@@ -212,20 +217,21 @@ class ExperimentMessageRendererTest {
         }
 
         @Test
-        @DisplayName("should keep inline images larger than the render limit, alone or in a list")
-        void renderMessagesWhenInlineImagesExceedLimitKeepsThem() {
-            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
-            var largeImages = Stream.of("A", "B", "C")
-                    .map(fill -> "data:image/png;base64,%s".formatted(fill.repeat(maxRenderedChars)))
+        void renderMessagesKeepsInlineImagesLargerThanTheBudgetAloneOrInAList() {
+            var largeImages = Stream.generate(() -> "data:image/png;base64,%s"
+                    .formatted(RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS)))
+                    .limit(3)
                     .toList();
+            var single = randomName();
+            var list = randomName();
             var context = renderer.buildTemplateContext(datasetItem(Map.of(
-                    "image", new TextNode(largeImages.getFirst()),
-                    "images", JsonUtils.valueToTree(largeImages.subList(1, 3)))));
-
-            var listPart = imagePart("{{images}}");
+                    single, new TextNode(largeImages.getFirst()),
+                    list, JsonUtils.valueToTree(largeImages.subList(1, 3)))));
+            var listPart = imagePart("{{%s}}".formatted(list));
             ((ObjectNode) listPart.get("image_url")).put("detail", "low");
 
-            var actual = renderer.renderMessages(List.of(userMessage(imagePart("{{image}}"), listPart)), context);
+            var actual = renderer.renderMessages(
+                    List.of(userMessage(imagePart("{{%s}}".formatted(single)), listPart)), context);
 
             var expectedSecond = imagePart(largeImages.get(1));
             ((ObjectNode) expectedSecond.get("image_url")).put("detail", "low");
@@ -236,44 +242,47 @@ class ExperimentMessageRendererTest {
         }
 
         @Test
-        @DisplayName("should reject a request whose renders together exceed the render limit")
-        void renderMessagesWhenRendersTogetherExceedLimitThrows() {
-            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
-            var context = renderer.buildTemplateContext(
-                    datasetItem(Map.of("x", new TextNode("A".repeat(maxRenderedChars / 2 + 1)))));
+        void renderMessagesRejectsMessagesThatTogetherExceedTheBudget() {
+            var name = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    name, new TextNode(RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2 + 1)))));
             var message = ExperimentExecutionRequest.PromptVariant.Message.builder()
-                    .role("user").content(new TextNode("{{x}}")).build();
+                    .role("user").content(new TextNode("{{%s}}".formatted(name))).build();
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(message, message), context))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
         }
 
         @Test
-        @DisplayName("should count an inline image again each time it is repeated")
-        void renderMessagesWhenInlineImageRepeatedCountsRepeats() {
-            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
-            var context = renderer.buildTemplateContext(datasetItem(Map.of(
-                    "image", new TextNode("data:image/png;base64,%s".formatted("A".repeat(maxRenderedChars / 2))))));
-            var parts = Collections.nCopies(4, imagePart("{{image}}")).toArray(JsonNode[]::new);
+        void renderMessagesCountsAnInlineImageAgainOnEachRepeat() {
+            var name = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(name, new TextNode(
+                    "data:image/png;base64,%s".formatted(
+                            RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2))))));
+            var parts = Collections.nCopies(4, imagePart("{{%s}}".formatted(name))).toArray(JsonNode[]::new);
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(parts)), context))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
         }
 
         @Test
-        @DisplayName("should reject a list expansion larger than the render limit")
-        void renderMessagesWhenListExpansionExceedsLimitThrows() {
-            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
-            var urls = Collections.nCopies(50, "https://example.com/1.png");
-            var context = renderer.buildTemplateContext(datasetItem(Map.of("images", JsonUtils.valueToTree(urls))));
-            var image = imagePart("{{images}}");
-            ((ObjectNode) image.get("image_url")).put("detail", "x".repeat(maxRenderedChars / 40));
+        void renderMessagesRejectsAListExpansionLargerThanTheBudget() {
+            var name = randomName();
+            var urls = Collections.nCopies(50, "https://example.com/%s.png".formatted(randomName()));
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(name, JsonUtils.valueToTree(urls))));
+            var image = imagePart("{{%s}}".formatted(name));
+            ((ObjectNode) image.get("image_url")).put("detail",
+                    RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 40));
 
             assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(image)), context))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        private static String randomName() {
+            return "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
         }
 
         static Stream<Arguments> nonListValues() {

@@ -27,8 +27,9 @@ public class TemplateParseUtils {
         return parsers.get(type).extractVariables(template);
     }
 
-    public static String render(@NonNull String template, @NonNull Map<String, ?> context, @NonNull PromptType type) {
-        return parsers.get(type).render(template, context);
+    public static String render(@NonNull String template, @NonNull Map<String, ?> context,
+            @NonNull PromptType type, @NonNull RenderBudget budget) {
+        return parsers.get(type).render(template, context, budget);
     }
 
     public static String renderMediaUrl(@NonNull String template, @NonNull Map<String, ?> context,

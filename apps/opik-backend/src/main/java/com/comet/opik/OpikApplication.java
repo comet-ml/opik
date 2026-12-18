@@ -6,7 +6,6 @@ import com.comet.opik.api.resources.oauth.McpOAuthBundle;
 import com.comet.opik.api.resources.oauth.OAuthExceptionMapper;
 import com.comet.opik.api.resources.v1.events.tools.ToolsModule;
 import com.comet.opik.api.resources.v1.session.RelativeLocationFilter;
-import com.comet.opik.domain.template.RenderLimit;
 import com.comet.opik.infrastructure.ConfigurationModule;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.FilterUtils;
@@ -142,7 +141,6 @@ public class OpikApplication extends Application<OpikConfiguration> {
     @Override
     public void run(OpikConfiguration configuration, Environment environment) {
         EncryptionUtils.setConfig(configuration);
-        RenderLimit.setConfig(configuration.getTemplates());
         configureOffload(configuration);
         disableAdminServerUnlessEnabled(configuration);
 

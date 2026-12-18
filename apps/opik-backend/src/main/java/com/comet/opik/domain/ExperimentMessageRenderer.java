@@ -6,6 +6,7 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.template.MustacheParser;
 import com.comet.opik.domain.template.RenderBudget;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,6 +20,7 @@ import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -35,6 +37,7 @@ class ExperimentMessageRenderer {
 
     private final @NonNull MustacheParser mustacheParser;
     private final @NonNull LlmProviderFactory llmProviderFactory;
+    private final @NonNull @Config("templates") TemplateConfig templateConfig;
 
     Map<String, Object> buildTemplateContext(@NonNull DatasetItem datasetItem) {
         if (datasetItem.data() == null) {
@@ -50,11 +53,11 @@ class ExperimentMessageRenderer {
             @NonNull List<ExperimentExecutionRequest.PromptVariant.Message> messages,
             @NonNull Map<String, Object> context) {
 
-        var budget = new RenderBudget();
+        var budget = new RenderBudget(templateConfig.maxRenderedChars());
         return messages.stream()
                 .map(msg -> {
                     if (msg.content().isTextual()) {
-                        String rendered = budget.text(mustacheParser.render(msg.content().asText(), context));
+                        String rendered = mustacheParser.render(msg.content().asText(), context, budget);
                         return ExperimentExecutionRequest.PromptVariant.Message.builder()
                                 .role(msg.role())
                                 .content(JsonUtils.valueToTree(rendered))
@@ -64,8 +67,7 @@ class ExperimentMessageRenderer {
                         var renderedParts = JsonUtils.getMapper().createArrayNode();
                         for (JsonNode part : msg.content()) {
                             if (part.has("text")) {
-                                String rendered = budget
-                                        .text(mustacheParser.render(part.get("text").asText(), context));
+                                String rendered = mustacheParser.render(part.get("text").asText(), context, budget);
                                 var renderedPart = ((ObjectNode) part.deepCopy()).put("text", rendered);
                                 renderedParts.add(renderedPart);
                             } else {
@@ -105,7 +107,7 @@ class ExperimentMessageRenderer {
         return parts;
     }
 
-    private static JsonNode withUrl(JsonNode part, String field, String url) {
+    private JsonNode withUrl(JsonNode part, String field, String url) {
         ObjectNode renderedPart = part.deepCopy();
         ((ObjectNode) renderedPart.get(field)).put("url", url);
         return renderedPart;
@@ -116,7 +118,7 @@ class ExperimentMessageRenderer {
      * uploads store every cell as text.
      */
     private Optional<JsonNode> getListFromSingleVariable(String template, Map<String, Object> context) {
-        var name = MustacheParser.singleVariableName(template);
+        var name = mustacheParser.singleVariableName(template);
         if (name.isEmpty() || !(context.get(name.get()) instanceof String value) || !value.strip().startsWith("[")) {
             return Optional.empty();
         }

@@ -1171,8 +1171,9 @@ optimizerJobCredential:
 # Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
 templates:
   # Default: 4000000
-  # Description: Largest rendered template, in characters. A render that would exceed it fails, which bounds the
-  # memory one render can take. 4,000,000 characters is about a million tokens, more than any model's context window.
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
   maxRenderedChars: ${TEMPLATES_MAX_RENDERED_CHARS:-4000000}
 
 # Configuration for Online Scoring
