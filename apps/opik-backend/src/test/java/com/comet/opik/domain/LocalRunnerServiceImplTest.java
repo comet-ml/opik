@@ -1334,6 +1334,8 @@ class LocalRunnerServiceImplTest {
 
             RMap<String, String> cmdMap = stringRedis.getMap("opik:runners:bridge:command:" + commandId);
             assertThat(cmdMap.get("status")).isEqualTo("timed_out");
+            assertThat(stringRedis.getList("opik:runners:bridge:command:" + commandId + ":done").size())
+                    .isGreaterThan(0);
             assertThat(runnerService.isRunnerOwnedByUser(connectRunnerId, WORKSPACE_ID, USER_NAME)).isFalse();
             assertThat(runnerService.isRunnerOwnedByUser(endpointRunnerId, WORKSPACE_ID, USER_NAME)).isTrue();
         }

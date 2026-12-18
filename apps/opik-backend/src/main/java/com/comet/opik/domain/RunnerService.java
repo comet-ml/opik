@@ -742,10 +742,8 @@ class RunnerServiceImpl implements RunnerService {
         if (projectIdStr != null) {
             UUID projectId = UUID.fromString(projectIdStr);
             RSet<String> projectRunners = redisClient.getSet(projectRunnersKey(workspaceId, projectId));
+            // Redis drops an empty set itself; a separate delete could drop a runner added meanwhile.
             projectRunners.remove(runnerId.toString());
-            if (projectRunners.isEmpty()) {
-                projectRunners.delete();
-            }
 
             RBucket<String> userRunnerBucket = redisClient.getBucket(
                     projectUserRunnerKey(workspaceId, projectId, userName, type));
