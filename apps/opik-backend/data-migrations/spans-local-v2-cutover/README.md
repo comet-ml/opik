@@ -740,7 +740,9 @@ the un-wrap leaves it alone, and the index itself needs nothing on any path.
    diverges from concurrent writes/deletes — the delta and replay reconcile it — so that is logged, not fatal. The
    reconciliation counts source and destination **together after** each copy (a consistent snapshot): a delete is not
    bounded by `created_at`, so it can shrink even a settled window mid-copy, and comparing a stale pre-copy source count
-   against a fresh post-copy destination count would abort falsely. It is idempotent and resumable (an already-copied
+   against a fresh post-copy destination count would abort falsely. A settled window that still reads short is
+   recounted every 5s for up to a minute before it aborts, since each count is its own connection and can land on a
+   replica still fetching the parts the copy just wrote. It is idempotent and resumable (an already-copied
    window is skipped), and prints the `backfill_start` anchor for step 2 — captured once and persisted to `--state-file`,
    so a resumed run keeps the original anchor rather than minting a later one that would miss early-window deletes.
    `--pause-seconds` throttles between windows; `--dry-run` prints the window plan and each window's source row
