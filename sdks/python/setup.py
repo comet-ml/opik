@@ -62,7 +62,7 @@ setup(
         "rapidfuzz>=3.0.0,<4.0.0",
         "rapidfuzz<=3.14.7",
         "openai",
-        "openai<=3.69.0",
+        "openai<=3.69.1",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
         "pydantic-settings<=2.16.4",
         "pydantic>=2.0.0,<3.0.0",
@@ -168,7 +168,7 @@ setup(
             #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
-            "litellm<=1.113.4",
+            "litellm<=1.113.5",
         ],
     },
     entry_points={

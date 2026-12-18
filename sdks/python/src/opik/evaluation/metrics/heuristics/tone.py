@@ -108,13 +108,12 @@ class Tone(BaseMetric):
         phrases = _FORBIDDEN_PHRASES if forbidden_phrases is None else forbidden_phrases
         # Phrases go through the same cleanup as the output in score(), so a
         # phrase that legitimately contains a format character (e.g. a
-        # zero-width non-joiner in Persian) still matches. A phrase made only of
-        # such characters would become "" and match everything, so it is dropped.
-        self._forbidden = [
-            _text_normalization.reveal_hidden_text(phrase).lower()
-            for phrase in phrases
-            if _text_normalization.reveal_hidden_text(phrase) or not phrase
+        # zero-width non-joiner in Persian) still matches. Empty phrases, whether
+        # literal or empty after cleanup, would match everything and are dropped.
+        cleaned_phrases = [
+            _text_normalization.reveal_hidden_text(phrase).lower() for phrase in phrases
         ]
+        self._forbidden = [phrase for phrase in cleaned_phrases if phrase]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
         revealed = _text_normalization.reveal_hidden_text(output)
