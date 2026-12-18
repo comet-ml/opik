@@ -63,9 +63,7 @@ public class OtlpGrpcServer implements Managed {
             return;
         }
         // gRPC checks the decompressed message, so it also takes maxDocumentLength, as the HTTP protobuf reader does
-        long maxDocumentLength = jacksonConfig.getMaxDocumentLength() > 0
-                ? jacksonConfig.getMaxDocumentLength()
-                : Long.MAX_VALUE;
+        long maxDocumentLength = jacksonConfig.getMaxDocumentLengthLimit().orElse(Long.MAX_VALUE);
         int maxMessageSize = (int) Math.min(Math.min(jacksonConfig.getMaxRequestSizeBytes(), maxDocumentLength),
                 Integer.MAX_VALUE);
         try {

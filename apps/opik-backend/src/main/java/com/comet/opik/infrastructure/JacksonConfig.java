@@ -11,6 +11,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.OptionalLong;
+
 /**
  * Jackson JSON processing configuration.
  *
@@ -64,6 +66,15 @@ public class JacksonConfig {
     public boolean isMaxDocumentLengthValid() {
         return maxDocumentLength <= 0
                 || (maxDocumentLength >= maxStringLength && maxDocumentLength <= MAX_CONFIGURABLE_BYTES);
+    }
+
+    /**
+     * {@link #maxDocumentLength} as a limit, empty when it is unlimited ({@code <= 0}), so every transport reads that
+     * rule from here.
+     */
+    @JsonIgnore
+    public OptionalLong getMaxDocumentLengthLimit() {
+        return maxDocumentLength > 0 ? OptionalLong.of(maxDocumentLength) : OptionalLong.empty();
     }
 
     // No cross-field check of maxRequestSizeBytes vs maxDocumentLength: different axes (compressed vs
