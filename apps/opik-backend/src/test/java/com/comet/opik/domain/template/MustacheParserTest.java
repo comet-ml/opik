@@ -5,10 +5,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -120,6 +124,63 @@ class MustacheParserTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Invalid Mustache template");
             assertThat(mustacheParser.extractVariables(template)).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("templates only read map keys")
+    class MapKeysOnly {
+
+        static Stream<Arguments> valueMembers() {
+            return Stream.of(
+                    Arguments.of("{{name.bytes}}", Map.of("name", "John")),
+                    Arguments.of("{{name.length}}", Map.of("name", "John")),
+                    Arguments.of("{{name.empty}}", Map.of("name", "John")),
+                    Arguments.of("{{#name}}{{length}}{{/name}}", Map.of("name", "John")),
+                    Arguments.of("{{items.size}}", Map.of("items", List.of("a", "b"))),
+                    Arguments.of("{{age.class}}", Map.of("age", 30)),
+                    Arguments.of("{{size}}", Map.of("name", "John")));
+        }
+
+        @ParameterizedTest
+        @MethodSource("valueMembers")
+        @DisplayName("should render empty for names that are not map keys")
+        void shouldRenderEmptyForNamesThatAreNotMapKeys(String template, Map<String, Object> context) {
+            String result = mustacheParser.render(template, context);
+
+            assertThat(result).isEmpty();
+        }
+
+        @Test
+        @DisplayName("should read nested maps and keys containing dots")
+        void shouldReadNestedMapsAndKeysContainingDots() {
+            String template = "{{user.name}}|{{input.question}}|{{user.missing}}";
+            Map<String, Object> context = Map.of(
+                    "user", Map.of("name", "John"),
+                    "input.question", "Who?");
+
+            String result = mustacheParser.render(template, context);
+
+            assertThat(result).isEqualTo("John|Who?|");
+        }
+
+        @Test
+        @DisplayName("should render sections over lists, strings and missing values")
+        void shouldRenderSectionsOverListsStringsAndMissingValues() {
+            String template = "{{#users}}{{name}};{{/users}}{{#tags}}{{.}},{{/tags}}"
+                    + "{{^empty}}none{{/empty}}{{^missing}}missing{{/missing}}{{^blank}}blank{{/blank}}"
+                    + "{{#flag}}on {{name}}{{/flag}}";
+            Map<String, Object> context = Map.of(
+                    "users", List.of(Map.of("name", "a"), Map.of("name", "b")),
+                    "tags", List.of("x", "y"),
+                    "empty", List.of(),
+                    "blank", "",
+                    "flag", "yes",
+                    "name", "John");
+
+            String result = mustacheParser.render(template, context);
+
+            assertThat(result).isEqualTo("a;b;x,y,nonemissingblankon John");
         }
     }
 

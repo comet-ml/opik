@@ -6,6 +6,9 @@ import com.github.mustachejava.Mustache;
 import com.github.mustachejava.MustacheException;
 import com.github.mustachejava.MustacheFactory;
 import com.github.mustachejava.codes.ValueCode;
+import com.github.mustachejava.reflect.Guard;
+import com.github.mustachejava.reflect.ReflectionObjectHandler;
+import com.github.mustachejava.util.Wrapper;
 import jakarta.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -16,6 +19,7 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,6 +28,8 @@ import java.util.Set;
 @Slf4j
 @Singleton
 public class MustacheParser implements TemplateParser {
+
+    private static final MustacheFactory MF = createFactory();
 
     /**
      * Renders values as written: every consumer feeds an LLM, and escaping a substituted trace input hid its
@@ -34,16 +40,37 @@ public class MustacheParser implements TemplateParser {
      * ({@code {{> name}}}) and inheritance ({@code {{< name}}}) fail to compile instead of loading a resource from
      * the classpath, the filesystem or a URI.
      */
-    private static final MustacheFactory MF = new DefaultMustacheFactory(resourceName -> null) {
-        @Override
-        public void encode(String value, Writer writer) {
-            try {
-                writer.write(value);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
+    private static MustacheFactory createFactory() {
+        var factory = new DefaultMustacheFactory(resourceName -> null) {
+            @Override
+            public void encode(String value, Writer writer) {
+                try {
+                    writer.write(value);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
             }
+        };
+        factory.setObjectHandler(new MapKeysObjectHandler());
+        return factory;
+    }
+
+    /**
+     * Resolves names only as keys of {@link Map} scopes, including dotted paths through nested maps and keys that
+     * contain dots. Any other scope, such as a string pushed by a section, resolves nothing, so lookup falls through
+     * to the enclosing scopes as for a missing key.
+     */
+    private static final class MapKeysObjectHandler extends ReflectionObjectHandler {
+
+        @Override
+        protected Wrapper findWrapper(
+                int scopeIndex, Wrapper[] wrappers, List<Guard> guards, Object scope, String name) {
+            if (coerce(scope) instanceof Map) {
+                return super.findWrapper(scopeIndex, wrappers, guards, scope, name);
+            }
+            return null;
         }
-    };
+    }
 
     @Override
     public Set<String> extractVariables(String template) {
