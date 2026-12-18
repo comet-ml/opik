@@ -28,14 +28,11 @@ public class RenderLimit {
     public static void require(long chars) {
         int limit = max();
         if (chars > limit) {
-            throw new ExceededException(limit);
+            throw exceeded(limit);
         }
     }
 
-    static final class ExceededException extends IllegalArgumentException {
-
-        ExceededException(int maxChars) {
-            super("Rendered template exceeds '%d' characters".formatted(maxChars));
-        }
+    static RenderLimitExceededException exceeded(int limit) {
+        return new RenderLimitExceededException("Rendered template exceeds '%d' characters".formatted(limit));
     }
 }

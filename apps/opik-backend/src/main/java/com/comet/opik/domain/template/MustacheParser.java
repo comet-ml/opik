@@ -151,7 +151,7 @@ public class MustacheParser implements TemplateParser {
             Mustache mustache = MF.compile(new StringReader(template), "template");
             return renderTemplate(context, mustache);
         } catch (MustacheException ex) {
-            var limitExceeded = ExceptionUtils.throwableOfType(ex, RenderLimit.ExceededException.class);
+            var limitExceeded = ExceptionUtils.throwableOfType(ex, RenderLimitExceededException.class);
             if (limitExceeded != null) {
                 log.warn("Rendered Mustache template exceeds the limit");
                 throw limitExceeded;
@@ -186,7 +186,7 @@ public class MustacheParser implements TemplateParser {
         @Override
         public void write(char[] chars, int offset, int length) {
             if (length > maxChars - output.length()) {
-                throw new RenderLimit.ExceededException(maxChars);
+                throw RenderLimit.exceeded(maxChars);
             }
             output.append(chars, offset, length);
         }
@@ -194,7 +194,7 @@ public class MustacheParser implements TemplateParser {
         @Override
         public void write(String value, int offset, int length) {
             if (length > maxChars - output.length()) {
-                throw new RenderLimit.ExceededException(maxChars);
+                throw RenderLimit.exceeded(maxChars);
             }
             output.append(value, offset, offset + length);
         }
