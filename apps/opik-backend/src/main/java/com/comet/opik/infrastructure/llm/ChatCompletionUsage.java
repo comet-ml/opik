@@ -15,10 +15,6 @@ import javax.annotation.Nullable;
 
 import java.util.Objects;
 
-/**
- * A chat completion's usage in OpenAI's shape whatever the provider answered: the prompt includes the cached tokens
- * and its details split them out, as the playground and experiments log it on their spans for the cost to read.
- */
 @UtilityClass
 public class ChatCompletionUsage {
 
@@ -73,7 +69,9 @@ public class ChatCompletionUsage {
                         usage.cacheCreationInputTokens);
     }
 
-    // Claude's input leaves out the tokens it read from or wrote to the cache, while OpenAI's prompt includes them.
+    /**
+     * Claude's input leaves out the tokens it read from or wrote to the cache, while OpenAI's prompt includes them.
+     */
     private static Usage anthropic(Integer inputTokens, Integer outputTokens, Integer cacheReads,
             Integer cacheWrites) {
         int reads = Objects.requireNonNullElse(cacheReads, 0);
