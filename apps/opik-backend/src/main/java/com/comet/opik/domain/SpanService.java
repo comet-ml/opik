@@ -19,7 +19,6 @@ import com.comet.opik.api.events.SpansUpdated;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
@@ -29,7 +28,6 @@ import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import com.comet.opik.utils.BinaryOperatorUtils;
-import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
@@ -379,14 +377,9 @@ public class SpanService {
                     .flatMap(updateResult -> {
                         // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        if (existingAttachments.isEmpty()) {
-                            return Mono.just(updateResult);
-                        }
-
-                        return Offload.cpu(() -> AttachmentUtils.filterReplacedAttachments(existingAttachments,
-                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata()))
-                                .flatMap(replacedAttachments -> attachmentService.deleteSpecificAttachments(
-                                        replacedAttachments, id, SPAN, existingSpan.projectId()))
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, SPAN, existingSpan.projectId())
                                 .thenReturn(updateResult);
                     })));
         });

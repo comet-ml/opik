@@ -25,7 +25,6 @@ import com.comet.opik.api.sorting.TraceSortingFactory;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.topics.TopicReadService;
 import com.comet.opik.domain.topics.TopicsReadErrors;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
@@ -37,7 +36,6 @@ import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.BinaryOperatorUtils;
-import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
 import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
@@ -494,14 +492,9 @@ class TraceServiceImpl implements TraceService {
                     .then(Mono.defer(() -> {
                         // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        if (existingAttachments.isEmpty()) {
-                            return Mono.empty();
-                        }
-
-                        return Offload.cpu(() -> AttachmentUtils.filterReplacedAttachments(existingAttachments,
-                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata()))
-                                .flatMap(replacedAttachments -> attachmentService.deleteSpecificAttachments(
-                                        replacedAttachments, id, EntityType.TRACE, trace.projectId()));
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, EntityType.TRACE, trace.projectId());
                     }))));
         });
     }

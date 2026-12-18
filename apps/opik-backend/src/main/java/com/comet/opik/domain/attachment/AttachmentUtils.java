@@ -9,8 +9,8 @@ import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -32,9 +32,7 @@ public class AttachmentUtils {
      */
     public static final String KEY_TEMPLATE = "opik/attachment/workspaces/{workspaceId}/projects/{projectId}/{entity_type}s/{entity_id}/files/{file_name}";
 
-    /**
-     * Names of the fields attachments are stripped from. Each one is the context that starts the attachment filename.
-     */
+    // Names of the fields attachments are stripped from. Each one is the context that starts the attachment filename.
     static final String INPUT_CONTEXT = "input";
     static final String OUTPUT_CONTEXT = "output";
     static final String METADATA_CONTEXT = "metadata";
@@ -132,9 +130,28 @@ public class AttachmentUtils {
      * @param metadata the new metadata, or null if the update keeps the current one
      * @return a filtered list containing only the obsolete auto-stripped attachments
      */
-    public static List<AttachmentInfo> filterReplacedAttachments(@NonNull List<AttachmentInfo> attachments,
+    static List<AttachmentInfo> filterReplacedAttachments(@NonNull List<AttachmentInfo> attachments,
             JsonNode input, JsonNode output, JsonNode metadata) {
-        var candidates = filterAutoStrippedAttachments(attachments).stream()
+        var candidates = filterReplacedFieldAttachments(attachments, input, output, metadata);
+        if (candidates.isEmpty()) {
+            return candidates;
+        }
+        return filterUnreferencedAttachments(candidates, input, output, metadata);
+    }
+
+    /**
+     * Filters a list of attachments to the auto-stripped ones whose field the update replaces. It only matches the
+     * filenames, so it is cheap whatever the size of the new values.
+     *
+     * @param attachments the attachments the entity had before the update
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the auto-stripped attachments of the replaced fields
+     */
+    static List<AttachmentInfo> filterReplacedFieldAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
+        return filterAutoStrippedAttachments(attachments).stream()
                 .filter(attachment -> switch (StringUtils.substringBefore(attachment.fileName(), "-")) {
                     case INPUT_CONTEXT -> input != null;
                     case OUTPUT_CONTEXT -> output != null;
@@ -142,15 +159,25 @@ public class AttachmentUtils {
                     default -> false;
                 })
                 .toList();
-        if (candidates.isEmpty()) {
-            return candidates;
-        }
+    }
 
+    /**
+     * Filters a list of attachments to the ones none of the new values references. It parses the new values, so its
+     * cost grows with their size.
+     *
+     * @param attachments the attachments to check
+     * @param input the new input, or null if the update keeps the current one
+     * @param output the new output, or null if the update keeps the current one
+     * @param metadata the new metadata, or null if the update keeps the current one
+     * @return a filtered list containing only the attachments no new value references
+     */
+    static List<AttachmentInfo> filterUnreferencedAttachments(@NonNull List<AttachmentInfo> attachments,
+            JsonNode input, JsonNode output, JsonNode metadata) {
         var references = Stream.of(input, output, metadata)
                 .filter(Objects::nonNull)
                 .flatMap(field -> extractAttachmentReferences(field.toString()).stream())
                 .collect(Collectors.toSet());
-        return candidates.stream()
+        return attachments.stream()
                 .filter(attachment -> !references.contains(attachment.fileName()))
                 .toList();
     }
@@ -167,17 +194,14 @@ public class AttachmentUtils {
             return List.of();
         }
 
-        List<String> references = new ArrayList<>();
+        Set<String> references = new LinkedHashSet<>();
         Matcher matcher = FIND_REFERENCE_PATTERN.matcher(jsonString);
 
         while (matcher.find()) {
-            String filename = matcher.group(1); // Extract filename without brackets
-            if (!references.contains(filename)) {
-                references.add(filename);
-            }
+            references.add(matcher.group(1)); // Extract filename without brackets
         }
 
-        return references;
+        return List.copyOf(references);
     }
 
     /**

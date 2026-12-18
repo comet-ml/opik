@@ -2,9 +2,12 @@ package com.comet.opik.domain.attachment;
 
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -16,6 +19,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -23,6 +27,8 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class AttachmentUtilsTest {
+
+    private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 
     /**
      * Unit tests for {@link AttachmentUtils#extractAttachmentReferences(String)} method.
@@ -849,38 +855,37 @@ public class AttachmentUtilsTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class FilterReplacedAttachments {
 
-        private static final String INPUT_FILE = "input-attachment-1-1234567890.png";
-        private static final String OUTPUT_FILE = "output-attachment-1-1234567890.wav";
-        private static final String METADATA_FILE = "metadata-attachment-1-1234567890.pdf";
-
-        private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
-        private final ObjectMapper objectMapper = new ObjectMapper();
+        private final String inputFile = autoStrippedFileName(AttachmentUtils.INPUT_CONTEXT, "png");
+        private final String outputFile = autoStrippedFileName(AttachmentUtils.OUTPUT_CONTEXT, "wav");
+        private final String metadataFile = autoStrippedFileName(AttachmentUtils.METADATA_CONTEXT, "pdf");
+        private final String sdkFile = autoStrippedFileName(AttachmentUtils.INPUT_CONTEXT, "png")
+                .replace(".png", "-sdk.png");
+        private final String userFile = "%s.png".formatted(RandomStringUtils.secure().nextAlphanumeric(10));
 
         Stream<Arguments> shouldReturnOnlyAttachmentsTheUpdateMakesObsolete() {
             JsonNode value = text(RandomStringUtils.secure().nextAlphanumeric(10));
-            JsonNode inputReference = text("see [%s]".formatted(INPUT_FILE));
-            JsonNode embeddedReference = text("{\"image\": \"[%s]\"}".formatted(INPUT_FILE));
+            JsonNode inputReference = text("see [%s]".formatted(inputFile));
+            JsonNode embeddedReference = text("{\"image\": \"[%s]\"}".formatted(inputFile));
             return Stream.of(
                     Arguments.of("no field replaced", null, null, null, List.of()),
-                    Arguments.of("input replaced", value, null, null, List.of(INPUT_FILE)),
-                    Arguments.of("output replaced", null, value, null, List.of(OUTPUT_FILE)),
-                    Arguments.of("metadata replaced", null, null, value, List.of(METADATA_FILE)),
+                    Arguments.of("input replaced", value, null, null, List.of(inputFile)),
+                    Arguments.of("output replaced", null, value, null, List.of(outputFile)),
+                    Arguments.of("metadata replaced", null, null, value, List.of(metadataFile)),
                     Arguments.of("all fields replaced", value, value, value,
-                            List.of(INPUT_FILE, OUTPUT_FILE, METADATA_FILE)),
-                    Arguments.of("input set to JSON null", objectMapper.nullNode(), null, null, List.of(INPUT_FILE)),
-                    Arguments.of("reference kept in its field", inputReference, value, null, List.of(OUTPUT_FILE)),
+                            List.of(inputFile, outputFile, metadataFile)),
+                    Arguments.of("input set to JSON null", NullNode.getInstance(), null, null, List.of(inputFile)),
+                    Arguments.of("reference kept in its field", inputReference, value, null, List.of(outputFile)),
                     Arguments.of("reference kept in an embedded JSON string", embeddedReference, null, null,
                             List.of()),
                     Arguments.of("reference moved to another field", value, inputReference, null,
-                            List.of(OUTPUT_FILE)));
+                            List.of(outputFile)));
         }
 
         @ParameterizedTest(name = "{0}")
         @MethodSource
         void shouldReturnOnlyAttachmentsTheUpdateMakesObsolete(String description, JsonNode input, JsonNode output,
                 JsonNode metadata, List<String> expectedFileNames) {
-            var attachments = Stream.of(INPUT_FILE, OUTPUT_FILE, METADATA_FILE,
-                    "input-attachment-1-1234567890-sdk.png", "input-uploaded-by-user.png")
+            var attachments = Stream.of(inputFile, outputFile, metadataFile, sdkFile, userFile)
                     .map(fileName -> podamFactory.manufacturePojo(AttachmentInfo.class).toBuilder()
                             .fileName(fileName)
                             .build())
@@ -894,8 +899,13 @@ public class AttachmentUtilsTest {
             assertThat(actual).containsExactlyElementsOf(expected);
         }
 
+        private String autoStrippedFileName(String context, String extension) {
+            return "%s-attachment-%d-%d.%s".formatted(context, RandomUtils.secure().randomInt(1, 10),
+                    Instant.now().toEpochMilli(), extension);
+        }
+
         private JsonNode text(String value) {
-            return objectMapper.createObjectNode().put("value", value);
+            return JsonUtils.createObjectNode().put("value", value);
         }
     }
 }
