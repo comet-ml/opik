@@ -524,6 +524,36 @@ def test_litellm_chat_model_keeps_temperature_for_bedrock_gpt_oss(monkeypatch):
     assert kwargs.get("temperature") == 0.0
 
 
+def test_litellm_chat_model_keeps_top_p_for_earlier_claude(monkeypatch):
+    stub = _install_litellm_stub(monkeypatch)
+
+    model = litellm_chat_model.LiteLLMChatModel(
+        model_name="anthropic/claude-sonnet-4-6", top_p=0.9
+    )
+    model.generate_chat_completion(messages=[{"role": "user", "content": "hello"}])
+
+    _, _, kwargs = stub._calls[-1]
+    assert kwargs.get("top_p") == 0.9
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    ["claude-opus-4-6", "anthropic/claude-sonnet-4-6", "claude-haiku-4-5"],
+)
+def test_litellm_chat_model_keeps_temperature_for_earlier_claude(
+    monkeypatch, model_name
+):
+    stub = _install_litellm_stub(monkeypatch)
+
+    model = litellm_chat_model.LiteLLMChatModel(model_name=model_name)
+    model.generate_chat_completion(
+        messages=[{"role": "user", "content": "hello"}], temperature=0
+    )
+
+    _, _, kwargs = stub._calls[-1]
+    assert kwargs.get("temperature") == 0
+
+
 def test_litellm_chat_model_drops_seed_when_provider_does_not_support(
     monkeypatch, caplog
 ):
