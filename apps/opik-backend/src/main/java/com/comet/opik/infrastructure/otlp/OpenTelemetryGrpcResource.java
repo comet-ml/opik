@@ -1,7 +1,9 @@
 package com.comet.opik.infrastructure.otlp;
 
+import com.comet.opik.api.resources.v1.priv.OpenTelemetryResource;
 import com.comet.opik.domain.OpenTelemetryService;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.infrastructure.auth.RequestAuthenticator;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.AsyncUtils;
 import com.comet.opik.utils.Offload;
@@ -39,6 +41,7 @@ import java.util.Map;
 class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
 
     private final @NonNull OpenTelemetryService openTelemetryService;
+    private final @NonNull RequestAuthenticator authenticator;
 
     @Override
     public void export(ExportTraceServiceRequest request,
@@ -56,8 +59,10 @@ class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
+            boolean storeScores = OpenTelemetryResource.mayStoreScores(authenticator, request,
+                    AuthenticationInterceptor.HEADERS.get(), AuthenticationInterceptor.TRACES_URI_INFO, workspaceId);
             openTelemetryService
-                    .parseAndStoreSpans(request, fallbackProjectName)
+                    .parseAndStoreSpans(request, fallbackProjectName, storeScores)
                     .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> AsyncUtils.setRequestContext(
                             Offload.originalOn(ctx, Offload.virtualThreads()), userName, workspaceId))

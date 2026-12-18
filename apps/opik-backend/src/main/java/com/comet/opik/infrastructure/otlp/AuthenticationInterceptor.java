@@ -1,7 +1,6 @@
 package com.comet.opik.infrastructure.otlp;
 
 import com.comet.opik.api.resources.v1.priv.OpenTelemetryResource;
-import com.comet.opik.infrastructure.auth.ContextInfoHolder;
 import com.comet.opik.infrastructure.auth.RequestAuthenticator;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.usagelimit.UsageLimitService;
@@ -43,8 +42,9 @@ import java.util.Map;
 class AuthenticationInterceptor implements ServerInterceptor {
 
     static final Context.Key<RequestContext> REQUEST_CONTEXT = Context.key("otlp-request-context");
+    static final Context.Key<GrpcMetadataHeaders> HEADERS = Context.key("otlp-headers");
 
-    private static final FixedPathUriInfo TRACES_URI_INFO = new FixedPathUriInfo(
+    static final FixedPathUriInfo TRACES_URI_INFO = new FixedPathUriInfo(
             "%s%s".formatted(OpenTelemetryResource.RESOURCE_PATH, OpenTelemetryResource.TRACES_PATH));
 
     private final @NonNull RequestAuthenticator requestAuthenticator;
@@ -54,9 +54,10 @@ class AuthenticationInterceptor implements ServerInterceptor {
     @Override
     public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call, Metadata headers,
             ServerCallHandler<ReqT, RespT> next) {
+        var grpcHeaders = new GrpcMetadataHeaders(headers);
         RequestContext authenticated;
         try (RequestScoper.CloseableScope ignored = ServletScopes.scopeRequest(Map.of()).open()) {
-            authenticated = authenticate(new GrpcMetadataHeaders(headers));
+            authenticated = authenticate(grpcHeaders);
         } catch (WebApplicationException exception) {
             int httpStatus = exception.getResponse().getStatus();
             log.warn("Rejected OpenTelemetry gRPC call with HTTP status '{}'", httpStatus);
@@ -70,17 +71,13 @@ class AuthenticationInterceptor implements ServerInterceptor {
             return new ServerCall.Listener<>() {
             };
         }
-        return Contexts.interceptCall(Context.current().withValue(REQUEST_CONTEXT, authenticated), call, headers,
-                next);
+        return Contexts.interceptCall(Context.current()
+                .withValue(REQUEST_CONTEXT, authenticated)
+                .withValue(HEADERS, grpcHeaders), call, headers, next);
     }
 
     private RequestContext authenticate(GrpcMetadataHeaders headers) {
-        var contextInfo = ContextInfoHolder.builder()
-                .uriInfo(TRACES_URI_INFO)
-                .method(HttpMethod.POST)
-                .requiredPermissions(List.of())
-                .build();
-        requestAuthenticator.authenticate(headers, contextInfo);
+        requestAuthenticator.authenticate(headers, TRACES_URI_INFO, HttpMethod.POST, List.of());
         var context = requestContext.get();
         context.setHeaders(headers.getRequestHeaders());
         usageLimitService.isQuotaExceeded(context)
