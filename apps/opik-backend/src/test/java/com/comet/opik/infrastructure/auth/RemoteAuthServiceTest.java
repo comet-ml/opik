@@ -3,7 +3,6 @@ package com.comet.opik.infrastructure.auth;
 import com.codahale.metrics.MetricRegistry;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.ReactServiceErrorResponse;
-import com.comet.opik.api.Visibility;
 import com.comet.opik.api.WorkspaceUserPermissions;
 import com.comet.opik.api.resources.utils.TestHttpClientUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
@@ -473,10 +472,8 @@ class RemoteAuthServiceTest {
     }
 
     /**
-     * The 404 -> 403 mapping is narrowed to EM's own error envelope on purpose. 403 counts as "not
-     * authenticated" in {@code authenticate()}, so a 404 mapped to it would let any endpoint in
-     * PUBLIC_ENDPOINTS continue with Visibility.PUBLIC — turning a misconfigured reactService URL into
-     * silent public-data serving instead of a loud failure. A 404 that did not come from EM must stay a 500.
+     * The 404 -> 403 mapping is narrowed to EM's own error envelope on purpose: a misconfigured reactService URL
+     * must fail loudly rather than read as a membership denial. A 404 that did not come from EM must stay a 500.
      */
     @ParameterizedTest
     @MethodSource("nonEmNotFoundArgs")
@@ -846,8 +843,8 @@ class RemoteAuthServiceTest {
                 false);
     }
 
-    /** A path/method pair that is actually in {@code RemoteAuthService.PUBLIC_ENDPOINTS}. */
-    private static final String PUBLIC_ENDPOINT_PATH = "/v1/private/projects";
+    /** A read that used to be served to unauthenticated callers of a workspace as a public visitor. */
+    private static final String FORMERLY_PUBLIC_ENDPOINT_PATH = "/v1/private/projects";
 
     private void authenticateVia(RemoteAuthService service, String path, String method,
             String workspaceName, String apiKey) {
@@ -971,65 +968,32 @@ class RemoteAuthServiceTest {
         assertThat(elapsed).isLessThan(java.time.Duration.ofSeconds(15));
     }
 
-    /**
-     * Control for the test below: proves the public-endpoint fixture actually reaches the fallback.
-     * A 401 on a public endpoint is a {@code ClientErrorException}, which
-     * {@code authenticate} catches, so {@code getWorkspaceId} runs and the request succeeds as
-     * PUBLIC.
-     * <p>
-     * Without this control the sibling assertion "the fallback was not called" would pass for the
-     * wrong reason if the fixture were misconfigured -- which is exactly what happened in an
-     * earlier revision, where the stub URL and the endpoint path were both wrong and the
-     * zero-fallback assertion proved nothing.
-     */
-    @Test
-    void publicEndpointFallback__whenAuthReturnsUnauthorized__thenWorkspaceResolvedAsPublic() {
-        var workspaceId = UUID.randomUUID().toString();
-        WIRE_MOCK.server().stubFor(post("/opik/auth")
-                .willReturn(aResponse().withStatus(HttpStatus.SC_UNAUTHORIZED)));
-        WIRE_MOCK.server().stubFor(get(urlPathEqualTo("/workspaces/workspace-id"))
-                .willReturn(ok(workspaceId)));
-
-        var workspaceName = "workspace-" + UUID.randomUUID();
-        authenticateVia(authServiceWith(TEST_AUTH_TIMEOUT, 0), PUBLIC_ENDPOINT_PATH, "GET",
-                workspaceName, "apiKey-" + UUID.randomUUID());
-
-        assertThat(requestContext.getVisibility()).isEqualTo(Visibility.PUBLIC);
-        assertThat(requestContext.getWorkspaceId()).isEqualTo(workspaceId);
-        assertThat(requestContext.getUserName()).isEqualTo("Public");
-        assertThat(workspaceIdLookupCount()).isEqualTo(1);
+    static Stream<Arguments> deniedAuthStatuses() {
+        return Stream.of(arguments(HttpStatus.SC_UNAUTHORIZED), arguments(HttpStatus.SC_FORBIDDEN));
     }
 
     /**
-     * Bounds retry amplification on the unauthenticated path. {@code authenticate} falls back to
-     * {@code getWorkspaceId} for public endpoints and both call sites retry, so the concern is that
-     * one inbound request could multiply into (attempts x 2) calls against a React service that is
-     * already failing.
-     * <p>
-     * It cannot: the fallback is behind {@code catch (ClientErrorException)}, and a transport
-     * failure raises {@code ProcessingException}, which is not a {@code ClientErrorException}. So on
-     * the exact failure mode where amplification would matter the fallback is unreachable, and the
-     * request stays bounded by {@code requestMaxRetries + 1}.
-     * <p>
-     * Uses the same public endpoint and fallback stub as the control above, so the fallback is
-     * genuinely reachable here and a zero count means the catch did not match -- not that the
-     * fixture was wrong. Fails if that catch is ever widened to {@code RuntimeException}.
+     * Public projects and datasets are not a feature: a denied caller is rejected on every endpoint, including
+     * the reads that used to fall back to a public visitor. The workspace is never looked up by name and no
+     * visibility is set, so nothing can be served without authentication.
      */
-    @Test
-    void authRetry__whenTransportFailsOnPublicEndpoint__thenFallbackNotAttempted() {
+    @ParameterizedTest
+    @MethodSource("deniedAuthStatuses")
+    void auth__whenDeniedOnFormerlyPublicEndpoint__thenRejectedWithoutPublicFallback(int deniedStatus) {
         WIRE_MOCK.server().stubFor(post("/opik/auth")
-                .willReturn(aResponse().withFault(Fault.EMPTY_RESPONSE)));
+                .willReturn(aResponse().withStatus(deniedStatus)));
         WIRE_MOCK.server().stubFor(get(urlPathEqualTo("/workspaces/workspace-id"))
                 .willReturn(ok(UUID.randomUUID().toString())));
 
-        var service = authServiceWith(TEST_AUTH_TIMEOUT, 2);
+        assertThatThrownBy(() -> authenticateVia(authServiceWith(TEST_AUTH_TIMEOUT, 0),
+                FORMERLY_PUBLIC_ENDPOINT_PATH, "GET", "workspace-" + UUID.randomUUID(),
+                "apiKey-" + UUID.randomUUID()))
+                .isInstanceOfSatisfying(ClientErrorException.class,
+                        e -> assertThat(e.getResponse().getStatus()).isEqualTo(deniedStatus));
 
-        assertThatThrownBy(() -> authenticateVia(service, PUBLIC_ENDPOINT_PATH, "GET",
-                "workspace-" + UUID.randomUUID(), "apiKey-" + UUID.randomUUID()))
-                .isInstanceOf(ProcessingException.class);
-
-        // 3 = 1 initial + 2 retries on the auth call alone. A second retrying call site would cost 6.
-        assertThat(authRequestCount()).isEqualTo(3);
+        assertThat(requestContext.getVisibility()).isNull();
+        assertThat(requestContext.getWorkspaceId()).isNull();
+        assertThat(requestContext.getUserName()).isNull();
         assertThat(workspaceIdLookupCount()).isZero();
     }
 
