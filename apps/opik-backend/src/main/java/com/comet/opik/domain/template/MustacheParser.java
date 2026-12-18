@@ -29,8 +29,12 @@ public class MustacheParser implements TemplateParser {
      * Renders values as written: every consumer feeds an LLM, and escaping a substituted trace input hid its
      * JSON structure from the judge (OPIK-7354). Escaping also mangled {@code =} and backticks, not just
      * quotes. Matches the frontend preview and {@link PythonTemplateParser}, which never escaped.
+     * <p>
+     * Templates are user-authored and must be self-contained: the resolver returns no reader, so partials
+     * ({@code {{> name}}}) and inheritance ({@code {{< name}}}) fail to compile instead of loading a resource from
+     * the classpath, the filesystem or a URI.
      */
-    private static final MustacheFactory MF = new DefaultMustacheFactory() {
+    private static final MustacheFactory MF = new DefaultMustacheFactory(resourceName -> null) {
         @Override
         public void encode(String value, Writer writer) {
             try {

@@ -37,7 +37,7 @@ class CustomModelPriceResolution(UniversalBaseModel):
 
     unit_lines: typing.Optional[typing.List[CustomModelPriceUnitLine]] = pydantic.Field(default=None)
     """
-    What each custom rate added; absent when none applied
+    What each custom rate billed; absent when none applied
     """
 
     row_providers: typing.Optional[typing.List[str]] = pydantic.Field(default=None)

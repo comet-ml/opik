@@ -1970,6 +1970,26 @@ def test_tone_empty_forbidden_phrases_disable_the_defaults():
     assert emptied.metadata["forbidden_hit"] is False
 
 
+@pytest.mark.parametrize(
+    "forbidden_phrases,expected_value,expected_forbidden_hit",
+    [
+        ([""], 1.0, False),
+        (["", "concise"], 0.0, True),
+        (["", "missing phrase"], 1.0, False),
+        ([" "], 0.0, True),
+    ],
+)
+def test_tone__empty_custom_forbidden_phrases__are_dropped(
+    forbidden_phrases, expected_value, expected_forbidden_hit
+):
+    result = Tone(track=False, forbidden_phrases=forbidden_phrases).score(
+        output="A concise answer."
+    )
+
+    assert result.value == expected_value
+    assert result.metadata["forbidden_hit"] is expected_forbidden_hit
+
+
 def test_tone_none_lexicons_keep_the_defaults():
     text = "This is terrible and useless."
     explicit_none = Tone(

@@ -12,6 +12,8 @@ if TYPE_CHECKING:  # TODO: Daniel check if this is needed
 
 LOGGER = logging.getLogger(__name__)
 
+_ROUNDING_TOLERANCE = 1e-9
+
 
 def parse_model_output_string(
     content: str, metric_name: str
@@ -106,6 +108,11 @@ def parse_litellm_model_output(
             )
             return text_result
         final_score: float = weighted_score_sum / linear_probs_sum / 10
+        # Every candidate is on the 0-10 scale, so the weighted mean cannot pass
+        # 10, but with all the mass on 10 the division can round to just above
+        # 1.0. Only that rounding is let through; anything further still raises.
+        if 1.0 < final_score <= 1.0 + _ROUNDING_TOLERANCE:
+            final_score = 1.0
 
         if not (0.0 <= final_score <= 1.0):
             raise ValueError(
