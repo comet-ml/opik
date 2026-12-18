@@ -639,3 +639,121 @@ class TestFailedCountIncompleteOnResume:
         # Mean across reconstructed (0.5) and newly executed (1.0) trials = 0.7500
         assert cells[1] == "0.7500"
         assert cells[-1] == "0 (incomplete)"
+
+
+class TestEvaluateResumeDisplayOutput:
+    @staticmethod
+    def _run_resume_with_console(
+        monkeypatch,
+        *,
+        verbose: int,
+        experiment_url=None,
+        experiment_scoring_functions=None,
+    ) -> str:
+        import io
+        from opik.evaluation import report
+
+        done_item = dataset_item.DatasetItem(id="done", input={"q": "a"})
+        pending_item = dataset_item.DatasetItem(id="pending", input={"q": "b"})
+        context = _make_context(
+            items_to_stream=[done_item, pending_item],
+            completed_runs_by_item_id={"done": 1, "pending": 0},
+            default_runs_per_item=1,
+        )
+        context.dataset.name = "resumed-dataset"
+        context.experiment.id = "exp-1"
+        context.experiment.name = "exp-name"
+
+        pending_run_result = _new_test_result("pending", "trace-pending-new", score=1.0)
+        reconstructed = [
+            _previous_test_result("done", "trace-done-old", score=0.5),
+        ]
+
+        output = io.StringIO()
+        test_console = report.console.Console(file=output, width=200)
+        monkeypatch.setattr(report.console, "Console", lambda: test_console)
+
+        mock_engine = mock.Mock()
+        mock_engine.run_and_score.return_value = [pending_run_result]
+
+        with (
+            mock.patch.object(evaluator.opik_client, "get_global_client"),
+            mock.patch.object(
+                evaluator.resume_module,
+                "prepare_resume_context",
+                return_value=context,
+            ),
+            mock.patch.object(
+                evaluator.resume_merge,
+                "reconstruct_previous_test_results",
+                return_value=reconstructed,
+            ),
+            mock.patch.object(
+                evaluator.engine,
+                "EvaluationEngine",
+                return_value=mock_engine,
+            ),
+            mock.patch.object(
+                evaluator, "_get_experiment_url", return_value=experiment_url
+            ),
+            mock.patch.object(evaluator, "_try_notifying_about_experiment_completion"),
+        ):
+            evaluator.evaluate_resume(
+                "exp-1",
+                task=lambda _: {"output": "x"},
+                experiment_scoring_functions=experiment_scoring_functions,
+                verbose=verbose,
+            )
+
+        return output.getvalue()
+
+    def test_evaluate_resume__verbose_2_with_reconstructed_items__does_not_render_slice_only_panel_before_merged_statistics(
+        self, monkeypatch
+    ):
+        rendered = self._run_resume_with_console(monkeypatch, verbose=2)
+
+        assert "resumed-dataset (1 samples)" not in rendered
+        assert "Number of samples: 1" not in rendered
+        assert "equals_metric: 1.0000 (avg)" not in rendered
+        assert rendered.count("Uploading results to Opik ...") == 1
+        assert "resumed-dataset (2 samples)" in rendered
+        assert "Number of samples: 2" in rendered
+        assert "equals_metric: 0.7500 (avg)" in rendered
+        assert "Evaluation statistics for resumed-dataset" in rendered
+
+    def test_evaluate_resume__verbose_1_with_reconstructed_items__renders_merged_summary_and_experiment_scores_once(
+        self, monkeypatch
+    ):
+        def item_count_score(test_results):
+            return score_result.ScoreResult(
+                name="merged_count", value=float(len(test_results))
+            )
+
+        rendered = self._run_resume_with_console(
+            monkeypatch,
+            verbose=1,
+            experiment_url="https://opik.example/exp-1",
+            experiment_scoring_functions=[item_count_score],
+        )
+
+        assert rendered.count("Uploading results to Opik ...") == 1
+        assert rendered.count("in your Opik dashboard") == 1
+        assert "resumed-dataset (2 samples)" in rendered
+        assert "equals_metric: 0.7500 (avg)" in rendered
+        assert "merged_count: 2.0000" in rendered
+        assert "merged_count: 1.0000" not in rendered
+        assert "Evaluation statistics for" not in rendered
+
+    def test_evaluate_resume__verbose_0_with_reconstructed_items__suppresses_summary_and_statistics(
+        self, monkeypatch
+    ):
+        rendered = self._run_resume_with_console(
+            monkeypatch,
+            verbose=0,
+            experiment_url="https://opik.example/exp-1",
+        )
+
+        assert "resumed-dataset" not in rendered
+        assert "Uploading results to Opik ..." not in rendered
+        assert "Evaluation statistics for" not in rendered
+        assert rendered.count("in your Opik dashboard") == 1
