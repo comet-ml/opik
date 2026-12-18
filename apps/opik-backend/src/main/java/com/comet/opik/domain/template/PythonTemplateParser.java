@@ -45,13 +45,17 @@ public class PythonTemplateParser implements TemplateParser {
         Map<String, ?> safeContext = context != null ? context : Map.of();
         Matcher matcher = VARIABLE_PATTERN.matcher(template);
         StringBuilder result = new StringBuilder();
+        int templateOffset = 0;
 
         while (matcher.find()) {
             String varName = matcher.group(1);
             Object value = safeContext.get(varName);
             String replacement = value != null ? value.toString() : matcher.group(0);
+            RenderLimit.require((long) result.length() + (matcher.start() - templateOffset) + replacement.length());
             matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
+            templateOffset = matcher.end();
         }
+        RenderLimit.require((long) result.length() + (template.length() - templateOffset));
         matcher.appendTail(result);
 
         return result.toString();

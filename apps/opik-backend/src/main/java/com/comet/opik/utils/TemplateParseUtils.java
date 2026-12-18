@@ -4,6 +4,7 @@ import com.comet.opik.api.PromptType;
 import com.comet.opik.domain.template.Jinja2Parser;
 import com.comet.opik.domain.template.MustacheParser;
 import com.comet.opik.domain.template.PythonTemplateParser;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.domain.template.TemplateParser;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
@@ -28,5 +29,10 @@ public class TemplateParseUtils {
 
     public static String render(@NonNull String template, @NonNull Map<String, ?> context, @NonNull PromptType type) {
         return parsers.get(type).render(template, context);
+    }
+
+    public static String renderMediaUrl(@NonNull String template, @NonNull Map<String, ?> context,
+            @NonNull PromptType type, @NonNull RenderBudget budget) {
+        return parsers.get(type).renderMediaUrl(template, context, budget);
     }
 }

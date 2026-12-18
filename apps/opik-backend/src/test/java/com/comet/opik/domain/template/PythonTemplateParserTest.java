@@ -1,5 +1,6 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.TestConfigUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("PythonTemplateParser Test")
 class PythonTemplateParserTest {
@@ -16,6 +18,7 @@ class PythonTemplateParserTest {
 
     @BeforeEach
     void setUp() {
+        RenderLimit.setConfig(TestConfigUtils.loadConfigTest().getTemplates());
         parser = new PythonTemplateParser();
     }
 
@@ -153,5 +156,16 @@ class PythonTemplateParserTest {
         String result = parser.render(template, null);
 
         assertThat(result).isEqualTo("Hello {name}, you live in {city}.");
+    }
+
+    @Test
+    @DisplayName("should reject output over the render limit")
+    void shouldRejectOutputOverLimit() {
+        var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+        var value = "A".repeat(maxRenderedChars / 2);
+
+        assertThatThrownBy(() -> parser.render("{x}{x}!", Map.of("x", value)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
     }
 }

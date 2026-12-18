@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
@@ -107,6 +108,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @Slf4j
@@ -925,6 +927,21 @@ class OnlineScoringEngineTest {
         assertThat(parsedJson.has("parameters")).isTrue();
         assertThat(parsedJson.get("parameters").has("start_date")).isTrue();
         assertThat(parsedJson.get("parameters").get("timezone").asText()).isEqualTo("UTC");
+    }
+
+    @Test
+    @DisplayName("reject a request whose messages together render more than the render limit")
+    void testRenderMessagesOverRequestLimitThrows() {
+        var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+        var message = LlmAsJudgeMessage.builder().role(ChatMessageType.USER).content("{{text}}").build();
+        var trace = createTrace(generator.generate(), generator.generate()).toBuilder()
+                .input(JsonUtils.createObjectNode().put("text", "A".repeat(maxRenderedChars / 2 + 1)))
+                .build();
+
+        assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(
+                List.of(message, message), Map.of("text", "input.text"), trace))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
     }
 
     @Test

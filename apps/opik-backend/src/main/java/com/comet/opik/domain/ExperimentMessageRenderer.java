@@ -5,6 +5,7 @@ import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.template.MustacheParser;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,16 +26,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 @Singleton
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 class ExperimentMessageRenderer {
 
     private static final List<String> MEDIA_URL_FIELDS = List.of("image_url", "video_url", "audio_url");
-
-    private static final Pattern SINGLE_VARIABLE = Pattern.compile(
-            "^\\s*(?:\\{\\{\\{\\s*([^{}]+?)\\s*}}}|\\{\\{\\s*&?\\s*([^{}#^/!>=&][^{}]*?)\\s*}})\\s*$");
 
     private final @NonNull MustacheParser mustacheParser;
     private final @NonNull LlmProviderFactory llmProviderFactory;
@@ -53,10 +50,11 @@ class ExperimentMessageRenderer {
             @NonNull List<ExperimentExecutionRequest.PromptVariant.Message> messages,
             @NonNull Map<String, Object> context) {
 
+        var budget = new RenderBudget();
         return messages.stream()
                 .map(msg -> {
                     if (msg.content().isTextual()) {
-                        String rendered = mustacheParser.render(msg.content().asText(), context);
+                        String rendered = budget.text(mustacheParser.render(msg.content().asText(), context));
                         return ExperimentExecutionRequest.PromptVariant.Message.builder()
                                 .role(msg.role())
                                 .content(JsonUtils.valueToTree(rendered))
@@ -66,11 +64,12 @@ class ExperimentMessageRenderer {
                         var renderedParts = JsonUtils.getMapper().createArrayNode();
                         for (JsonNode part : msg.content()) {
                             if (part.has("text")) {
-                                String rendered = mustacheParser.render(part.get("text").asText(), context);
+                                String rendered = budget
+                                        .text(mustacheParser.render(part.get("text").asText(), context));
                                 var renderedPart = ((ObjectNode) part.deepCopy()).put("text", rendered);
                                 renderedParts.add(renderedPart);
                             } else {
-                                renderedParts.addAll(renderMediaPart(part, context));
+                                renderedParts.addAll(renderMediaPart(part, context, budget));
                             }
                         }
                         return ExperimentExecutionRequest.PromptVariant.Message.builder()
@@ -83,7 +82,7 @@ class ExperimentMessageRenderer {
                 .toList();
     }
 
-    private List<JsonNode> renderMediaPart(JsonNode part, Map<String, Object> context) {
+    private List<JsonNode> renderMediaPart(JsonNode part, Map<String, Object> context, RenderBudget budget) {
         var field = MEDIA_URL_FIELDS.stream()
                 .filter(name -> part.path(name).path("url").isTextual())
                 .findFirst();
@@ -92,45 +91,41 @@ class ExperimentMessageRenderer {
         }
 
         String template = part.get(field.get()).get("url").asText();
-        List<String> urls = getListFromSingleVariable(template, context)
-                .orElseGet(() -> List.of(mustacheParser.render(template, context)));
+        long repeatedChars = part.toString().length() - template.length();
+        var list = getListFromSingleVariable(template, context);
+        if (list.isEmpty()) {
+            budget.charge(repeatedChars);
+            return List.of(withUrl(part, field.get(), mustacheParser.renderMediaUrl(template, context, budget)));
+        }
 
-        return urls.stream()
-                .<JsonNode>map(url -> {
-                    ObjectNode renderedPart = part.deepCopy();
-                    ((ObjectNode) renderedPart.get(field.get())).put("url", url);
-                    return renderedPart;
-                })
-                .toList();
+        budget.charge(repeatedChars * list.get().size());
+        var parts = new ArrayList<JsonNode>(list.get().size());
+        list.get().forEach(item -> parts.add(withUrl(part, field.get(),
+                budget.media(item.isTextual() ? item.asText() : item.toString()))));
+        return parts;
+    }
+
+    private static JsonNode withUrl(JsonNode part, String field, String url) {
+        ObjectNode renderedPart = part.deepCopy();
+        ((ObjectNode) renderedPart.get(field)).put("url", url);
+        return renderedPart;
     }
 
     /**
      * The context holds a dataset list as JSON text: {@link #buildTemplateContext} serialises arrays, and CSV
      * uploads store every cell as text.
      */
-    private Optional<List<String>> getListFromSingleVariable(String template, Map<String, Object> context) {
-        var matcher = SINGLE_VARIABLE.matcher(template);
-        if (!matcher.matches()) {
-            return Optional.empty();
-        }
-        String name = Optional.ofNullable(matcher.group(1)).orElse(matcher.group(2));
-        if (!(context.get(name) instanceof String value) || !value.strip().startsWith("[")) {
+    private Optional<JsonNode> getListFromSingleVariable(String template, Map<String, Object> context) {
+        var name = MustacheParser.singleVariableName(template);
+        if (name.isEmpty() || !(context.get(name.get()) instanceof String value) || !value.strip().startsWith("[")) {
             return Optional.empty();
         }
 
-        JsonNode parsed;
         try {
-            parsed = JsonUtils.getJsonNodeFromString(value);
+            return Optional.of(JsonUtils.getJsonNodeFromString(value)).filter(JsonNode::isArray);
         } catch (UncheckedIOException e) {
             return Optional.empty();
         }
-        if (!parsed.isArray()) {
-            return Optional.empty();
-        }
-
-        var items = new ArrayList<String>();
-        parsed.forEach(item -> items.add(item.isTextual() ? item.asText() : item.toString()));
-        return Optional.of(items);
     }
 
     ChatCompletionRequest buildChatCompletionRequest(

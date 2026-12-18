@@ -110,6 +110,9 @@ public class OpikConfiguration extends JobConfiguration {
     private CacheConfiguration cacheManager = new CacheConfiguration();
 
     @Valid @NotNull @JsonProperty
+    private TemplateConfig templates = new TemplateConfig();
+
+    @Valid @NotNull @JsonProperty
     private OnlineScoringConfig onlineScoring = new OnlineScoringConfig();
 
     @Valid @NotNull @JsonProperty
