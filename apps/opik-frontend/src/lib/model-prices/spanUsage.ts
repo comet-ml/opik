@@ -635,17 +635,21 @@ const totalsOnly = (variant: VariantInput) =>
     outputSource: "completion_tokens",
   });
 
+const LITELLM_PROMPT_DETAILS = [
+  "prompt_tokens_details.cached_tokens",
+  "prompt_tokens_details.cache_creation_tokens",
+];
+
 const fromLiteLlmCacheOutside = (
   variant: VariantInput,
   cacheRead: number,
   cacheReadSource: string | undefined,
   writes: CacheWrites,
+  promptDetailNames: string[],
 ) => {
   const { keys } = variant;
   const promptTokens = keys.get("prompt_tokens");
-  const detailed =
-    keys.has("prompt_tokens_details.cached_tokens") ||
-    keys.has("prompt_tokens_details.cache_creation_tokens");
+  const detailed = promptDetailNames.some(keys.has);
   const cacheTokens = cacheRead + writes.fiveMinutes + writes.oneHour;
   const input = detailed
     ? excludingCache(
@@ -792,6 +796,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
       [
         "cache_read_input_tokens",
         "prompt_tokens_details.cached_tokens",
+        "prompt_tokens_details.cache_write_tokens",
         "cache_creation_input_tokens",
         "cache_read_tokens",
         "cache_write_tokens",
@@ -810,6 +815,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
         "cache_creation_input_tokens",
         "cache_write_tokens",
         "cache_creation_tokens",
+        "prompt_tokens_details.cache_write_tokens",
       ];
       return fromLiteLlmCacheOutside(
         variant,
@@ -822,6 +828,7 @@ const ANTHROPIC_VARIANTS: InputVariant[] = [
           keys.first(...writeNames),
           keys.firstName(...writeNames),
         ),
+        [...LITELLM_PROMPT_DETAILS, "prompt_tokens_details.cache_write_tokens"],
       );
     },
   },
@@ -942,6 +949,7 @@ const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
           keys.get("cache_creation_input_tokens"),
           "cache_creation_input_tokens",
         ),
+        LITELLM_PROMPT_DETAILS,
       );
     },
   },
