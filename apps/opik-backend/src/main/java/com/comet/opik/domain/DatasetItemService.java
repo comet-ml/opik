@@ -1813,16 +1813,24 @@ class DatasetItemServiceImpl implements DatasetItemService {
                                 .collect(Collectors.toSet());
 
                         return versionDao.findExistingRowIds(datasetId, versionId, incomingItemIds)
+                                .collectMap(DatasetItemRowId::datasetItemId, DatasetItemRowId::rowId)
                                 .flatMap(existingRowIds -> {
                                     int finalUpdatedItemsCount = existingRowIds.size();
                                     int finalNewItemsCount = incomingItemIds.size() - finalUpdatedItemsCount;
+                                    long onCopiedRowCount = existingRowIds.entrySet().stream()
+                                            .filter(entry -> !entry.getKey().equals(entry.getValue()))
+                                            .count();
 
+                                    log.debug(
+                                            "Classified items for existing version, versionId '{}', incoming '{}', existing '{}', onCopiedRow '{}'",
+                                            versionId, incomingItemIds.size(), existingRowIds.size(),
+                                            onCopiedRowCount);
                                     log.info("Inserting into version '{}': new='{}', updated='{}'",
                                             versionId, finalNewItemsCount, finalUpdatedItemsCount);
 
-                                    // An updated item is written on its existing row, which the version then
-                                    // replaces. A second row would not merge with it, and the copy into the next
-                                    // version, which keeps the highest row id, could keep the old values.
+                                    // Write each updated item on its existing row, so the version keeps one row per
+                                    // item: the copy into the next version keeps the highest row id, and a second
+                                    // row would carry the old values forward.
                                     List<DatasetItem> rowItems = normalizedItems.stream()
                                             .map(item -> Optional.ofNullable(existingRowIds.get(item.datasetItemId()))
                                                     .map(rowId -> item.toBuilder().id(rowId).build())
