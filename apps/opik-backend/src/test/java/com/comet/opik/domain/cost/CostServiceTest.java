@@ -1215,9 +1215,8 @@ class CostServiceTest {
      * route a model through an aggregator ({@link com.comet.opik.api.resources.v1.events.BudgetGuard}
      * calls {@code CostService.calculateCost} via {@code LlmProviderFactoryImpl.getResolvedModelInfo},
      * which enumerates {@code perplexity/*} under OpenRouter and therefore returns
-     * {@code provider="openrouter"}) still get the correct pricing row that lives under the
-     * model's actual origin provider. Same rate math as the direct {@code perplexity} call —
-     * only the routing changes.
+     * {@code provider="openrouter"}) get the aggregator's own row when it files one, and
+     * otherwise the row that lives under the model's actual origin provider.
      */
     @ParameterizedTest(name = "{0} via provider={1}")
     @MethodSource("provideAggregatorRoutedPerplexityCases")
@@ -1232,12 +1231,28 @@ class CostServiceTest {
 
     private static Stream<Arguments> provideAggregatorRoutedPerplexityCases() {
         return Stream.of(
-                // aggregator that we don't register as a canonical provider (openrouter): prefix
-                // fallback kicks in and the perplexity row is found.
+                // OpenRouter files these models itself, at the same rates as Perplexity.
                 Arguments.of("perplexity/sonar", "openrouter", "0.0012"),
                 Arguments.of("perplexity/sonar-pro", "openrouter", "0.006"),
-                // custom-llm and empty-adjacent providers hit the same fallback path.
+                // custom-llm files none, so the prefix fallback finds the perplexity row.
                 Arguments.of("perplexity/sonar", "custom-llm", "0.0012"));
+    }
+
+    // 1000 input and 1000 output tokens. OpenRouter's deepseek/deepseek-chat is 2.574e-7 / 1.0287e-6 per token,
+    // DeepSeek's own row of the same name 2.8e-7 / 4.2e-7, and claude-haiku-4.5 is 1e-6 / 5e-6 on both.
+    @ParameterizedTest(name = "{0} via provider={1}")
+    @CsvSource(nullValues = "null", value = {
+            "deepseek/deepseek-chat, openrouter, 0.0012861",
+            "openrouter/deepseek/deepseek-chat, openrouter, 0.0012861",
+            "deepseek/deepseek-chat, deepseek, 0.0007",
+            "deepseek/deepseek-chat, null, 0.0007",
+            "anthropic/claude-haiku-4.5, openrouter, 0.006"})
+    void calculateCostPricesAGatewaySpanAtTheGatewaysOwnPrice(String model, String provider, String expectedCost) {
+        Map<String, Integer> usage = Map.of("prompt_tokens", 1000, "completion_tokens", 1000);
+
+        BigDecimal cost = CostService.calculateCost(model, provider, usage, null);
+
+        assertThat(cost).isEqualByComparingTo(expectedCost);
     }
 
     @ParameterizedTest(name = "{0} via provider={1}")
@@ -1258,10 +1273,10 @@ class CostServiceTest {
      * ({@code moonshotai/*}) than LiteLLM's canonical ({@code moonshot/*}) — see the
      * {@code MOONSHOTAI_*} entries in {@code OpenRouterModelName}. Without a
      * {@code moonshotai -> moonshot} alias in {@link ProviderRegistry}, the
-     * provider-prefix fallback returns null and the aggregator-routed request resolves to
-     * {@code DEFAULT_COST}, silently under-charging every Kimi call routed through OpenRouter.
-     * With the alias, the fallback maps {@code moonshotai} to the canonical {@code moonshot}
-     * and the pricing row is found.
+     * provider-prefix fallback returns null and an aggregator-routed request for a model
+     * OpenRouter files no price for resolves to {@code DEFAULT_COST}. With the alias, the
+     * fallback maps {@code moonshotai} to the canonical {@code moonshot} and the pricing row
+     * is found.
      */
     @ParameterizedTest(name = "{0} via provider={1}")
     @MethodSource("provideAggregatorRoutedMoonshotCases")
@@ -1278,13 +1293,14 @@ class CostServiceTest {
         // moonshot/kimi-k2.5: input 6e-7, output 3e-6 (cache rates ignored here
         // because usage carries no cached_tokens key -> textGenerationCost path)
         // 1000 * 6e-7 + 200 * 3e-6 = 0.0006 + 0.0006 = 0.0012
+        // openrouter/moonshotai/kimi-k2.5: input 5e-7, output 2.5e-6
+        // 1000 * 5e-7 + 200 * 2.5e-6 = 0.0005 + 0.0005 = 0.001
         // moonshot/moonshot-v1-8k: input 2e-7, output 2e-6
         // 1000 * 2e-7 + 200 * 2e-6 = 0.0002 + 0.0004 = 0.0006
         return Stream.of(
-                // OpenRouter-style routing: model carries the moonshotai/ prefix and caller
-                // passes provider="openrouter" (or any non-canonical). Alias makes the lookup
-                // find the underlying moonshot/ price row.
-                Arguments.of("moonshotai/kimi-k2.5", "openrouter", "0.0012"),
+                // OpenRouter files kimi-k2.5 itself, so its own price wins over Moonshot's.
+                Arguments.of("moonshotai/kimi-k2.5", "openrouter", "0.001"),
+                // OpenRouter files no moonshot-v1-8k: the alias makes the prefix fallback find the moonshot/ row.
                 Arguments.of("moonshotai/moonshot-v1-8k", "openrouter", "0.0006"),
                 // custom-llm and other pass-through providers hit the same fallback.
                 Arguments.of("moonshotai/kimi-k2.5", "custom-llm", "0.0012"));
