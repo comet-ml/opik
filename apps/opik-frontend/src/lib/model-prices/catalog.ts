@@ -131,6 +131,9 @@ export const builtInLookup = (builtIns: BuiltInPrice[]): BuiltInOf => {
     return (
       byIdentity.get(identityOf(row)) ??
       byPriceKey.get(priceKeyOf(row)) ??
+      // LiteLLM files a gateway's models as <gateway>/<vendor>/<model> and the gateway names them <vendor>/<model>,
+      // so the gateway's own price comes before the vendor's row of the same name, as the backend prices spans.
+      byPriceKey.get(identityOf(row)) ??
       (vendorKey ? byPriceKey.get(vendorKey) : undefined)
     );
   };

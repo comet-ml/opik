@@ -168,6 +168,31 @@ class PricedFieldChecksTest {
                             Code.DUPLICATE_FIELD, "Another field already reads 'web_search_requests'"));
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"gatewayRequests", "GatewayRequests", "GATEWAY_REQUESTS",
+                "gen_ai.usage.gateway_requests"})
+        void keysThatNormalizeToOneNameAreADuplicate(String otherSpelling) {
+            var result = CustomModelPriceValidator.validate(List.of(),
+                    List.of(field("gateway_requests", "request"), field(otherSpelling, "request")),
+                    true);
+
+            assertThat(result.errors()).extracting(Problem::field, Problem::code, Problem::message)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("fields[1].field_key",
+                            Code.DUPLICATE_FIELD, "Another field already reads 'gateway_requests'"));
+            assertThat(result.fields()).isNull();
+        }
+
+        @Test
+        void keysThatNormalizeToDifferentNamesAreBothSaved() {
+            var result = CustomModelPriceValidator.validate(List.of(),
+                    List.of(field("gateway_requests", "request"), field("gateway_request", "request")),
+                    true);
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.fields()).extracting(ModelPriceField::fieldKey)
+                    .containsExactly("gateway_requests", "gateway_request");
+        }
+
         @Test
         void moreThanTheLimitIsRejectedWithoutCheckingEach() {
             var fields = IntStream.rangeClosed(0, PricedFieldChecks.MAX_FIELDS)

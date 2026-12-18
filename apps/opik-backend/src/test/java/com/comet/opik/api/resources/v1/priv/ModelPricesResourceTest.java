@@ -51,6 +51,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -686,6 +687,23 @@ class ModelPricesResourceTest {
                         line("cache_read", "0.025", CostSource.BUILT_IN),
                         line("cache_write", "0", CostSource.NONE)))
                 .build());
+    }
+
+    // A row for another model makes the resolver take the path with the organization's layers. OpenRouter's own
+    // deepseek/deepseek-chat: 1000*2.574e-7 + 1000*1.0287e-6, not DeepSeek's row of the same name.
+    @Test
+    void resolveOfAGatewayModelUsesTheGatewaysOwnBuiltInPrice() {
+        replace(List.of(fixed(randomModel(), "openai", "1.00", "2.00")));
+
+        var resolution = resolve("deepseek/deepseek-chat", "openrouter",
+                Map.of("prompt_tokens", 1000, "completion_tokens", 1000));
+
+        assertThat(new BigDecimal(resolution.cost())).isEqualByComparingTo("0.0012861");
+        assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
+        assertThat(resolution.match())
+                .isEqualTo(CustomModelPriceMatch.builder().provider("openrouter").nameForm("exact").build());
+        assertThat(resolution.lines()).contains(line("input", "0.2574", CostSource.BUILT_IN),
+                line("output", "1.0287", CostSource.BUILT_IN));
     }
 
     @Test

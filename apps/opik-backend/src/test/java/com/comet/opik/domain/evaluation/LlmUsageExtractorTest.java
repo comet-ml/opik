@@ -3,11 +3,14 @@ package com.comet.opik.domain.evaluation;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.google.genai.GoogleGenAiTokenUsage;
 import dev.langchain4j.model.googleai.GoogleAiGeminiTokenUsage;
 import dev.langchain4j.model.openai.OpenAiTokenUsage;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialTokenUsage;
 import dev.langchain4j.model.output.TokenUsage;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -89,6 +92,41 @@ class LlmUsageExtractorTest {
         assertThat(usage)
                 .containsEntry("prompt_tokens", 400)
                 .containsEntry("cache_read_input_tokens", 120);
+    }
+
+    @Test
+    void geminiThoughtsAreCountedInTheCompletion() {
+        var usage = LlmUsageExtractor.toUsageMap(responseWith(GoogleAiGeminiTokenUsage.builder()
+                .inputTokenCount(28).outputTokenCount(57).totalTokenCount(628).thoughtsTokenCount(543).build()));
+
+        assertThat(usage).isEqualTo(Map.of("prompt_tokens", 28, "completion_tokens", 600, "total_tokens", 628,
+                "completion_tokens_details.reasoning_tokens", 543));
+    }
+
+    @Test
+    void vertexThoughtsAreCountedInTheCompletion() {
+        var usage = LlmUsageExtractor.toUsageMap(responseWith(GoogleGenAiTokenUsage.builder()
+                .inputTokenCount(24).outputTokenCount(42).totalTokenCount(442).thoughtsTokenCount(376).build()));
+
+        assertThat(usage).isEqualTo(Map.of("prompt_tokens", 24, "completion_tokens", 418, "total_tokens", 442,
+                "completion_tokens_details.reasoning_tokens", 376));
+    }
+
+    @Test
+    void thoughtsWithoutAnAnswerAreTheWholeCompletion() {
+        var usage = LlmUsageExtractor.toUsageMap(responseWith(GoogleAiGeminiTokenUsage.builder()
+                .inputTokenCount(3).totalTokenCount(1027).thoughtsTokenCount(1024).build()));
+
+        assertThat(usage).isEqualTo(Map.of("prompt_tokens", 3, "completion_tokens", 1024, "total_tokens", 1027,
+                "completion_tokens_details.reasoning_tokens", 1024));
+    }
+
+    @Test
+    void geminiWithoutThoughtsKeepsItsCompletion() {
+        var usage = LlmUsageExtractor.toUsageMap(responseWith(GoogleAiGeminiTokenUsage.builder()
+                .inputTokenCount(3).outputTokenCount(4).totalTokenCount(7).thoughtsTokenCount(0).build()));
+
+        assertThat(usage).isEqualTo(Map.of("prompt_tokens", 3, "completion_tokens", 4, "total_tokens", 7));
     }
 
     // The value != null && value > 0 guard is what keeps the usage map (and therefore cost) unchanged

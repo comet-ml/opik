@@ -510,7 +510,10 @@ describe("a field typed into a model's prices", () => {
     expect(findField(fields, "audioInputTokens")?.field_key).toBe(
       "audio_input_tokens",
     );
-    expect(findField(fields, "webSearchRequests")).toBeUndefined();
+    expect(findField(fields, "webSearchRequests")).toBe(WEB_SEARCH);
+    expect(findField(fields, "web-search-requests")).toBe(WEB_SEARCH);
+    expect(findField(fields, "WEB_SEARCH_REQUESTS")).toBe(WEB_SEARCH);
+    expect(findField(fields, "web_search_request")).toBeUndefined();
     expect(findField(fields, " ")).toBeUndefined();
   });
 

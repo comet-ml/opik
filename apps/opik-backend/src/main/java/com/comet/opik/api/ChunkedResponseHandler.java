@@ -2,6 +2,7 @@ package com.comet.opik.api;
 
 import com.comet.opik.infrastructure.llm.OpenAiCompatFinishReasons;
 import com.comet.opik.infrastructure.llm.OpenAiStreamingHelper;
+import com.comet.opik.infrastructure.llm.TokenUsageMapper;
 import com.comet.opik.utils.ClientDisconnectedException;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
@@ -13,9 +14,7 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.Delta;
 import dev.langchain4j.model.openai.internal.chat.Role;
-import dev.langchain4j.model.openai.internal.shared.Usage;
 import dev.langchain4j.model.output.Response;
-import dev.langchain4j.model.output.TokenUsage;
 import lombok.NonNull;
 
 import java.util.HashMap;
@@ -56,21 +55,10 @@ public record ChunkedResponseHandler(
                                 .build())
                         .finishReason(OpenAiCompatFinishReasons.toWireValue(response.finishReason()))
                         .build()))
-                .usage(toUsage(response.tokenUsage()))
+                .usage(TokenUsageMapper.toOpenAiUsage(response.tokenUsage()))
                 .id(Optional.ofNullable(response.metadata().get("id")).map(Object::toString).orElse(null))
                 .build());
         handleClose.run();
-    }
-
-    private static Usage toUsage(TokenUsage tokenUsage) {
-        if (tokenUsage == null) {
-            return null;
-        }
-        return Usage.builder()
-                .promptTokens(tokenUsage.inputTokenCount())
-                .completionTokens(tokenUsage.outputTokenCount())
-                .totalTokens(tokenUsage.totalTokenCount())
-                .build();
     }
 
     @Override

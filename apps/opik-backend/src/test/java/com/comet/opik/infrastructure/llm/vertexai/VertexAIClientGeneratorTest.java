@@ -4,6 +4,7 @@ import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.domain.evaluation.LlmUsageExtractor;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
@@ -30,6 +31,8 @@ import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
+import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
+import dev.langchain4j.model.openai.internal.shared.Usage;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.dropwizard.util.Duration;
 import jakarta.ws.rs.client.Client;
@@ -1435,6 +1438,109 @@ class VertexAIClientGeneratorTest {
             }
             assertThat(generationConfig.has("maxOutputTokens")).isTrue();
             assertThat(generationConfig.get("maxOutputTokens").asInt()).isEqualTo(expected);
+        }
+    }
+
+    @Nested
+    @DisplayName("Thinking tokens")
+    class ThinkingTokens {
+
+        private static final String STREAM_GENERATE_CONTENT_PATH = ".*:streamGenerateContent";
+
+        private static final Map<String, Integer> WITH_THOUGHTS = Map.of("promptTokenCount", 24,
+                "candidatesTokenCount", 42, "thoughtsTokenCount", 376, "totalTokenCount", 442);
+
+        // Gemini's total is prompt + candidates + thoughts, where OpenAI's completion includes the reasoning.
+        private static Stream<Arguments> usageCases() {
+            return Stream.of(
+                    Arguments.of("with thoughts", WITH_THOUGHTS,
+                            Usage.builder().promptTokens(24).completionTokens(418).totalTokens(442)
+                                    .completionTokensDetails(
+                                            CompletionTokensDetails.builder().reasoningTokens(376).build())
+                                    .build()),
+                    Arguments.of("without thoughts",
+                            Map.of("promptTokenCount", 3, "candidatesTokenCount", 4, "totalTokenCount", 7),
+                            Usage.builder().promptTokens(3).completionTokens(4).totalTokens(7).build()));
+        }
+
+        @ParameterizedTest(name = "chat: {0}")
+        @MethodSource("usageCases")
+        void chatCountsThinkingInTheCompletion(String name, Map<String, Integer> usageMetadata, Usage expected) {
+            stubAnswer(GENERATE_CONTENT_PATH, answerWithUsage(usageMetadata));
+
+            var response = provider().generate(request(), "workspace");
+
+            assertThat(response.usage()).isEqualTo(expected);
+        }
+
+        @ParameterizedTest(name = "streaming: {0}")
+        @MethodSource("usageCases")
+        void streamingCountsThinkingInTheCompletion(String name, Map<String, Integer> usageMetadata, Usage expected)
+                throws Exception {
+            stubAnswer(STREAM_GENERATE_CONTENT_PATH, "data: " + answerWithUsage(usageMetadata) + "\n\n");
+            var usage = new AtomicReference<Usage>();
+            var error = new AtomicReference<Throwable>();
+            var terminal = new CountDownLatch(1);
+
+            provider().generateStream(request(), "workspace",
+                    message -> Optional.ofNullable(message.usage()).ifPresent(usage::set),
+                    terminal::countDown,
+                    throwable -> {
+                        error.set(throwable);
+                        terminal.countDown();
+                    });
+
+            assertThat(terminal.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(error.get()).isNull();
+            assertThat(usage.get()).isEqualTo(expected);
+        }
+
+        @Test
+        void judgeCountsThinkingInTheCompletion() {
+            stubAnswer(GENERATE_CONTENT_PATH, answerWithUsage(WITH_THOUGHTS));
+            var judge = generator().generateChat(apiConfig(), LlmAsJudgeModelParameters.builder().name(MODEL).build());
+
+            var usage = LlmUsageExtractor.toUsageMap(judge.chat(UserMessage.from("Is the answer correct?")));
+
+            assertThat(usage).isEqualTo(Map.of("prompt_tokens", 24, "completion_tokens", 418, "total_tokens", 442,
+                    "completion_tokens_details.reasoning_tokens", 376));
+        }
+
+        private static String answerWithUsage(Map<String, Integer> usageMetadata) {
+            return JsonUtils.writeValueAsString(Map.of(
+                    "candidates", List.of(Map.of(
+                            "content", Map.of("role", "model", "parts", List.of(Map.of("text", "Hello"))),
+                            "finishReason", "STOP")),
+                    "usageMetadata", usageMetadata));
+        }
+
+        private void stubAnswer(String path, String body) {
+            wireMock.server().stubFor(post(urlPathMatching(path))
+                    .willReturn(aResponse()
+                            .withHeader("Content-Type", path.equals(STREAM_GENERATE_CONTENT_PATH)
+                                    ? "text/event-stream"
+                                    : "application/json")
+                            .withBody(body)));
+        }
+
+        private VertexAIClientGenerator generator() {
+            return new VertexAIClientGenerator(clientConfig(), registry, LlmTestClients.REMOTE_MEDIA_INLINER,
+                    LlmTestClients.VIDEO_MIME_TYPE_UTILS, tokenCache);
+        }
+
+        private LlmProviderVertexAI provider() {
+            return new LlmProviderVertexAI(generator(), apiConfig());
+        }
+
+        private LlmProviderClientApiConfig apiConfig() {
+            return LlmProviderClientApiConfig.builder()
+                    .apiKey(serviceAccountJson)
+                    .configuration(Map.of("location", "global"))
+                    .build();
+        }
+
+        private ChatCompletionRequest request() {
+            return ChatCompletionRequest.builder().model(MODEL).addUserMessage("hello").build();
         }
     }
 

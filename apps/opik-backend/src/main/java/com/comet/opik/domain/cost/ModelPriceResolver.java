@@ -26,7 +26,7 @@ import java.util.stream.Stream;
  * the provider and then its siblings, each followed by the spellings that keep a vendor prefix, which only a row named
  * the way LiteLLM files a gateway's models matches, then {@link CustomModelPrice#ANY_PROVIDER}. Then the built-in
  * rows: the provider and the providers LiteLLM files the same vendor's other models under, each tried with every
- * spelling, and last the provider a model-name prefix names.
+ * spelling, then with the spellings that keep a vendor prefix, and last the provider a model-name prefix names.
  */
 @Slf4j
 @UtilityClass
@@ -247,7 +247,9 @@ class ModelPriceResolver {
         if (resolvedProvider.isEmpty()) {
             return Optional.empty();
         }
-        return findUnder(lookupOrder, spellings).or(() -> findUnderModelPrefix(modelName, lookupOrder, spellings));
+        return findUnder(lookupOrder, spellings)
+                .or(() -> findUnder(lookupOrder, gatewaySpellings(modelName, spellings)))
+                .or(() -> findUnderModelPrefix(modelName, lookupOrder, spellings));
     }
 
     // The target is looked up with alias rows ignored: one hop, so an alias can never reach another alias or itself.
@@ -347,8 +349,9 @@ class ModelPriceResolver {
 
     // LiteLLM files a gateway's models as <gateway>/<vendor>/<model>, so a row picked from the built-in list is keyed
     // by <vendor>/<model>, while the gateway's own API names its spans <vendor>/<model> and every spelling above drops
-    // the vendor. They are tried last, and only against rows named under their own provider, so custom-llm/local/x on
-    // ollama:local still prices only spans named <anything>/local/x.
+    // the vendor. They are tried after those spellings: a built-in price under the span's provider, so the gateway's
+    // own price wins over the vendor's row of the same name, and an organization's row only when named under its own
+    // provider, so custom-llm/local/x on ollama:local still prices only spans named <anything>/local/x.
     private Map<String, NameForm> gatewaySpellings(String modelName, Map<String, NameForm> spellings) {
         if (ModelPriceTable.parseModelName(modelName).equals(modelName)) {
             return Map.of();
@@ -384,9 +387,9 @@ class ModelPriceResolver {
         return Optional.empty();
     }
 
-    // An aggregator can carry a model whose price row lives under its origin provider: BudgetGuard prices
-    // "perplexity/sonar" with provider "openrouter", and the row is filed under "perplexity". This runs only after
-    // every primary lookup missed, so it never changes a match a caller's provider already finds.
+    // An aggregator can carry a model it files no price for, whose price row lives under its origin provider. This
+    // runs only after every lookup under the caller's provider missed, its own <vendor>/<model> entries included, so
+    // it never changes a match that provider already finds.
     private Optional<PriceMatch> findUnderModelPrefix(String modelName, List<String> lookupOrder,
             Map<String, NameForm> spellings) {
         int prefixSlash = modelName.indexOf('/');
