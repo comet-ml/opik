@@ -91,18 +91,48 @@ function extractTextFromResponse(response: unknown): string {
 
 const SCORE_TOKEN_POSITION = 3;
 
+// With all the candidate mass on 10, the weighted mean can round to just
+// above 10 (10.000000000000002), so the score lands just above 1.0.
+const ROUNDING_TOLERANCE = 1e-9;
+
+/**
+ * Checks a score computed from logprobs and returns it on the [0, 1] scale.
+ *
+ * Every candidate is on the 0-10 scale, so a weighted mean above 10 can only
+ * come from float rounding: a score above 1.0 by at most `ROUNDING_TOLERANCE`
+ * is set to 1.0. Anything further above 1.0, below 0.0, or NaN throws.
+ */
+export function checkLogprobScore(score: number): number {
+  if (score > 1.0 && score <= 1.0 + ROUNDING_TOLERANCE) {
+    return 1.0;
+  }
+
+  if (!(score >= 0.0 && score <= 1.0)) {
+    throw new Error(
+      `Failed to compute final score from log_probs, the value is out of [0, 1] range: ${score}`
+    );
+  }
+
+  return score;
+}
+
 export function parseProviderResponse(
   response: unknown,
   name: string
 ): EvaluationScoreResult {
   try {
+    // The text score is checked first, so a reply off the 0-10 scale is
+    // rejected instead of being scored from the in-range digits that happen
+    // to be among its logprob candidates.
+    const text = extractTextFromResponse(response);
+    const textResult = parseModelOutputString(text, name);
+
     const logprobs = extractLogprobs(response);
     const entries = logprobs?.[0];
 
     if (!entries || entries.length <= SCORE_TOKEN_POSITION) {
       logger.debug("No logprobs found, falling back to text-based parsing");
-      const text = extractTextFromResponse(response);
-      return parseModelOutputString(text, name);
+      return textResult;
     }
 
     const entry = entries[SCORE_TOKEN_POSITION];
@@ -137,23 +167,10 @@ export function parseProviderResponse(
       finalScore = parseInt(tokenCandidate, 10) / 10;
     }
 
-    if (finalScore < 0.0 || finalScore > 1.0) {
-      throw new Error(
-        `Failed to compute final score from log_probs, the value is out of [0, 1] range: ${finalScore}`
-      );
-    }
-
-    const text = extractTextFromResponse(response);
-    const reasonData = extractJsonContentOrRaise(text) as Record<
-      string,
-      unknown
-    >;
-    const reason = String(reasonData["reason"] ?? "");
-
     return {
       name,
-      value: finalScore,
-      reason,
+      value: checkLogprobScore(finalScore),
+      reason: textResult.reason,
     };
   } catch (error) {
     if (error instanceof MetricComputationError) throw error;
