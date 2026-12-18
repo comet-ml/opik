@@ -6,6 +6,7 @@ import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.data.ClickHouseFormat;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
+import com.comet.opik.infrastructure.db.ClickHouseErrorCodes;
 import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.ConnectionFactory;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -36,6 +37,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -383,6 +385,52 @@ class DatabaseAnalyticsFactoryIntegrationTest {
                 .block();
 
         assertThat(sum).isEqualTo(7140.0d);
+    }
+
+    private Stream<Arguments> maxExecutionTimeScenarios() {
+        return Stream.of(
+                Arguments.of("unset sends none", null, "0"),
+                Arguments.of("zero sends none", io.dropwizard.util.Duration.seconds(0), "0"),
+                Arguments.of("whole seconds", io.dropwizard.util.Duration.seconds(7), "7"),
+                Arguments.of("rounded up to whole seconds", io.dropwizard.util.Duration.milliseconds(1500), "2"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("maxExecutionTimeScenarios")
+    @DisplayName("R2DBC connection carries maxExecutionTime as max_execution_time")
+    void r2dbcConnectionCarriesTheMaxExecutionTime(String scenario, io.dropwizard.util.Duration maxExecutionTime,
+            String expected) {
+        var factory = factoryWith(null);
+        factory.setMaxExecutionTime(maxExecutionTime);
+
+        var actualSettings = readSettings(factory.build(), "max_execution_time");
+
+        assertThat(actualSettings).isEqualTo(Map.of("max_execution_time", expected));
+    }
+
+    @Test
+    @DisplayName("R2DBC: maxExecutionTime stops a long statement, and the statement's own limit overrides it")
+    void maxExecutionTimeStopsALongStatementUnlessItSetsItsOwn() {
+        // ~3s: one block per row, and summing `number` forces the sleep to be evaluated.
+        var query = "SELECT sum(number + sleepEachRow(0.1)) AS c FROM numbers(30) SETTINGS max_block_size = 1";
+        var factory = factoryWith(null);
+        factory.setMaxExecutionTime(io.dropwizard.util.Duration.seconds(1));
+        var connectionFactory = factory.build();
+
+        var stopped = Mono.usingWhen(connectionFactory.create(), connection -> sum(connection, query),
+                Connection::close);
+        var ownLimit = Mono.usingWhen(connectionFactory.create(),
+                connection -> sum(connection, query + ", max_execution_time = 60"), Connection::close);
+
+        assertThat(catchThrowable(stopped::block))
+                .matches(error -> ClickHouseErrorCodes.hasCode(error, ClickHouseErrorCodes.TIMEOUT_EXCEEDED));
+        assertThat(ownLimit.block()).isEqualTo(435.0d);
+    }
+
+    private Mono<Double> sum(Connection connection, String query) {
+        return Flux.from(connection.createStatement(query).execute())
+                .flatMap(result -> result.map((row, _) -> row.get("c", Double.class)))
+                .single();
     }
 
     @Test

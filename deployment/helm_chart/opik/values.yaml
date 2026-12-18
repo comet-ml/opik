@@ -749,6 +749,8 @@ component:
       worker-src:
         - "'self'"
         - "blob:"
+    # proxy_read_timeout also sets the backend's ClickHouse query time limit (ANALYTICS_DB_MAX_EXECUTION_TIME),
+    # so a read nginx gives up on is stopped too; nginx's default is 60s. Set component.backend.env to override.
     upstreamConfig: {}
       # proxy_read_timeout: 60
       # proxy_connect_timeout: 60

@@ -56,7 +56,7 @@ public class TraceKeyedTableDeletes {
                 AND trace_id >= :lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 
@@ -82,7 +82,7 @@ public class TraceKeyedTableDeletes {
                 AND trace_id >= :min_lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 

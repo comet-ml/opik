@@ -1763,7 +1763,7 @@ class TraceDAOImpl implements TraceDAO {
              FROM traces
              WHERE created_at BETWEEN toStartOfDay(yesterday()) AND toStartOfDay(today())
              GROUP BY workspace_id, project_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -1781,7 +1781,7 @@ class TraceDAOImpl implements TraceDAO {
             FROM traces
             WHERE created_at BETWEEN toStartOfDay(yesterday()) AND toStartOfDay(today())
             GROUP BY workspace_id, created_by, project_id
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2317,7 +2317,7 @@ class TraceDAOImpl implements TraceDAO {
                 AND trace_id >= :lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 
@@ -2352,7 +2352,7 @@ class TraceDAOImpl implements TraceDAO {
                 AND trace_id >= :min_lower_bound
                 AND trace_id \\< :cutoff_id
             )
-            SETTINGS log_comment = '<log_comment>', lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0, lightweight_deletes_sync = 1, allow_nondeterministic_mutations = 1
             ;
             """;
 
@@ -2372,7 +2372,7 @@ class TraceDAOImpl implements TraceDAO {
                 >= (toDate32(UUIDv7ToDateTime(toUUID(:lower_bound), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:lower_bound), 'UTC'), 1)))
             AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                 \\< addWeeks(toDate32(UUIDv7ToDateTime(toUUID(:cutoff_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:cutoff_id), 'UTC'), 1)), 1)
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2400,7 +2400,7 @@ class TraceDAOImpl implements TraceDAO {
             GROUP BY day
             ORDER BY day
             LIMIT 1
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2591,7 +2591,7 @@ class TraceDAOImpl implements TraceDAO {
             WHERE (workspace_id, project_id) IN arrayZip(:workspace_ids, :project_ids)
             AND created_at >= parseDateTime64BestEffort(:from_time, 9)
             AND created_at \\< parseDateTime64BestEffort(:to_time, 9)
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 
@@ -2603,7 +2603,7 @@ class TraceDAOImpl implements TraceDAO {
             AND created_at \\< parseDateTime64BestEffort(:to_time, 9)
             GROUP BY project_id
             HAVING uniq(id) >= :min_traces
-            SETTINGS log_comment = '<log_comment>'
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0
             ;
             """;
 

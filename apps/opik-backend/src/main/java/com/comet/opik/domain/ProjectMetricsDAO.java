@@ -1089,7 +1089,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                 ORDER BY (workspace_id, project_id, trace_id, id) DESC, last_updated_at DESC
                 LIMIT 1 BY id
             )
-            SETTINGS log_comment = '<log_comment>';
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0;
             """;
 
     private static final String GET_AVERAGE_DURATION = """
@@ -1104,7 +1104,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                 <if(uuid_to_time)>AND id \\<= :uuid_to_time
                 AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                     \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1)))<endif>
-            SETTINGS log_comment = '<log_comment>';
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0;
             """;
 
     private static final String GET_TOTAL_TRACE_ERRORS = """
@@ -1120,7 +1120,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                 <if(uuid_to_time)>AND id \\<= :uuid_to_time
                 AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                     \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1)))<endif>
-            SETTINGS log_comment = '<log_comment>';
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0;
             """;
 
     private static final String GET_AVERAGE_FEEDBACK_SCORE = """
@@ -1133,7 +1133,7 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                 AND created_at >= parseDateTime64BestEffort(:start_time, 9)
                 AND created_at \\<= parseDateTime64BestEffort(:end_time, 9)
                 <if(project_ids)> AND project_id IN :project_ids <endif>
-            SETTINGS log_comment = '<log_comment>';
+            SETTINGS log_comment = '<log_comment>', max_execution_time = 0;
             """;
 
     private static final String GET_THREAD_COUNT = """
