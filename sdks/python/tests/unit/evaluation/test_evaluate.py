@@ -2572,6 +2572,61 @@ def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_t
     }
 
 
+def test_evaluate__versus_baseline_scorer__compares_with_the_earlier_run(
+    fake_backend,
+):
+    item_ids = [f"item-{number}" for number in range(6)]
+    mock_rest_client = mock.Mock()
+    mock_create_experiment = mock.Mock(
+        side_effect=lambda **_: experiment.Experiment(
+            id="experiment-id",
+            name="the-experiment-name",
+            dataset_name="the-dataset-name",
+            rest_client=mock_rest_client,
+            streamer=mock.Mock(),
+            experiments_client=mock.Mock(),
+        )
+    )
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    def run(answer, experiment_scoring_functions=None):
+        with patch_evaluation_dependencies(
+            mock_create_experiment, mock_get_experiment_url_by_id
+        ):
+            return evaluation.evaluate(
+                dataset=create_mock_dataset(
+                    items=[
+                        dataset_item.DatasetItem(id=item_id, reference="yes")
+                        for item_id in item_ids
+                    ]
+                ),
+                task=lambda _: {"output": answer},
+                experiment_name="the-experiment-name",
+                scoring_metrics=[metrics.Equals()],
+                task_threads=1,
+                experiment_scoring_functions=experiment_scoring_functions,
+            )
+
+    baseline = run("no")
+    run(
+        "yes",
+        [
+            scorers.comparison.versus_baseline(
+                metric_name="equals_metric", baseline=baseline.test_results
+            )
+        ],
+    )
+
+    logged = mock_rest_client.experiments.update_experiment.call_args.kwargs[
+        "experiment_scores"
+    ]
+    # All 6 items went from 0 to 1. Only 2 of the 64 sign patterns go that far.
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_vs_baseline": 1.0,
+        "equals_metric_vs_baseline_p_value": 2 / 64,
+    }
+
+
 def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(
     fake_backend,
 ):
