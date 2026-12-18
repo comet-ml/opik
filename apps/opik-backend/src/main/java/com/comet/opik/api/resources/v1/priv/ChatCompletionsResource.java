@@ -24,6 +24,8 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.container.AsyncResponse;
+import jakarta.ws.rs.container.Suspended;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
@@ -57,11 +59,10 @@ public class ChatCompletionsResource {
                             ErrorMessage.class}))),
                     @Content(mediaType = "application/json", schema = @Schema(implementation = ChatCompletionResponse.class))}),
     })
-    public Response create(
-            @RequestBody(content = @Content(schema = @Schema(implementation = ChatCompletionRequest.class))) @NotNull @Valid ChatCompletionRequest request) {
+    public void create(
+            @RequestBody(content = @Content(schema = @Schema(implementation = ChatCompletionRequest.class))) @NotNull @Valid ChatCompletionRequest request,
+            @Suspended AsyncResponse asyncResponse) {
         var workspaceId = requestContextProvider.get().getWorkspaceId();
-        String type;
-        Object entity;
 
         if (StringUtils.isEmpty(request.model())) {
             throw new BadRequestException(LlmProviderFactory.ERROR_MODEL_NOT_SUPPORTED.formatted(request.model()));
@@ -73,29 +74,35 @@ public class ChatCompletionsResource {
         if (Boolean.TRUE.equals(request.stream())) {
             log.info("Creating and streaming chat completions, workspaceId '{}', model '{}', actualModel '{}'",
                     workspaceId, request.model(), resolvedModelInfo.actualModel());
-            type = MediaType.SERVER_SENT_EVENTS;
             // Use "\n\n" separator for SSE format (each event ends with double newline)
             var chunkedOutput = new ChunkedOutput<String>(String.class, "\n\n");
-            chatCompletionService.createAndStreamResponse(request, workspaceId,
-                    new ChunkedOutputHandlers(chunkedOutput));
-            entity = chunkedOutput;
+            var handlers = new ChunkedOutputHandlers(chunkedOutput);
+            chatCompletionService.createAndStreamResponse(request, workspaceId, handlers);
+            var response = buildResponse(MediaType.SERVER_SENT_EVENTS, chunkedOutput, resolvedModelInfo);
+            // The provider may already write to the output, or close it, from its own thread: the hand-over to
+            // Jersey must not overlap that (see ChunkedOutputHandlers#attach)
+            handlers.attach(() -> asyncResponse.resume(response));
         } else {
             log.info("Creating chat completions, workspaceId '{}', model '{}', actualModel '{}'",
                     workspaceId, request.model(), resolvedModelInfo.actualModel());
-            type = MediaType.APPLICATION_JSON;
-            entity = chatCompletionService.create(request, workspaceId);
+            var chatCompletionResponse = chatCompletionService.create(request, workspaceId);
+            asyncResponse.resume(buildResponse(MediaType.APPLICATION_JSON, chatCompletionResponse, resolvedModelInfo));
         }
+        log.info("Created chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
+    }
 
-        // Include actual model and provider in response headers for frontend span tracking.
-        // For OPIK_FREE provider, the user-facing model name (e.g., "opik-free-model") differs
-        // from the actual model used (e.g., "gpt-4o-mini"), and these headers allow correct cost calculation.
-        var response = Response.ok()
+    /**
+     * Includes the actual model and provider in the response headers for frontend span tracking. For the OPIK_FREE
+     * provider, the user-facing model name (e.g., "opik-free-model") differs from the actual model used (e.g.,
+     * "gpt-4o-mini"), and these headers allow correct cost calculation.
+     */
+    private Response buildResponse(String type, Object entity,
+            LlmProviderFactory.ResolvedModelInfo resolvedModelInfo) {
+        return Response.ok()
                 .type(type)
                 .entity(entity)
                 .header(OPIK_ACTUAL_MODEL_HEADER, resolvedModelInfo.actualModel())
                 .header(OPIK_PROVIDER_HEADER, resolvedModelInfo.provider())
                 .build();
-        log.info("Created chat completions, workspaceId '{}', model '{}'", workspaceId, request.model());
-        return response;
     }
 }
