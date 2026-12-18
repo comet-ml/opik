@@ -46,6 +46,15 @@ const tightest = (
   return { value: toNumber(chosen.value)!, used: parsed };
 };
 
+const isStrictAt = (rows: Filter[], operator: FilterOperator, value: number) =>
+  rows.some((r) => r.operator === operator && toNumber(r.value) === value);
+
+const lowerOperator = (exclusive?: boolean): FilterOperator =>
+  exclusive ? ">" : ">=";
+
+const upperOperator = (exclusive?: boolean): FilterOperator =>
+  exclusive ? "<" : "<=";
+
 export const isNumericApplied = (
   value: NumericChipValue | undefined,
 ): boolean => {
@@ -90,13 +99,37 @@ export const numericToFilters = (
         },
       ];
     case "atLeast":
-      return [{ id: idMin, ...base, operator: ">=", value: String(value.min) }];
+      return [
+        {
+          id: idMin,
+          ...base,
+          operator: lowerOperator(value.minExclusive),
+          value: String(value.min),
+        },
+      ];
     case "atMost":
-      return [{ id: idMax, ...base, operator: "<=", value: String(value.max) }];
+      return [
+        {
+          id: idMax,
+          ...base,
+          operator: upperOperator(value.maxExclusive),
+          value: String(value.max),
+        },
+      ];
     case "between":
       return [
-        { id: idMin, ...base, operator: ">=", value: String(value.min) },
-        { id: idMax, ...base, operator: "<=", value: String(value.max) },
+        {
+          id: idMin,
+          ...base,
+          operator: lowerOperator(value.minExclusive),
+          value: String(value.min),
+        },
+        {
+          id: idMax,
+          ...base,
+          operator: upperOperator(value.maxExclusive),
+          value: String(value.max),
+        },
       ];
   }
 };
@@ -121,9 +154,20 @@ export const numericFromFilters = (
     const lower = tightest(gte, "max", dropped);
     const upper = tightest(lte, "min", dropped);
     if (lower && upper) {
-      if (lower.value <= upper.value) {
+      const minExclusive = isStrictAt(lower.used, ">", lower.value);
+      const maxExclusive = isStrictAt(upper.used, "<", upper.value);
+      const satisfiable =
+        lower.value < upper.value ||
+        (lower.value === upper.value && !minExclusive && !maxExclusive);
+      if (satisfiable) {
         return {
-          value: { mode: "between", min: lower.value, max: upper.value },
+          value: {
+            mode: "between",
+            min: lower.value,
+            max: upper.value,
+            ...(minExclusive ? { minExclusive } : {}),
+            ...(maxExclusive ? { maxExclusive } : {}),
+          },
           used: [...lower.used, ...upper.used],
           dropped: [...dropped, ...dropMany(eq, "duplicate_field")],
         };
@@ -168,8 +212,13 @@ export const numericFromFilters = (
   if (gte.length > 0) {
     const lower = tightest(gte, "max", dropped);
     if (lower) {
+      const minExclusive = isStrictAt(lower.used, ">", lower.value);
       return {
-        value: { mode: "atLeast", min: lower.value },
+        value: {
+          mode: "atLeast",
+          min: lower.value,
+          ...(minExclusive ? { minExclusive } : {}),
+        },
         used: lower.used,
         dropped: [...dropped, ...dropMany(lte, "duplicate_field")],
       };
@@ -179,8 +228,13 @@ export const numericFromFilters = (
   if (lte.length > 0) {
     const upper = tightest(lte, "min", dropped);
     if (upper) {
+      const maxExclusive = isStrictAt(upper.used, "<", upper.value);
       return {
-        value: { mode: "atMost", max: upper.value },
+        value: {
+          mode: "atMost",
+          max: upper.value,
+          ...(maxExclusive ? { maxExclusive } : {}),
+        },
         used: upper.used,
         dropped,
       };
@@ -201,10 +255,14 @@ export const formatNumericSummary = (
     case "exactly":
       return `= ${f(value.exact)}`;
     case "atLeast":
-      return `≥ ${f(value.min)}`;
+      return `${value.minExclusive ? ">" : "≥"} ${f(value.min)}`;
     case "atMost":
-      return `≤ ${f(value.max)}`;
+      return `${value.maxExclusive ? "<" : "≤"} ${f(value.max)}`;
     case "between":
-      return `${f(value.min)} – ${f(value.max)}`;
+      return value.minExclusive || value.maxExclusive
+        ? `${value.minExclusive ? ">" : "≥"} ${f(value.min)}, ${
+            value.maxExclusive ? "<" : "≤"
+          } ${f(value.max)}`
+        : `${f(value.min)} – ${f(value.max)}`;
   }
 };
