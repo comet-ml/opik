@@ -90,3 +90,470 @@ def test_detect_format__chat_completion_chunk__routed_by_choice_shape(
     choices: List[Any], expected_format: str
 ) -> None:
     assert format_detector.detect_format([_chunk(choices)]) == expected_format
+
+
+def test_aggregate_chunks__two_fragments_for_one_tool_call__arguments_concatenated() -> (
+    None
+):
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "function": {"arguments": '"Paris"}'},
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+                **USAGE,
+            ),
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_weather",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city":"Paris"}',
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+    assert response.usage == {"inputTokens": 8, "outputTokens": 5, "totalTokens": 13}
+
+
+def test_aggregate_chunks__null_tool_call_fields__arguments_concatenated() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": None,
+                                    "type": None,
+                                    "function": {
+                                        "name": None,
+                                        "arguments": '"Paris"}',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            ),
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_weather",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city":"Paris"}',
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+    assert response.usage == {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
+
+
+def test_aggregate_chunks__empty_tool_call_identity_fields__first_values_kept() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "",
+                                    "function": {
+                                        "name": "",
+                                        "arguments": '"Paris"}',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            ),
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_weather",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city":"Paris"}',
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+    assert response.usage == {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
+
+
+def test_aggregate_chunks__interleaved_parallel_tool_calls__ordered_by_index() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 1,
+                                    "id": "call_time",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_time",
+                                        "arguments": '{"city":',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 1,
+                                    "function": {"arguments": '"Tokyo"}'},
+                                },
+                                {
+                                    "index": 0,
+                                    "function": {"arguments": '"Paris"}'},
+                                },
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            ),
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_weather",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city":"Paris"}',
+                            },
+                        },
+                        {
+                            "id": "call_time",
+                            "type": "function",
+                            "function": {
+                                "name": "get_time",
+                                "arguments": '{"city":"Tokyo"}',
+                            },
+                        },
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+    assert response.usage == {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
+
+
+def test_aggregate_chunks__malformed_tool_call_fragments__skipped_without_raising() -> (
+    None
+):
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {"tool_calls": "not-a-list"},
+                        "finish_reason": None,
+                    }
+                ]
+            ),
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                "not-a-dict",
+                                {"function": {"arguments": "missing index"}},
+                                {
+                                    "index": "0",
+                                    "function": {"arguments": "non-int index"},
+                                },
+                                {"index": 0, "function": "not-a-dict"},
+                                {"index": 0, "id": 1},
+                                {"index": 0, "function": {"name": 1}},
+                                {
+                                    "index": 0,
+                                    "id": "call_partial",
+                                    "function": {
+                                        "name": "partially_valid_tool",
+                                        "arguments": {},
+                                    },
+                                },
+                                {
+                                    "index": 0,
+                                    "type": "function",
+                                    "function": {
+                                        "arguments": "{}",
+                                    },
+                                },
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            ),
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_partial",
+                            "type": "function",
+                            "function": {
+                                "name": "partially_valid_tool",
+                                "arguments": "{}",
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+    assert response.usage == {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
+
+
+def test_aggregate_chunks__negative_tool_call_index__fragment_skipped() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": -1,
+                                    "id": "call_weather",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "get_weather",
+                                        "arguments": '{"city":"Paris"}',
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+
+
+def test_aggregate_chunks__fieldless_tool_call_fragment__entry_not_created() -> None:
+    response = chunks_aggregator.aggregate_chunks_to_dataclass(
+        [
+            _chunk(
+                [
+                    {
+                        "delta": {"tool_calls": [{"index": 0}]},
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert response.native_response == {
+        "id": None,
+        "object": "chat.completion",
+        "model": None,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
