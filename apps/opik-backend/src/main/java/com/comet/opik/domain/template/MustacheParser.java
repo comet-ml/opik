@@ -10,6 +10,7 @@ import com.github.mustachejava.reflect.Guard;
 import com.github.mustachejava.reflect.ReflectionObjectHandler;
 import com.github.mustachejava.util.Wrapper;
 import jakarta.inject.Singleton;
+import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
@@ -18,6 +19,7 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,8 @@ public class MustacheParser implements TemplateParser {
 
     private static final MustacheFactory MF = createFactory();
 
+    private static final String SINGLE_VARIABLE_PROBE = "single-variable-probe";
+
     /**
      * Renders values as written: every consumer feeds an LLM, and escaping a substituted trace input hid its
      * JSON structure from the judge (OPIK-7354). Escaping also mangled {@code =} and backticks, not just
@@ -38,7 +42,7 @@ public class MustacheParser implements TemplateParser {
      * <p>
      * Templates are user-authored and must be self-contained: the resolver returns no reader, so partials
      * ({@code {{> name}}}) and inheritance ({@code {{< name}}}) fail to compile instead of loading a resource from
-     * the classpath, the filesystem or a URI.
+     * the classpath, the filesystem or a URI. Section nesting is bounded by {@link NestingLimitedParser}.
      */
     private static MustacheFactory createFactory() {
         var factory = new DefaultMustacheFactory(resourceName -> null) {
@@ -49,6 +53,11 @@ public class MustacheParser implements TemplateParser {
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
+            }
+
+            @Override
+            protected NestingLimitedParser createParser() {
+                return new NestingLimitedParser(this);
             }
         };
         factory.setObjectHandler(new MapKeysObjectHandler());
@@ -85,39 +94,84 @@ public class MustacheParser implements TemplateParser {
         }
 
         try {
-            // Initialize Mustache Factory
             Mustache mustache = MF.compile(new StringReader(template), "template");
-
-            // Get the root node of the template
-            Code[] codes = mustache.getCodes();
-            collectVariables(codes, variables);
-
+            collectVariables(mustache.getCodes(), variables);
             return variables;
         } catch (MustacheException | IllegalArgumentException ex) {
             log.warn("Failed to parse Mustache template for variable extraction", ex);
-            return variables; // Return empty set when parsing fails
+            return Set.of();
         }
     }
 
     @Override
-    public String render(String template, Map<String, ?> context) {
+    public String render(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
         if (template == null) {
             return "";
         }
+        return execute(compile(template), context, budget);
+    }
 
+    /**
+     * A URL that is a single variable takes its stored value as is and counts as media: inline media data can be far
+     * larger than the render budget while costing few tokens. Any other URL template renders and counts as text.
+     */
+    @Override
+    public String renderMediaUrl(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
+        if (template == null) {
+            return "";
+        }
+        var compiled = compile(template);
+        return singleVariableName(compiled)
+                .map(context::get)
+                .filter(String.class::isInstance)
+                .map(value -> budget.media((String) value))
+                .orElseGet(() -> execute(compiled, context, budget));
+    }
+
+    /** The variable a template consists of alone, in any of its forms and under any delimiters. */
+    public Optional<String> singleVariableName(@NonNull String template) {
         try {
-            Mustache mustache = MF.compile(new StringReader(template), "template");
-            return renderTemplate(context, mustache);
+            return singleVariableName(MF.compile(new StringReader(template), "template"));
         } catch (MustacheException ex) {
-            log.error("Failed to parse Mustache template for rendering:", ex);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The template's only top-level code is one variable, and executing it writes that variable's value and nothing
+     * else: no text, section or pragma output around it. Derived from the compiled template, so it follows
+     * mustache.java's grammar rather than a second one.
+     */
+    private Optional<String> singleVariableName(Mustache compiled) {
+        var values = Arrays.stream(compiled.getCodes())
+                .filter(ValueCode.class::isInstance)
+                .map(ValueCode.class::cast)
+                .toList();
+        if (values.size() != 1) {
+            return Optional.empty();
+        }
+        var name = values.getFirst().getName();
+        var output = compiled.execute(new StringWriter(), Map.of(name, SINGLE_VARIABLE_PROBE)).toString();
+        return SINGLE_VARIABLE_PROBE.equals(output) ? Optional.of(name) : Optional.empty();
+    }
+
+    private Mustache compile(String template) {
+        try {
+            return MF.compile(new StringReader(template), "template");
+        } catch (MustacheException ex) {
             throw new IllegalArgumentException("Invalid Mustache template", ex);
         }
     }
 
-    private String renderTemplate(Map<String, ?> context, Mustache mustache) {
-        try (Writer writer = mustache.execute(new StringWriter(), context)) {
+    private String execute(Mustache compiled, Map<String, ?> context, RenderBudget budget) {
+        try (Writer writer = compiled.execute(new BoundedWriter(budget), context)) {
             writer.flush();
             return writer.toString();
+        } catch (MustacheException ex) {
+            if (budget.isExceeded()) {
+                throw budget.exceededException();
+            }
+            throw new IllegalArgumentException("Invalid Mustache template", ex);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to render template", e);
         }

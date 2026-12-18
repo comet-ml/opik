@@ -699,6 +699,14 @@ optimizerJobCredential:
   # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: ""
 
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: 4000000
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms

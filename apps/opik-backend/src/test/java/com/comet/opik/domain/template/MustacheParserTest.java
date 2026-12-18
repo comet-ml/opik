@@ -1,5 +1,8 @@
 package com.comet.opik.domain.template;
 
+import com.comet.opik.TestConfigUtils;
+import com.comet.opik.infrastructure.TemplateConfig;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -20,11 +24,32 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("MustacheParser Test")
 class MustacheParserTest {
 
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+    private static final int MAX_RENDERED_CHARS = TEMPLATE_CONFIG.maxRenderedChars();
+    private static final String LIMIT_MESSAGE = "Rendered template exceeds max characters '%d'"
+            .formatted(MAX_RENDERED_CHARS);
+
     private MustacheParser mustacheParser;
 
     @BeforeEach
     void setUp() {
         mustacheParser = new MustacheParser();
+    }
+
+    private String render(String template, Map<String, ?> context) {
+        return mustacheParser.render(template, context, renderBudget());
+    }
+
+    private static RenderBudget renderBudget() {
+        return new RenderBudget(MAX_RENDERED_CHARS);
+    }
+
+    private static String randomText(int length) {
+        return RandomStringUtils.secure().nextAlphanumeric(length);
+    }
+
+    private static String randomName() {
+        return "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
     }
 
     @Test
@@ -75,7 +100,7 @@ class MustacheParserTest {
         String template = "Hello {{name}}, you are {{age}} years old.";
         Map<String, Object> context = Map.of("name", "John", "age", 30);
 
-        String result = mustacheParser.render(template, context);
+        String result = render(template, context);
 
         assertThat(result).isEqualTo("Hello John, you are 30 years old.");
     }
@@ -86,7 +111,7 @@ class MustacheParserTest {
         String malformedTemplate = "Hello {{name}}, this is a malformed template with {{unclosed";
         Map<String, Object> context = Map.of("name", "John");
 
-        assertThatThrownBy(() -> mustacheParser.render(malformedTemplate, context))
+        assertThatThrownBy(() -> render(malformedTemplate, context))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid Mustache template");
     }
@@ -115,14 +140,15 @@ class MustacheParserTest {
         @ValueSource(strings = {
                 "Hello {{> banner.txt}} {{name}}",
                 "Hello {{< banner.txt}}{{/banner.txt}} {{name}}",
-                "{{=<% %>=}}Hello <%> banner.txt%> <%name%>"})
+                "{{=<% %>=}}Hello <%> banner.txt%> <%name%>",
+                "Hello {{>*name}}"})
         @DisplayName("should reject templates that include other templates")
         void shouldRejectTemplatesThatIncludeOtherTemplates(String template) {
-            Map<String, Object> context = Map.of("name", "John");
+            Map<String, Object> context = Map.of("name", "banner.txt");
 
-            assertThatThrownBy(() -> mustacheParser.render(template, context))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Invalid Mustache template");
+            assertThatThrownBy(() -> render(template, context))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Invalid Mustache template");
             assertThat(mustacheParser.extractVariables(template)).isEmpty();
         }
     }
@@ -146,7 +172,7 @@ class MustacheParserTest {
         @MethodSource("valueMembers")
         @DisplayName("should render empty for names that are not map keys")
         void shouldRenderEmptyForNamesThatAreNotMapKeys(String template, Map<String, Object> context) {
-            String result = mustacheParser.render(template, context);
+            String result = render(template, context);
 
             assertThat(result).isEmpty();
         }
@@ -159,7 +185,7 @@ class MustacheParserTest {
                     "user", Map.of("name", "John"),
                     "input.question", "Who?");
 
-            String result = mustacheParser.render(template, context);
+            String result = render(template, context);
 
             assertThat(result).isEqualTo("John|Who?|");
         }
@@ -179,9 +205,145 @@ class MustacheParserTest {
                     "flag", "yes",
                     "name", "John");
 
-            String result = mustacheParser.render(template, context);
+            String result = render(template, context);
 
             assertThat(result).isEqualTo("a;b;x,y,nonemissingblankon John");
+        }
+    }
+
+    @Nested
+    class RenderBudgets {
+
+        static Stream<Arguments> outputsAroundTheLimit() {
+            var first = randomName();
+            var second = randomName();
+            var half = randomText(MAX_RENDERED_CHARS / 2);
+            var otherHalf = randomText(MAX_RENDERED_CHARS / 2);
+            var twoTags = "{{%s}}{{%s}}".formatted(first, second);
+            return Stream.of(
+                    Arguments.of(twoTags, Map.of(first, half, second, otherHalf), Optional.of(half + otherHalf)),
+                    Arguments.of(twoTags, Map.of(first, half, second, otherHalf + "x"), Optional.empty()),
+                    Arguments.of(twoTags + "!", Map.of(first, half, second, otherHalf), Optional.empty()));
+        }
+
+        @ParameterizedTest
+        @MethodSource("outputsAroundTheLimit")
+        void renderStopsAtTheBudget(String template, Map<String, String> context, Optional<String> expected) {
+            expected.ifPresentOrElse(
+                    output -> assertThat(render(template, context)).isEqualTo(output),
+                    () -> assertThatThrownBy(() -> render(template, context))
+                            .isExactlyInstanceOf(IllegalArgumentException.class)
+                            .hasMessage(LIMIT_MESSAGE));
+        }
+
+        @Test
+        void rendersShareTheRequestBudget() {
+            var name = randomName();
+            var context = Map.of(name, randomText(MAX_RENDERED_CHARS / 2 + 1));
+            var budget = renderBudget();
+            mustacheParser.render("{{%s}}".formatted(name), context, budget);
+
+            assertThatThrownBy(() -> mustacheParser.render("{{%s}}".formatted(name), context, budget))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+    }
+
+    @Nested
+    class MediaUrls {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{{%s}}", "{{{%s}}}", "{{& %s}}", "{{=<%% %%>=}}<%%%s%%>"})
+        void singleVariableMediaUrlKeepsItsValueWhateverItsSize(String templateFormat) {
+            var name = randomName();
+            var value = "data:image/png;base64,%s".formatted(randomText(MAX_RENDERED_CHARS + 1));
+
+            var actual = mustacheParser.renderMediaUrl(templateFormat.formatted(name), Map.of(name, value),
+                    renderBudget());
+
+            assertThat(actual).isEqualTo(value);
+        }
+
+        @Test
+        void repeatedMediaValueCountsFromItsSecondUse() {
+            var name = randomName();
+            var context = Map.of(name, randomText(MAX_RENDERED_CHARS / 2 + 1));
+            var template = "{{%s}}".formatted(name);
+            var budget = renderBudget();
+            mustacheParser.renderMediaUrl(template, context, budget);
+            mustacheParser.renderMediaUrl(template, context, budget);
+
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl(template, context, budget))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        @Test
+        void templatedMediaUrlCountsAsText() {
+            var name = randomName();
+            var context = Map.of(name, randomText(MAX_RENDERED_CHARS / 2));
+            var budget = renderBudget();
+            mustacheParser.renderMediaUrl("https://cdn/{{%s}}".formatted(name), context, budget);
+
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("https://cdn/{{%s}}".formatted(name), context,
+                    budget))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        static Stream<Arguments> singleVariableTemplates() {
+            return Stream.of(
+                    Arguments.of("{{image}}", Optional.of("image")),
+                    Arguments.of("{{ image }}", Optional.of("image")),
+                    Arguments.of("{{{image}}}", Optional.of("image")),
+                    Arguments.of("{{& image}}", Optional.of("image")),
+                    Arguments.of("{{=<% %>=}}<%image%>", Optional.of("image")),
+                    Arguments.of("{{input.image}}", Optional.of("input.image")),
+                    Arguments.of(" {{image}}", Optional.empty()),
+                    Arguments.of("https://cdn/{{image}}", Optional.empty()),
+                    Arguments.of("{{#image}}x{{/image}}", Optional.empty()),
+                    Arguments.of("{{$image}}x{{/image}}", Optional.empty()),
+                    Arguments.of("{{! note}}", Optional.empty()),
+                    Arguments.of("{{a}}{{b}}", Optional.empty()),
+                    Arguments.of("{{unclosed", Optional.empty()));
+        }
+
+        @ParameterizedTest
+        @MethodSource("singleVariableTemplates")
+        void recognisesTemplatesMadeOfOneVariable(String template, Optional<String> expected) {
+            assertThat(mustacheParser.singleVariableName(template)).isEqualTo(expected);
+        }
+    }
+
+    @Nested
+    class NestingDepth {
+
+        static Stream<Arguments> delimiters() {
+            return Stream.of(Arguments.of("", "{{", "}}"), Arguments.of("{{=<% %>=}}", "<%", "%>"));
+        }
+
+        private static String nested(String prefix, String open, String close, int depth) {
+            return "%s%s%s%s".formatted(prefix, "%s#a%s".formatted(open, close).repeat(depth), "x",
+                    "%s/a%s".formatted(open, close).repeat(depth));
+        }
+
+        @ParameterizedTest
+        @MethodSource("delimiters")
+        void rendersAtTheMaxDepth(String prefix, String open, String close) {
+            var template = nested(prefix, open, close, NestingLimitedParser.MAX_NESTING_DEPTH);
+
+            assertThat(render(template, Map.of("a", "yes"))).isEqualTo("x");
+        }
+
+        @ParameterizedTest
+        @MethodSource("delimiters")
+        void rejectsOneLevelDeeper(String prefix, String open, String close) {
+            var template = nested(prefix, open, close, NestingLimitedParser.MAX_NESTING_DEPTH + 1);
+
+            assertThatThrownBy(() -> render(template, Map.of("a", "yes")))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Invalid Mustache template");
+            assertThat(mustacheParser.extractVariables(template)).isEmpty();
         }
     }
 
@@ -197,7 +359,7 @@ class MustacheParserTest {
             var value = "<b>bold</b> & 'quoted' \"text\" a=1 `tick`";
             Map<String, Object> context = Map.of("value", value);
 
-            String result = mustacheParser.render(template, context);
+            String result = render(template, context);
 
             assertThat(result).isEqualTo("Content: " + value);
         }
@@ -208,7 +370,7 @@ class MustacheParserTest {
             String template = "INPUT:\n{{input}}";
             Map<String, Object> context = Map.of("input", "{\"input\":\"Who painted the Mona Lisa?\"}");
 
-            String result = mustacheParser.render(template, context);
+            String result = render(template, context);
 
             assertThat(result).isEqualTo("INPUT:\n{\"input\":\"Who painted the Mona Lisa?\"}");
             assertThat(result).doesNotContain("&quot;");
@@ -217,7 +379,7 @@ class MustacheParserTest {
         @Test
         @DisplayName("should return empty string for null template")
         void shouldReturnEmptyStringForNullTemplate() {
-            String result = mustacheParser.render(null, Map.of());
+            String result = render(null, Map.of());
 
             assertThat(result).isEmpty();
         }
@@ -227,7 +389,7 @@ class MustacheParserTest {
         void shouldThrowOnMalformedTemplate() {
             Map<String, Object> context = Map.of("name", "test");
 
-            assertThatThrownBy(() -> mustacheParser.render(
+            assertThatThrownBy(() -> render(
                     "Hello {{name}} {{#section}} unclosed", context))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Invalid Mustache template");
