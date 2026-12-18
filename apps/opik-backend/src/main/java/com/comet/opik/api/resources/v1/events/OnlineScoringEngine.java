@@ -181,6 +181,19 @@ public class OnlineScoringEngine {
             StructuredOutputStrategy structuredOutputStrategy, @NonNull PromptType promptType,
             int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans,
             String traceStructureJson, RenderBudget budget) {
+        return buildChatRequest(renderCappedTraceMessages(evaluatorCode, trace, promptType, maxReplacementChars,
+                drillDownHint, spans, traceStructureJson, budget), evaluatorCode.schema(), structuredOutputStrategy);
+    }
+
+    /**
+     * Renders what {@link #prepareLlmRequest(LlmAsJudgeCode, Trace, StructuredOutputStrategy, PromptType, int, String,
+     * List, String, RenderBudget)} sends, so a caller that needs requests for several output strategies renders the
+     * messages once, within one budget.
+     */
+    public static List<ChatMessage> renderCappedTraceMessages(
+            @NonNull LlmAsJudgeCode evaluatorCode, Trace trace, @NonNull PromptType promptType,
+            int maxReplacementChars, @NonNull String drillDownHint, @NonNull List<Span> spans,
+            String traceStructureJson, @NonNull RenderBudget budget) {
         Map<String, String> replacements = toReplacements(evaluatorCode.variables(), trace);
         injectSpansIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), promptType, spans);
@@ -189,8 +202,7 @@ public class OnlineScoringEngine {
         Set<String> userMappedKeys = userMappedVariableKeys(evaluatorCode.variables());
         Map<String, String> capped = capReplacements(replacements, maxReplacementChars,
                 drillDownHint, userMappedKeys);
-        var renderedMessages = renderMessagesWithReplacements(evaluatorCode.messages(), capped, promptType, budget);
-        return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
+        return renderMessagesWithReplacements(evaluatorCode.messages(), capped, promptType, budget);
     }
 
     /**
@@ -434,23 +446,31 @@ public class OnlineScoringEngine {
             @NonNull Span span,
             @NonNull StructuredOutputStrategy structuredOutputStrategy,
             int maxReplacementChars, @NonNull String drillDownHint, String spanStructureJson, RenderBudget budget) {
+        return buildChatRequest(renderCappedSpanMessages(evaluatorCode, span, maxReplacementChars, drillDownHint,
+                spanStructureJson, budget), evaluatorCode.schema(), structuredOutputStrategy);
+    }
+
+    /** The span counterpart of {@link #renderCappedTraceMessages}. */
+    public static List<ChatMessage> renderCappedSpanMessages(
+            @NonNull AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode evaluatorCode, @NonNull Span span,
+            int maxReplacementChars, @NonNull String drillDownHint, String spanStructureJson,
+            @NonNull RenderBudget budget) {
         Map<String, String> replacements = toReplacements(evaluatorCode.variables(), span);
         injectSpanIntoReplacements(replacements, evaluatorCode.variables(),
                 evaluatorCode.messages(), PromptType.MUSTACHE, spanStructureJson);
         Set<String> userMappedKeys = userMappedVariableKeys(evaluatorCode.variables());
         Map<String, String> capped = capReplacements(replacements, maxReplacementChars,
                 drillDownHint, userMappedKeys);
-        var renderedMessages = renderMessagesWithReplacements(evaluatorCode.messages(), capped, PromptType.MUSTACHE,
+        return renderMessagesWithReplacements(evaluatorCode.messages(), capped, PromptType.MUSTACHE,
                 budget);
-        return buildChatRequest(renderedMessages, evaluatorCode.schema(), structuredOutputStrategy);
     }
 
     /**
      * Common implementation for building ChatRequest from rendered messages.
      * Extracted to reduce duplication between prepareLlmRequest, prepareSpanLlmRequest, and prepareThreadLlmRequest.
      */
-    private static ChatRequest buildChatRequest(
-            List<ChatMessage> renderedMessages,
+    public static ChatRequest buildChatRequest(
+            @NonNull List<ChatMessage> renderedMessages,
             List<LlmAsJudgeOutputSchema> schema,
             StructuredOutputStrategy structuredOutputStrategy) {
         var chatRequestBuilder = ChatRequest.builder().messages(renderedMessages);

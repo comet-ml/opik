@@ -381,16 +381,15 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 + " with per-string truncation hints, or jq(type=span, id=%s,"
                 + " expression='<path>') for a specific section")
                 .formatted(span.id(), span.id());
-        ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span,
-                InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
+        // One render, one budget: both requests carry the same messages.
+        var renderedMessages = OnlineScoringEngine.renderCappedSpanMessages(message.llmAsJudgeCode(), span,
                 onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson,
                 new RenderBudget(templateConfig.maxRenderedChars()));
-        ChatRequest structuredRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span,
-                llmProviderFactory.getStructuredOutputStrategy(modelName),
-                onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson,
-                new RenderBudget(templateConfig.maxRenderedChars()));
+        ChatRequest scoreRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                message.llmAsJudgeCode().schema(),
+                InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)));
+        ChatRequest structuredRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                message.llmAsJudgeCode().schema(), llmProviderFactory.getStructuredOutputStrategy(modelName));
         // REQUIRED on the first call only forces ≥1 tool call; follow-ups switch to AUTO in
         // handleToolCalls so the model can decide when to stop investigating. Providers that reject
         // a forced choice outright get AUTO here too — see firstRoundToolChoice.

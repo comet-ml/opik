@@ -652,21 +652,22 @@ public class OnlineScoringLlmAsJudgeScorer extends OnlineScoringBaseScorer<Trace
                             + " with per-string truncation hints, or jq(type=trace, id=%s,"
                             + " expression='<path>') for a specific section")
                             .formatted(trace.id(), trace.id());
-                    scoreRequest = OnlineScoringEngine.prepareLlmRequest(
-                            message.llmAsJudgeCode(), trace,
-                            InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)),
-                            message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
-                            traceStructureJson, new RenderBudget(templateConfig.maxRenderedChars()));
+                    // One render, one budget: both requests carry the same messages.
+                    var renderedMessages = OnlineScoringEngine.renderCappedTraceMessages(
+                            message.llmAsJudgeCode(), trace, message.promptType(),
+                            onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans, traceStructureJson,
+                            new RenderBudget(templateConfig.maxRenderedChars()));
+                    scoreRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                            message.llmAsJudgeCode().schema(),
+                            InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)));
                     // The post-tool-loop wrap-up must use the provider-native structured-output
                     // strategy (e.g. response_format=json_schema on OpenAI). InstructionStrategy
                     // is a soft prompt and Anthropic in particular often returns conversational
                     // prose at the wrap-up turn ("Now let me check..."), which then fails JSON
                     // parsing in toFeedbackScores and yields zero scores.
-                    structuredRequest = OnlineScoringEngine.prepareLlmRequest(
-                            message.llmAsJudgeCode(), trace,
-                            llmProviderFactory.getStructuredOutputStrategy(modelName),
-                            message.promptType(), onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spans,
-                            traceStructureJson, new RenderBudget(templateConfig.maxRenderedChars()));
+                    structuredRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                            message.llmAsJudgeCode().schema(),
+                            llmProviderFactory.getStructuredOutputStrategy(modelName));
                 } else if (referencesTrace) {
                     // Inline fallback for a {{trace}} rule on a non-tool-calling provider: the structure was
                     // built at FULL tier for the (unavailable) tools path, and there are no read/jq tools to
