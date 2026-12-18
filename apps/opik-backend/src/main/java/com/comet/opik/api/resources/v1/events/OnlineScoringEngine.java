@@ -846,19 +846,19 @@ public class OnlineScoringEngine {
                 }
                 case "image_url" -> {
                     if (part.imageUrl() != null && part.imageUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.imageUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.imageUrl().url(), replacements, promptType);
                         builder.addContent(MediaContentUtils.toImageContent(url));
                     }
                 }
                 case "video_url" -> {
                     if (part.videoUrl() != null && part.videoUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.videoUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.videoUrl().url(), replacements, promptType);
                         builder.addContent(MediaContentUtils.toVideoContent(url));
                     }
                 }
                 case "audio_url" -> {
                     if (part.audioUrl() != null && part.audioUrl().url() != null) {
-                        var url = TemplateParseUtils.render(part.audioUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.audioUrl().url(), replacements, promptType);
                         builder.addContent(MediaContentUtils.toAudioContent(url));
                     }
                 }
