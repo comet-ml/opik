@@ -1,6 +1,5 @@
 package com.comet.opik.domain.template;
 
-import com.comet.opik.infrastructure.TemplateConfig;
 import com.github.mustachejava.Code;
 import com.github.mustachejava.DefaultMustacheFactory;
 import com.github.mustachejava.Mustache;
@@ -38,20 +37,6 @@ public class MustacheParser implements TemplateParser {
 
     private static final String NON_VARIABLE_TAG_PREFIXES = "#^/!>=&";
 
-    private static volatile int maxRenderedChars;
-
-    public static void setConfig(@NonNull TemplateConfig config) {
-        maxRenderedChars = config.getMaxRenderedChars();
-    }
-
-    /** Applies the render limit to content built from a template by other means than {@link #render}. */
-    public static void requireWithinRenderLimit(long chars) {
-        int limit = configuredLimit();
-        if (chars > limit) {
-            throw new RenderLimitExceededException(limit);
-        }
-    }
-
     /** The variable a template consists of alone, such as {@code {{image}}}, {@code {{{image}}}} or {@code {{& image}}}. */
     public static Optional<String> singleVariableName(@NonNull String template) {
         var matcher = SINGLE_TAG.matcher(template.strip());
@@ -70,28 +55,19 @@ public class MustacheParser implements TemplateParser {
     }
 
     /**
-     * A URL that is a single variable takes its stored value as is: one substitution can't multiply content, and
-     * inline media data can be far larger than the render limit while costing few tokens. Any other URL template
-     * renders within the limit.
+     * A URL that is a single variable takes its stored value as is and counts as media: inline media data can be far
+     * larger than the render limit while costing few tokens. Any other URL template renders and counts as text.
      */
     @Override
-    public String renderMediaUrl(String template, Map<String, ?> context) {
+    public String renderMediaUrl(String template, Map<String, ?> context, @NonNull RenderBudget budget) {
         if (template == null) {
             return "";
         }
         return singleVariableName(template)
                 .map(context::get)
                 .filter(String.class::isInstance)
-                .map(String.class::cast)
-                .orElseGet(() -> render(template, context));
-    }
-
-    private static int configuredLimit() {
-        int limit = maxRenderedChars;
-        if (limit < 1) {
-            throw new IllegalStateException("Template limits are not configured");
-        }
-        return limit;
+                .map(value -> budget.media((String) value))
+                .orElseGet(() -> budget.text(render(template, context)));
     }
 
     /**
@@ -175,7 +151,7 @@ public class MustacheParser implements TemplateParser {
             Mustache mustache = MF.compile(new StringReader(template), "template");
             return renderTemplate(context, mustache);
         } catch (MustacheException ex) {
-            var limitExceeded = ExceptionUtils.throwableOfType(ex, RenderLimitExceededException.class);
+            var limitExceeded = ExceptionUtils.throwableOfType(ex, RenderLimit.ExceededException.class);
             if (limitExceeded != null) {
                 log.warn("Rendered Mustache template exceeds the limit");
                 throw limitExceeded;
@@ -189,18 +165,11 @@ public class MustacheParser implements TemplateParser {
     }
 
     private String renderTemplate(Map<String, ?> context, Mustache mustache) {
-        try (Writer writer = mustache.execute(new BoundedWriter(configuredLimit()), context)) {
+        try (Writer writer = mustache.execute(new BoundedWriter(RenderLimit.max()), context)) {
             writer.flush();
             return writer.toString();
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to render template", e);
-        }
-    }
-
-    private static final class RenderLimitExceededException extends IllegalArgumentException {
-
-        private RenderLimitExceededException(int maxChars) {
-            super("Rendered template exceeds '%d' characters".formatted(maxChars));
         }
     }
 
@@ -217,7 +186,7 @@ public class MustacheParser implements TemplateParser {
         @Override
         public void write(char[] chars, int offset, int length) {
             if (length > maxChars - output.length()) {
-                throw new RenderLimitExceededException(maxChars);
+                throw new RenderLimit.ExceededException(maxChars);
             }
             output.append(chars, offset, length);
         }
@@ -225,7 +194,7 @@ public class MustacheParser implements TemplateParser {
         @Override
         public void write(String value, int offset, int length) {
             if (length > maxChars - output.length()) {
-                throw new RenderLimitExceededException(maxChars);
+                throw new RenderLimit.ExceededException(maxChars);
             }
             output.append(value, offset, offset + length);
         }

@@ -31,7 +31,7 @@ class MustacheParserTest {
 
     @BeforeEach
     void setUp() {
-        MustacheParser.setConfig(TEMPLATE_CONFIG);
+        RenderLimit.setConfig(TEMPLATE_CONFIG);
         mustacheParser = new MustacheParser();
     }
 
@@ -232,7 +232,7 @@ class MustacheParserTest {
         void shouldKeepSingleVariableMediaUrlAsStored() {
             var value = "data:image/png;base64,%s".formatted("A".repeat(MAX_RENDERED_CHARS));
 
-            var actual = mustacheParser.renderMediaUrl("{{ image }}", Map.of("image", value));
+            var actual = mustacheParser.renderMediaUrl("{{ image }}", Map.of("image", value), new RenderBudget());
 
             assertThat(actual).isEqualTo(value);
         }
@@ -242,7 +242,34 @@ class MustacheParserTest {
         void shouldLimitMediaUrlTemplateThatIsNotSingleVariable() {
             var value = "A".repeat(MAX_RENDERED_CHARS / 2);
 
-            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}{{image}}!", Map.of("image", value)))
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}{{image}}!", Map.of("image", value),
+                    new RenderBudget()))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+        }
+
+        @Test
+        @DisplayName("should count a media URL built from a template as text against the request budget")
+        void shouldCountTemplatedMediaUrlAsText() {
+            var budget = new RenderBudget();
+            var value = "A".repeat(MAX_RENDERED_CHARS / 2);
+            mustacheParser.renderMediaUrl("{{image}}!", Map.of("image", value), budget);
+
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}?", Map.of("image", value), budget))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
+        }
+
+        @Test
+        @DisplayName("should count a media value from its second use against the request budget")
+        void shouldCountRepeatedMediaValue() {
+            var budget = new RenderBudget();
+            var value = "A".repeat(MAX_RENDERED_CHARS / 2 + 1);
+            var context = Map.of("image", value);
+            mustacheParser.renderMediaUrl("{{image}}", context, budget);
+            mustacheParser.renderMediaUrl("{{image}}", context, budget);
+
+            assertThatThrownBy(() -> mustacheParser.renderMediaUrl("{{image}}", context, budget))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessage("Rendered template exceeds '%d' characters".formatted(MAX_RENDERED_CHARS));
         }

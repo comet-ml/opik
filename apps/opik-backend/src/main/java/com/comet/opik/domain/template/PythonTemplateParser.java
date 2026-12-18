@@ -51,8 +51,10 @@ public class PythonTemplateParser implements TemplateParser {
             Object value = safeContext.get(varName);
             String replacement = value != null ? value.toString() : matcher.group(0);
             matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
+            RenderLimit.require(result.length());
         }
         matcher.appendTail(result);
+        RenderLimit.require(result.length());
 
         return result.toString();
     }

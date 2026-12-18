@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.v1.events.tools.StringTruncator;
 import com.comet.opik.domain.evaluators.python.PythonScoreResult;
 import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest;
 import com.comet.opik.domain.llm.structuredoutput.StructuredOutputStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.llm.MediaContentUtils;
 import com.comet.opik.infrastructure.log.LogContextAware;
 import com.comet.opik.utils.JsonUtils;
@@ -658,13 +659,15 @@ public class OnlineScoringEngine {
     private static List<ChatMessage> renderMessagesWithReplacements(
             List<LlmAsJudgeMessage> templateMessages, Map<String, String> replacements, PromptType promptType) {
         // render the message templates from evaluator rule
+        var budget = new RenderBudget();
         return templateMessages.stream()
                 .map(templateMessage -> {
                     // Check if content is string (text) or array (multimodal)
                     if (templateMessage.isStringContent()) {
                         // String format: plain text content
                         var txtContent = templateMessage.asString();
-                        var renderedMessage = TemplateParseUtils.render(txtContent, replacements, promptType);
+                        var renderedMessage = budget
+                                .text(TemplateParseUtils.render(txtContent, replacements, promptType));
                         return switch (templateMessage.role()) {
                             case USER -> UserMessage.from(renderedMessage);
                             case SYSTEM -> SystemMessage.from(renderedMessage);
@@ -677,14 +680,15 @@ public class OnlineScoringEngine {
                         // Array format: structured content parts
                         return switch (templateMessage.role()) {
                             case USER -> buildUserMessageFromContentParts(
-                                    templateMessage.asContentList(), replacements, promptType);
+                                    templateMessage.asContentList(), replacements, promptType, budget);
                             case SYSTEM -> {
                                 // For SYSTEM messages with array content, extract first text part
                                 var textContent = templateMessage.asContentList().stream()
                                         .filter(part -> "text".equals(part.type()))
                                         .map(LlmAsJudgeMessageContent::text)
                                         .filter(Objects::nonNull)
-                                        .map(text -> TemplateParseUtils.render(text, replacements, promptType))
+                                        .map(text -> budget
+                                                .text(TemplateParseUtils.render(text, replacements, promptType)))
                                         .findFirst()
                                         .orElse("");
                                 yield SystemMessage.from(textContent);
@@ -827,18 +831,20 @@ public class OnlineScoringEngine {
      */
     private UserMessage buildUserMessageFromContentParts(
             List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements) {
-        return buildUserMessageFromContentParts(contentParts, replacements, PromptType.MUSTACHE);
+        return buildUserMessageFromContentParts(contentParts, replacements, PromptType.MUSTACHE, new RenderBudget());
     }
 
     private UserMessage buildUserMessageFromContentParts(
-            List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements, PromptType promptType) {
+            List<LlmAsJudgeMessageContent> contentParts, Map<String, String> replacements, PromptType promptType,
+            RenderBudget budget) {
         var builder = UserMessage.builder();
 
         for (var part : contentParts) {
             switch (part.type()) {
                 case "text" -> {
                     if (part.text() != null) {
-                        var renderedText = TemplateParseUtils.render(part.text(), replacements, promptType);
+                        var renderedText = budget
+                                .text(TemplateParseUtils.render(part.text(), replacements, promptType));
                         if (StringUtils.isNotBlank(renderedText)) {
                             builder.addContent(TextContent.from(renderedText));
                         }
@@ -846,19 +852,22 @@ public class OnlineScoringEngine {
                 }
                 case "image_url" -> {
                     if (part.imageUrl() != null && part.imageUrl().url() != null) {
-                        var url = TemplateParseUtils.renderMediaUrl(part.imageUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.imageUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toImageContent(url));
                     }
                 }
                 case "video_url" -> {
                     if (part.videoUrl() != null && part.videoUrl().url() != null) {
-                        var url = TemplateParseUtils.renderMediaUrl(part.videoUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.videoUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toVideoContent(url));
                     }
                 }
                 case "audio_url" -> {
                     if (part.audioUrl() != null && part.audioUrl().url() != null) {
-                        var url = TemplateParseUtils.renderMediaUrl(part.audioUrl().url(), replacements, promptType);
+                        var url = TemplateParseUtils.renderMediaUrl(part.audioUrl().url(), replacements, promptType,
+                                budget);
                         builder.addContent(MediaContentUtils.toAudioContent(url));
                     }
                 }

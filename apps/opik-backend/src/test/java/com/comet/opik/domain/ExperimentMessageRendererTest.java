@@ -7,6 +7,7 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.langchain4j.OpikUserMessage;
 import com.comet.opik.domain.template.MustacheParser;
+import com.comet.opik.domain.template.RenderLimit;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -44,7 +45,7 @@ class ExperimentMessageRendererTest {
 
     @BeforeEach
     void setUp() {
-        MustacheParser.setConfig(TestConfigUtils.loadConfigTest().getTemplates());
+        RenderLimit.setConfig(TestConfigUtils.loadConfigTest().getTemplates());
         llmProviderFactory = Mockito.mock(LlmProviderFactory.class);
         renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory);
     }
@@ -214,20 +215,51 @@ class ExperimentMessageRendererTest {
         @DisplayName("should keep inline images larger than the render limit, alone or in a list")
         void renderMessagesWhenInlineImagesExceedLimitKeepsThem() {
             var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
-            var largeImage = "data:image/png;base64,%s".formatted("A".repeat(maxRenderedChars));
-            var images = List.of(largeImage, largeImage);
+            var largeImages = Stream.of("A", "B", "C")
+                    .map(fill -> "data:image/png;base64,%s".formatted(fill.repeat(maxRenderedChars)))
+                    .toList();
             var context = renderer.buildTemplateContext(datasetItem(Map.of(
-                    "image", new TextNode(largeImage), "images", JsonUtils.valueToTree(images))));
+                    "image", new TextNode(largeImages.getFirst()),
+                    "images", JsonUtils.valueToTree(largeImages.subList(1, 3)))));
 
             var listPart = imagePart("{{images}}");
             ((ObjectNode) listPart.get("image_url")).put("detail", "low");
 
             var actual = renderer.renderMessages(List.of(userMessage(imagePart("{{image}}"), listPart)), context);
 
-            var expectedListItem = imagePart(largeImage);
-            ((ObjectNode) expectedListItem.get("image_url")).put("detail", "low");
-            var expected = List.of(userMessage(imagePart(largeImage), expectedListItem, expectedListItem.deepCopy()));
+            var expectedSecond = imagePart(largeImages.get(1));
+            ((ObjectNode) expectedSecond.get("image_url")).put("detail", "low");
+            var expectedThird = imagePart(largeImages.get(2));
+            ((ObjectNode) expectedThird.get("image_url")).put("detail", "low");
+            var expected = List.of(userMessage(imagePart(largeImages.getFirst()), expectedSecond, expectedThird));
             assertThat(actual).isEqualTo(expected);
+        }
+
+        @Test
+        @DisplayName("should reject a request whose renders together exceed the render limit")
+        void renderMessagesWhenRendersTogetherExceedLimitThrows() {
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+            var context = renderer.buildTemplateContext(
+                    datasetItem(Map.of("x", new TextNode("A".repeat(maxRenderedChars / 2 + 1)))));
+            var message = ExperimentExecutionRequest.PromptVariant.Message.builder()
+                    .role("user").content(new TextNode("{{x}}")).build();
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(message, message), context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
+        }
+
+        @Test
+        @DisplayName("should count an inline image again each time it is repeated")
+        void renderMessagesWhenInlineImageRepeatedCountsRepeats() {
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().getMaxRenderedChars();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    "image", new TextNode("data:image/png;base64,%s".formatted("A".repeat(maxRenderedChars / 2))))));
+            var parts = Collections.nCopies(4, imagePart("{{image}}")).toArray(JsonNode[]::new);
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(parts)), context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Rendered template exceeds '%d' characters".formatted(maxRenderedChars));
         }
 
         @Test
