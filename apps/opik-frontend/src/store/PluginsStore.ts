@@ -8,6 +8,7 @@ import { InviteDevButtonProps } from "@/plugins/comet/InviteDevButton";
 import { CollaboratorsTabTriggerProps } from "@/plugins/comet/CollaboratorsTabTrigger";
 import { BillingLinkProps } from "@/plugins/comet/BillingLink";
 import { OpikCostCenterLinkProps } from "@/plugins/comet/OpikCostCenterLink";
+import { CostCenterTabTriggerProps } from "@/plugins/comet/CostCenterTabTrigger";
 import { BridgeSurface, ExplainButtonProps } from "@/types/assistant-sidebar";
 import type { McpInstallRoutesProps } from "@/v2/pages-shared/traces/TraceDetailsPanel/McpHint/types";
 import {
@@ -46,6 +47,7 @@ type PluginStore = {
   UpgradeButton: React.ComponentType | null;
   BillingLink: React.ComponentType<BillingLinkProps> | null;
   OpikCostCenterLink: React.ComponentType<OpikCostCenterLinkProps> | null;
+  CostCenterTabTrigger: React.ComponentType<CostCenterTabTriggerProps> | null;
   sendOnboardingEmail: ((email: string) => Promise<void>) | null;
   getOllieCredits:
     | ((workspaceName: string, signal?: AbortSignal) => Promise<boolean>)
@@ -81,6 +83,7 @@ const PLUGIN_NAMES = [
   "UpgradeButton",
   "BillingLink",
   "OpikCostCenterLink",
+  "CostCenterTabTrigger",
   "sendOnboardingEmail",
   "getOllieCredits",
   "getGuardrailsEnabled",
@@ -130,6 +133,7 @@ const usePluginsStore = create<PluginStore>((set) => ({
   UpgradeButton: null,
   BillingLink: null,
   OpikCostCenterLink: null,
+  CostCenterTabTrigger: null,
   sendOnboardingEmail: null,
   getOllieCredits: null,
   getGuardrailsEnabled: null,
