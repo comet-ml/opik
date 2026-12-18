@@ -5,6 +5,8 @@ import com.github.mustachejava.DefaultMustacheFactory;
 import com.github.mustachejava.Mustache;
 import com.github.mustachejava.MustacheException;
 import com.github.mustachejava.MustacheFactory;
+import com.github.mustachejava.codes.DynamicPartialCode;
+import com.github.mustachejava.codes.PartialCode;
 import com.github.mustachejava.codes.ValueCode;
 import com.github.mustachejava.reflect.Guard;
 import com.github.mustachejava.reflect.ReflectionObjectHandler;
@@ -138,21 +140,41 @@ public class MustacheParser implements TemplateParser {
     }
 
     /**
-     * The template's only top-level code is one variable, and executing it writes that variable's value and nothing
-     * else: no text, section or pragma output around it. Derived from the compiled template, so it follows
-     * mustache.java's grammar rather than a second one.
+     * The template writes exactly one variable's value and nothing else, in any context. It has one top-level
+     * variable, no other top-level code that could write or load in a real render (a section or block with content,
+     * or an include), and executing it with only that variable set writes exactly its value, which rules out
+     * surrounding text. Derived from the compiled template, so it follows mustache.java's grammar rather than a
+     * second one. Anything it can't establish is not a single variable, so it renders and counts as text.
      */
     private Optional<String> singleVariableName(Mustache compiled) {
-        var values = Arrays.stream(compiled.getCodes())
+        var codes = compiled.getCodes();
+        var values = Arrays.stream(codes)
                 .filter(ValueCode.class::isInstance)
                 .map(ValueCode.class::cast)
                 .toList();
-        if (values.size() != 1) {
+        if (values.size() != 1 || Arrays.stream(codes).anyMatch(MustacheParser::canWriteOrLoad)) {
             return Optional.empty();
         }
         var name = values.getFirst().getName();
-        var output = compiled.execute(new StringWriter(), Map.of(name, SINGLE_VARIABLE_PROBE)).toString();
-        return SINGLE_VARIABLE_PROBE.equals(output) ? Optional.of(name) : Optional.empty();
+        try {
+            var output = compiled.execute(new StringWriter(), Map.of(name, SINGLE_VARIABLE_PROBE)).toString();
+            return SINGLE_VARIABLE_PROBE.equals(output) ? Optional.of(name) : Optional.empty();
+        } catch (MustacheException ex) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Whether a top-level code other than the variable could add output or load a template when rendered with the
+     * real context, which the probe can't see: a section or block with content, or an include.
+     */
+    private static boolean canWriteOrLoad(Code code) {
+        if (code instanceof ValueCode) {
+            return false;
+        }
+        var nested = code.getCodes();
+        return (nested != null && nested.length > 0) || code instanceof PartialCode
+                || code instanceof DynamicPartialCode;
     }
 
     private Mustache compile(String template) {

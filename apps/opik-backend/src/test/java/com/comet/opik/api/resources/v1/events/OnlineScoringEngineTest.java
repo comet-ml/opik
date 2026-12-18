@@ -47,6 +47,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.TemplateConfig;
+import com.comet.opik.infrastructure.llm.MediaContentUtils;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
@@ -948,42 +949,54 @@ class OnlineScoringEngineTest {
                 .hasMessage(limitMessage());
     }
 
-    Stream<Arguments> mediaUrlsAgainstTheBudget() {
-        var half = maxRenderedChars() / 2;
+    Stream<Arguments> mediaUrlsWithinTheBudget() {
         return Stream.of(
-                Arguments.of(List.of("{{image}}"), maxRenderedChars() + 1, true),
-                Arguments.of(List.of("{{image}}", "{{image}}"), half + 1, true),
-                Arguments.of(List.of("{{image}}", "{{image}}", "{{image}}"), half + 1, false),
-                Arguments.of(List.of("https://cdn/{{image}}", "https://cdn/{{image}}"), half, false));
+                Arguments.of(List.of("{{image}}"), maxRenderedChars() + 1),
+                Arguments.of(List.of("{{image}}", "{{image}}"), maxRenderedChars() / 2 + 1));
     }
 
     @ParameterizedTest
-    @MethodSource("mediaUrlsAgainstTheBudget")
-    void renderMessagesChargesMediaUrlsAgainstTheBudget(List<String> urlTemplates, int valueLength,
-            boolean accepted) {
+    @MethodSource("mediaUrlsWithinTheBudget")
+    void renderMessagesKeepsMediaUrlsWithinTheBudget(List<String> urlTemplates, int valueLength) {
         var value = "https://example.com/%s".formatted(RandomStringUtils.secure().nextAlphanumeric(valueLength));
+        var trace = traceWithInput("image", value);
+
+        var actual = OnlineScoringEngine.renderMessages(List.of(imageMessage(urlTemplates)),
+                Map.of("image", "input.image"), trace, renderBudget());
+
+        var expected = UserMessage.builder();
+        urlTemplates
+                .forEach(url -> expected.addContent(MediaContentUtils.toImageContent(url.replace("{{image}}", value))));
+        assertThat(actual).isEqualTo(List.of(expected.build()));
+    }
+
+    Stream<Arguments> mediaUrlsOverTheBudget() {
+        var half = maxRenderedChars() / 2;
+        return Stream.of(
+                Arguments.of(List.of("{{image}}", "{{image}}", "{{image}}"), half + 1),
+                Arguments.of(List.of("https://cdn/{{image}}", "https://cdn/{{image}}"), half));
+    }
+
+    @ParameterizedTest
+    @MethodSource("mediaUrlsOverTheBudget")
+    void renderMessagesRejectsMediaUrlsOverTheBudget(List<String> urlTemplates, int valueLength) {
+        var value = "https://example.com/%s".formatted(RandomStringUtils.secure().nextAlphanumeric(valueLength));
+        var trace = traceWithInput("image", value);
+
+        assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(List.of(imageMessage(urlTemplates)),
+                Map.of("image", "input.image"), trace, renderBudget()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage(limitMessage());
+    }
+
+    private static LlmAsJudgeMessage imageMessage(List<String> urlTemplates) {
         var parts = urlTemplates.stream()
                 .map(url -> LlmAsJudgeMessageContent.builder()
                         .type("image_url")
                         .imageUrl(LlmAsJudgeMessageContent.ImageUrl.builder().url(url).build())
                         .build())
                 .toList();
-        var message = LlmAsJudgeMessage.builder().role(ChatMessageType.USER).contentArray(parts).build();
-        var trace = traceWithInput("image", value);
-
-        if (accepted) {
-            var rendered = OnlineScoringEngine.renderMessages(List.of(message), Map.of("image", "input.image"),
-                    trace, renderBudget());
-            var expectedUrls = urlTemplates.stream().map(url -> url.replace("{{image}}", value)).toList();
-            assertThat(((UserMessage) rendered.getFirst()).contents())
-                    .extracting(content -> ((ImageContent) content).image().url().toString())
-                    .containsExactlyElementsOf(expectedUrls);
-        } else {
-            assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(List.of(message),
-                    Map.of("image", "input.image"), trace, renderBudget()))
-                    .isExactlyInstanceOf(IllegalArgumentException.class)
-                    .hasMessage(limitMessage());
-        }
+        return LlmAsJudgeMessage.builder().role(ChatMessageType.USER).contentArray(parts).build();
     }
 
     @Test

@@ -242,6 +242,20 @@ class ExperimentMessageRendererTest {
         }
 
         @Test
+        void renderMessagesKeepsASectionBesideAListVariableAndDoesNotExpandTheList() {
+            var urls = Stream.generate(() -> "https://example.com/%s.png".formatted(randomName())).limit(2).toList();
+            var list = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    "a", new TextNode("yes"), list, JsonUtils.valueToTree(urls))));
+
+            var actual = renderer.renderMessages(
+                    List.of(userMessage(imagePart("{{#a}}https://cdn/{{/a}}{{%s}}".formatted(list)))), context);
+
+            var expectedUrl = "https://cdn/%s".formatted(JsonUtils.valueToTree(urls).toString());
+            assertThat(actual).isEqualTo(List.of(userMessage(imagePart(expectedUrl))));
+        }
+
+        @Test
         void renderMessagesRejectsMessagesThatTogetherExceedTheBudget() {
             var name = randomName();
             var context = renderer.buildTemplateContext(datasetItem(Map.of(

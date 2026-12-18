@@ -1750,22 +1750,20 @@ public class OnlineScoringEngine {
     }
 
     /**
-     * Shared error-logging helper for the {@code prepareEvaluation} catch blocks on the trace
-     * and thread scorers. The two loggers are intentional:
+     * Shared error-logging helper for the {@code prepareEvaluation} catch blocks on the trace, span and thread
+     * scorers. The two loggers are intentional:
      * <ul>
-     *   <li>{@code userFacingLogger} carries a sanitized one-liner with the entity id only —
-     *       no Throwable, so the stack trace (with internal class names / paths) doesn't leak
-     *       into the user-facing log sink.</li>
+     *   <li>{@code userFacingLogger} carries a one-liner with the entity id and a reason, and no Throwable, so the
+     *       stack trace (with internal class names / paths) doesn't leak into the user-facing log sink. The reason is
+     *       the exception message when the rule itself can't be rendered, an {@link IllegalArgumentException} for a
+     *       rejected template or a request over the render budget: those messages are fixed texts, at most with the
+     *       configured limit. Any other failure reads {@code unexpected error}, since its message may come from a
+     *       library and carry data.</li>
      *   <li>{@code internalLogger} (the scorer's slf4j logger) carries the full stack trace
      *       so an operator can diagnose what actually broke.</li>
      * </ul>
-     * <p>The {@code idLabel} parameter ({@code "traceId"} / {@code "threadId"}) and {@code id}
+     * <p>The {@code idLabel} parameter ({@code "traceId"} / {@code "spanId"} / {@code "threadId"}) and {@code id}
      * are formatted with single-quoted placeholders per the backend logging convention.
-     */
-    /**
-     * The user-facing line names the reason when the rule itself can't be rendered (a rejected template or a request
-     * over the render budget): those messages are fixed texts, at most with the configured limit. Any other failure
-     * stays generic, since its message may come from a library and carry data.
      */
     public static void logPreparingLlmRequestError(@NonNull Logger userFacingLogger,
             @NonNull Logger internalLogger, @NonNull String idLabel, @NonNull Object id,

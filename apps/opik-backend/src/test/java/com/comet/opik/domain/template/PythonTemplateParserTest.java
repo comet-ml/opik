@@ -10,7 +10,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -170,25 +169,44 @@ class PythonTemplateParserTest {
         assertThat(result).isEqualTo("Hello {name}, you live in {city}.");
     }
 
-    static Stream<Arguments> outputsAroundTheLimit() {
-        var first = "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
-        var second = "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
-        var half = RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2);
-        var otherHalf = RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2);
-        var twoTags = "{%s}{%s}".formatted(first, second);
-        return Stream.of(
-                Arguments.of(twoTags, Map.of(first, half, second, otherHalf), Optional.of(half + otherHalf)),
-                Arguments.of(twoTags, Map.of(first, half, second, otherHalf + "x"), Optional.empty()),
-                Arguments.of(twoTags + "!", Map.of(first, half, second, otherHalf), Optional.empty()));
+    static Stream<Arguments> outputsWithinTheBudget() {
+        var first = randomName();
+        var second = randomName();
+        var half = randomText(MAX_RENDERED_CHARS / 2);
+        var otherHalf = randomText(MAX_RENDERED_CHARS / 2);
+        return Stream.of(Arguments.of("{%s}{%s}".formatted(first, second), Map.of(first, half, second, otherHalf),
+                half + otherHalf));
     }
 
     @ParameterizedTest
-    @MethodSource("outputsAroundTheLimit")
-    void renderStopsAtTheBudget(String template, Map<String, String> context, Optional<String> expected) {
-        expected.ifPresentOrElse(
-                output -> assertThat(render(template, context)).isEqualTo(output),
-                () -> assertThatThrownBy(() -> render(template, context))
-                        .isExactlyInstanceOf(IllegalArgumentException.class)
-                        .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS)));
+    @MethodSource("outputsWithinTheBudget")
+    void renderWritesOutputUpToTheBudget(String template, Map<String, String> context, String expected) {
+        assertThat(render(template, context)).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> outputsOverTheBudget() {
+        var first = randomName();
+        var second = randomName();
+        var half = randomText(MAX_RENDERED_CHARS / 2);
+        var twoTags = "{%s}{%s}".formatted(first, second);
+        return Stream.of(
+                Arguments.of(twoTags, Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2 + 1))),
+                Arguments.of(twoTags + "!", Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("outputsOverTheBudget")
+    void renderRejectsOutputOverTheBudget(String template, Map<String, String> context) {
+        assertThatThrownBy(() -> render(template, context))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Rendered template exceeds max characters '%d'".formatted(MAX_RENDERED_CHARS));
+    }
+
+    private static String randomName() {
+        return "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
+    }
+
+    private static String randomText(int length) {
+        return RandomStringUtils.secure().nextAlphanumeric(length);
     }
 }

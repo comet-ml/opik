@@ -214,26 +214,37 @@ class MustacheParserTest {
     @Nested
     class RenderBudgets {
 
-        static Stream<Arguments> outputsAroundTheLimit() {
+        static Stream<Arguments> outputsWithinTheBudget() {
             var first = randomName();
             var second = randomName();
             var half = randomText(MAX_RENDERED_CHARS / 2);
             var otherHalf = randomText(MAX_RENDERED_CHARS / 2);
-            var twoTags = "{{%s}}{{%s}}".formatted(first, second);
-            return Stream.of(
-                    Arguments.of(twoTags, Map.of(first, half, second, otherHalf), Optional.of(half + otherHalf)),
-                    Arguments.of(twoTags, Map.of(first, half, second, otherHalf + "x"), Optional.empty()),
-                    Arguments.of(twoTags + "!", Map.of(first, half, second, otherHalf), Optional.empty()));
+            return Stream.of(Arguments.of("{{%s}}{{%s}}".formatted(first, second),
+                    Map.of(first, half, second, otherHalf), half + otherHalf));
         }
 
         @ParameterizedTest
-        @MethodSource("outputsAroundTheLimit")
-        void renderStopsAtTheBudget(String template, Map<String, String> context, Optional<String> expected) {
-            expected.ifPresentOrElse(
-                    output -> assertThat(render(template, context)).isEqualTo(output),
-                    () -> assertThatThrownBy(() -> render(template, context))
-                            .isExactlyInstanceOf(IllegalArgumentException.class)
-                            .hasMessage(LIMIT_MESSAGE));
+        @MethodSource("outputsWithinTheBudget")
+        void renderWritesOutputUpToTheBudget(String template, Map<String, String> context, String expected) {
+            assertThat(render(template, context)).isEqualTo(expected);
+        }
+
+        static Stream<Arguments> outputsOverTheBudget() {
+            var first = randomName();
+            var second = randomName();
+            var half = randomText(MAX_RENDERED_CHARS / 2);
+            var twoTags = "{{%s}}{{%s}}".formatted(first, second);
+            return Stream.of(
+                    Arguments.of(twoTags, Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2 + 1))),
+                    Arguments.of(twoTags + "!", Map.of(first, half, second, randomText(MAX_RENDERED_CHARS / 2))));
+        }
+
+        @ParameterizedTest
+        @MethodSource("outputsOverTheBudget")
+        void renderRejectsOutputOverTheBudget(String template, Map<String, String> context) {
+            assertThatThrownBy(() -> render(template, context))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
         }
 
         @Test
@@ -291,6 +302,22 @@ class MustacheParserTest {
                     .hasMessage(LIMIT_MESSAGE);
         }
 
+        static Stream<Arguments> mediaUrlsWithASection() {
+            return Stream.of(
+                    Arguments.of("{{#a}}https://cdn/{{/a}}{{image}}", "https://cdn/%s"),
+                    Arguments.of("{{image}}{{#a}}?v=2{{/a}}", "%s?v=2"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("mediaUrlsWithASection")
+        void mediaUrlWithASectionKeepsTheSectionOutput(String template, String expectedFormat) {
+            var value = randomText(16);
+
+            var actual = mustacheParser.renderMediaUrl(template, Map.of("a", "yes", "image", value), renderBudget());
+
+            assertThat(actual).isEqualTo(expectedFormat.formatted(value));
+        }
+
         static Stream<Arguments> singleVariableTemplates() {
             return Stream.of(
                     Arguments.of("{{image}}", Optional.of("image")),
@@ -305,7 +332,16 @@ class MustacheParserTest {
                     Arguments.of("{{$image}}x{{/image}}", Optional.empty()),
                     Arguments.of("{{! note}}", Optional.empty()),
                     Arguments.of("{{a}}{{b}}", Optional.empty()),
-                    Arguments.of("{{unclosed", Optional.empty()));
+                    Arguments.of("{{unclosed", Optional.empty()),
+                    Arguments.of("{{! note}}{{image}}", Optional.of("image")),
+                    Arguments.of("{{#a}}{{/a}}{{image}}", Optional.of("image")),
+                    Arguments.of("{{=| |=}}|image|", Optional.of("image")),
+                    Arguments.of("{{#a}}https://cdn/{{/a}}{{image}}", Optional.empty()),
+                    Arguments.of("{{image}}{{#a}}?v=2{{/a}}", Optional.empty()),
+                    Arguments.of("{{^a}}https://cdn/{{/a}}{{image}}", Optional.empty()),
+                    Arguments.of("{{$b}}https://cdn/{{/b}}{{image}}", Optional.empty()),
+                    Arguments.of("{{image}}{{>*p}}", Optional.empty()),
+                    Arguments.of("{{>*p}}{{image}}", Optional.empty()));
         }
 
         @ParameterizedTest
