@@ -628,6 +628,15 @@ describe("known usage keys", () => {
     );
   });
 
+  it("knows the OpenAI web search count the SDK logs under original_usage.", () => {
+    expect(findKnownUsageKey("original_usage.web_search_requests")).toEqual({
+      label: "Web searches · OpenAI",
+      key: "web_search_requests",
+      unit: "request",
+      per: 1000,
+    });
+  });
+
   it("defines a known key's field with its label, unit and per amount", () => {
     expect(knownFieldOf(KNOWN_USAGE_KEYS[0])).toEqual({
       field_key: "server_tool_use.web_search_requests",
