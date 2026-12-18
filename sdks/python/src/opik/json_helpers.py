@@ -157,7 +157,7 @@ class _Encoder:
         self.options = _SORTED_OPTIONS if sort_keys else _BASE_OPTIONS
         self.needs_normalization = False
 
-    def convert(self, item: Any, depth: int) -> bytes:
+    def _convert(self, item: Any, depth: int) -> bytes:
         if self.default is None:
             raise TypeError(
                 f"Object of type {type(item).__name__} is not JSON serializable"
@@ -185,7 +185,7 @@ class _Encoder:
 
         def guarded_default(item: Any) -> Any:
             try:
-                encoded = self.convert(item, depth + 1)
+                encoded = self._convert(item, depth + 1)
             except BaseException as exception:
                 # meteorjson reports both its own refusal and a failed default as
                 # TypeError, replacing the caller's exception with a generic message.
