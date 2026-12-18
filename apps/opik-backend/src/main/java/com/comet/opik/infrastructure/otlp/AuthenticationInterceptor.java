@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure.otlp;
 import com.comet.opik.api.resources.v1.priv.OpenTelemetryResource;
 import com.comet.opik.infrastructure.auth.RequestAuthenticator;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.usagelimit.UsageLimitService;
 import com.google.inject.servlet.RequestScoper;
 import com.google.inject.servlet.ServletScopes;
@@ -60,13 +61,14 @@ class AuthenticationInterceptor implements ServerInterceptor {
             authenticated = authenticate(grpcHeaders);
         } catch (WebApplicationException exception) {
             int httpStatus = exception.getResponse().getStatus();
-            log.warn("Rejected OpenTelemetry gRPC call with HTTP status '{}'", httpStatus);
+            log.debug("Rejected OpenTelemetry gRPC call with HTTP status '{}'", httpStatus);
             call.close(OtlpGrpcStatus.fromHttpStatus(httpStatus).withDescription(exception.getMessage()),
                     new Metadata());
             return new ServerCall.Listener<>() {
             };
         } catch (RuntimeException exception) {
-            log.error("Failed to authenticate OpenTelemetry gRPC call", exception);
+            // The class only: the message of an auth or cache failure can carry the API key
+            log.error("Failed to authenticate OpenTelemetry gRPC call, exception '{}'", exception.getClass().getName());
             call.close(Status.INTERNAL.withDescription("Internal server error"), new Metadata());
             return new ServerCall.Listener<>() {
             };
@@ -77,7 +79,8 @@ class AuthenticationInterceptor implements ServerInterceptor {
     }
 
     private RequestContext authenticate(GrpcMetadataHeaders headers) {
-        requestAuthenticator.authenticate(headers, TRACES_URI_INFO, HttpMethod.POST, List.of());
+        requestAuthenticator.authenticate(headers, TRACES_URI_INFO, HttpMethod.POST,
+                List.of(WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG.getValue()));
         var context = requestContext.get();
         context.setHeaders(headers.getRequestHeaders());
         usageLimitService.isQuotaExceeded(context)

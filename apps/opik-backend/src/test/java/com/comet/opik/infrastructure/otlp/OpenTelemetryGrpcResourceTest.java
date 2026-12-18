@@ -300,12 +300,7 @@ class OpenTelemetryGrpcResourceTest {
     void exportWithRejectedApiKeyIsUnauthenticated() {
         var apiKey = UUID.randomUUID().toString();
         var workspaceName = UUID.randomUUID().toString();
-        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
-                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
-                .willReturn(WireMock.unauthorized()
-                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON)
-                        .withJsonBody(JsonUtils.readTree(new ReactServiceErrorResponse(FAKE_API_KEY_MESSAGE, 401)))));
+        mockRejectedApiKey(apiKey, workspaceName);
 
         var actual = exportExpectingFailure(apiKey, workspaceName);
 
@@ -330,17 +325,26 @@ class OpenTelemetryGrpcResourceTest {
     }
 
     @Test
+    @DisplayName("answers PERMISSION_DENIED when the API key may not log traces and spans")
+    void exportWithoutLogPermissionIsPermissionDenied() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG.getValue());
+
+        var actual = exportExpectingFailure(apiKey, workspaceName);
+
+        assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.PERMISSION_DENIED);
+        assertThat(actual.getStatus().getDescription()).isEqualTo(NOT_ALLOWED_TO_ACCESS_WORKSPACE);
+    }
+
+    @Test
     @DisplayName("answers RESOURCE_EXHAUSTED to a message over maxDocumentLength, even under maxRequestSizeBytes")
     void exportOverMaxDocumentLengthIsResourceExhausted() {
         var apiKey = UUID.randomUUID().toString();
         var workspaceName = UUID.randomUUID().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
-        var span = Span.newBuilder()
-                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
-                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
-                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
-                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+        var span = span().toBuilder()
                 .addAttributes(KeyValue.newBuilder()
                         .setKey("input")
                         .setValue(AnyValue.newBuilder()
@@ -360,13 +364,7 @@ class OpenTelemetryGrpcResourceTest {
         var workspaceName = UUID.randomUUID().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
         var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
-        var span = Span.newBuilder()
-                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
-                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
-                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
-                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
-                .build();
+        var span = span();
 
         // Sends the message but never half-closes, so the server keeps the call, and its only permit, until it is
         // cancelled; sending the message flushes the call to the server
@@ -394,11 +392,7 @@ class OpenTelemetryGrpcResourceTest {
     void callWithRejectedApiKeyReleasesPermitBeforeItsMessage() {
         var rejectedApiKey = UUID.randomUUID().toString();
         var workspaceName = UUID.randomUUID().toString();
-        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
-                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(rejectedApiKey))
-                .willReturn(WireMock.unauthorized()
-                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON)
-                        .withJsonBody(JsonUtils.readTree(new ReactServiceErrorResponse(FAKE_API_KEY_MESSAGE, 401)))));
+        mockRejectedApiKey(rejectedApiKey, workspaceName);
         var apiKey = UUID.randomUUID().toString();
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
         var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
@@ -470,14 +464,17 @@ class OpenTelemetryGrpcResourceTest {
                 .build();
     }
 
+    private void mockRejectedApiKey(String apiKey, String workspaceName) {
+        wireMock.server().stubFor(post(urlPathEqualTo("/opik/auth"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .willReturn(WireMock.unauthorized()
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON)
+                        .withJsonBody(JsonUtils.readTree(new ReactServiceErrorResponse(FAKE_API_KEY_MESSAGE, 401)))));
+    }
+
     private StatusRuntimeException exportExpectingFailure(String apiKey, String workspaceName) {
-        var span = Span.newBuilder()
-                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
-                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
-                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
-                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
-                .build();
+        var span = span();
         var stub = stub(apiKey, workspaceName, RandomStringUtils.secure().nextAlphanumeric(20));
         return catchThrowableOfType(StatusRuntimeException.class, () -> stub.export(request(List.of(span))));
     }

@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * export later.
  * <p>
  * A call holds its permit from the moment its headers arrive until the server closes it, or until the client cancels
- * it. The permit goes back before the status is sent, so the client's next call finds it free.
+ * it, which also stops the call's storage ({@link OpenTelemetryGrpcResource}). The permit goes back before the status
+ * is sent, so the client's next call finds it free.
  */
 @Slf4j
 class ExportAdmissionInterceptor implements ServerInterceptor {

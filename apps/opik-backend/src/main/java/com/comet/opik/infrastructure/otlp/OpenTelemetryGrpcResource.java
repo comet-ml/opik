@@ -12,6 +12,7 @@ import com.google.inject.servlet.RequestScoper;
 import com.google.inject.servlet.ServletScopes;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
@@ -22,6 +23,7 @@ import jakarta.ws.rs.WebApplicationException;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.Disposables;
 
 import java.util.List;
 import java.util.Map;
@@ -55,13 +57,17 @@ class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
 
         log.info("Received spans batch via OpenTelemetry gRPC in workspaceId '{}'", workspaceId);
 
+        // A cancelled call gives its export permit back, so its storage stops with it rather than run unbounded
+        var storage = Disposables.swap();
+        ((ServerCallStreamObserver<ExportTraceServiceResponse>) responseObserver).setOnCancelHandler(storage::dispose);
+
         // Subscribes instead of blocking, so the call holds no request-scheduler thread while the spans are stored;
         // the scope covers only the chain's assembly, which runs here
         try (RequestScoper.CloseableScope ignored = ServletScopes
                 .scopeRequest(Map.of(Key.get(RequestContext.class), context)).open()) {
             boolean storeScores = OpenTelemetryResource.mayStoreScores(authenticator, request,
                     AuthenticationInterceptor.HEADERS.get(), AuthenticationInterceptor.TRACES_URI_INFO, workspaceId);
-            openTelemetryService
+            storage.update(openTelemetryService
                     .parseAndStoreSpans(request, fallbackProjectName, storeScores)
                     .transform(Offload::subscribeOnOriginal)
                     .contextWrite(ctx -> AsyncUtils.setRequestContext(
@@ -73,7 +79,7 @@ class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
                                 responseObserver.onNext(ExportTraceServiceResponse.getDefaultInstance());
                                 responseObserver.onCompleted();
                             },
-                            exception -> responseObserver.onError(toStatusException(exception)));
+                            exception -> responseObserver.onError(toStatusException(exception))));
         } catch (RuntimeException exception) {
             responseObserver.onError(toStatusException(exception));
         }
@@ -82,12 +88,13 @@ class OpenTelemetryGrpcResource extends TraceServiceGrpc.TraceServiceImplBase {
     private static StatusRuntimeException toStatusException(Throwable exception) {
         if (exception instanceof WebApplicationException webApplicationException) {
             int httpStatus = webApplicationException.getResponse().getStatus();
-            log.warn("Rejected spans batch via OpenTelemetry gRPC with HTTP status '{}'", httpStatus);
+            log.debug("Rejected spans batch via OpenTelemetry gRPC with HTTP status '{}'", httpStatus);
             return OtlpGrpcStatus.fromHttpStatus(httpStatus)
                     .withDescription(exception.getMessage())
                     .asRuntimeException();
         }
-        log.error("Failed to store spans batch via OpenTelemetry gRPC", exception);
+        // The class only: a storage failure's message can carry span payloads
+        log.error("Failed to store spans batch via OpenTelemetry gRPC, exception '{}'", exception.getClass().getName());
         return Status.INTERNAL.withDescription("Internal server error").asRuntimeException();
     }
 }
