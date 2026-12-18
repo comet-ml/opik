@@ -9,11 +9,13 @@ import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardDnsResolver;
 import com.comet.opik.infrastructure.net.LoggableUrl;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.Entity;
+import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.client.InvocationCallback;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -114,75 +116,80 @@ public class WebhookHttpClient {
 
     private Mono<String> performWebhookRequest(WebhookEvent<?> event, String jsonPayload,
             String workspaceId) {
-        return Mono.<String>create(sink -> {
-            try {
-                destinationGuard.validate(event.getUrl());
+        return Offload.blocking(() -> prepareRequest(event))
+                .flatMap(requestBuilder -> Mono.<String>create(sink -> {
+                    try {
+                        var entity = Entity.entity(jsonPayload, MediaType.APPLICATION_JSON);
 
-                var target = httpClient.target(event.getUrl());
-                var requestBuilder = target.request(MediaType.APPLICATION_JSON);
-
-                // Add custom headers if present
-                if (MapUtils.isNotEmpty(event.getHeaders())) {
-                    event.getHeaders().forEach(requestBuilder::header);
-                }
-
-                // Add default headers
-                requestBuilder.header(HttpHeaders.USER_AGENT, USER_AGENT_VALUE);
-                requestBuilder.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
-
-                if (StringUtils.isNotBlank(event.getSecret())) {
-                    requestBuilder.header(HttpHeaders.AUTHORIZATION, BEARER_PREFIX + decrypt(event.getSecret()));
-                }
-
-                // a redirect would carry the secret and headers to a destination the guard never checked
-                requestBuilder.property(ClientProperties.FOLLOW_REDIRECTS, false);
-                // checks each address connected to, not only the one validated above
-                requestBuilder.property(DestinationGuardDnsResolver.PROPERTY, destinationGuard);
-
-                // Set timeout properties
-                requestBuilder.property("jersey.config.client.connectTimeout",
-                        (int) webhookConfig.getConnectionTimeout().toMilliseconds());
-                requestBuilder.property("jersey.config.client.readTimeout",
-                        (int) webhookConfig.getRequestTimeout().toMilliseconds());
-
-                var entity = Entity.entity(jsonPayload, MediaType.APPLICATION_JSON);
-
-                // Send async request
-                requestBuilder.async().post(entity, new InvocationCallback<Response>() {
-                    @Override
-                    public void completed(Response response) {
-                        try (response) {
-                            if (isSuccessfulResponse(response)) {
-                                logInfo(event, workspaceId, "Webhook '{}' sent successfully. Status: '{}'",
-                                        event.getId(), response.getStatus());
-                                var responseBody = readResponseBody(response);
-                                // Return body if present, otherwise return "ok"
-                                sink.success(responseBody.orElse("ok"));
-                            } else {
-                                // the target's body is neither returned nor logged: the destination is
-                                // caller-supplied
-                                log.debug("Webhook delivery failed, id '{}', status '{}'", event.getId(),
-                                        response.getStatus());
-                                sink.error(new RetryUtils.RetryableHttpException(
-                                        "Webhook failed with status %d".formatted(response.getStatus()),
-                                        response.getStatus()));
+                        // Send async request
+                        requestBuilder.async().post(entity, new InvocationCallback<Response>() {
+                            @Override
+                            public void completed(Response response) {
+                                try (response) {
+                                    if (isSuccessfulResponse(response)) {
+                                        logInfo(event, workspaceId, "Webhook '{}' sent successfully. Status: '{}'",
+                                                event.getId(), response.getStatus());
+                                        var responseBody = readResponseBody(response);
+                                        // Return body if present, otherwise return "ok"
+                                        sink.success(responseBody.orElse("ok"));
+                                    } else {
+                                        // the target's body is neither returned nor logged: the destination is
+                                        // caller-supplied
+                                        log.debug("Webhook delivery failed, id '{}', status '{}'", event.getId(),
+                                                response.getStatus());
+                                        sink.error(new RetryUtils.RetryableHttpException(
+                                                "Webhook failed with status %d".formatted(response.getStatus()),
+                                                response.getStatus()));
+                                    }
+                                }
                             }
-                        }
-                    }
 
-                    @Override
-                    public void failed(Throwable throwable) {
-                        sink.error(throwable);
-                    }
-                });
+                            @Override
+                            public void failed(Throwable throwable) {
+                                sink.error(throwable);
+                            }
+                        });
 
-            } catch (Exception exception) {
-                sink.error(exception);
-            }
-        })
+                    } catch (Exception exception) {
+                        sink.error(exception);
+                    }
+                }))
                 .doFinally(signalType -> {
                     log.debug("Webhook '{}' request completed with signal: '{}'", event.getId(), signalType);
                 });
+    }
+
+    // The DNS guard and the decryption block; every retry resubscribes on parallel, so they carry their own hop
+    private Invocation.Builder prepareRequest(WebhookEvent<?> event) {
+        destinationGuard.validate(event.getUrl());
+
+        var target = httpClient.target(event.getUrl());
+        var requestBuilder = target.request(MediaType.APPLICATION_JSON);
+
+        // Add custom headers if present
+        if (MapUtils.isNotEmpty(event.getHeaders())) {
+            event.getHeaders().forEach(requestBuilder::header);
+        }
+
+        // Add default headers
+        requestBuilder.header(HttpHeaders.USER_AGENT, USER_AGENT_VALUE);
+        requestBuilder.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
+
+        if (StringUtils.isNotBlank(event.getSecret())) {
+            requestBuilder.header(HttpHeaders.AUTHORIZATION, BEARER_PREFIX + decrypt(event.getSecret()));
+        }
+
+        // a redirect would carry the secret and headers to a destination the guard never checked
+        requestBuilder.property(ClientProperties.FOLLOW_REDIRECTS, false);
+        // checks each address connected to, not only the one validated above
+        requestBuilder.property(DestinationGuardDnsResolver.PROPERTY, destinationGuard);
+
+        // Set timeout properties
+        requestBuilder.property("jersey.config.client.connectTimeout",
+                (int) webhookConfig.getConnectionTimeout().toMilliseconds());
+        requestBuilder.property("jersey.config.client.readTimeout",
+                (int) webhookConfig.getRequestTimeout().toMilliseconds());
+        return requestBuilder;
     }
 
     private boolean isSuccessfulResponse(Response response) {

@@ -6,6 +6,7 @@ import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.domain.alerts.AlertWebhookSender;
 import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.utils.Offload;
 import io.dropwizard.jobs.Job;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -142,7 +143,7 @@ public class AlertJob extends Job {
                 "Processing alert bucket: alertId='{}', workspaceId='{}', workspaceName='{}', eventType='{}', eventCount='{}', payloadCount='{}'",
                 alertId, workspaceId, workspaceName, eventType, eventIds.size(), payloads.size());
 
-        return Mono.fromCallable(() -> alertService.getByIdAndWorkspace(alertId, workspaceId))
+        return Offload.blocking(() -> alertService.getByIdAndWorkspace(alertId, workspaceId))
                 .flatMap(alert -> alertWebhookSender.createAndSendWebhook(alert, workspaceId, workspaceName, eventType,
                         eventIds, payloads, userNames, triggerKey, triggeredAt))
                 .doOnSuccess(
