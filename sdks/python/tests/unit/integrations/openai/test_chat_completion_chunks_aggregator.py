@@ -430,6 +430,37 @@ def test_aggregate__logprobs_across_chunks__keeps_content_and_refusal_tokens() -
     }
 
 
+def test_aggregate__empty_logprobs_content__keeps_provider_shape() -> None:
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hello"))],
+            logprobs_by_choice={0: _logprobs(content=[])},
+        ),
+        _chunk([(0, "stop", _delta())]),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello"},
+                "logprobs": {"content": [], "refusal": None},
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": None,
+        "system_fingerprint": None,
+        "usage": None,
+    }
+
+
 def test_aggregate__raw_list_logprobs__skips_them_and_keeps_valid_chunks() -> None:
     stream = [
         _chunk(
