@@ -103,7 +103,8 @@ A rate charges only when the span's `usage` has its key. A rate on a key spans d
 
 - The SDK integrations log the provider's own usage under `original_usage.`. Opik reads that key first, then the key
   without the prefix.
-- Keys match in any letter case. When a span sends both cases, the exact one wins.
+- Keys match in any letter case and with `_`, `-` or camelCase between words, so a rate on `gateway_requests` also
+  bills `gatewayRequests` and `gateway-requests`. When a span sends more than one spelling, the exact one wins.
 - Each provider names usage differently. For example, Anthropic reports web searches as
   `server_tool_use.web_search_requests` and web fetches as `server_tool_use.web_fetch_requests`. The field picker
   offers Anthropic's web search key, quoted per 1K requests.
