@@ -167,9 +167,10 @@ class MustacheParserTest {
         @Test
         @DisplayName("should render sections over lists, strings and missing values")
         void shouldRenderSectionsOverListsStringsAndMissingValues() {
-            String template = "{{#users}}{{name}};{{/users}}{{#tags}}{{.}},{{/tags}}"
-                    + "{{^empty}}none{{/empty}}{{^missing}}missing{{/missing}}{{^blank}}blank{{/blank}}"
-                    + "{{#flag}}on {{name}}{{/flag}}";
+            String template = """
+                    {{#users}}{{name}};{{/users}}{{#tags}}{{.}},{{/tags}}\
+                    {{^empty}}none{{/empty}}{{^missing}}missing{{/missing}}{{^blank}}blank{{/blank}}\
+                    {{#flag}}on {{name}}{{/flag}}""";
             Map<String, Object> context = Map.of(
                     "users", List.of(Map.of("name", "a"), Map.of("name", "b")),
                     "tags", List.of("x", "y"),
