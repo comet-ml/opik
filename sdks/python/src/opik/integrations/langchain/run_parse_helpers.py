@@ -85,7 +85,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
     The classification relies on the ``langgraph_*`` metadata LangGraph attaches to every
     run inside a graph execution:
 
-    * LLM and tool runs are always meaningful.
+    * LLM, tool and retriever runs are always meaningful.
     * Runs without ``langgraph_*`` metadata are not part of a graph execution (plain
       LangChain/LCEL) and are out of scope — never flagged.
     * Within a graph, the only meaningful chain run is the node boundary itself, whose run
@@ -93,7 +93,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
       ``langgraph_node`` but a different run name, so ``name != langgraph_node`` flags them.
     * ``__start__``/``__end__`` appear as their own node but are still plumbing.
     """
-    if run_dict.get("run_type") in ("llm", "tool"):
+    if run_dict.get("run_type") in ("llm", "tool", "retriever"):
         return False
 
     metadata = _run_metadata_dict(run_dict)
