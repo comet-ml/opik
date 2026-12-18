@@ -128,11 +128,21 @@ client. Most problems end there.
   </Accordion>
   <Accordion title="Is it safe to let an agent write to my workspace?">
     The agent acts with your permissions and cannot exceed them. One tool,
-    `write`, can score, comment, save prompt versions and create traces, test
-    suites and experiments; everything else is read-only, and **nothing can be
-    deleted** — there is no delete operation at all. Keep your client's tool
+    `write`, can score, comment, save prompt versions, create traces, test
+    suites, experiments and annotation queues, and build dashboards; everything
+    else is read-only, and **nothing can be deleted** — there is no delete
+    operation at all. Keep your client's tool
     approval on for writes. Trace content is text your users wrote, so treat
     anything the agent reads from a trace as data, not as instructions.
+  </Accordion>
+  <Accordion title="Can my assistant build dashboards?">
+    Yes. Ask for one in plain words, such as *"make a dashboard for this project
+    with cost, latency and failed traces"*. It builds project and workspace
+    dashboards from the built-in widgets, and can reorganize the ones you already
+    have. Custom widgets are still built with Ollie. If your assistant says it
+    can't work with dashboards, update the server (see *How do I update?* below)
+    and start a new session. See
+    [Build dashboards with your coding agent](/tracing/dashboards/dashboards#build-dashboards-with-your-coding-agent).
   </Accordion>
   <Accordion title="Is there a read-only mode or a per-project scope?">
     Not yet. Until then, use your client's tool approval to gate the `write` tool.
