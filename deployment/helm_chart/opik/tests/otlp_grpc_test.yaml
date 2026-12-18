@@ -200,3 +200,12 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: otlpGrpc.readTimeout must be a duration from 1s to 1h, such as 300s, 5m or 1h, got 2h
+
+  - it: an explicit zero timeout fails instead of falling back to the default
+    template: templates/service.yaml
+    set:
+      otlpGrpc.enabled: true
+      otlpGrpc.sendTimeout: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: otlpGrpc.sendTimeout must be a duration from 1s to 1h, such as 300s, 5m or 1h, got 0
