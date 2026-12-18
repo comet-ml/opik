@@ -3,7 +3,10 @@ import openai
 import pytest
 
 import opik
+from opik.config import OPIK_PROJECT_DEFAULT_NAME
 from opik.integrations.openai import track_openai
+
+from ....testlib import ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
 
 MODEL = "gpt-4o-mini"
 
@@ -110,12 +113,77 @@ def test_openai_client_responses__called_via_with_raw_response__response_content
 
     opik.flush_tracker()
 
-    assert len(fake_backend.trace_trees) == 1
-    llm_span = fake_backend.trace_trees[0].spans[0]
+    expected_output = {
+        "output": [
+            ANY_DICT.containing(
+                {
+                    "type": "message",
+                    "id": "msg-1",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [
+                        ANY_DICT.containing(
+                            {
+                                "type": "output_text",
+                                "text": "Some response",
+                                "annotations": [],
+                            }
+                        )
+                    ],
+                }
+            )
+        ],
+        "reasoning": None,
+    }
+    expected_metadata = ANY_DICT.containing(
+        {
+            "created_from": "openai",
+            "type": "openai_responses",
+            "model": MODEL,
+            "id": "resp-1",
+        }
+    )
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        name=f"responses_{method_name}",
+        input={"input": "Tell a fact"},
+        output=expected_output,
+        tags=["openai"],
+        metadata=expected_metadata,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        project_name=OPIK_PROJECT_DEFAULT_NAME,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                type="llm",
+                name=f"responses_{method_name}",
+                input={"input": "Tell a fact"},
+                output=expected_output,
+                tags=["openai"],
+                metadata=expected_metadata,
+                usage=ANY_DICT.containing(
+                    {
+                        "prompt_tokens": 5,
+                        "completion_tokens": 2,
+                        "total_tokens": 7,
+                        "original_usage.input_tokens": 5,
+                        "original_usage.output_tokens": 2,
+                        "original_usage.total_tokens": 7,
+                    }
+                ),
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                project_name=OPIK_PROJECT_DEFAULT_NAME,
+                spans=[],
+                model=MODEL,
+                provider="openai",
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
 
-    assert llm_span.output["output"][0]["content"][0]["text"] == "Some response"
-    assert llm_span.model == MODEL
-    assert llm_span.provider == "openai"
-    assert llm_span.usage["prompt_tokens"] == 5
-    assert llm_span.usage["completion_tokens"] == 2
-    assert llm_span.usage["total_tokens"] == 7
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
