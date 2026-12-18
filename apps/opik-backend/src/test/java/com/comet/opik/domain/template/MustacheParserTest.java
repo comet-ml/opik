@@ -210,7 +210,7 @@ class MustacheParserTest {
 
             var actual = mustacheParser.render("{{x}}{{x}}", Map.of("x", value));
 
-            assertThat(actual).isEqualTo(value + value);
+            assertThat(actual).isEqualTo(value.repeat(2));
         }
 
         @Test
@@ -226,7 +226,7 @@ class MustacheParserTest {
         @Test
         @DisplayName("should reject templates nested too deeply")
         void shouldRejectTemplatesNestedTooDeeply() {
-            var template = "{{#a}}".repeat(20_000) + "{{/a}}".repeat(20_000);
+            var template = "%s%s".formatted("{{#a}}".repeat(20_000), "{{/a}}".repeat(20_000));
 
             assertThatThrownBy(() -> mustacheParser.render(template, Map.of("a", "1")))
                     .isInstanceOf(IllegalArgumentException.class)
