@@ -40,7 +40,9 @@ import java.util.stream.Collectors;
  * A Distributed wrapper ({@code traces}) on the initiator's entry counts as covered when its local table's policy was
  * applied: it reads nothing itself, and every entry reading the local table is checked on its own. Tables outside the database ({@code system.one}, {@code numbers}) carry no policy by design.
  * <p>A policy that applied says nothing of what it filtered on, so {@link #scopeMismatch} separately compares the
- * workspace and project every entry ran with against the ones requested.
+ * workspace and project every entry ran with against the ones requested. The log records the query-level settings
+ * only: one changed for a single subquery is not in it, and is rejected before running from the resolved query tree
+ * ({@link FreeFormSqlQueryService}).
  */
 @UtilityClass
 class FreeFormSqlPolicyCheck {
@@ -54,9 +56,8 @@ class FreeFormSqlPolicyCheck {
             "ReadFromSystemZeros", "ReadFromRemote", "ReadFromRemoteParallelReplicas");
 
     /**
-     * The row policies filter on the {@code SQL_workspace_id} and {@code SQL_project_id} settings, so the scope a
-     * query was bounded to is the pair each of its log entries ran with. An entry that logged neither compares as
-     * empty, and fails.
+     * The row policies filter on the {@code SQL_workspace_id} and {@code SQL_project_id} settings, and each log entry
+     * records the pair its query ran with. An entry that logged neither compares as empty, and fails.
      *
      * @return the first entry, initial or shard-side, that ran with another scope than the requested one, described;
      *     empty when every entry ran with it

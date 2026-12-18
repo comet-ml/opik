@@ -228,6 +228,25 @@ class FreeFormSqlQueryServiceTest {
         verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
     }
 
+    @Test
+    @DisplayName("a setting the resolved tree shows on the query or a subquery is rejected before execution")
+    void scopedSettingsInResolvedTreeAreRejected() {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(List.of("QUERY id: 0", "  JOIN TREE",
+                        "    QUERY id: 3, alias: __table1, is_subquery: 1", "      JOIN TREE",
+                        "        TABLE id: 5, table_name: opik.traces",
+                        "      SETTINGS SQL_workspace_id=" + UUID.randomUUID())));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE)));
+                });
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
     private static Stream<Arguments> allowedAstNodes() {
         return Stream.of(
                 arguments("column qualified by a table alias", "Identifier t.user"),

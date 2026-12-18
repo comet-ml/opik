@@ -138,6 +138,7 @@ public class FreeFormSqlQueryService {
      * keeps intent explicit; the SETTINGS rejection tests fail loudly if a future ClickHouse version renames the node.
      */
     private static final Set<String> SETTINGS_AST_NODES = Set.of("Set");
+    private static final String RESOLVED_SETTINGS_NODE = "SETTINGS";
 
     private static final String TABLE_IDENTIFIER_AST_PREFIX = "TableIdentifier ";
     private static final String IDENTIFIER_AST_PREFIX = "Identifier ";
@@ -306,6 +307,9 @@ public class FreeFormSqlQueryService {
                         throw mapExecutionError(error, call);
                     }
                     try {
+                        if (containsScopedSettings(queryTree)) {
+                            throw reject(Outcome.SETTINGS_CLAUSE, call, SETTINGS_CLAUSE_MESSAGE, null);
+                        }
                         if (containsForbiddenResolvedTable(account, queryTree)) {
                             throw reject(Outcome.FORBIDDEN_TABLE, call, ACCESS_DENIED_MESSAGE, null);
                         }
@@ -500,6 +504,15 @@ public class FreeFormSqlQueryService {
 
     private static AnalyticsQueryResponse toResponse(List<JsonNode> rows) {
         return AnalyticsQueryResponse.builder().results(rows).build();
+    }
+
+    /**
+     * The resolved tree lists the settings a query or any of its subqueries changes for itself, on a line of their
+     * own. Such a setting applies to that subquery's reads only and is absent from the query log, which records the
+     * query-level ones, so the post-run check could not see a scope changed this way.
+     */
+    static boolean containsScopedSettings(List<String> queryTree) {
+        return queryTree.stream().map(FreeFormSqlQueryService::firstToken).anyMatch(RESOLVED_SETTINGS_NODE::equals);
     }
 
     private static boolean containsSetNode(List<String> nodeLabels) {

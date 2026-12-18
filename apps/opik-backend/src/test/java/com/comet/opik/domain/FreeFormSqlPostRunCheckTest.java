@@ -347,6 +347,51 @@ class FreeFormSqlPostRunCheckTest {
         assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isPresent();
     }
 
+    static Stream<Arguments> scopedSettingsAreInTheResolvedTree() {
+        String traces = "SELECT id FROM traces SETTINGS SQL_workspace_id = '%s'".formatted(UUID.randomUUID());
+        return Stream.of(
+                arguments("the query", "SELECT count() FROM traces SETTINGS SQL_project_id = '*'"),
+                arguments("derived table", "SELECT count() FROM (%s)".formatted(traces)),
+                arguments("CTE", "WITH c AS (%s) SELECT count() FROM c".formatted(traces)),
+                arguments("one UNION branch",
+                        "SELECT count() FROM (SELECT id FROM traces UNION ALL %s)".formatted(traces)),
+                arguments("JOIN",
+                        "SELECT count() FROM spans AS s INNER JOIN (%s) AS t ON s.trace_id = t.id".formatted(traces)),
+                arguments("IN", "SELECT count() FROM spans WHERE trace_id IN (%s)".formatted(traces)),
+                arguments("EXISTS", "SELECT count() FROM spans WHERE EXISTS (%s)".formatted(traces)),
+                arguments("scalar subquery", "SELECT (SELECT count() FROM (%s))".formatted(traces)));
+    }
+
+    /** Read through the DAO: the service rejects a SETTINGS clause on the AST before it resolves the tree. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("ClickHouse's real resolved tree shows a setting changed by the query or by any subquery")
+    void scopedSettingsAreInTheResolvedTree(String name, String query) {
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+                .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
+
+        assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isTrue();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("verifiedShapes")
+    @DisplayName("the resolved tree of a query that changes no setting shows none, though the scope is sent as settings")
+    void resolvedTreeShowsNoSettingsOfTheRequest(String name, String query, int expected) {
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+                .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
+
+        assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a setting scoped to a subquery is absent from the log, which is why the tree is checked")
+    void subqueryScopedSettingIsNotInTheLog() {
+        var entries = logEntriesOf(count("(SELECT id FROM traces SETTINGS SQL_workspace_id = '%s')"
+                .formatted(UUID.randomUUID())));
+
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(workspaceA, projectA.toString(), entries)).isEmpty();
+    }
+
     void assertRejected(String query, Class<? extends WebApplicationException> type, String... message) {
         assertThatThrownBy(() -> run(query))
                 .isInstanceOf(CompletionException.class)
