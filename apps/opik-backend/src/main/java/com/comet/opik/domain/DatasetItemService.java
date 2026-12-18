@@ -30,6 +30,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -49,6 +50,7 @@ import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.function.Tuples;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
@@ -422,8 +424,8 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 .flatMap(item -> Mono.deferContextual(ctx -> {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
                     Visibility visibility = ctx.get(RequestContext.VISIBILITY);
-                    datasetService.findById(item.datasetId(), workspaceId, visibility);
-                    return Mono.just(item);
+                    return Offload.blocking(() -> datasetService.findById(item.datasetId(), workspaceId, visibility))
+                            .thenReturn(item);
                 }))
                 .switchIfEmpty(Mono.defer(() -> Mono.error(failWithNotFound("Dataset item not found"))));
     }
@@ -687,13 +689,19 @@ class DatasetItemServiceImpl implements DatasetItemService {
             // covers any residual mismatch without data loss.
             return versionDao
                     .countRowsInVersion(datasetId, baseVersionId, Set.of(), null, workspaceId)
-                    .flatMap(baseRowCount -> {
+                    // Both pools grow with the version's rows
+                    .flatMap(baseRowCount -> Offload.cpu(() -> {
                         int poolSize = baseRowCount.intValue();
-                        List<UUID> updateUuids = generateUuidPool(idGenerator, poolSize);
                         // Select-all (empty filters) copies no unchanged rows, so skip the
                         // copy pool allocation for it.
                         boolean selectAll = batchUpdate.filters() != null && batchUpdate.filters().isEmpty();
-                        List<UUID> copyUuids = selectAll ? List.of() : generateUuidPool(idGenerator, poolSize);
+                        return Tuples.of(generateUuidPool(idGenerator, poolSize),
+                                selectAll ? List.<UUID>of() : generateUuidPool(idGenerator, poolSize));
+                    }))
+                    .flatMap(pools -> {
+                        List<UUID> updateUuids = pools.getT1();
+                        List<UUID> copyUuids = pools.getT2();
+                        boolean selectAll = batchUpdate.filters() != null && batchUpdate.filters().isEmpty();
 
                         log.debug(
                                 "Generated separate UUID pools for filter-based update: updateSize='{}', copySize='{}'",
@@ -819,7 +827,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                         if (versionHashOrTag != null && !versionHashOrTag.isBlank()) {
                             log.info("Using explicitly provided version '{}' for streaming dataset '{}' items",
                                     versionHashOrTag, dataset.id());
-                            return Mono.fromCallable(() -> versionService.resolveVersionId(workspaceId, dataset.id(),
+                            return Offload.blocking(() -> versionService.resolveVersionId(workspaceId, dataset.id(),
                                     versionHashOrTag))
                                     .flatMapMany(versionId -> versionDao.getItems(dataset.id(), versionId,
                                             request.steamLimit(), request.lastRetrievedId(), filters));
@@ -828,8 +836,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                         if (featureFlags.isDatasetVersioningEnabled()) {
                             log.info("Feature toggle ON, using latest version for streaming dataset '{}' items",
                                     dataset.id());
-                            return Mono
-                                    .fromCallable(() -> versionService.getLatestVersionId(dataset.id(), workspaceId))
+                            return Offload.blocking(() -> versionService.getLatestVersionId(dataset.id(), workspaceId))
                                     .flatMapMany(latestVersionIdOpt -> {
                                         if (latestVersionIdOpt.isPresent()) {
                                             UUID versionId = latestVersionIdOpt.get();
@@ -1108,13 +1115,11 @@ class DatasetItemServiceImpl implements DatasetItemService {
                                             newVersionId, datasetId);
                                     copyMono = Mono.just(0L);
                                 } else {
-                                    // Generate UUID pool for the copy operation (worst case = all items copied)
-                                    List<UUID> uuids = generateUuidPool(idGenerator, baseItemsCount);
-
-                                    // Use efficient filter-based copy - copies items NOT matching the filters
-                                    copyMono = versionDao.copyVersionItems(datasetId, baseVersionId,
-                                            datasetId, newVersionId,
-                                            filters, uuids);
+                                    // Generate UUID pool for the copy operation (worst case = all items copied);
+                                    // it grows with the version's rows. Then copy the items NOT matching the filters
+                                    copyMono = Offload.cpu(() -> generateUuidPool(idGenerator, baseItemsCount))
+                                            .flatMap(uuids -> versionDao.copyVersionItems(datasetId, baseVersionId,
+                                                    datasetId, newVersionId, filters, uuids));
                                 }
 
                                 return copyMono
@@ -1413,17 +1418,18 @@ class DatasetItemServiceImpl implements DatasetItemService {
             if (experimentIds.isEmpty()) {
                 return Flux.empty();
             }
-            return versionDao.streamExperimentItems(DatasetExperimentItemStreamCriteria.builder()
-                    .datasetId(datasetId)
-                    .experimentIds(experimentIds)
-                    .fallbackVersionId(
-                            getFallbackVersionId(datasetId, workspaceId).map(UUID::toString).orElse(""))
-                    .filters(filters)
-                    .limit(request.limit())
-                    .lastRetrievedExperimentId(request.lastRetrievedExperimentId())
-                    .lastRetrievedId(request.lastRetrievedId())
-                    .truncate(request.truncate())
-                    .build());
+            return Offload.blocking(() -> getFallbackVersionId(datasetId, workspaceId).map(UUID::toString).orElse(""))
+                    .flatMapMany(fallbackVersionId -> versionDao.streamExperimentItems(
+                            DatasetExperimentItemStreamCriteria.builder()
+                                    .datasetId(datasetId)
+                                    .experimentIds(experimentIds)
+                                    .fallbackVersionId(fallbackVersionId)
+                                    .filters(filters)
+                                    .limit(request.limit())
+                                    .lastRetrievedExperimentId(request.lastRetrievedExperimentId())
+                                    .lastRetrievedId(request.lastRetrievedId())
+                                    .truncate(request.truncate())
+                                    .build()));
         });
     }
 
@@ -1449,8 +1455,12 @@ class DatasetItemServiceImpl implements DatasetItemService {
 
     private Mono<DatasetItemPage> getItemsWithExperimentItems(DatasetItemSearchCriteria criteria,
             int page, int size, String workspaceId) {
-        Optional<UUID> fallbackVersionId = getFallbackVersionId(criteria.datasetId(), workspaceId);
+        return Offload.blocking(() -> getFallbackVersionId(criteria.datasetId(), workspaceId))
+                .flatMap(fallbackVersionId -> getItemsWithExperimentItems(criteria, page, size, fallbackVersionId));
+    }
 
+    private Mono<DatasetItemPage> getItemsWithExperimentItems(DatasetItemSearchCriteria criteria,
+            int page, int size, Optional<UUID> fallbackVersionId) {
         // When the dataset no longer exists (e.g. test suite deleted), version records are gone from MySQL.
         // Use an empty string as a harmless placeholder: test suite experiments always carry their own explicit
         // dataset_version_id in ClickHouse, so the empty fallback is never used for matching, and assertion_results
@@ -1483,25 +1493,25 @@ class DatasetItemServiceImpl implements DatasetItemService {
         }
 
         // Feature toggle ON - use versioned DAO with experiment-specific versions
-        return Mono.deferContextual(ctx -> {
-            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-            Optional<UUID> fallbackVersionId = getFallbackVersionId(datasetId, workspaceId);
+        return Mono.deferContextual(ctx -> Offload.blocking(
+                () -> getFallbackVersionId(datasetId, ctx.get(RequestContext.WORKSPACE_ID))))
+                .flatMap(fallbackVersionId -> {
+                    if (fallbackVersionId.isEmpty()) {
+                        // No versions exist yet - fall back to legacy DAO
+                        log.info("No versions found for dataset '{}', falling back to legacy DAO for stats", datasetId);
+                        return getExperimentItemsStatsFromLegacyDao(datasetId, experimentIds, filters);
+                    }
 
-            if (fallbackVersionId.isEmpty()) {
-                // No versions exist yet - fall back to legacy DAO
-                log.info("No versions found for dataset '{}', falling back to legacy DAO for stats", datasetId);
-                return getExperimentItemsStatsFromLegacyDao(datasetId, experimentIds, filters);
-            }
-
-            log.debug(
-                    "Dataset versioning enabled, using version '{}' as fallback for experiments without explicit version",
-                    fallbackVersionId.get());
-            return versionDao.getExperimentItemsStats(datasetId, fallbackVersionId.get(), experimentIds, filters)
-                    .switchIfEmpty(Mono.just(ProjectStats.empty()))
-                    .doOnSuccess(stats -> log.info(
-                            "Found experiment items stats for dataset '{}', count '{}' (using experiment-specific versions with fallback '{}')",
-                            datasetId, stats.stats().size(), fallbackVersionId.get()));
-        });
+                    log.debug(
+                            "Dataset versioning enabled, using version '{}' as fallback for experiments without explicit version",
+                            fallbackVersionId.get());
+                    return versionDao
+                            .getExperimentItemsStats(datasetId, fallbackVersionId.get(), experimentIds, filters)
+                            .switchIfEmpty(Mono.just(ProjectStats.empty()))
+                            .doOnSuccess(stats -> log.info(
+                                    "Found experiment items stats for dataset '{}', count '{}' (using experiment-specific versions with fallback '{}')",
+                                    datasetId, stats.stats().size(), fallbackVersionId.get()));
+                });
     }
 
     @Override
@@ -1618,7 +1628,12 @@ class DatasetItemServiceImpl implements DatasetItemService {
             excludedFromCopy.addAll(editedDatasetItemIds);
 
             return versionDao.countRowsInVersion(copyDatasetId, copyVersionId, excludedFromCopy, null, workspaceId)
-                    .flatMap(unchangedCount -> {
+                    // The pools grow with the version's rows
+                    .flatMap(unchangedCount -> Offload.cpu(() -> Tuples.of(
+                            generateUnchangedUuidsReversed(unchangedCount.intValue()),
+                            generateUuidPool(idGenerator, editedItemEdits.size()),
+                            generateUuidPool(idGenerator, addedItems.size()))))
+                    .flatMap(pools -> {
 
                         // Generate UUIDs for all items in the correct order for ClickHouse's ORDER BY id DESC
                         // Since UUIDv7 is time-ordered (later = larger) and we sort DESC (largest first),
@@ -1628,9 +1643,9 @@ class DatasetItemServiceImpl implements DatasetItemService {
                         // 3. Added items last (largest UUIDs) - will appear FIRST
 
                         // However, we reverse the unchanged UUID pool to maintain original order
-                        List<UUID> unchangedUuids = generateUnchangedUuidsReversed(unchangedCount.intValue());
-                        List<UUID> editedUuids = generateUuidPool(idGenerator, editedItemEdits.size());
-                        List<UUID> addedUuids = generateUuidPool(idGenerator, addedItems.size());
+                        List<UUID> unchangedUuids = pools.getT1();
+                        List<UUID> editedUuids = pools.getT2();
+                        List<UUID> addedUuids = pools.getT3();
 
                         List<DatasetItem> addedItemsWithIds = withAssignedRowIds(addedItems, addedUuids);
 
@@ -1918,11 +1933,9 @@ class DatasetItemServiceImpl implements DatasetItemService {
                         // Validate span and trace workspaces before proceeding
                         .then(Mono.defer(() -> validateSpans(workspaceId, validatedItems)))
                         .then(Mono.defer(() -> validateTraces(workspaceId, validatedItems)))
-                        .then(Mono.defer(() -> {
-
-                            // Get the latest version (if exists) - using overload that takes workspaceId
-                            Optional<DatasetVersion> latestVersion = versionService.getLatestVersion(datasetId,
-                                    workspaceId);
+                        // Get the latest version (if exists) - using overload that takes workspaceId
+                        .then(Offload.blocking(() -> versionService.getLatestVersion(datasetId, workspaceId)))
+                        .flatMap(latestVersion -> {
 
                             if (latestVersion.isEmpty()) {
                                 // No versions exist yet - create the first version with all items as "added"
@@ -1936,7 +1949,7 @@ class DatasetItemServiceImpl implements DatasetItemService {
                             UUID baseVersionId = latestVersion.get().id();
                             return createVersionWithDelta(datasetId, baseVersionId, validatedItems, batchGroupId,
                                     workspaceId, userName, batch.copyFromDatasetId(), batch.copyFromVersionId());
-                        }));
+                        });
             });
         });
     }
@@ -2021,8 +2034,18 @@ class DatasetItemServiceImpl implements DatasetItemService {
         // classification SELECT both read from that (dataset, version) pair instead of the
         // destination's just-minted prior version. For migrate this is source v_i — stable, fully
         // replicated, free of the multi-replica read-after-write window.
-        CopyFromCoordinates copyFrom = resolveAndValidateCopyFrom(workspaceId, copyFromDatasetId, copyFromVersionId,
-                datasetId, baseVersionId);
+        return Offload.blocking(() -> resolveAndValidateCopyFrom(workspaceId, copyFromDatasetId, copyFromVersionId,
+                datasetId, baseVersionId))
+                .flatMap(copyFrom -> applyVersionDelta(datasetId, baseVersionId, items, batchGroupId, workspaceId,
+                        userName, copyFrom));
+    }
+
+    private record VersionDelta(List<DatasetItem> addedItems, List<DatasetItem> editedItems,
+            List<UUID> unchangedUuids) {
+    }
+
+    private Mono<DatasetVersion> applyVersionDelta(UUID datasetId, UUID baseVersionId, List<DatasetItem> items,
+            UUID batchGroupId, String workspaceId, String userName, CopyFromCoordinates copyFrom) {
         UUID copyDatasetId = copyFrom.datasetId();
         UUID copyVersionId = copyFrom.versionId();
 
@@ -2035,51 +2058,12 @@ class DatasetItemServiceImpl implements DatasetItemService {
         // Get existing item IDs from the copy-from version to determine adds vs edits
         return versionDao.getItemIdsAndHashes(copyDatasetId, copyVersionId)
                 .collectList()
-                .flatMap(existingItems -> {
-                    Set<UUID> existingItemIds = existingItems.stream()
-                            .map(DatasetItemIdAndHash::itemId)
-                            .collect(Collectors.toSet());
-
-                    // Classify incoming items as added or edited
-                    List<DatasetItem> addedItems = new ArrayList<>();
-                    List<DatasetItem> editedItems = new ArrayList<>();
-
-                    for (DatasetItem item : items) {
-                        // Try datasetItemId first, then fall back to id for backwards compatibility
-                        UUID stableId = item.datasetItemId() != null ? item.datasetItemId() : item.id();
-                        if (stableId != null && existingItemIds.contains(stableId)) {
-                            // Existing item - treat as edit
-                            editedItems.add(item.toBuilder()
-                                    .datasetItemId(stableId)
-                                    .datasetId(datasetId)
-                                    .build());
-                        } else {
-                            // New item - treat as add
-                            UUID newItemId = stableId != null ? stableId : idGenerator.generateId();
-                            addedItems.add(item.toBuilder()
-                                    .datasetItemId(newItemId)
-                                    .datasetId(datasetId)
-                                    .build());
-                        }
-                    }
-
-                    log.info("Classified items: added='{}', edited='{}' for dataset '{}'",
-                            addedItems.size(), editedItems.size(), datasetId);
-
-                    // Calculate unchanged items: items in copy-from version that are NOT being edited
-                    Set<UUID> editedItemIds = editedItems.stream()
-                            .map(DatasetItem::datasetItemId)
-                            .collect(Collectors.toSet());
-                    int unchangedItemCount = (int) existingItems.stream()
-                            .filter(item -> !editedItemIds.contains(item.itemId()))
-                            .count();
-
-                    // Generate UUIDs for unchanged, added, and edited items
-                    List<UUID> unchangedUuids = generateUnchangedUuidsReversed(unchangedItemCount);
-                    List<UUID> addedUuids = generateUuidPool(idGenerator, addedItems.size());
-
-                    // Assign row IDs to added items
-                    List<DatasetItem> addedItemsWithIds = withAssignedRowIds(addedItems, addedUuids);
+                // Classifying and the UUID pools grow with the version's rows
+                .flatMap(existingItems -> Offload.cpu(() -> classify(datasetId, items, existingItems)))
+                .flatMap(delta -> {
+                    List<DatasetItem> addedItemsWithIds = delta.addedItems();
+                    List<DatasetItem> editedItems = delta.editedItems();
+                    List<UUID> unchangedUuids = delta.unchangedUuids();
 
                     // Apply delta changes - no deletions in PUT flow. COPY reads from copy-from coords.
                     return versionDao.applyDelta(datasetId, newVersionId,
@@ -2110,6 +2094,54 @@ class DatasetItemServiceImpl implements DatasetItemService {
                                         userName);
                             });
                 });
+    }
+
+    private VersionDelta classify(UUID datasetId, List<DatasetItem> items,
+            List<DatasetItemIdAndHash> existingItems) {
+        Set<UUID> existingItemIds = existingItems.stream()
+                .map(DatasetItemIdAndHash::itemId)
+                .collect(Collectors.toSet());
+
+        // Classify incoming items as added or edited
+        List<DatasetItem> addedItems = new ArrayList<>();
+        List<DatasetItem> editedItems = new ArrayList<>();
+
+        for (DatasetItem item : items) {
+            // Try datasetItemId first, then fall back to id for backwards compatibility
+            UUID stableId = item.datasetItemId() != null ? item.datasetItemId() : item.id();
+            if (stableId != null && existingItemIds.contains(stableId)) {
+                // Existing item - treat as edit
+                editedItems.add(item.toBuilder()
+                        .datasetItemId(stableId)
+                        .datasetId(datasetId)
+                        .build());
+            } else {
+                // New item - treat as add
+                UUID newItemId = stableId != null ? stableId : idGenerator.generateId();
+                addedItems.add(item.toBuilder()
+                        .datasetItemId(newItemId)
+                        .datasetId(datasetId)
+                        .build());
+            }
+        }
+
+        log.info("Classified items: added='{}', edited='{}' for dataset '{}'",
+                addedItems.size(), editedItems.size(), datasetId);
+
+        // Calculate unchanged items: items in copy-from version that are NOT being edited
+        Set<UUID> editedItemIds = editedItems.stream()
+                .map(DatasetItem::datasetItemId)
+                .collect(Collectors.toSet());
+        int unchangedItemCount = (int) existingItems.stream()
+                .filter(item -> !editedItemIds.contains(item.itemId()))
+                .count();
+
+        // Generate UUIDs for unchanged, added, and edited items
+        List<UUID> unchangedUuids = generateUnchangedUuidsReversed(unchangedItemCount);
+        List<UUID> addedUuids = generateUuidPool(idGenerator, addedItems.size());
+
+        // Assign row IDs to added items
+        return new VersionDelta(withAssignedRowIds(addedItems, addedUuids), editedItems, unchangedUuids);
     }
 
     /**
@@ -2208,8 +2240,9 @@ class DatasetItemServiceImpl implements DatasetItemService {
                 .forEach(excludedFromCopy::add);
 
         return versionDao.countRowsInVersion(datasetId, baseVersionId, excludedFromCopy, null, workspaceId)
-                .flatMap(unchangedCount -> {
-                    List<UUID> unchangedUuids = generateUnchangedUuidsReversed(unchangedCount.intValue());
+                // The pool grows with the version's rows
+                .flatMap(unchangedCount -> Offload.cpu(() -> generateUnchangedUuidsReversed(unchangedCount.intValue())))
+                .flatMap(unchangedUuids -> {
                     // Same-dataset copy (no copy-from override) — source = target = (datasetId, baseVersionId).
                     return versionDao.applyDelta(datasetId, newVersionId,
                             List.of(), // no added items in this flow
