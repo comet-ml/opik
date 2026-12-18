@@ -547,7 +547,8 @@ openTelemetry:
 
 # OTLP over gRPC trace ingestion: the OpenTelemetry TraceService on its own port, next to the HTTP endpoint
 # /v1/private/otel/v1/traces. Requests authenticate with the same Authorization and Comet-Workspace headers, sent as
-# gRPC metadata. The message size limit is jacksonConfig.maxRequestSizeBytes, as for the HTTP endpoint.
+# gRPC metadata. The message size limit is the smaller of jacksonConfig.maxRequestSizeBytes and maxDocumentLength, as
+# for the HTTP endpoint.
 otlpGrpc:
   # Default: false
   # Description: Whether to start the OTLP gRPC server. Off by default, so no port opens unless an operator asks for it

@@ -142,7 +142,11 @@ class OpenTelemetryGrpcResourceTest {
                         CustomConfig.builder().key("otlpGrpc.maxConcurrentExports").value("1").build(),
                         // A short age, so a stalled call is cut off within a test; the grace outlasts any export here
                         CustomConfig.builder().key("otlpGrpc.maxConnectionAge").value("2s").build(),
-                        CustomConfig.builder().key("otlpGrpc.maxConnectionAgeGrace").value("5s").build()))
+                        CustomConfig.builder().key("otlpGrpc.maxConnectionAgeGrace").value("5s").build(),
+                        // A document cap below the request cap, so a message between the two must still be refused
+                        CustomConfig.builder().key("jacksonConfig.maxStringLength").value("1048576").build(),
+                        CustomConfig.builder().key("jacksonConfig.maxDocumentLength").value("2097152").build(),
+                        CustomConfig.builder().key("jacksonConfig.maxRequestSizeBytes").value("4194304").build()))
                 .build());
     }
 
@@ -323,6 +327,30 @@ class OpenTelemetryGrpcResourceTest {
 
         assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.PERMISSION_DENIED);
         assertThat(actual.getStatus().getDescription()).isEqualTo(NOT_ALLOWED_TO_ACCESS_WORKSPACE);
+    }
+
+    @Test
+    @DisplayName("answers RESOURCE_EXHAUSTED to a message over maxDocumentLength, even under maxRequestSizeBytes")
+    void exportOverMaxDocumentLengthIsResourceExhausted() {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        var span = Span.newBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(16)))
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .setStartTimeUnixNano((System.currentTimeMillis() - 1_000) * 1_000_000L)
+                .setEndTimeUnixNano(System.currentTimeMillis() * 1_000_000L)
+                .addAttributes(KeyValue.newBuilder()
+                        .setKey("input")
+                        .setValue(AnyValue.newBuilder()
+                                .setStringValue(RandomStringUtils.secure().nextAlphanumeric(3 * 1024 * 1024))))
+                .build();
+        var stub = stub(apiKey, workspaceName, RandomStringUtils.secure().nextAlphanumeric(20));
+
+        var actual = catchThrowableOfType(StatusRuntimeException.class, () -> stub.export(request(List.of(span))));
+
+        assertThat(actual.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED);
     }
 
     @Test

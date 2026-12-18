@@ -30,8 +30,8 @@ import java.util.concurrent.TimeUnit;
  * lives at most {@code otlpGrpc.maxConnectionAge}, then its calls get {@code otlpGrpc.maxConnectionAgeGrace} to finish
  * before it closes, so a stalled call holds its permit for a bounded time. gRPC's work runs on
  * {@code Offload.virtualThreads()}, the request scheduler the HTTP resources' chains share, and no call blocks a thread
- * of it while its spans are stored. The largest message is {@code jacksonConfig.maxRequestSizeBytes}, the HTTP
- * endpoint's limit.
+ * of it while its spans are stored. The largest message is the smaller of {@code jacksonConfig.maxRequestSizeBytes}
+ * and {@code jacksonConfig.maxDocumentLength}, the HTTP endpoint's limits.
  */
 @Slf4j
 @Singleton
@@ -62,7 +62,12 @@ public class OtlpGrpcServer implements Managed {
             log.info("OTLP gRPC server disabled");
             return;
         }
-        int maxMessageSize = (int) Math.min(jacksonConfig.getMaxRequestSizeBytes(), Integer.MAX_VALUE);
+        // gRPC checks the decompressed message, so it also takes maxDocumentLength, as the HTTP protobuf reader does
+        long maxDocumentLength = jacksonConfig.getMaxDocumentLength() > 0
+                ? jacksonConfig.getMaxDocumentLength()
+                : Long.MAX_VALUE;
+        int maxMessageSize = (int) Math.min(Math.min(jacksonConfig.getMaxRequestSizeBytes(), maxDocumentLength),
+                Integer.MAX_VALUE);
         try {
             server = NettyServerBuilder.forPort(config.getPort(), InsecureServerCredentials.create())
                     .executor(OtlpGrpcServer::dispatch)
