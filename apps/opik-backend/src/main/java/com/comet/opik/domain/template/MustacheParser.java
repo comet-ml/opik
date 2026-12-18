@@ -62,6 +62,10 @@ public class MustacheParser implements TemplateParser {
      */
     private static final class MapKeysObjectHandler extends ReflectionObjectHandler {
 
+        /**
+         * Delegates to the reflective lookup only for {@link Map} scopes, which reads keys. Returns {@code null} for
+         * any other scope, so the name is looked up in the enclosing scopes.
+         */
         @Override
         protected Wrapper findWrapper(
                 int scopeIndex, Wrapper[] wrappers, List<Guard> guards, Object scope, String name) {
