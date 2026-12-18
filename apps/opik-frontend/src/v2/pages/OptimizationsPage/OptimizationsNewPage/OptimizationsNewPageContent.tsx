@@ -4,6 +4,7 @@ import { Button } from "@/ui/button";
 import { useOptimizationsNewFormHandlers } from "./useOptimizationsNewFormHandlers";
 import OptimizationsNewPromptSection from "./OptimizationsNewPromptSection";
 import OptimizationsNewConfigSidebar from "./OptimizationsNewConfigSidebar";
+import StudioRunsPausedNotice from "@/v2/pages-shared/optimizations/StudioRunsPausedNotice";
 
 // The form body lives outside this <form> so only the footer's submit button
 // (linked via form={FORM_ID}) can submit it. A native <button> inside a <form>
@@ -104,6 +105,7 @@ const OptimizationsNewPageContent: React.FC<
   return (
     <div className="flex size-full flex-col">
       <form id={FORM_ID} onSubmit={handleFormSubmit} />
+      <StudioRunsPausedNotice className="mx-5 mt-4 w-auto" />
       <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-4 xl:flex-row">
         <OptimizationsNewPromptSection
           form={form}

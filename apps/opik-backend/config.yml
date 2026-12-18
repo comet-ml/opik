@@ -2282,6 +2282,11 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: ${TOGGLE_ANNOTATION_QUEUE_AUTOMATION_ENABLED:-"true"}
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, a request that starts a Studio run
+  #   answers 503 before anything is saved or queued, so the optimizer never runs Python code, and the UI says the
+  #   Studio is limited. Past runs and optimizations logged from the SDK are not affected.
+  optimizationStudioRunsEnabled: ${TOGGLE_OPTIMIZATION_STUDIO_RUNS_ENABLED:-"true"}
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   #   (see alertsEventBridge). Publishing is best-effort and never affects webhook delivery.
