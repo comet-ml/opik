@@ -22,6 +22,7 @@ const DefaultTraceView: React.FC<DefaultTraceViewProps> = ({ trace }) => {
           prettifyConfig={{ fieldType: "input" }}
           preserveKey="syntax-highlighter-annotation-input"
           withSearch
+          withHideNulls
         />
         <CodeBlock
           title="Output"
@@ -29,12 +30,14 @@ const DefaultTraceView: React.FC<DefaultTraceViewProps> = ({ trace }) => {
           prettifyConfig={{ fieldType: "output" }}
           preserveKey="syntax-highlighter-annotation-output"
           withSearch
+          withHideNulls
         />
         <CodeBlock
           title="Metadata"
           data={trace.metadata || {}}
           preserveKey="syntax-highlighter-annotation-metadata"
           withSearch
+          withHideNulls
           defaultOpen={false}
         />
       </div>

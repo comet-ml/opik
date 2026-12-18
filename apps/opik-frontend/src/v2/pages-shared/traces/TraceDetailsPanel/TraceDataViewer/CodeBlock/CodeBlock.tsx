@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import useLocalStorageState from "use-local-storage-state";
 import { cn } from "@/lib/utils";
+import { hasNullValues, omitNullValues } from "@/lib/nullValues";
 import {
   useSyntaxHighlighterMode,
   useSyntaxHighlighterCode,
@@ -16,7 +18,11 @@ import {
 import CodeBlockModeSelect from "./CodeBlockModeSelect";
 import CodeBlockSearch from "./CodeBlockSearch";
 import CodeBlockCopy from "./CodeBlockCopy";
+import CodeBlockHideNulls from "./CodeBlockHideNulls";
 import CodeBlockBody from "./CodeBlockBody";
+
+// One preference for every block, so it follows the user from span to span
+const HIDE_NULL_VALUES_KEY = "syntax-highlighter-hide-null-values";
 
 type CodeBlockProps = {
   title: React.ReactNode;
@@ -25,6 +31,11 @@ type CodeBlockProps = {
   preserveKey?: string;
   search?: string;
   withSearch?: boolean;
+  /**
+   * Offers a toggle that hides keys whose value is null, at any depth, when
+   * the data has such keys. The choice is remembered across blocks.
+   */
+  withHideNulls?: boolean;
   defaultOpen?: boolean;
   /** Controlled open state. Omit to let the block own it. */
   open?: boolean;
@@ -43,6 +54,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   preserveKey,
   search,
   withSearch,
+  withHideNulls,
   defaultOpen = true,
   open,
   disabled,
@@ -67,11 +79,24 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
     };
   }, [api, quickFilterSection]);
 
+  const [hideNullValues, setHideNullValues] = useLocalStorageState<boolean>(
+    HIDE_NULL_VALUES_KEY,
+    { defaultValue: false },
+  );
+  const canHideNulls = useMemo(
+    () => Boolean(withHideNulls) && hasNullValues(data),
+    [withHideNulls, data],
+  );
+  const displayData = useMemo(
+    () => (canHideNulls && hideNullValues ? omitNullValues(data) : data),
+    [canHideNulls, hideNullValues, data],
+  );
+
   const { mode, setMode } = useSyntaxHighlighterMode(
     prettifyConfig,
     preserveKey,
   );
-  const code = useSyntaxHighlighterCode(data, mode, prettifyConfig);
+  const code = useSyntaxHighlighterCode(displayData, mode, prettifyConfig);
   const options = useSyntaxHighlighterOptions(
     prettifyConfig,
     code.canBePrettified,
@@ -130,6 +155,12 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
             options={options}
             onChange={(value) => setMode(value as MODE_TYPE)}
           />
+          {canHideNulls && (
+            <CodeBlockHideNulls
+              hidden={hideNullValues}
+              onChange={setHideNullValues}
+            />
+          )}
           {withSearch && (
             <CodeBlockSearch
               searchValue={localSearch}
