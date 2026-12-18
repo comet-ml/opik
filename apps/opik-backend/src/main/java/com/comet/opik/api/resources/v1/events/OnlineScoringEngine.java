@@ -12,6 +12,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.resources.v1.events.tools.StringTruncator;
 import com.comet.opik.domain.evaluators.python.PythonScoreResult;
 import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.llm.structuredoutput.StructuredOutputStrategy;
 import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.llm.MediaContentUtils;
@@ -899,7 +900,8 @@ public class OnlineScoringEngine {
             try {
                 return OBJECT_MAPPER.writeValueAsString(json);
             } catch (JsonProcessingException e) {
-                log.warn("failed to serialize entire json object, json={}", json, e);
+                log.warn("Failed to serialize json section, node type '{}'", json.getNodeType(),
+                        ProviderFailures.redacted(e));
                 return null;
             }
         }
@@ -926,7 +928,8 @@ public class OnlineScoringEngine {
             // the whole evaluation before the LLM was ever called.
             jsonValue = OBJECT_MAPPER.convertValue(json, Object.class);
         } catch (IllegalArgumentException e) {
-            log.warn("failed to parse json, json={}", json, e);
+            log.warn("Failed to convert json section, path '{}', node type '{}'", path, json.getNodeType(),
+                    ProviderFailures.redacted(e));
             return null;
         }
 
@@ -997,7 +1000,8 @@ public class OnlineScoringEngine {
         try {
             return OBJECT_MAPPER.writeValueAsString(value);
         } catch (JsonProcessingException e) {
-            log.warn("Failed to serialize value to JSON, falling back to toString(), value={}", value, e);
+            log.warn("Failed to serialize value to JSON, falling back to toString(), value type '{}'",
+                    value.getClass().getSimpleName(), ProviderFailures.redacted(e));
             return value.toString();
         }
     }
@@ -1770,7 +1774,8 @@ public class OnlineScoringEngine {
             @NonNull Exception exception) {
         var reason = exception instanceof IllegalArgumentException ? exception.getMessage() : "unexpected error";
         userFacingLogger.error("Error preparing LLM request for {} '{}', reason '{}'", idLabel, id, reason);
-        internalLogger.error("Error preparing LLM request for {} '{}'", idLabel, id, exception);
+        internalLogger.error("Error preparing LLM request for {} '{}', error type '{}'", idLabel, id,
+                ProviderFailures.rootType(exception), ProviderFailures.redacted(exception));
     }
 
     /**
