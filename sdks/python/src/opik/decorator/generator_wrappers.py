@@ -124,6 +124,12 @@ class BaseTrackedGenerator(Generic[YieldType]):
 
     def _call_finally(self, output: Any, error_info: Optional[ErrorInfoDict]) -> None:
         if self._trace_only:
+            if not self._track_options.capture_output:
+                # Unlike a span, a trace ended on its own does not go through
+                # `_end_span_inputs_preprocessor`, which is what drops the output
+                # when `capture_output=False`. Output set via `opik_context` is
+                # kept, as ending without an output does not overwrite it.
+                output = None
             self._finally_callback(
                 output=output,
                 error_info=error_info,
@@ -219,24 +225,36 @@ class BaseTrackedGenerator(Generic[YieldType]):
         already been finished.
 
         A generator returned by a tracked call owns its span/trace from the call,
-        before any iteration. If it is dropped without ever being iterated, nothing
-        is reported, as for a directly tracked generator function that is never
-        iterated.
+        before any iteration. If it is dropped without ever being iterated, that
+        span/trace is ended without an output, so the start already logged for the
+        call does not stay open.
         """
         if not self._has_tracking_data():
             return
         if self._tracking_attached and not self._iteration_started:
-            self._discard_unstarted_tracking()
+            self._end_unstarted_tracking()
             return
         self._end_span_with_yielded_output()
 
-    def _discard_unstarted_tracking(self) -> None:
+    def _end_unstarted_tracking(self) -> None:
+        """End the span/trace of a returned generator that was never iterated.
+
+        The span/trace was started for the call that returned the generator, and its
+        start message has already been sent when `log_start_trace_span` is on.
+        Dropping it would leave that started span/trace open forever, so it is ended
+        here instead.
+
+        The generator body never ran and nothing was yielded, so no output is
+        recorded: `output=None` makes `_after_call` end the span/trace without
+        writing an output, unlike the aggregated `""` of an exhausted generator
+        that yielded nothing.
+        """
         if not self._mark_span_finished():
             return
         # The span and trace were taken off the context when they were attached,
-        # so dropping them here leaves no context behind.
-        self._created_span_data = None
-        self._created_trace_data = None
+        # and the callback ends the handed-over span/trace directly, so no context
+        # is touched here.
+        self._call_finally(output=None, error_info=None)
 
     def _finalize_at_exit(self) -> None:
         self._finalize_if_unfinished()
