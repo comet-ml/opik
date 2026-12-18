@@ -511,9 +511,11 @@ class BaseTrackDecorator(abc.ABC):
                     context_storage.release_context_project_name_if_owner(
                         span_before.id
                     )
-                    self._release_own_trace_if_current(trace_before)
+                    if trace_before is not None:
+                        _pop_decorator_owned_trace(trace_before)
             else:
-                self._release_own_trace_if_current(trace_before)
+                if trace_before is not None:
+                    _pop_decorator_owned_trace(trace_before)
         except Exception as exception:
             LOGGER.error(
                 logging_messages.UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION,
@@ -522,28 +524,12 @@ class BaseTrackDecorator(abc.ABC):
                 exc_info=True,
             )
 
-    @staticmethod
-    def _release_own_trace_if_current(
-        trace_before: Optional[trace.TraceData],
-    ) -> None:
-        # Same conditions as `pop_end_candidate_trace_data`, done on the context
-        # directly so the cleanup does not depend on that function.
-        if (
-            trace_before is not None
-            and context_storage.span_data_stack_empty()
-            and context_storage.get_trace_data() is trace_before
-            and trace_before.id in TRACES_CREATED_BY_DECORATOR
-        ):
-            context_storage.pop_trace_data(ensure_id=trace_before.id)
-            TRACES_CREATED_BY_DECORATOR.discard(trace_before.id)
-            context_storage.release_context_project_name_if_owner(trace_before.id)
-
     def __track_returned_generator_unsafe(
         self,
         result: Any,
         track_options: arguments_helpers.TrackOptions,
         should_process_span_data: bool,
-    ) -> Optional[Any]:
+    ) -> Optional[generator_wrappers.BaseTrackedGenerator]:
         span_data: Optional[span.SpanData]
         if should_process_span_data:
             span_data, trace_data = pop_end_candidates()
@@ -854,6 +840,26 @@ def pop_end_candidates() -> Tuple[span.SpanData, Optional[trace.TraceData]]:
     return span_data_to_end, trace_data_to_end
 
 
+def _pop_decorator_owned_trace(
+    expected_trace: Optional[trace.TraceData] = None,
+) -> Optional[trace.TraceData]:
+    # Pops the current trace if the decorator created it and no span is on the context;
+    # if `expected_trace` is given, the current trace must be that very object.
+    current_trace = context_storage.get_trace_data()
+    if (
+        context_storage.span_data_stack_empty()
+        and current_trace is not None
+        and (expected_trace is None or current_trace is expected_trace)
+        and current_trace.id in TRACES_CREATED_BY_DECORATOR
+    ):
+        trace_data_to_end = context_storage.pop_trace_data(ensure_id=current_trace.id)
+        TRACES_CREATED_BY_DECORATOR.discard(current_trace.id)
+        context_storage.release_context_project_name_if_owner(current_trace.id)
+        return trace_data_to_end
+
+    return None
+
+
 def pop_end_candidate_trace_data() -> Optional[trace.TraceData]:
     """
     Pops the most recently created trace data from the stack if it meets specific criteria.
@@ -870,22 +876,7 @@ def pop_end_candidate_trace_data() -> Optional[trace.TraceData]:
         The trace data popped from the stack if the criteria are met;
         otherwise, None.
     """
-    possible_trace_data_to_end = context_storage.get_trace_data()
-    if (
-        context_storage.span_data_stack_empty()
-        and possible_trace_data_to_end is not None
-        and possible_trace_data_to_end.id in TRACES_CREATED_BY_DECORATOR
-    ):
-        trace_data_to_end = context_storage.pop_trace_data(
-            ensure_id=possible_trace_data_to_end.id
-        )
-        TRACES_CREATED_BY_DECORATOR.discard(possible_trace_data_to_end.id)
-        context_storage.release_context_project_name_if_owner(
-            possible_trace_data_to_end.id
-        )
-        return trace_data_to_end
-
-    return None
+    return _pop_decorator_owned_trace()
 
 
 def _try_acquire_project_name(

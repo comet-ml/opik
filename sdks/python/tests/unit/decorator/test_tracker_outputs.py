@@ -17,6 +17,12 @@ from opik import context_storage, opik_context, rest_api, PromptType
 from opik.anonymizer import anonymizer
 from opik.api_objects import opik_client, trace, prompt
 from opik.decorator import base_track_decorator, generator_wrappers, tracker
+from .generator_test_helpers import (
+    _assert_ended_without_output,
+    _drop_async_generator,
+    _expected_generator_trace,
+    _passthrough,
+)
 from opik.guardrails import tracing as guardrails_tracing
 from ...testlib import (
     ANY_BUT_NONE,
@@ -690,31 +696,6 @@ def test_track__single_generator_function_tracked__generator_exhausted__happyflo
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
-def _expected_generator_trace(output: str) -> TraceModel:
-    return TraceModel(
-        id=ANY_BUT_NONE,
-        name="f",
-        input={"x": "generator-input"},
-        output={"output": output},
-        start_time=ANY_BUT_NONE,
-        end_time=ANY_BUT_NONE,
-        last_updated_at=ANY_BUT_NONE,
-        spans=[
-            SpanModel(
-                id=ANY_BUT_NONE,
-                name="f",
-                input={"x": "generator-input"},
-                output={"output": output},
-                start_time=ANY_BUT_NONE,
-                end_time=ANY_BUT_NONE,
-                spans=[],
-                source="sdk",
-            )
-        ],
-        source="sdk",
-    )
-
-
 def test_track__single_generator_function_tracked__consumer_stops_early__span_ended_with_what_was_yielded(
     fake_backend,
 ):
@@ -802,14 +783,6 @@ def test_track__single_generator_function_tracked__never_iterated__no_span_repor
     tracker.flush_tracker()
 
     assert fake_backend.trace_trees == []
-
-
-def _passthrough(func):
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        return func(*args, **kwargs)
-
-    return wrapper
 
 
 def test_track__generator_function_behind_functools_wraps_decorator__span_ended_after_last_yield(
@@ -1065,39 +1038,6 @@ def test_track__wrapped_generator__error_raised_while_iterating__span_and_trace_
     assert_equal(expected, fake_backend.trace_trees[0])
     assert context_storage.top_span_data() is None
     assert context_storage.get_trace_data() is None
-
-
-def _assert_ended_without_output(fake_backend: Any, root_span: bool = True) -> None:
-    # The span/trace of a returned generator is started (and its start message sent)
-    # when the call returns it, before it is known whether it will be iterated.
-    # Dropping or closing it uniterated must still end that span/trace, so the start
-    # does not stay open, but without an output: the generator body never ran.
-    assert len(fake_backend.trace_trees) == 1
-    trace_tree = fake_backend.trace_trees[0]
-    assert trace_tree.output is None
-    assert trace_tree.end_time is not None
-    assert trace_tree.error_info is None
-    if root_span:
-        assert len(trace_tree.spans) == 1
-        assert trace_tree.spans[0].output is None
-        assert trace_tree.spans[0].end_time is not None
-        assert trace_tree.spans[0].error_info is None
-    else:
-        assert trace_tree.spans == []
-    assert len(generator_wrappers._UNFINISHED_GENERATORS) == 0
-    assert context_storage.top_span_data() is None
-    assert context_storage.get_trace_data() is None
-
-
-async def _collect_async(generator: AsyncGenerator[str, None]) -> List[str]:
-    return [value async for value in generator]
-
-
-async def _drop_async_generator(generator: AsyncGenerator[str, None]) -> None:
-    del generator
-    gc.collect()
-    for _ in range(10):
-        await asyncio.sleep(0)
 
 
 @pytest.mark.parametrize("close", [False, True], ids=["dropped", "closed"])
