@@ -16,6 +16,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,13 +28,19 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.math.BigDecimal;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,6 +54,9 @@ import static org.mockito.Mockito.when;
 class OptimizationServiceUpdateLockTest {
 
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
+    private static final long NUM_TRIALS = 7;
+    private static final BigDecimal BASELINE_OBJECTIVE_SCORE = BigDecimal.valueOf(25, 2);
+    private static final BigDecimal BEST_OBJECTIVE_SCORE = BigDecimal.valueOf(75, 2);
 
     private final PodamFactory factory = PodamFactoryUtils.newPodamFactory();
 
@@ -97,11 +109,19 @@ class OptimizationServiceUpdateLockTest {
                 .id(id)
                 .status(OptimizationStatus.INITIALIZED)
                 .metadata(null)
+                .numTrials(null)
+                .baselineObjectiveScore(null)
+                .bestObjectiveScore(null)
                 .build();
     }
 
     private void stubHappyPath(UUID id) {
-        when(optimizationDAO.getById(id)).thenReturn(Mono.just(existing(id)));
+        stubHappyPath(existing(id));
+    }
+
+    private void stubHappyPath(Optimization row) {
+        var id = row.id();
+        when(optimizationDAO.getRowById(id)).thenReturn(Mono.just(row));
         // An ordinary update never clears error_info — only a worker report superseding a
         // platform-detected failure does, so assert the false explicitly rather than matching any().
         when(optimizationDAO.update(eq(id), any(), eq(false))).thenReturn(Mono.just(1L));
@@ -122,6 +142,7 @@ class OptimizationServiceUpdateLockTest {
 
         verify(lockService).executeWithLock(any(LockService.Lock.class), ArgumentMatchers.<Mono<Long>>any());
         verify(optimizationDAO).update(eq(id), any(), eq(false));
+        verify(optimizationDAO, never()).getById(id);
     }
 
     @Test
@@ -152,5 +173,60 @@ class OptimizationServiceUpdateLockTest {
         StepVerifier.create(update(id, update)).expectError(RedisException.class).verify();
 
         verify(optimizationDAO, never()).update(any(), any(), anyBoolean());
+    }
+
+    static Stream<Arguments> updateWhenFirstTerminalStatusTracksCompletionEvent() {
+        Function<Optimization, Mono<Optimization>> withAggregates = row -> Mono.just(row.toBuilder()
+                .numTrials(NUM_TRIALS)
+                .baselineObjectiveScore(BASELINE_OBJECTIVE_SCORE)
+                .bestObjectiveScore(BEST_OBJECTIVE_SCORE)
+                .build());
+        Function<Optimization, Mono<Optimization>> empty = row -> Mono.empty();
+        Function<Optimization, Mono<Optimization>> failing = row -> Mono
+                .error(new IllegalStateException("full read failed"));
+        return Stream.of(
+                Arguments.of(withAggregates, "7", "0.25", "0.75"),
+                Arguments.of(empty, "null", "null", "null"),
+                Arguments.of(failing, "null", "null", "null"));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("the first terminal status writes the row and reports the aggregates the full read gives")
+    void updateWhenFirstTerminalStatusTracksCompletionEvent(Function<Optimization, Mono<Optimization>> fullRead,
+            String expectedNumTrials, String expectedBaselineObjectiveScore, String expectedBestObjectiveScore) {
+        var id = UUID.randomUUID();
+        var row = existing(id);
+        stubHappyPath(row);
+        when(optimizationDAO.getById(id)).thenReturn(fullRead.apply(row));
+        when(logSyncService.finalizeLogsOnCompletion(WORKSPACE_ID, id)).thenReturn(Mono.empty());
+
+        var update = OptimizationUpdate.builder().status(OptimizationStatus.COMPLETED).build();
+
+        StepVerifier.create(update(id, update)).expectNext(1L).verifyComplete();
+
+        var expectedProperties = Map.of(
+                "optimization_id", id.toString(),
+                "status", OptimizationStatus.COMPLETED.getValue(),
+                "workspace_id", WORKSPACE_ID,
+                "num_trials", expectedNumTrials,
+                "baseline_objective_score", expectedBaselineObjectiveScore,
+                "best_objective_score", expectedBestObjectiveScore);
+        verify(analyticsService, timeout(5000)).trackEvent("opik_optimization_completed", expectedProperties, null);
+    }
+
+    @Test
+    @DisplayName("a repeated terminal status runs no full read and reports no second completion")
+    void updateWhenAlreadyTerminalSkipsCompletionEvent() {
+        var id = UUID.randomUUID();
+        stubHappyPath(existing(id).toBuilder().status(OptimizationStatus.COMPLETED).build());
+        when(logSyncService.finalizeLogsOnCompletion(WORKSPACE_ID, id)).thenReturn(Mono.empty());
+
+        var update = OptimizationUpdate.builder().status(OptimizationStatus.COMPLETED).build();
+
+        StepVerifier.create(update(id, update)).expectNext(1L).verifyComplete();
+
+        verify(optimizationDAO, never()).getById(id);
+        verifyNoInteractions(analyticsService);
     }
 }

@@ -204,14 +204,13 @@ class OptimizationServiceImpl implements OptimizationService {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    // Check if optimization already exists to preserve certain fields.
-                    // Same FIND-independence as applyUpdate, and this path needs it most: an empty result
-                    // here is not a skipped update but a run treated as brand new — forced INITIALIZED,
-                    // a regenerated name, and no preservation of studioConfig, errorInfo or createdAt.
-                    // A FIND mapping regression would therefore resurrect a live run as a fresh one and
-                    // reset the reaper's hard ceiling along with it.
-                    return optimizationDAO.getById(id)
-                            .switchIfEmpty(Mono.defer(() -> optimizationDAO.getRowById(id)))
+                    // Check if optimization already exists to preserve certain fields. Only columns of
+                    // the row are used, so this reads the row alone, like applyUpdate. This path needs
+                    // that independence from related data most: an empty result here is not a skipped
+                    // update but a run treated as brand new — forced INITIALIZED, a regenerated name, and
+                    // no preservation of studioConfig, errorInfo or createdAt, which would resurrect a
+                    // live run as a fresh one and reset the reaper's hard ceiling along with it.
+                    return optimizationDAO.getRowById(id)
                             .map(Optional::of)
                             .defaultIfEmpty(Optional.empty())
                             .flatMap(existingOpt -> {
@@ -418,14 +417,11 @@ class OptimizationServiceImpl implements OptimizationService {
     }
 
     private Mono<Long> applyUpdate(@NonNull UUID id, @NonNull OptimizationUpdate update) {
-        return optimizationDAO.getById(id)
-                // Defense in depth: getById's FIND used to drop runs whose related data it could not map
-                // (a trial item pointing at a still-unfinished trace — what a worker killed mid-trial
-                // leaves behind; fixed by FIND's NaN guards, OPIK-7459). A status write must still land
-                // even if FIND ever regresses, or neither the worker's terminal report nor the
-                // stalled-run reaper could move such a run off RUNNING. The raw-row fallback carries
-                // null aggregates, which only degrades the completion analytics event.
-                .switchIfEmpty(Mono.defer(() -> optimizationDAO.getRowById(id)))
+        // Every decision below uses columns of the row only, so it reads the row alone. A status write
+        // must land whatever state the run's related data is in (a worker killed mid-trial leaves a
+        // trial item pointing at a still-unfinished trace), or neither the worker's terminal report nor
+        // the stalled-run reaper could move such a run off RUNNING.
+        return optimizationDAO.getRowById(id)
                 .switchIfEmpty(Mono.error(failWithNotFound("Optimization", id)))
                 .flatMap(optimization -> Mono.deferContextual(ctx -> {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
@@ -494,35 +490,56 @@ class OptimizationServiceImpl implements OptimizationService {
                                     .metadata(JsonUtils.merge(optimization.metadata(), update.metadata()))
                                     .build();
 
+                    // Only emit completion event on the transition into a terminal state
+                    boolean isCompletion = update.status() != null && update.status().isTerminal()
+                            && !optimization.status().isTerminal();
+
                     // Superseding also clears the recorded reason: it described a failure that did not
                     // happen, and nothing else ever clears that column, so it would otherwise ride along
                     // into the run's eventual COMPLETED version.
                     return signalCancellationIfNeeded(id, optimization, update)
-                            .then(optimizationDAO.update(id, effectiveUpdate,
-                                    supersedesSystemFailure && update.errorInfo() == null))
-                            .doOnSuccess(__ -> {
-                                // Sync logs when optimization reaches terminal status
-                                // Safe to call multiple times - just syncs and reduces TTL
-                                if (update.status() != null && update.status().isTerminal()) {
-                                    finalizeLogsAsync(workspaceId, id);
-                                    // Only emit completion event on the transition into a terminal state
-                                    if (!optimization.status().isTerminal()) {
-                                        Schedulers.boundedElastic().schedule(() -> analyticsService.trackEvent(
-                                                "opik_optimization_completed",
-                                                Map.of(
-                                                        "optimization_id", optimization.id().toString(),
-                                                        "status", update.status().getValue(),
-                                                        "workspace_id", workspaceId,
-                                                        "num_trials", String.valueOf(optimization.numTrials()),
-                                                        "baseline_objective_score",
-                                                        String.valueOf(optimization.baselineObjectiveScore()),
-                                                        "best_objective_score",
-                                                        String.valueOf(optimization.bestObjectiveScore())),
-                                                userName));
-                                    }
-                                }
-                            });
+                            .then(Mono.defer(() -> isCompletion
+                                    ? getWithAggregatesOrRow(optimization)
+                                    : Mono.just(optimization)))
+                            .flatMap(completed -> optimizationDAO.update(id, effectiveUpdate,
+                                    supersedesSystemFailure && update.errorInfo() == null)
+                                    .doOnSuccess(__ -> {
+                                        // Sync logs when optimization reaches terminal status
+                                        // Safe to call multiple times - just syncs and reduces TTL
+                                        if (update.status() != null && update.status().isTerminal()) {
+                                            finalizeLogsAsync(workspaceId, id);
+                                        }
+                                        if (isCompletion) {
+                                            Schedulers.boundedElastic().schedule(() -> analyticsService.trackEvent(
+                                                    "opik_optimization_completed",
+                                                    Map.of(
+                                                            "optimization_id", completed.id().toString(),
+                                                            "status", update.status().getValue(),
+                                                            "workspace_id", workspaceId,
+                                                            "num_trials", String.valueOf(completed.numTrials()),
+                                                            "baseline_objective_score",
+                                                            String.valueOf(completed.baselineObjectiveScore()),
+                                                            "best_objective_score",
+                                                            String.valueOf(completed.bestObjectiveScore())),
+                                                    userName));
+                                        }
+                                    }));
                 }));
+    }
+
+    /**
+     * The run with the aggregates the completion event reports. They come from the full read over the
+     * run's experiments, traces and scores, which no other step of an update needs. That read failing or
+     * finding nothing must not block the status write, so the row stands in with null aggregates.
+     */
+    private Mono<Optimization> getWithAggregatesOrRow(Optimization row) {
+        return optimizationDAO.getById(row.id())
+                .onErrorResume(error -> {
+                    log.warn("Failed to read the aggregates for the completion event of optimization '{}'",
+                            row.id(), error);
+                    return Mono.empty();
+                })
+                .defaultIfEmpty(row);
     }
 
     /**
