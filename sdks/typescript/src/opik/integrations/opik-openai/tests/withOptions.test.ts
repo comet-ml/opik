@@ -13,7 +13,14 @@ describe("trackOpenAI withOptions", () => {
       object: "chat.completion",
       created: 0,
       model: "gpt-5.5",
-      choices: [],
+      choices: [
+        {
+          index: 0,
+          finish_reason: "stop",
+          message: { role: "assistant", content: "hello" },
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
     };
     const openai = new OpenAI({
       apiKey: "test",
@@ -23,7 +30,11 @@ describe("trackOpenAI withOptions", () => {
           headers: { "content-type": "application/json" },
         }),
     });
-    const trace = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
+    const trace = {
+      span: vi.fn<(data: Record<string, unknown>) => void>(),
+      update: vi.fn(),
+      end: vi.fn(),
+    };
     const client = {
       flush: vi.fn(),
       trace: vi.fn<(data: Record<string, unknown>) => typeof trace>(
@@ -50,6 +61,14 @@ describe("trackOpenAI withOptions", () => {
       input: { messages },
     });
     expect(trace.span).toHaveBeenCalledTimes(1);
+    expect(trace.span.mock.calls[0][0]).toMatchObject({
+      name: "OpenAI.chat",
+      type: "llm",
+      model: "gpt-5.5",
+      input: { messages },
+      output: { role: "assistant", content: "hello" },
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    });
     expect(trace.update).toHaveBeenCalledTimes(1);
   });
 
