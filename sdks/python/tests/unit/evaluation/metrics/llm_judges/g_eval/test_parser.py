@@ -901,41 +901,65 @@ _ALL_MASS_ON_TEN = [
 ]
 
 
-def _assert_rounded_perfect_score(value):
-    assert value <= 1.0
-    assert value == pytest.approx(1.0, abs=1e-15)
+def _is_rounded_perfect_score(value):
+    return value <= 1.0 and value == pytest.approx(1.0, abs=1e-15)
+
+
+def _bad_scores(score_for, logprobs):
+    """Run every logprob and return each one that fails, with the error or value."""
+    bad = {}
+    for lp in logprobs:
+        try:
+            value = score_for(lp)
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
+    return bad
 
 
 @pytest.mark.parametrize("reply_for", _ALL_MASS_ON_TEN)
 def test_parser__all_logprob_mass_on_ten__scores_one(reply_for):
-    for lp in _LOGPROB_SWEEP:
-        result = parser.parse_litellm_model_output(
+    def score_for(lp):
+        return parser.parse_litellm_model_output(
             _response(*reply_for(lp)), name="g_eval", log_probs_supported=True
-        )
+        ).value
 
-        _assert_rounded_perfect_score(result.value)
+    assert _bad_scores(score_for, _LOGPROB_SWEEP) == {}
 
 
 def test_geval__all_logprob_mass_on_ten__scores_one(monkeypatch):
-    for lp in _LOGPROB_SWEEP[:100]:
+    def score_for(lp):
         content, entries = _score_reply([("10", lp)])
         metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        return metric.score("any input").value
 
-        _assert_rounded_perfect_score(metric.score("any input").value)
+    assert _bad_scores(score_for, _LOGPROB_SWEEP[:100]) == {}
 
 
 @pytest.mark.asyncio
 async def test_geval__all_logprob_mass_on_ten__scores_one_async(monkeypatch):
+    bad = {}
     for lp in _LOGPROB_SWEEP[:100]:
         content, entries = _score_reply([("10", lp)])
         metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        try:
+            value = (await metric.ascore("any input")).value
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
 
-        _assert_rounded_perfect_score((await metric.ascore("any input")).value)
+    assert bad == {}
 
 
 def test_parser__weighted_score_above_ten__raises(monkeypatch):
     # Only rounding is let through: a weighted mean that is really above 10 is
-    # still rejected.
+    # still rejected. No reply can produce one, since off-scale tokens are
+    # rejected before weighting, so the weighted sums are stubbed to reach
+    # this branch.
     monkeypatch.setattr(
         parser, "_weighted_score_sums", lambda entries, indices: (1.0, 10.5, "10")
     )
