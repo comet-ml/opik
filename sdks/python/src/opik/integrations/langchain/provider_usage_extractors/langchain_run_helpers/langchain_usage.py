@@ -76,9 +76,15 @@ class LangChainUsage(pydantic.BaseModel):
         )
 
     def map_to_google_gemini_usage(self) -> Dict[str, Any]:
+        thoughts = (
+            self.output_token_details.reasoning
+            if self.output_token_details is not None
+            else None
+        )
         google_usage: Dict[str, Any] = {
             "prompt_token_count": self.input_tokens,
-            "candidates_token_count": self.output_tokens,
+            # LangChain's output_tokens already includes the thoughts.
+            "candidates_token_count": self.output_tokens - (thoughts or 0),
             "total_token_count": self.total_tokens,
         }
         if self.input_token_details is not None:
@@ -87,7 +93,7 @@ class LangChainUsage(pydantic.BaseModel):
             )
 
         if self.output_token_details is not None:
-            google_usage["thoughts_token_count"] = self.output_token_details.reasoning
+            google_usage["thoughts_token_count"] = thoughts
 
         return google_usage
 
