@@ -1,8 +1,15 @@
 package com.comet.opik.domain.template;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.comet.opik.TestConfigUtils;
 import com.comet.opik.infrastructure.TemplateConfig;
+import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,15 +18,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 @DisplayName("MustacheParser Test")
 class MustacheParserTest {
@@ -380,6 +390,52 @@ class MustacheParserTest {
                     .isExactlyInstanceOf(IllegalArgumentException.class)
                     .hasMessage("Invalid Mustache template");
             assertThat(mustacheParser.extractVariables(template)).isEmpty();
+        }
+    }
+
+    @Nested
+    class FailureReporting {
+
+        private Logger logger;
+        private ListAppender<ILoggingEvent> appender;
+
+        @BeforeEach
+        void attachAppender() {
+            logger = (Logger) LoggerFactory.getLogger(MustacheParser.class);
+            appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+        }
+
+        @AfterEach
+        void detachAppender() {
+            logger.detachAppender(appender);
+        }
+
+        static Stream<Arguments> invalidTemplates() {
+            return Stream.of(
+                    Arguments.of("Hello {{> %s}}", "MustacheNotFoundException"),
+                    Arguments.of("Hello {{#a}} {{/%s}}", "MustacheException"));
+        }
+
+        @ParameterizedTest
+        @MethodSource("invalidTemplates")
+        void shouldKeepTemplateTextOutOfLogsAndErrors(String templateFormat, String expectedErrorType) {
+            var marker = "marker-%s".formatted(UUID.randomUUID());
+            var template = templateFormat.formatted(marker);
+
+            var thrown = catchThrowable(() -> render(template, Map.of()));
+            mustacheParser.extractVariables(template);
+
+            assertThat(thrown).isInstanceOf(IllegalArgumentException.class).hasMessage("Invalid Mustache template");
+            assertThat(ExceptionUtils.getStackTrace(thrown)).doesNotContain(marker);
+            assertThat(ErrorMetricsResolver.errorType(thrown)).isEqualTo(expectedErrorType);
+            assertThat(appender.list).isNotEmpty().allSatisfy(event -> {
+                assertThat(event.getFormattedMessage()).doesNotContain(marker)
+                        .endsWith("error type '%s'".formatted(expectedErrorType));
+                assertThat(event.getThrowableProxy()).isNotNull();
+                assertThat(ThrowableProxyUtil.asString(event.getThrowableProxy())).doesNotContain(marker);
+            });
         }
     }
 
