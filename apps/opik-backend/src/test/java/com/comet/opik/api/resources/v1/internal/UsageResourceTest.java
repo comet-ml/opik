@@ -168,12 +168,15 @@ class UsageResourceTest {
     @Test
     @DisplayName("Installation id: not found until one is stored, then the stored one")
     void getInstallationId(UsageReportService usageReportService) {
-        try (var response = usageResourceClient.callGetInstallationId()) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
-        }
-
-        var installationId = UUID.randomUUID().toString();
-        usageReportService.saveAnonymousId(installationId);
+        // The MySQL container is shared, so another test class may have stored the id already.
+        var installationId = usageReportService.getAnonymousId().orElseGet(() -> {
+            try (var response = usageResourceClient.callGetInstallationId()) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+            var newId = UUID.randomUUID().toString();
+            usageReportService.saveAnonymousId(newId);
+            return newId;
+        });
 
         assertThat(usageResourceClient.getInstallationId().installationId()).isEqualTo(installationId);
     }
