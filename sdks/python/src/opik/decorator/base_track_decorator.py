@@ -371,9 +371,9 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
-            if func_exception is None and should_process_span_data:
+            if func_exception is None:
                 tracked_generator = self._track_returned_generator(
-                    result, track_options
+                    result, track_options, should_process_span_data
                 )
                 if tracked_generator is not None:
                     return tracked_generator
@@ -433,9 +433,9 @@ class BaseTrackDecorator(abc.ABC):
             if stream_or_stream_manager is not None:
                 return stream_or_stream_manager
 
-            if func_exception is None and should_process_span_data:
+            if func_exception is None:
                 tracked_generator = self._track_returned_generator(
-                    result, track_options
+                    result, track_options, should_process_span_data
                 )
                 if tracked_generator is not None:
                     return tracked_generator
@@ -454,11 +454,11 @@ class BaseTrackDecorator(abc.ABC):
         wrapper.opik_tracked = True  # type: ignore
         return wrapper
 
-
     def _track_returned_generator(
         self,
         result: Any,
         track_options: arguments_helpers.TrackOptions,
+        should_process_span_data: bool = True,
     ) -> Optional[Any]:
         """
         Hand the span started for this call to a generator the function returned.
@@ -472,19 +472,41 @@ class BaseTrackDecorator(abc.ABC):
         if not inspect.isgenerator(result) and not inspect.isasyncgen(result):
             return None
 
-        span_data, trace_data = pop_end_candidates()
+        span_data: Optional[span.SpanData]
+        if should_process_span_data:
+            span_data, trace_data = pop_end_candidates()
+        else:
+            # Top-level call with create_duplicate_root_span=False: only the trace is
+            # on the context, the root span was never added and must not be logged.
+            # The generator ends the trace when it finishes, without a span.
+            span_data = None
+            trace_data = pop_end_candidate_trace_data()
+            if trace_data is None:
+                # Nothing of this call is owned here; end it as a regular call.
+                return None
         # start_span_arguments are unused after attach_started_span; rebuild from
         # the live span so SyncTrackedGenerator's required constructor stays intact.
-        start_span_arguments = arguments_helpers.StartSpanParameters(
-            type=span_data.type,
-            name=span_data.name,
-            tags=span_data.tags,
-            metadata=span_data.metadata,
-            input=span_data.input,
-            project_name=span_data.project_name,
-            model=span_data.model,
-            provider=span_data.provider,
-        )
+        if span_data is not None:
+            start_span_arguments = arguments_helpers.StartSpanParameters(
+                type=span_data.type,
+                name=span_data.name,
+                tags=span_data.tags,
+                metadata=span_data.metadata,
+                input=span_data.input,
+                project_name=span_data.project_name,
+                model=span_data.model,
+                provider=span_data.provider,
+            )
+        else:
+            assert trace_data is not None
+            start_span_arguments = arguments_helpers.StartSpanParameters(
+                type=track_options.type,
+                name=trace_data.name,
+                tags=trace_data.tags,
+                metadata=trace_data.metadata,
+                input=trace_data.input,
+                project_name=trace_data.project_name,
+            )
         if inspect.isgenerator(result):
             tracked: generator_wrappers.BaseTrackedGenerator = (
                 generator_wrappers.SyncTrackedGenerator(
@@ -503,7 +525,10 @@ class BaseTrackDecorator(abc.ABC):
                 track_options=track_options,
                 finally_callback=self._after_call,
             )
-        tracked.attach_started_span(span_data, trace_data)
+        if span_data is None:
+            tracked.attach_started_trace(trace_data)
+        else:
+            tracked.attach_started_span(span_data, trace_data)
         return tracked
 
     def _before_call(
@@ -562,6 +587,7 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData] = None,
         flush: bool = False,
         should_process_span_data: bool = True,
+        generator_finished: bool = False,
     ) -> None:
         try:
             self.__after_call_unsafe(
@@ -572,6 +598,7 @@ class BaseTrackDecorator(abc.ABC):
                 generators_trace_to_end=generators_trace_to_end,
                 flush=flush,
                 should_process_span_data=should_process_span_data,
+                generator_finished=generator_finished,
             )
         except Exception as exception:
             LOGGER.error(
@@ -590,9 +617,18 @@ class BaseTrackDecorator(abc.ABC):
         generators_trace_to_end: Optional[trace.TraceData],
         flush: bool,
         should_process_span_data: bool,
+        generator_finished: bool = False,
     ) -> None:
         span_data_to_end: Optional[span.SpanData] = None
-        if generators_span_to_end is None:
+        if generator_finished:
+            # A generator that owns only its trace (top-level call with
+            # create_duplicate_root_span=False) hands over no span.
+            span_data_to_end, trace_data_to_end = (
+                generators_span_to_end,
+                generators_trace_to_end,
+            )
+            should_process_span_data = span_data_to_end is not None
+        elif generators_span_to_end is None:
             if should_process_span_data:
                 # the span data must be present in the context stack, otherwise something is wrong
                 span_data_to_end, trace_data_to_end = pop_end_candidates()

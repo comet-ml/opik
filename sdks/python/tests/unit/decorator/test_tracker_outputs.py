@@ -871,7 +871,7 @@ def test_track__async_generator_function_behind_functools_wraps_decorator__span_
     )
 
 
-def test_track__contextmanager_still_tracked_as_regular_call_not_as_generator(
+def test_track__contextmanager__still_tracked_as_regular_call(
     fake_backend,
 ):
     # `@contextmanager` wraps a generator with functools.wraps; call-time detection
@@ -889,6 +889,286 @@ def test_track__contextmanager_still_tracked_as_regular_call_not_as_generator(
     assert len(fake_backend.trace_trees) == 1
     assert fake_backend.trace_trees[0].name == "cm"
     assert fake_backend.trace_trees[0].output == {"output": ANY_BUT_NONE}
+
+
+def _assert_nothing_finalized(fake_backend) -> None:
+    # The span/trace of a returned generator is started (and its start message sent)
+    # when the call returns it, before it is known whether it will be iterated.
+    # Dropping it uniterated must not finalize anything: whatever the start
+    # messages left in the backend has no output and no end time.
+    for trace_tree in fake_backend.trace_trees:
+        assert trace_tree.output is None
+        assert trace_tree.end_time is None
+        for span_tree in trace_tree.spans:
+            assert span_tree.output is None
+            assert span_tree.end_time is None
+    assert len(generator_wrappers._UNFINISHED_GENERATORS) == 0
+    assert context_storage.top_span_data() is None
+    assert context_storage.get_trace_data() is None
+
+
+def _expected_trace_without_root_span(name: str, output: str) -> TraceModel:
+    return TraceModel(
+        id=ANY_BUT_NONE,
+        name=name,
+        input={"x": "generator-input"},
+        output={"output": output},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[],
+        source="sdk",
+    )
+
+
+def test_track__wrapped_generator_without_duplicate_root_span__generator_exhausted__trace_ended_after_iteration(
+    fake_backend,
+):
+    @tracker.track(create_duplicate_root_span=False)
+    @_passthrough
+    def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            yield value
+
+    generator = f("generator-input")
+    assert next(generator) == "yielded-1"
+    # The trace must stay open while the generator is being iterated.
+    tracker.flush_tracker()
+    assert all(t.end_time is None for t in fake_backend.trace_trees)
+
+    assert list(generator) == [" yielded-2", " yielded-3"]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_trace_without_root_span("f", "yielded-1 yielded-2 yielded-3"),
+        fake_backend.trace_trees[0],
+    )
+    assert context_storage.get_trace_data() is None
+
+
+def test_track__wrapped_async_generator_without_duplicate_root_span__generator_exhausted__trace_ended_after_iteration(
+    fake_backend,
+):
+    @tracker.track(create_duplicate_root_span=False)
+    @_passthrough
+    async def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            await asyncio.sleep(0)
+            yield value
+
+    async def consume():
+        generator = f("generator-input")
+        first = await generator.__anext__()
+        tracker.flush_tracker()
+        assert all(t.end_time is None for t in fake_backend.trace_trees)
+        return [first] + [value async for value in generator]
+
+    assert asyncio.run(consume()) == ["yielded-1", " yielded-2", " yielded-3"]
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_trace_without_root_span("f", "yielded-1 yielded-2 yielded-3"),
+        fake_backend.trace_trees[0],
+    )
+    assert context_storage.get_trace_data() is None
+
+
+def test_track__wrapped_generator_without_duplicate_root_span__tracked_function_inside__attached_to_trace(
+    fake_backend,
+):
+    # Without the duplicate root span, spans created while iterating belong to the
+    # trace directly, as they do while a regular call with this option runs.
+    @tracker.track
+    def f_inner():
+        assert opik_context.get_current_span_data().name == "f_inner"
+        return "inner-output"
+
+    @tracker.track(create_duplicate_root_span=False)
+    @_passthrough
+    def f(x):
+        f_inner()
+        yield "yielded-1"
+        f_inner()
+        yield " yielded-2"
+
+    assert list(f("generator-input")) == ["yielded-1", " yielded-2"]
+    tracker.flush_tracker()
+
+    inner_span = SpanModel(
+        id=ANY_BUT_NONE,
+        name="f_inner",
+        input={},
+        output={"output": "inner-output"},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        spans=[],
+        source="sdk",
+    )
+    expected = _expected_trace_without_root_span("f", "yielded-1 yielded-2")
+    expected.spans = [inner_span, inner_span]
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected, fake_backend.trace_trees[0])
+
+
+def test_track__wrapped_generator__never_iterated_and_dropped__nothing_finalized(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    def f(x):
+        yield "yielded-1"
+
+    generator = f("generator-input")
+    del generator
+    gc.collect()
+
+    tracker.flush_tracker()
+
+    _assert_nothing_finalized(fake_backend)
+
+
+def test_track__wrapped_generator__never_iterated_and_closed__nothing_finalized(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    def f(x):
+        yield "yielded-1"
+
+    generator = f("generator-input")
+    generator.close()
+
+    tracker.flush_tracker()
+
+    _assert_nothing_finalized(fake_backend)
+
+
+def test_track__wrapped_async_generator__never_iterated_and_dropped__nothing_finalized(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    async def f(x):
+        yield "yielded-1"
+
+    async def drop():
+        generator = f("generator-input")
+        del generator
+        gc.collect()
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    asyncio.run(drop())
+    tracker.flush_tracker()
+
+    _assert_nothing_finalized(fake_backend)
+
+
+def test_track__wrapped_async_generator__never_iterated_and_closed__nothing_finalized(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    async def f(x):
+        yield "yielded-1"
+
+    async def close():
+        generator = f("generator-input")
+        await generator.aclose()
+
+    asyncio.run(close())
+    tracker.flush_tracker()
+
+    _assert_nothing_finalized(fake_backend)
+
+
+def test_track__wrapped_generator_without_duplicate_root_span__never_iterated_and_dropped__nothing_finalized(
+    fake_backend,
+):
+    @tracker.track(create_duplicate_root_span=False)
+    @_passthrough
+    def f(x):
+        yield "yielded-1"
+
+    generator = f("generator-input")
+    del generator
+    gc.collect()
+
+    tracker.flush_tracker()
+
+    _assert_nothing_finalized(fake_backend)
+
+
+def test_track__wrapped_generator__consumer_stops_early__span_ended_with_what_was_yielded(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            yield value
+
+    generator = f("generator-input")
+    for _ in generator:
+        break
+    del generator
+    gc.collect()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+@pytest.mark.asyncio
+async def test_track__wrapped_async_generator__consumer_stops_early__span_ended_with_what_was_yielded(
+    fake_backend,
+):
+    @tracker.track
+    @_passthrough
+    async def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            yield value
+
+    generator = f("generator-input")
+    async for _ in generator:
+        break
+    del generator
+    gc.collect()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(_expected_generator_trace("yielded-1"), fake_backend.trace_trees[0])
+
+
+def test_track__wrapped_generator_without_duplicate_root_span__consumer_stops_early__trace_ended_with_what_was_yielded(
+    fake_backend,
+):
+    @tracker.track(create_duplicate_root_span=False)
+    @_passthrough
+    def f(x):
+        for value in ["yielded-1", " yielded-2", " yielded-3"]:
+            yield value
+
+    generator = f("generator-input")
+    for _ in generator:
+        break
+    del generator
+    gc.collect()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(
+        _expected_trace_without_root_span("f", "yielded-1"),
+        fake_backend.trace_trees[0],
+    )
 
 
 @pytest.mark.asyncio
