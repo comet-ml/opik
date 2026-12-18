@@ -1,12 +1,15 @@
 package com.comet.opik.infrastructure.otlp;
 
+import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.ReactServiceErrorResponse;
+import com.comet.opik.api.ScoreSource;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
+import com.comet.opik.api.resources.utils.DurationUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
@@ -24,6 +27,7 @@ import com.comet.opik.domain.SpanType;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -41,6 +45,8 @@ import io.grpc.stub.MetadataUtils;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceResponse;
 import io.opentelemetry.proto.collector.trace.v1.TraceServiceGrpc;
+import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
@@ -55,6 +61,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -64,14 +72,18 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static com.comet.opik.api.ReactServiceErrorResponse.NOT_ALLOWED_TO_ACCESS_WORKSPACE;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -211,6 +223,72 @@ class OpenTelemetryGrpcResourceTest {
                 .usingRecursiveComparison()
                 .ignoringFields(TraceAssertions.IGNORED_FIELDS_TRACES)
                 .isEqualTo(expectedTrace);
+    }
+
+    @ParameterizedTest(name = "may annotate: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("stores the GenAI evaluation scores only for a caller that may annotate, and the spans either way")
+    void exportStoresScoresOnlyForCallerThatMayAnnotate(boolean mayAnnotate) {
+        var apiKey = UUID.randomUUID().toString();
+        var workspaceName = UUID.randomUUID().toString();
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, WORKSPACE_ID, USER);
+        if (!mayAnnotate) {
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE.getValue());
+        }
+        var projectName = "project-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(20));
+
+        var root = span();
+        var scoreName = RandomStringUtils.secure().nextAlphanumeric(10);
+        var scoreValue = RandomUtils.secure().randomInt(0, 1_000) / 1_000.0;
+        var evaluation = Span.Event.newBuilder()
+                .setName("gen_ai.evaluation.result")
+                .setTimeUnixNano(root.getEndTimeUnixNano())
+                .addAttributes(KeyValue.newBuilder().setKey("gen_ai.evaluation.name")
+                        .setValue(AnyValue.newBuilder().setStringValue(scoreName)))
+                .addAttributes(KeyValue.newBuilder().setKey("gen_ai.evaluation.score.value")
+                        .setValue(AnyValue.newBuilder().setDoubleValue(scoreValue)))
+                .build();
+        var child = root.toBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setParentSpanId(root.getSpanId())
+                .setSpanId(ByteString.copyFrom(RandomUtils.insecure().randomBytes(8)))
+                .addEvents(evaluation)
+                .build();
+
+        var beforeExport = Instant.now();
+        stub(apiKey, workspaceName, projectName).export(request(List.of(root, child)));
+
+        var rootStartMillis = Duration.ofNanos(root.getStartTimeUnixNano()).toMillis();
+        var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(root.getTraceId().toByteArray(),
+                rootStartMillis);
+        var expectedRoot = withAssertionTimes(expectedSpan(root, opikTraceId, rootStartMillis), beforeExport)
+                .build();
+        var expectedChild = withAssertionTimes(expectedSpan(child, opikTraceId, rootStartMillis), beforeExport)
+                .parentSpanId(expectedRoot.id())
+                .metadata(otelTraceIdMetadata(child)
+                        .put("otel.span_id", HexFormat.of().formatHex(child.getSpanId().toByteArray()))
+                        .set("opentelemetry.events", JsonUtils.valueToTree(List.of(Map.of(
+                                "name", evaluation.getName(),
+                                "time_unix_nano", evaluation.getTimeUnixNano(),
+                                "attributes", Map.of(
+                                        "gen_ai.evaluation.name", scoreName,
+                                        "gen_ai.evaluation.score.value", scoreValue))))))
+                .feedbackScores(mayAnnotate
+                        ? List.of(FeedbackScore.builder()
+                                .name(scoreName)
+                                .value(BigDecimal.valueOf(scoreValue))
+                                .source(ScoreSource.SDK)
+                                .build())
+                        : null)
+                .build();
+        var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, workspaceName, apiKey)
+                .content();
+        // The endpoint returns the highest id first
+        var expectedSpans = Stream.of(expectedRoot, expectedChild)
+                .sorted(Comparator.comparing(com.comet.opik.api.Span::id).reversed())
+                .toList();
+        SpanAssertions.assertSpan(actualSpans, expectedSpans, USER);
     }
 
     @Test
@@ -408,6 +486,14 @@ class OpenTelemetryGrpcResourceTest {
                         .put("otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray())))
                 .environment("")
                 .build();
+    }
+
+    private static com.comet.opik.api.Span.SpanBuilder withAssertionTimes(com.comet.opik.api.Span span,
+            Instant beforeExport) {
+        return span.toBuilder()
+                .createdAt(beforeExport)
+                .lastUpdatedAt(beforeExport)
+                .duration(DurationUtils.getDurationInMillisWithSubMilliPrecision(span.startTime(), span.endTime()));
     }
 
     private static ObjectNode otelTraceIdMetadata(Span otelSpan) {
