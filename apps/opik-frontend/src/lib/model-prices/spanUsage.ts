@@ -499,42 +499,33 @@ const OPENAI_CACHE_WRITES = [
   "cache_creation_tokens",
 ];
 
+const AUDIO_INPUT_FALLBACKS = ["audio.input_tokens", "audio_input_tokens"];
+const AUDIO_OUTPUT_FALLBACKS = ["audio.output_tokens", "audio_output_tokens"];
 const CHAT_AUDIO_INPUT = [
   "prompt_tokens_details.audio_tokens",
-  "audio.input_tokens",
-  "audio_input_tokens",
+  ...AUDIO_INPUT_FALLBACKS,
 ];
 const CHAT_AUDIO_OUTPUT = [
   "completion_tokens_details.audio_tokens",
-  "audio.output_tokens",
-  "audio_output_tokens",
+  ...AUDIO_OUTPUT_FALLBACKS,
 ];
 const RESPONSES_AUDIO_INPUT = [
   "input_tokens_details.audio_tokens",
-  "audio.input_tokens",
-  "audio_input_tokens",
+  ...AUDIO_INPUT_FALLBACKS,
 ];
 const RESPONSES_AUDIO_OUTPUT = [
   "output_tokens_details.audio_tokens",
-  "audio.output_tokens",
-  "audio_output_tokens",
+  ...AUDIO_OUTPUT_FALLBACKS,
 ];
 const OPENINFERENCE_AUDIO_INPUT = [
   "prompt_details.audio",
-  "audio.input_tokens",
-  "audio_input_tokens",
+  ...AUDIO_INPUT_FALLBACKS,
 ];
 const OPENINFERENCE_AUDIO_OUTPUT = [
   "completion_details.audio",
-  "audio.output_tokens",
-  "audio_output_tokens",
+  ...AUDIO_OUTPUT_FALLBACKS,
 ];
-const AUDIO_ONLY = [
-  "audio_input_tokens",
-  "audio_output_tokens",
-  "audio.input_tokens",
-  "audio.output_tokens",
-];
+const AUDIO_ONLY = [...AUDIO_INPUT_FALLBACKS, ...AUDIO_OUTPUT_FALLBACKS];
 
 const chatCompletions = (
   variant: VariantInput,
