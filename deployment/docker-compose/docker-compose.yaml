@@ -510,6 +510,11 @@ services:
       OPIK_MCP_HTTP_PATH: /api/v1/mcp
       OPIK_MCP_PUBLIC_UI_URL: ${OPIK_MCP_PUBLIC_UI_URL:-}
       OPIK_MCP_DEPLOYMENT: oss-hosted
+      # Requests must name one of these hosts and, from a browser, one of these
+      # origins, so a web page cannot reach the server through DNS rebinding. To
+      # open Opik by another address, add it to both.
+      OPIK_MCP_ALLOWED_HOSTS: ${OPIK_MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,[::1]:*}
+      OPIK_MCP_ALLOWED_ORIGINS: ${OPIK_MCP_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://[::1]:*}
       OPIK_MCP_ANALYTICS_SOURCE: ""
       # Follows the backend's anonymous usage statistics switch.
       OPIK_MCP_ANALYTICS_ENABLED: ${OPIK_USAGE_REPORT_ENABLED:-true}

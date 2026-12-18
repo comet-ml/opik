@@ -108,6 +108,8 @@ docker compose -f docker-compose.yaml --profile opik --profile mcp up -d
 | -------- | ------- | ----------- |
 | `OPIK_MCP_VERSION` | the version this file pins | Image tag of `ghcr.io/comet-ml/opik-mcp` |
 | `OPIK_MCP_PULL_POLICY` | `missing` | Docker Compose pull policy for that image |
+| `OPIK_MCP_ALLOWED_HOSTS` | `localhost:*,127.0.0.1:*,[::1]:*` | Hosts the server answers for. Add the address you open Opik at, if it is not localhost |
+| `OPIK_MCP_ALLOWED_ORIGINS` | `http://localhost:*,http://127.0.0.1:*,http://[::1]:*` | Browser origins the server accepts, for the same addresses |
 | `OPIK_MCP_PUBLIC_UI_URL` | empty | Opik UI address for links in answers, when agents reach Opik through an address other than the browser's |
 
 ## Run `docker compose` with building application from latest code

@@ -49,3 +49,23 @@ tests:
       - matchRegex:
           path: data["default.conf.template"]
           pattern: 'proxy_set_header X-Forwarded-Prefix "";'
+
+  - it: refuses MCP telemetry when the backend's usage report is off
+    set:
+      opik-mcp.enabled: true
+      component.backend.env.OPIK_USAGE_REPORT_ENABLED: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'set opik-mcp.env.OPIK_MCP_ANALYTICS_ENABLED to "false"'
+
+  - it: renders when both are off
+    set:
+      opik-mcp.enabled: true
+      component.backend.env.OPIK_USAGE_REPORT_ENABLED: "false"
+      opik-mcp.env.OPIK_MCP_ANALYTICS_ENABLED: "false"
+      opik-mcp.env.OPIK_MCP_SENTRY_ENABLED: "false"
+    documentSelector: *nginx
+    asserts:
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'location = /api/v1/mcp \{'

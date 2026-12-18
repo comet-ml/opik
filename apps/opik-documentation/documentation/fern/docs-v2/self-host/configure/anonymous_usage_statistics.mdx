@@ -64,4 +64,5 @@ The server follows `OPIK_USAGE_REPORT_ENABLED`: with `./opik.sh`, setting it to
 `false` turns off both. In the Helm chart, also set
 `opik-mcp.env.OPIK_MCP_ANALYTICS_ENABLED` and `opik-mcp.env.OPIK_MCP_SENTRY_ENABLED`
 to `"false"`. The second one turns off error reports, which carry the error type
-and stack trace.
+and stack trace. The chart refuses to install when the backend has
+`OPIK_USAGE_REPORT_ENABLED=false` and either of these is still on.

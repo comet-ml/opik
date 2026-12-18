@@ -56,6 +56,15 @@ data:
     {{- end }}
     {{- $mcp := index .Values "opik-mcp" }}
     {{- if and (kindIs "bool" $mcp.enabled) $mcp.enabled }}
+    {{- /* The subchart cannot read the backend's switch, so refuse a mismatch instead. */}}
+    {{- $usageReport := index (.Values.component.backend.env | default dict) "OPIK_USAGE_REPORT_ENABLED" }}
+    {{- if and (not (kindIs "invalid" $usageReport)) (eq (toString $usageReport | lower) "false") }}
+    {{- range $key := list "OPIK_MCP_ANALYTICS_ENABLED" "OPIK_MCP_SENTRY_ENABLED" }}
+    {{- if ne (toString (index ($mcp.env | default dict) $key) | lower) "false" }}
+    {{- fail (printf "component.backend.env.OPIK_USAGE_REPORT_ENABLED is false, so set opik-mcp.env.%s to \"false\" too" $key) }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
     upstream opik-mcp {
       server opik-mcp:8080;
       keepalive 16;
