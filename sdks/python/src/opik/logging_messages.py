@@ -7,6 +7,11 @@ METADATA_KEY_COLLISION_DURING_DEEPMERGE = (
 
 INVALID_USAGE_WILL_NOT_BE_LOGGED = "Provided usage %s will not be logged because it does not follow expected format.\nReason: %s"
 
+FLOAT_USAGE_VALUES_DROPPED = (
+    "Usage values must be integers, so these were not logged: %s. "
+    "Round them to integers before logging. Later dropped values are not reported."
+)
+
 INVALID_FEEDBACK_SCORE_WILL_NOT_BE_LOGGED = "Provided feedback score %s will not be logged because it does not follow expected format.\nReason: %s"
 
 EXCEPTION_RAISED_FROM_TRACKED_FUNCTION = (
