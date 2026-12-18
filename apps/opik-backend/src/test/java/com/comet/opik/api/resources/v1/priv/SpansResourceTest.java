@@ -74,7 +74,6 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.HttpMethod;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -145,8 +144,6 @@ import static com.comet.opik.api.resources.utils.FeedbackScoreAssertionUtils.ass
 import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_LIMIT_EXCEEDED;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NAME_NOT_FOUND_MESSAGE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.domain.SpanService.PARENT_SPAN_IS_MISMATCH;
@@ -266,10 +263,6 @@ class SpansResourceTest {
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, USER);
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     private void createAndAssert(UUID entityId, FeedbackScore score, String workspaceName, String apiKey) {
@@ -728,14 +721,15 @@ class SpansResourceTest {
                     arguments("", false, NO_API_KEY_RESPONSE));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its data readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(okApikey, PRIVATE, 200),
-                    arguments(okApikey, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200));
+                    arguments(okApikey, PRIVATE, true, null),
+                    arguments(okApikey, PUBLIC, true, null),
+                    arguments("", PRIVATE, false, NO_API_KEY_RESPONSE),
+                    arguments("", PUBLIC, false, NO_API_KEY_RESPONSE),
+                    arguments(fakeApikey, PRIVATE, false, UNAUTHORIZED_RESPONSE),
+                    arguments(fakeApikey, PUBLIC, false, UNAUTHORIZED_RESPONSE));
         }
 
         @BeforeEach
@@ -857,9 +851,9 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -867,7 +861,6 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
 
@@ -880,21 +873,22 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = actualResponse.readEntity(Span.SpanPage.class);
                     assertThat(expectedSpans.content()).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnSpanStats(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -902,19 +896,32 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
             spanResourceClient.createSpan(span, okApikey, workspaceName);
 
-            spanResourceClient.getSpansStats(project.name(), null, List.of(), apiKey, workspaceName, Map.of(),
-                    expectedCode);
+            try (var actualResponse = client.target(URL_TEMPLATE.formatted(baseURI))
+                    .path("stats")
+                    .queryParam("project_name", span.projectName())
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
+                }
+            }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnSpanFeedbackScoresNames(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -922,7 +929,6 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
             spanResourceClient.createSpan(span, okApikey, workspaceName);
@@ -934,10 +940,12 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -1034,13 +1042,12 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void search__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
@@ -1057,13 +1064,14 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .post(Entity.json(SpanSearchStreamRequest.builder().projectName(span.projectName()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = spanResourceClient.getStreamedItems(actualResponse);
                     assertThat(expectedSpans).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(span.projectName()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -1096,12 +1104,13 @@ class SpansResourceTest {
                     arguments(fakeSessionToken, false, UUID.randomUUID().toString()));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its data readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
+                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), true),
+                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), true),
+                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), false),
+                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), false));
         }
 
         @BeforeEach
@@ -1224,16 +1233,15 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1248,28 +1256,28 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = actualResponse.readEntity(Span.SpanPage.class);
                     assertThat(expectedSpans.content()).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnSpanStats(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1285,25 +1293,26 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnFeedbackScoresNames(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1319,10 +1328,12 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -1419,16 +1430,15 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void search__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1443,13 +1453,14 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .post(Entity.json(SpanSearchStreamRequest.builder().projectName(span.projectName()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = spanResourceClient.getStreamedItems(actualResponse);
                     assertThat(expectedSpans).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(span.projectName()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
