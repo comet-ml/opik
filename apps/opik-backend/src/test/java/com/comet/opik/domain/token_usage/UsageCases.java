@@ -249,6 +249,14 @@ public final class UsageCases {
                                 "gen_ai.usage.audio.input_tokens", 300, "gen_ai.usage.audio.output_tokens", 40),
                         openAi("openinference").promptTokens(800).audioPromptTokens(300).completionTokens(200)
                                 .audioCompletionTokens(40).build()),
+                new UsageCase("Audio counts with no prompt or completion total", "openai",
+                        usage("audio_input_tokens", 500, "audio_output_tokens", 200),
+                        openAi("audio_only").promptTokens(500).audioPromptTokens(500).completionTokens(200)
+                                .audioCompletionTokens(200).build()),
+                new UsageCase("Chat Completions with audio input and no prompt total", "openai",
+                        usage("audio_input_tokens", 500, "completion_tokens", 100),
+                        openAi("chat_completions").promptTokens(500).audioPromptTokens(500).completionTokens(100)
+                                .build()),
                 new UsageCase("DeepSeek cache hits", "deepseek",
                         usage("prompt_tokens", 12000, "completion_tokens", 500, "total_tokens", 12500,
                                 "prompt_cache_hit_tokens", 10000, "prompt_cache_miss_tokens", 2000),

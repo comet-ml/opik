@@ -24,7 +24,11 @@ final class OpenAiUsageFormat implements UsageFormat {
                     OpenAiUsageFormat::fromResponses),
             new InputVariant("openinference",
                     keys -> keys.hasAny("prompt", "completion"),
-                    OpenAiUsageFormat::fromOpenInference));
+                    OpenAiUsageFormat::fromOpenInference),
+            new InputVariant("audio_only",
+                    keys -> keys.hasAny("audio_input_tokens", "audio_output_tokens", "audio.input_tokens",
+                            "audio.output_tokens"),
+                    OpenAiUsageFormat::fromChatCompletions));
 
     @Override
     public List<InputVariant> inputVariants() {
@@ -53,20 +57,23 @@ final class OpenAiUsageFormat implements UsageFormat {
     private static NativeUsage chatCompletions(VariantInput input, long cachedTokens, long cacheWriteTokens) {
         var keys = input.keys();
         var cacheWrites = CacheWrites.of(keys, cacheWriteTokens);
+        long audioPromptTokens = keys.first("prompt_tokens_details.audio_tokens", "audio.input_tokens",
+                "audio_input_tokens");
+        long audioCompletionTokens = keys.first("completion_tokens_details.audio_tokens", "audio.output_tokens",
+                "audio_output_tokens");
         long promptTokens = input.includingCache(keys.get("prompt_tokens"), cachedTokens + cacheWrites.total(),
-                keys.get("completion_tokens"));
+                keys.get("completion_tokens")) + input.audioOutside("prompt_tokens", audioPromptTokens);
         return builder(input)
                 .promptTokens(promptTokens)
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.first("prompt_tokens_details.audio_tokens", "audio.input_tokens",
-                        "audio_input_tokens"))
-                .completionTokens(keys.get("completion_tokens"))
+                .audioPromptTokens(audioPromptTokens)
+                .completionTokens(keys.get("completion_tokens")
+                        + input.audioOutside("completion_tokens", audioCompletionTokens))
                 .reasoningTokens(keys.first("completion_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.first("completion_tokens_details.audio_tokens", "audio.output_tokens",
-                        "audio_output_tokens"))
+                .audioCompletionTokens(audioCompletionTokens)
                 .totalTokens(keys.get("total_tokens"))
                 .textPromptTokens(keys.find("prompt_tokens_details.text_tokens"))
                 .textCompletionTokens(keys.find("completion_tokens_details.text_tokens"))
@@ -79,20 +86,23 @@ final class OpenAiUsageFormat implements UsageFormat {
                 "cache_read_input_tokens", "cached_tokens");
         var cacheWrites = CacheWrites.of(keys,
                 keys.first("cache_creation.input_tokens", "cache_creation_input_tokens"));
+        long audioPromptTokens = keys.first("input_tokens_details.audio_tokens", "audio.input_tokens",
+                "audio_input_tokens");
+        long audioCompletionTokens = keys.first("output_tokens_details.audio_tokens", "audio.output_tokens",
+                "audio_output_tokens");
         long promptTokens = input.includingCache(keys.get("input_tokens"), cachedTokens + cacheWrites.total(),
-                keys.get("output_tokens"));
+                keys.get("output_tokens")) + input.audioOutside("input_tokens", audioPromptTokens);
         return builder(input)
                 .promptTokens(promptTokens)
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWrites.total())
                 .cacheWrite1hTokens(cacheWrites.oneHour())
-                .audioPromptTokens(keys.first("input_tokens_details.audio_tokens", "audio.input_tokens",
-                        "audio_input_tokens"))
-                .completionTokens(keys.get("output_tokens"))
+                .audioPromptTokens(audioPromptTokens)
+                .completionTokens(
+                        keys.get("output_tokens") + input.audioOutside("output_tokens", audioCompletionTokens))
                 .reasoningTokens(keys.first("output_tokens_details.reasoning_tokens", "reasoning.output_tokens",
                         "reasoning_tokens"))
-                .audioCompletionTokens(keys.first("output_tokens_details.audio_tokens", "audio.output_tokens",
-                        "audio_output_tokens"))
+                .audioCompletionTokens(audioCompletionTokens)
                 // gpt-image-1 reports its image tokens under its own details keys
                 .imagePromptTokens(keys.first("input_tokens_details.image_tokens", "image.input_tokens"))
                 .imageCompletionTokens(keys.first("output_tokens_details.image_tokens", "image.output_tokens"))
@@ -106,17 +116,19 @@ final class OpenAiUsageFormat implements UsageFormat {
         var keys = input.keys();
         long cachedTokens = keys.get("prompt_details.cache_read");
         long cacheWriteTokens = keys.get("prompt_details.cache_write");
+        long audioPromptTokens = keys.first("prompt_details.audio", "audio.input_tokens", "audio_input_tokens");
+        long audioCompletionTokens = keys.first("completion_details.audio", "audio.output_tokens",
+                "audio_output_tokens");
         long promptTokens = input.includingCache(keys.get("prompt"), cachedTokens + cacheWriteTokens,
-                keys.get("completion"));
+                keys.get("completion")) + input.audioOutside("prompt", audioPromptTokens);
         return builder(input)
                 .promptTokens(promptTokens)
                 .cachedTokens(cachedTokens)
                 .cacheWriteTokens(cacheWriteTokens)
-                .audioPromptTokens(keys.first("prompt_details.audio", "audio.input_tokens", "audio_input_tokens"))
-                .completionTokens(keys.get("completion"))
+                .audioPromptTokens(audioPromptTokens)
+                .completionTokens(keys.get("completion") + input.audioOutside("completion", audioCompletionTokens))
                 .reasoningTokens(keys.get("completion_details.reasoning"))
-                .audioCompletionTokens(keys.first("completion_details.audio", "audio.output_tokens",
-                        "audio_output_tokens"))
+                .audioCompletionTokens(audioCompletionTokens)
                 .totalTokens(keys.get("total"))
                 .build();
     }

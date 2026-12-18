@@ -27,7 +27,18 @@ class ModelPriceResolverTest {
                 Arguments.of("gpt-5.2-2025-12-17", "openai", "gpt-5.2", "openai", NameForm.DATE_STRIPPED),
                 Arguments.of("anthropic.claude-opus-4-6-v1:0", "bedrock", "anthropic.claude-opus-4-6-v1",
                         "bedrock_converse", NameForm.VERSION_STRIPPED),
-                Arguments.of("perplexity/sonar", "openrouter", "sonar", "perplexity", NameForm.EXACT),
+                Arguments.of("perplexity/sonar", "openrouter", "perplexity/sonar", "openrouter", NameForm.EXACT),
+                Arguments.of("perplexity/sonar", "custom-llm", "sonar", "perplexity", NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-chat", "openrouter", "deepseek/deepseek-chat", "openrouter",
+                        NameForm.EXACT),
+                Arguments.of("openrouter/deepseek/deepseek-chat", "openrouter", "deepseek/deepseek-chat",
+                        "openrouter", NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-chat", "deepseek", "deepseek-chat", "deepseek", NameForm.EXACT),
+                Arguments.of("deepseek/deepseek-chat", null, "deepseek-chat", "deepseek", NameForm.EXACT),
+                Arguments.of("anthropic/claude-haiku-4.5", "openrouter", "anthropic/claude-haiku-4.5", "openrouter",
+                        NameForm.EXACT),
+                Arguments.of("moonshotai/moonshot-v1-8k", "openrouter", "moonshot-v1-8k", "moonshot",
+                        NameForm.EXACT),
                 Arguments.of("openai/gpt-5-mini", null, "gpt-5-mini", "openai", NameForm.EXACT));
     }
 
@@ -230,6 +241,28 @@ class ModelPriceResolverTest {
         assertThat(ModelPriceResolver.resolve("other/%s".formatted(model), "openrouter", layers(row))).isEmpty();
         assertThat(ModelPriceResolver.resolve(model, "openrouter", layers(row))).isEmpty();
         assertThat(ModelPriceResolver.resolve("acme/%s".formatted(model), "together_ai", layers(row))).isEmpty();
+    }
+
+    @Test
+    void resolveKeepsOrganizationRowsAheadOfTheGatewaysOwnBuiltInPrice() {
+        var providerRow = fixed("deepseek/deepseek-chat", "openrouter", "1.00");
+        var anyProviderRow = fixed("deepseek/deepseek-chat", CustomModelPrice.ANY_PROVIDER, "9.00");
+        var gatewayEntry = ModelPriceTable.get("deepseek/deepseek-chat", "openrouter");
+
+        var providerMatch = ModelPriceResolver.resolve("deepseek/deepseek-chat", "openrouter",
+                layers(anyProviderRow, providerRow)).orElseThrow();
+        var anyProviderMatch = ModelPriceResolver.resolve("deepseek/deepseek-chat", "openrouter",
+                layers(anyProviderRow)).orElseThrow();
+        var builtInMatch = ModelPriceResolver.resolve("deepseek/deepseek-chat", "openrouter",
+                layers(fixed("deepseek/deepseek-chat", "deepseek", "5.00"))).orElseThrow();
+
+        assertThat(providerMatch.customRow()).isEqualTo(providerRow);
+        assertThat(providerMatch.price().inputPrice()).isEqualByComparingTo("0.000001");
+        assertThat(providerMatch.builtIn()).isEqualTo(gatewayEntry);
+        assertThat(anyProviderMatch.customRow()).isEqualTo(anyProviderRow);
+        assertThat(anyProviderMatch.price().inputPrice()).isEqualByComparingTo("0.000009");
+        assertThat(builtInMatch.customRow()).isNull();
+        assertThat(builtInMatch.builtIn()).isEqualTo(gatewayEntry);
     }
 
     @Test

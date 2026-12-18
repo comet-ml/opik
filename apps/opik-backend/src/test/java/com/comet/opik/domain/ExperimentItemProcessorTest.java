@@ -20,6 +20,7 @@ import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.SystemMessage;
+import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
 import dev.langchain4j.model.openai.internal.shared.Usage;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -367,6 +368,35 @@ class ExperimentItemProcessorTest {
             assertThat(usage).containsEntry("prompt_tokens", 10);
             assertThat(usage).containsEntry("completion_tokens", 20);
             assertThat(usage).containsEntry("total_tokens", 30);
+        }
+
+        @Test
+        void processCreatesSpanWithReasoningTokens() {
+            var prompt = buildPrompt("gpt-4", "user", "Hello");
+            var datasetItem = buildDatasetItem(UUID.randomUUID(), Map.of());
+            var llmResponse = ChatCompletionResponse.builder()
+                    .choices(List.of(ChatCompletionChoice.builder()
+                            .message(AssistantMessage.builder().content("response").build())
+                            .build()))
+                    .usage(Usage.builder()
+                            .promptTokens(28)
+                            .completionTokens(600)
+                            .totalTokens(628)
+                            .completionTokensDetails(CompletionTokensDetails.builder().reasoningTokens(543).build())
+                            .build())
+                    .build();
+
+            stubCommonMocks();
+            when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
+                    .thenReturn(llmResponse);
+
+            processor.process(buildMessage(prompt, datasetItem, UUID.randomUUID(), UUID.randomUUID(), null,
+                    PROJECT_NAME, WORKSPACE_ID, USER_NAME)).block();
+
+            var captor = ArgumentCaptor.forClass(Span.class);
+            verify(spanService).create(captor.capture());
+            assertThat(captor.getValue().usage()).isEqualTo(Map.of("prompt_tokens", 28, "completion_tokens", 600,
+                    "total_tokens", 628, "completion_tokens_details.reasoning_tokens", 543));
         }
 
         @Test

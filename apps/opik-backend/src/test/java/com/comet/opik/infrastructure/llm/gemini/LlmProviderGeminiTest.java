@@ -6,6 +6,7 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.domain.llm.ProviderErrorMessageValidator;
 import com.comet.opik.infrastructure.llm.GeminiMaxOutputTokens;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
+import com.comet.opik.infrastructure.llm.LlmProviderLangChainMapper;
 import com.comet.opik.infrastructure.llm.LlmTestClients;
 import com.comet.opik.infrastructure.llm.StreamingResponseLogger;
 import com.comet.opik.utils.JsonUtils;
@@ -17,6 +18,8 @@ import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
+import dev.langchain4j.model.openai.internal.shared.CompletionTokensDetails;
+import dev.langchain4j.model.openai.internal.shared.Usage;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -155,6 +158,63 @@ class LlmProviderGeminiTest {
         assertThat(outcome.errors()).isEmpty();
         assertThat(outcome.content()).isEqualTo("Hello");
         assertThat(outcome.lastChoice().finishReason()).isEqualTo("stop");
+    }
+
+    private static String answerWithUsage(Map<String, Integer> usageMetadata) {
+        return JsonUtils.writeValueAsString(Map.of(
+                "candidates", List.of(Map.of(
+                        "content", Map.of("role", "model", "parts", List.of(Map.of("text", "Hello"))),
+                        "finishReason", "STOP")),
+                "usageMetadata", usageMetadata));
+    }
+
+    // Gemini's total is prompt + candidates + thoughts, where OpenAI's completion includes the reasoning.
+    private static Stream<Arguments> usageCases() {
+        return Stream.of(
+                Arguments.of("with thoughts",
+                        Map.of("promptTokenCount", 28, "candidatesTokenCount", 57, "thoughtsTokenCount", 543,
+                                "totalTokenCount", 628),
+                        Usage.builder().promptTokens(28).completionTokens(600).totalTokens(628)
+                                .completionTokensDetails(CompletionTokensDetails.builder().reasoningTokens(543).build())
+                                .build()),
+                Arguments.of("without thoughts",
+                        Map.of("promptTokenCount", 3, "candidatesTokenCount", 1, "totalTokenCount", 4),
+                        Usage.builder().promptTokens(3).completionTokens(1).totalTokens(4).build()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("usageCases")
+    @DisplayName("a reply reports its thinking inside the completion, as OpenAI counts it")
+    void replyCountsThinkingInTheCompletion(String name, Map<String, Integer> usageMetadata, Usage expected) {
+        wireMock.server().stubFor(post(urlPathMatching(".*:generateContent"))
+                .willReturn(aResponse().withHeader("Content-Type", "application/json")
+                        .withBody(answerWithUsage(usageMetadata))));
+        var model = GoogleAiGeminiChatModel.builder()
+                .baseUrl("http://localhost:%d/v1beta".formatted(wireMock.server().port()))
+                .apiKey("test-api-key")
+                .httpClientBuilder(LlmTestClients.LLM_HTTP_CLIENT_BUILDERS.builder())
+                .modelName(MODEL)
+                .maxRetries(0)
+                .build();
+        var request = request(null, null, null);
+
+        var response = LlmProviderLangChainMapper.INSTANCE.toChatCompletionResponse(request,
+                model.chat(List.of(UserMessage.from("hello"))));
+
+        assertThat(response.usage()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("usageCases")
+    @DisplayName("a stream reports its thinking inside the completion, as OpenAI counts it")
+    void streamCountsThinkingInTheCompletion(String name, Map<String, Integer> usageMetadata, Usage expected)
+            throws Exception {
+        stubStream("data: " + answerWithUsage(usageMetadata) + "\n\n");
+
+        var outcome = stream(request(null, null, null));
+
+        assertThat(outcome.errors()).isEmpty();
+        assertThat(outcome.messages().getLast().usage()).isEqualTo(expected);
     }
 
     private static Stream<Arguments> finishReasonCases() {

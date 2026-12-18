@@ -44,6 +44,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -283,12 +285,13 @@ class ModelPricesResourceCustomRatesTest {
         assertThat(resolution.unitLines()).containsExactly(webSearchesLine(2_500, "25"));
     }
 
-    @Test
-    void usageKeyInAnotherLetterCaseIsBilledAndExplained() {
+    @ParameterizedTest
+    @ValueSource(strings = {"Web_Search_Requests", "webSearchRequests", "web-search-requests"})
+    void usageKeyInAnotherSpellingIsBilledAndExplained(String usageKey) {
         String model = randomModel();
         replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
 
-        var resolution = resolve(model, Map.of("prompt_tokens", 1_000_000, "Web_Search_Requests", 2_500));
+        var resolution = resolve(model, Map.of("prompt_tokens", 1_000_000, usageKey, 2_500));
 
         assertThat(resolution.cost()).isEqualTo("26");
         assertThat(resolution.unitLines()).containsExactly(webSearchesLine(2_500, "25"));

@@ -252,6 +252,62 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
       ),
       10.5,
     ],
+    [
+      "audio input with no other count bills as input without a rate of its own",
+      "openai",
+      NO_CACHE_PRICES,
+      usage("audio_input_tokens", 500),
+      5,
+    ],
+    [
+      "audio input above the prompt bills on top of it",
+      "openai",
+      NO_CACHE_PRICES,
+      usage(
+        "prompt_tokens",
+        200,
+        "audio_input_tokens",
+        500,
+        "completion_tokens",
+        100,
+      ),
+      9,
+    ],
+    [
+      "audio output above the completion bills on top of it",
+      "openai",
+      NO_CACHE_PRICES,
+      usage(
+        "prompt_tokens",
+        1000,
+        "completion_tokens",
+        100,
+        "audio_output_tokens",
+        300,
+      ),
+      18,
+    ],
+    [
+      "audio output with no other count bills as output without a rate of its own",
+      "openai",
+      NO_CACHE_PRICES,
+      usage("audio_output_tokens", 200),
+      4,
+    ],
+    [
+      "audio inside the prompt stays in it",
+      "openai",
+      NO_CACHE_PRICES,
+      usage(
+        "prompt_tokens",
+        1000,
+        "prompt_tokens_details.audio_tokens",
+        1000,
+        "completion_tokens",
+        100,
+      ),
+      12,
+    ],
   ])("OpenAI: %s", (_name, provider, resolution, spanUsage, expected) => {
     expect(costOf(resolution, provider, spanUsage)).toBeCloseTo(expected, 10);
   });
@@ -536,6 +592,40 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
 });
 
 describe("readSpanUsage", () => {
+  it("names the audio a count leaves out in the bucket it bills in", () => {
+    expect(
+      readSpanUsage(
+        usage(
+          "prompt_tokens",
+          200,
+          "audio_input_tokens",
+          500,
+          "completion_tokens",
+          100,
+          "completion_tokens_details.audio_tokens",
+          300,
+        ),
+        "openai",
+      ).buckets,
+    ).toEqual([
+      {
+        name: "input",
+        tokens: 700,
+        source: "prompt_tokens + audio_input_tokens",
+      },
+      { name: "cache_read", tokens: 0, source: "" },
+      { name: "cache_write", tokens: 0, source: "" },
+      {
+        name: "output",
+        tokens: 400,
+        source: "completion_tokens + completion_tokens_details.audio_tokens",
+      },
+    ]);
+    expect(
+      readSpanUsage(usage("audio_input_tokens", 500), "openai").buckets[0],
+    ).toEqual({ name: "input", tokens: 500, source: "audio_input_tokens" });
+  });
+
   it("names the keys each bucket came from", () => {
     const reading = readSpanUsage(
       usage(

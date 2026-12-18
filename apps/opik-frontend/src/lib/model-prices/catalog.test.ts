@@ -1224,13 +1224,22 @@ describe("builtInLookup", () => {
       output_price: "0.5",
     };
 
-    it("finds the vendor's built-in price, as the backend prices its spans", () => {
+    it("finds the aggregator's own built-in price over the vendor's, as the backend prices its spans", () => {
       expect(findBuiltIn(aggregatorBuiltIns, row.model, row.provider)).toBe(
-        aggregatorBuiltIns[0],
+        aggregatorBuiltIns[1],
       );
       expect(builtInLookup(aggregatorBuiltIns)(row)).toBe(
+        aggregatorBuiltIns[1],
+      );
+    });
+
+    it("falls back to the vendor's built-in price when the aggregator files none", () => {
+      const vendorOnly = [aggregatorBuiltIns[0]];
+
+      expect(findBuiltIn(vendorOnly, row.model, row.provider)).toBe(
         aggregatorBuiltIns[0],
       );
+      expect(builtInLookup(vendorOnly)(row)).toBe(aggregatorBuiltIns[0]);
     });
 
     it("looks under the vendor only for a row with a provider", () => {
