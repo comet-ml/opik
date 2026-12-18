@@ -102,11 +102,11 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
                     (SELECT groupArray(concat(database, '.', table)) FROM system.row_policies
                         WHERE apply_to_all OR has(apply_to_list, {user:String})), ''),
                     used_row_policies)) AS policy_covered_tables,
-                Settings['%s'] AS workspace_id, Settings['%s'] AS project_id
+                Settings['SQL_workspace_id'] AS workspace_id, Settings['SQL_project_id'] AS project_id
             FROM clusterAllReplicas('{cluster}', system.query_log)
             WHERE event_date >= yesterday() AND event_time >= now() - INTERVAL 15 MINUTE
                 AND initial_query_id = {query_id:String} AND type = 'QueryFinish'
-            """.formatted(SETTING_WORKSPACE_ID, SETTING_PROJECT_ID);
+            """;
 
     private final Client readOnlyClient;
     private final Client extendedReadOnlyClient;
