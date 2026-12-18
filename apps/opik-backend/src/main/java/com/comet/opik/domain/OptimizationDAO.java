@@ -93,6 +93,8 @@ public interface OptimizationDAO {
 
     Mono<Optimization.OptimizationPage> find(int page, int size, @NonNull OptimizationSearchCriteria searchCriteria);
 
+    Mono<Long> count(OptimizationSearchCriteria searchCriteria);
+
     Flux<OptimizationSummary> findOptimizationSummaryByDatasetIds(Set<UUID> datasetIds);
 
     Flux<StalledOptimization> findStalledStudioOptimizations(Duration initializedTimeout, Duration runningTimeout,
@@ -1370,7 +1372,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
     @Override
     public Mono<Optimization.OptimizationPage> find(int page, int size,
             @NonNull OptimizationSearchCriteria searchCriteria) {
-        return getCount(searchCriteria)
+        return count(searchCriteria)
                 .filter(totalCount -> totalCount > 0)
                 .flatMap(totalCount -> hasExperimentsForDirectFilters(searchCriteria)
                         .flatMap(hasExperiments -> find(page, size, totalCount, searchCriteria, hasExperiments)))
@@ -1416,7 +1418,12 @@ class OptimizationDAOImpl implements OptimizationDAO {
                         row.get("most_recent_optimization_at", Instant.class))));
     }
 
-    private Mono<Long> getCount(OptimizationSearchCriteria searchCriteria) {
+    /**
+     * Runs {@link #COUNT} alone: {@link #FIND} scans the traces of the projects in scope to build rows a caller
+     * that only needs the total never reads.
+     */
+    @Override
+    public Mono<Long> count(@NonNull OptimizationSearchCriteria searchCriteria) {
         var template = TemplateUtils.newST(COUNT);
 
         bindTemplateParams(template, searchCriteria);

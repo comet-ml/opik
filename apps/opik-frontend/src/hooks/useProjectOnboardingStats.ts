@@ -72,7 +72,7 @@ export default function useProjectOnboardingStats(
   const { data: optimizationTotal, isFetched: optimizationsFetched } =
     useOnboardingCountQuery(
       OPTIMIZATIONS_KEY,
-      `${PROJECTS_REST_ENDPOINT}${projectId}/optimizations`,
+      `${PROJECTS_REST_ENDPOINT}${projectId}/optimizations/count`,
       enabled,
     );
 
