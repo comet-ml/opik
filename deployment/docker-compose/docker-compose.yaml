@@ -295,6 +295,11 @@ services:
       CORS: ${CORS:-false}
       ATTACHMENTS_STRIP_MIN_SIZE: ${ATTACHMENTS_STRIP_MIN_SIZE:-256000}
       JACKSON_MAX_STRING_LENGTH: ${JACKSON_MAX_STRING_LENGTH:-104857600}
+      # OTLP over gRPC, off by default. The literals keep config.yml's defaults: Compose renders ':-' alone to an empty
+      # value. The port is not published, see the gRPC endpoint section of the OpenTelemetry docs.
+      OTLP_GRPC_ENABLED: ${OTLP_GRPC_ENABLED:-false}
+      OTLP_GRPC_PORT: ${OTLP_GRPC_PORT:-4317}
+      OTLP_GRPC_MAX_CONCURRENT_EXPORTS: ${OTLP_GRPC_MAX_CONCURRENT_EXPORTS:-256}
     ports:
       - "3003" # OpenAPI specification port
     healthcheck:

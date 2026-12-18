@@ -82,6 +82,35 @@ mcpOAuth:
   # opik-backend MCP_OAUTH_ENABLED=true and a path-prefix OPIK_BASE_URL (e.g. https://www.comet.com/opik).
   enabled: false
 
+# OTLP over gRPC trace ingestion (apps/opik-backend config.yml otlpGrpc). Sets the backend's OTLP_GRPC_ENABLED and
+# OTLP_GRPC_PORT, so leave those out of component.backend.env. Traffic goes through the frontend nginx, which logs
+# it like the HTTP API and forwards it over plaintext HTTP/2 to the backend.
+otlpGrpc:
+  # -- Open the OTLP gRPC port on the backend and the frontend, and add it to both Services. Must be a boolean.
+  enabled: false
+  # -- The gRPC port on the backend and on the frontend nginx, and of both Services.
+  port: 4317
+  # -- nginx grpc_read_timeout: how long the frontend waits between two reads from the backend. 1s to 1h.
+  readTimeout: 300s
+  # -- nginx grpc_send_timeout: how long the frontend waits between two writes to the backend. 1s to 1h.
+  sendTimeout: 300s
+  ingress:
+    # -- A separate Ingress for gRPC clients, routed to the frontend's gRPC port. Must be a boolean. ingress-nginx
+    # serves gRPC over TLS only, so set tls.secretName (or let your controller provide a default certificate).
+    enabled: false
+    # -- The default annotations target ingress-nginx; with another controller, set its gRPC annotations instead.
+    ingressClassName: "nginx"
+    # -- Extra annotations. The chart adds nginx.ingress.kubernetes.io/backend-protocol GRPC and a proxy-body-size
+    # equal to component.frontend.clientMaxBodySize; set either key here to override it.
+    annotations: {}
+    # -- Hostnames gRPC clients connect to, e.g. [otlp.opik.example.com].
+    hosts: []
+    tls:
+      # -- TLS hosts; defaults to hosts.
+      hosts: []
+      # -- Secret holding the TLS certificate for the hosts.
+      secretName: ""
+
 
 # -- MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp
 # with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run

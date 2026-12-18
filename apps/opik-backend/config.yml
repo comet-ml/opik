@@ -545,6 +545,36 @@ openTelemetry:
   # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
   insertBackoff: ${OTEL_INSERT_BACKOFF:-100ms}
 
+# OTLP over gRPC trace ingestion: the OpenTelemetry TraceService on its own port, next to the HTTP endpoint
+# /v1/private/otel/v1/traces. Requests authenticate with the same Authorization and Comet-Workspace headers, sent as
+# gRPC metadata. The message size limit is the smaller of jacksonConfig.maxRequestSizeBytes and maxDocumentLength, as
+# for the HTTP endpoint.
+otlpGrpc:
+  # Default: false
+  # Description: Whether to start the OTLP gRPC server. Off by default, so no port opens unless an operator asks for it
+  enabled: ${OTLP_GRPC_ENABLED:-false}
+  # Default: 4317
+  # Description: The port the OTLP gRPC server listens on, the OTLP default for gRPC. 1 to 65535
+  port: ${OTLP_GRPC_PORT:-4317}
+  # Default: 256
+  # Description: Most exports the server processes at once, each on its own virtual thread. A call over the limit is
+  # rejected with UNAVAILABLE before authentication and before its body is read, so the client retries it
+  # later and nothing queues on the server. An admitted call is authenticated from its headers, and one without a valid
+  # key gives its permit back at once. Bounds the heap the bodies take. 1 to 4096
+  maxConcurrentExports: ${OTLP_GRPC_MAX_CONCURRENT_EXPORTS:-256}
+  # Default: 30s
+  # Description: How long shutdown waits for in-flight exports to finish before it cancels them. 1s to 5m
+  shutdownTimeout: ${OTLP_GRPC_SHUTDOWN_TIMEOUT:-30s}
+  # Default: 5m
+  # Description: How long a client connection lives before the server asks the client to reconnect. Bounds how long a
+  # stalled call holds its permit, together with maxConnectionAgeGrace, and spreads long-lived connections across
+  # backend replicas. The server adds up to 10% jitter. 1s to 24h
+  maxConnectionAge: ${OTLP_GRPC_MAX_CONNECTION_AGE:-5m}
+  # Default: 1m
+  # Description: How long the calls of a connection past maxConnectionAge get to finish before the server closes it and
+  # cancels them, releasing their permits. Matches the HTTP connector's idle timeout. 1s to 5m
+  maxConnectionAgeGrace: ${OTLP_GRPC_MAX_CONNECTION_AGE_GRACE:-1m}
+
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
   # Default: false
@@ -727,9 +757,10 @@ jacksonConfig:
   #   so raising it well above the 100MB default means sizing the heap to match.
   maxStringLength: ${JACKSON_MAX_STRING_LENGTH:-104857600}
   # Default: 536870912 (512MB)
-  # Description: Maximum size of an entire JSON document (the whole decompressed batch). Unlike
-  #   maxStringLength (a single string value), this caps the whole document, catching an oversized
-  #   batch built from many small values. Must stay above maxStringLength.
+  # Description: Maximum size of an entire JSON document or OTLP protobuf body (the whole
+  #   decompressed batch). Unlike maxStringLength (a single string value), this caps the whole
+  #   document, catching an oversized batch built from many small values. Must stay above
+  #   maxStringLength.
   maxDocumentLength: ${JACKSON_MAX_DOCUMENT_LENGTH:-536870912}
   # Default: 536870912 (512MB)
   # Description: Maximum incoming request body size, checked against the Content-Length header and

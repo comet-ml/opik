@@ -576,6 +576,16 @@ Call opik api on http://localhost:5173/api
 | nameOverride | string | `"opik"` |  |
 | nodeSelector | object | `{}` |  |
 | opik-mcp | object | `{"enabled":false,"env":{"OPIK_MCP_ANALYTICS_ENABLED":"true","OPIK_MCP_ANALYTICS_SOURCE":"","OPIK_MCP_AUTH":"none","OPIK_MCP_DEPLOYMENT":"oss-hosted","OPIK_MCP_HTTP_PATH":"/api/v1/mcp","OPIK_MCP_PUBLIC_UI_URL":"","OPIK_MCP_SENTRY_ENABLED":"true","OPIK_URL":"http://opik-backend:8080"},"image":{"tag":"3.0.16"},"resources":{"limits":{"cpu":"1","memory":"512Mi"},"requests":{"cpu":"100m","memory":"256Mi"}},"startupProbe":{"httpGet":{"path":"/health"}}}` | MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run their own OAuth-protected server and keep this off. |
+| otlpGrpc.enabled | bool | `false` | Open the OTLP gRPC port on the backend and the frontend, and add it to both Services. Must be a boolean. |
+| otlpGrpc.ingress.annotations | object | `{}` | Extra annotations. The chart adds nginx.ingress.kubernetes.io/backend-protocol GRPC and a proxy-body-size equal to component.frontend.clientMaxBodySize; set either key here to override it. |
+| otlpGrpc.ingress.enabled | bool | `false` | A separate Ingress for gRPC clients, routed to the frontend's gRPC port. Must be a boolean. ingress-nginx serves gRPC over TLS only, so set tls.secretName (or let your controller provide a default certificate). |
+| otlpGrpc.ingress.hosts | list | `[]` | Hostnames gRPC clients connect to, e.g. [otlp.opik.example.com]. |
+| otlpGrpc.ingress.ingressClassName | string | `"nginx"` | The default annotations target ingress-nginx; with another controller, set its gRPC annotations instead. |
+| otlpGrpc.ingress.tls.hosts | list | `[]` | TLS hosts; defaults to hosts. |
+| otlpGrpc.ingress.tls.secretName | string | `""` | Secret holding the TLS certificate for the hosts. |
+| otlpGrpc.port | int | `4317` | The gRPC port on the backend and on the frontend nginx, and of both Services. |
+| otlpGrpc.readTimeout | string | `"300s"` | nginx grpc_read_timeout: how long the frontend waits between two reads from the backend. 1s to 1h. |
+| otlpGrpc.sendTimeout | string | `"300s"` | nginx grpc_send_timeout: how long the frontend waits between two writes to the backend. 1s to 1h. |
 | partitionMetrics.enabled | bool | `false` |  |
 | partitionMetrics.interval | string | `"5m"` |  |
 | partitionMetrics.lwdTables | string | `"traces,spans"` |  |

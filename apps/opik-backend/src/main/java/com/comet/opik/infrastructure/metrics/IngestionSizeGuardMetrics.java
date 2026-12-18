@@ -49,7 +49,10 @@ public class IngestionSizeGuardMetrics {
     private final LongCounter rejectionCounter;
 
     public IngestionSizeGuardMetrics() {
-        Meter meter = GlobalOpenTelemetry.get().getMeter(METRIC_NAMESPACE);
+        this(GlobalOpenTelemetry.get().getMeter(METRIC_NAMESPACE));
+    }
+
+    IngestionSizeGuardMetrics(Meter meter) {
         this.rejectionCounter = meter
                 .counterBuilder("%s_rejections_total".formatted(METRIC_NAMESPACE))
                 .setDescription("Ingestion requests rejected by a server-side size guard, by component "
