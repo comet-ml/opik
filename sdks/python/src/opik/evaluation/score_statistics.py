@@ -4,7 +4,7 @@ import math
 import numbers
 import statistics
 from collections import defaultdict
-from typing import Any, List, Optional, Dict
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from opik import _logging
 from opik.evaluation import test_result
@@ -33,13 +33,67 @@ class ScoreStatistics:
     # every element of such a result, so a metric may contribute several records
     # under one name to a single trial.
     failed_count: int = 0
+    # 95% confidence interval for ``mean``, clustered by dataset item (None if
+    # fewer than 2 items have a score). Trials of one item share that item's
+    # difficulty, so they are not independent observations: the interval treats
+    # each item, not each score, as one draw from the dataset.
+    ci_low: Optional[float] = None
+    ci_high: Optional[float] = None
+
+
+# Two-sided 95% quantiles of Student's t for 1..30 degrees of freedom.
+_T_975 = (
+    12.7062, 4.3027, 3.1824, 2.7764, 2.5706, 2.4469, 2.3646, 2.3060, 2.2622, 2.2281,
+    2.2010, 2.1788, 2.1604, 2.1448, 2.1314, 2.1199, 2.1098, 2.1009, 2.0930, 2.0860,
+    2.0796, 2.0739, 2.0687, 2.0639, 2.0595, 2.0555, 2.0518, 2.0484, 2.0452, 2.0423,
+)  # fmt: skip
+_Z_975 = 1.959963984540054
+
+
+def t_quantile_975(degrees_of_freedom: int) -> float:
+    """Two-sided 95% quantile of Student's t, without scipy.
+
+    Exact to 4 decimals up to 30 degrees of freedom; beyond that the
+    Cornish-Fisher expansion, within 0.005% of the exact value.
+    """
+    if degrees_of_freedom <= len(_T_975):
+        return _T_975[degrees_of_freedom - 1]
+    z, df = _Z_975, degrees_of_freedom
+    return z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+
+
+def item_clustered_ci(
+    item_values: Iterable[List[float]],
+) -> Optional[Tuple[float, float]]:
+    """95% confidence interval for the mean of all values, clustered by item.
+
+    Uses the cluster-robust standard error of the pooled mean with a t quantile
+    on (items - 1) degrees of freedom. With one value per item this is the usual
+    t interval for a mean; with the same number of values per item it is the t
+    interval over the item means.
+    """
+    clusters = [(math.fsum(values), len(values)) for values in item_values if values]
+    items = len(clusters)
+    if items < 2:
+        return None
+    count = sum(size for _, size in clusters)
+    mean = math.fsum(total for total, _ in clusters) / count
+    variance = (
+        items
+        / (items - 1)
+        * math.fsum((total - size * mean) ** 2 for total, size in clusters)
+        / count**2
+    )
+    half_width = t_quantile_975(items - 1) * math.sqrt(variance)
+    return mean - half_width, mean + half_width
 
 
 def calculate_aggregated_statistics(
     evaluation_results: List[test_result.TestResult],
 ) -> Dict[str, ScoreStatistics]:
     """
-    Calculate mean, max, and min scores for each score name in the evaluation test results.
+    Calculate mean, max, and min scores for each score name in the evaluation test results,
+    with a 95% confidence interval for the mean that is clustered by dataset item.
 
     A score whose metric reported ``scoring_failed`` is not part of the statistics.
     The engine records ``0.0`` for such a score, so averaging it in would present a
@@ -66,6 +120,9 @@ def calculate_aggregated_statistics(
 
     # Group scores by name across all trials
     scores_by_name = defaultdict(list)
+    scores_by_name_and_item: Dict[str, Dict[str, List[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     failed_by_name: Dict[str, int] = defaultdict(int)
 
     for test_result_ in evaluation_results:
@@ -78,6 +135,9 @@ def calculate_aggregated_statistics(
             # `statistics` can't mix numpy scalars with floats.
             if is_valid_score_value(score_result.value):
                 scores_by_name[score_result.name].append(float(score_result.value))
+                scores_by_name_and_item[score_result.name][
+                    test_result_.test_case.dataset_item_id
+                ].append(float(score_result.value))
 
     if failed_by_name:
         _logging.log_once_at_level(logging.WARNING, FAILED_SCORES_MESSAGE, LOGGER)
@@ -87,6 +147,7 @@ def calculate_aggregated_statistics(
     for score_name, values in scores_by_name.items():
         if values:
             std = statistics.stdev(values) if len(values) >= 2 else None
+            ci = item_clustered_ci(scores_by_name_and_item[score_name].values())
 
             aggregated_scores[score_name] = ScoreStatistics(
                 mean=statistics.mean(values),
@@ -95,6 +156,8 @@ def calculate_aggregated_statistics(
                 values=values.copy(),  # Store the actual values used
                 std=std,
                 failed_count=failed_by_name.get(score_name, 0),
+                ci_low=ci[0] if ci is not None else None,
+                ci_high=ci[1] if ci is not None else None,
             )
 
     return aggregated_scores

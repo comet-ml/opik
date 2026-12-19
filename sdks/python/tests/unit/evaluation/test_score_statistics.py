@@ -336,3 +336,103 @@ def test_a_metric_whose_every_score_is_nan_has_no_average_in_any_view(
     level, message = logger.log.call_args[0]
     assert level == logging.WARNING
     assert message == score_statistics.FAILED_SCORES_MESSAGE
+
+
+def _trials(values_by_item) -> List[test_result.TestResult]:
+    return [
+        _result(item_id, trial_id, [_score("accuracy", value)])
+        for item_id, values in values_by_item.items()
+        for trial_id, value in enumerate(values)
+    ]
+
+
+def test_the_confidence_interval_counts_items_not_trials():
+    # Three items, three trials each. Trials of one item agree with each other,
+    # so the 9 scores carry about as much information as 3 item means.
+    results = _trials({"a": [1, 1, 1], "b": [0, 0, 0], "c": [1, 1, 0]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    # The t interval over the item means 1, 0 and 2/3, with 2 degrees of freedom.
+    item_means = [1.0, 0.0, 2 / 3]
+    mean = sum(item_means) / 3
+    sd = np.std(item_means, ddof=1)
+    half_width = 4.3027 * sd / np.sqrt(3)
+    assert stats.mean == pytest.approx(mean)
+    assert stats.ci_low == pytest.approx(mean - half_width)
+    assert stats.ci_high == pytest.approx(mean + half_width)
+    # Treating the 9 scores as independent would claim a much narrower interval.
+    naive_half_width = 2.3060 * stats.std / np.sqrt(9)
+    assert stats.ci_high - stats.ci_low > 2 * naive_half_width
+
+
+def test_with_one_trial_the_confidence_interval_is_the_usual_t_interval():
+    values = [0.2, 0.9, 0.4, 0.7, 0.5]
+    results = _trials({f"item-{i}": [value] for i, value in enumerate(values)})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    half_width = 2.7764 * np.std(values, ddof=1) / np.sqrt(5)
+    assert stats.ci_low == pytest.approx(np.mean(values) - half_width)
+    assert stats.ci_high == pytest.approx(np.mean(values) + half_width)
+
+
+def test_the_confidence_interval_is_centred_on_the_reported_mean_with_unequal_trials():
+    # A failed trial leaves item "b" with fewer scores; the interval stays
+    # centred on the pooled mean that is reported.
+    results = _trials({"a": [1, 1, 0], "b": [0], "c": [1, 0, 1], "d": [1, 1, 1]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    assert stats.ci_low is not None and stats.ci_high is not None
+    assert (stats.ci_low + stats.ci_high) / 2 == pytest.approx(stats.mean)
+
+
+def test_one_item_has_no_confidence_interval():
+    results = _trials({"a": [1, 0, 1]})
+
+    stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
+
+    assert stats.ci_low is None
+    assert stats.ci_high is None
+
+
+@pytest.mark.parametrize(
+    "degrees_of_freedom, expected",
+    # scipy.stats.t.ppf(0.975, df)
+    [
+        (1, 12.7062),
+        (5, 2.5706),
+        (30, 2.0423),
+        (31, 2.0395),
+        (60, 2.0003),
+        (1000, 1.9623),
+    ],
+)
+def test_t_quantile(degrees_of_freedom, expected):
+    assert score_statistics.t_quantile_975(degrees_of_freedom) == pytest.approx(
+        expected, abs=1e-4
+    )
+
+
+def test_the_console_table_shows_the_confidence_interval(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    eval_result = evaluation_result.EvaluationResult(
+        experiment_id="exp1",
+        dataset_id="dataset1",
+        experiment_name="experiment",
+        test_results=_trials({"a": [1, 1], "b": [0, 0], "c": [1, 0]}),
+        experiment_url="http://test.comet.com",
+        trial_count=2,
+    )
+    output = io.StringIO()
+    console = report.console.Console(file=output, width=200)
+    monkeypatch.setattr(report.console, "Console", lambda: console)
+
+    report.display_evaluation_scores_statistics("dataset", eval_result)
+
+    rendered = output.getvalue()
+    assert "95% CI" in rendered
+    stats = eval_result.aggregate_evaluation_scores().aggregated_scores["accuracy"]
+    assert f"[{stats.ci_low:.4f}, {stats.ci_high:.4f}]" in rendered

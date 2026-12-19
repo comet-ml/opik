@@ -164,17 +164,24 @@ def display_evaluation_scores_statistics(
     stats_table.add_column("Min", justify="right", style="yellow")
     stats_table.add_column("Max", justify="right", style="yellow")
     stats_table.add_column("Std", justify="right", style="magenta")
+    stats_table.add_column("95% CI", justify="right", style="green")
     stats_table.add_column("Failed", justify="right", style="red")
 
     # Add rows for each metric
     for name, stats in aggregated_view.aggregated_scores.items():
         std_value = f"{stats.std:.4f}" if stats.std is not None else "N/A"
+        ci_value = (
+            f"[{stats.ci_low:.4f}, {stats.ci_high:.4f}]"
+            if stats.ci_low is not None and stats.ci_high is not None
+            else "N/A"
+        )
         stats_table.add_row(
             name,
             f"{stats.mean:.4f}",
             f"{stats.min:.4f}",
             f"{stats.max:.4f}",
             std_value,
+            ci_value,
             str(stats.failed_count),
         )
 

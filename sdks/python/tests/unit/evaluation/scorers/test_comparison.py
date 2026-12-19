@@ -262,3 +262,20 @@ def test_versus_baseline__baseline_of_another_type__raises_naming_test_results(
 ):
     with pytest.raises(ValueError, match=r"EvaluationResult .* or its \.test_results"):
         comparison.versus_baseline(metric_name="quality", baseline=baseline)
+
+
+def test_versus_baseline__confidence_interval_of_the_mean_change():
+    # Changes of +1, +2, 0, +1 over 4 items: mean 1, sample SD sqrt(2/3).
+    scores = _compare(_results([1, 1, 1, 1]), _results([2, 3, 1, 2]))
+
+    metadata = scores[DIFFERENCE].metadata
+    half_width = 3.1824 * (2 / 3) ** 0.5 / 4**0.5
+    assert metadata["ci_low"] == pytest.approx(1 - half_width)
+    assert metadata["ci_high"] == pytest.approx(1 + half_width)
+
+
+def test_versus_baseline__one_item__no_confidence_interval():
+    scores = _compare(_results([0]), _results([1]))
+
+    assert "ci_low" not in scores[DIFFERENCE].metadata
+    assert "ci_high" not in scores[DIFFERENCE].metadata
