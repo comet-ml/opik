@@ -5996,11 +5996,16 @@ class DatasetsResourceTest {
             }
         }
 
+        private enum SpecialCharDeleteField {
+            DATA,
+            TAGS
+        }
+
         @ParameterizedTest
         @MethodSource("specialCharacterDeleteFilterCases")
         @DisplayName("Success: delete by filter does not URL-decode filter values")
         void deleteDatasetItems__whenFilterValueHasSpecialCharacters__thenDeletesOnlyTarget(
-                DatasetItemField field, String targetValue, String decoyValue) {
+                SpecialCharDeleteField field, String targetValue, String decoyValue) {
             var key = RandomStringUtils.secure().nextAlphabetic(8);
             var targetItem = buildItemForSpecialCharFilter(field, key, targetValue);
             var decoyItem = buildItemForSpecialCharFilter(field, key, decoyValue);
@@ -6017,7 +6022,6 @@ class DatasetsResourceTest {
             var filter = switch (field) {
                 case DATA -> new DatasetItemFilter(DatasetItemField.DATA, Operator.EQUAL, key, targetValue);
                 case TAGS -> new DatasetItemFilter(DatasetItemField.TAGS, Operator.CONTAINS, null, targetValue);
-                default -> throw new IllegalArgumentException("Unexpected field: " + field);
             };
 
             var deleteRequest = DatasetItemsDelete.builder()
@@ -6041,17 +6045,16 @@ class DatasetsResourceTest {
             assertDatasetItemsInAnyOrder(remaining.content(), storedDecoy);
         }
 
-        private DatasetItem buildItemForSpecialCharFilter(DatasetItemField field, String key, String value) {
+        private DatasetItem buildItemForSpecialCharFilter(SpecialCharDeleteField field, String key, String value) {
             var builder = DatasetResourceClient.buildDatasetItem(factory).toBuilder();
             return switch (field) {
                 case DATA -> builder.data(Map.of(key, TextNode.valueOf(value))).build();
                 case TAGS -> builder.tags(Set.of(value)).build();
-                default -> throw new IllegalArgumentException("Unexpected field: " + field);
             };
         }
 
         private static Stream<Arguments> specialCharacterDeleteFilterCases() {
-            return Stream.of(DatasetItemField.DATA, DatasetItemField.TAGS)
+            return Stream.of(SpecialCharDeleteField.values())
                     .flatMap(field -> {
                         var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
                         var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
