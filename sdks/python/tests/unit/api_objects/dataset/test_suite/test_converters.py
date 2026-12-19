@@ -427,6 +427,20 @@ def test_from_jsonl_file__empty_lines__skipped():
         os.unlink(path)
 
 
+def test_from_jsonl_file__utf8_bom__first_item_parsed():
+    """Files saved by Excel/Notepad/PowerShell start with a UTF-8 BOM."""
+    with tempfile.NamedTemporaryFile(mode="wb", delete=False) as f:
+        f.write(b'\xef\xbb\xbf{"data": {"question": "Q1"}}\n{"data": {"question": "Q2"}}\n')
+        path = f.name
+
+    try:
+        items = converters.from_jsonl_file(path, {}, [])
+
+        assert [item["data"]["question"] for item in items] == ["Q1", "Q2"]
+    finally:
+        os.unlink(path)
+
+
 def test_from_jsonl_file__with_keys_mapping():
     jsonl_content = '{"test_data": {"question": "Hello"}}\n'
     with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
