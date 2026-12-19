@@ -21,6 +21,7 @@ from opik.evaluation import (
 )
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
+from opik.evaluation.resume import checkpoint as resume_checkpoint
 from opik.evaluation.models import models_factory
 from opik.evaluation.evaluator import _build_prompt_evaluation_task
 
@@ -3577,6 +3578,57 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
         batch_size=helpers_module.EVALUATION_STREAM_DATASET_BATCH_SIZE,
         filter_string=None,
     )
+
+
+@pytest.mark.parametrize(
+    "selection, returned_ids, expected",
+    [
+        ({"nb_samples": 1}, ["b", "a"], ["b"]),
+        ({"dataset_filter_string": 'tags contains "keep"'}, ["b"], ["b"]),
+        ({"dataset_filter_string": 'tags contains "missing"'}, [], []),
+    ],
+)
+def test_evaluate__constrained_explicit_ids__checkpoints_only_selected_items(
+    nonempty_dataset_version_with_mock_stream, selection, returned_ids, expected
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    # The backend applies the filter. The SDK applies the limit in stream order.
+    stream.return_value = iter(
+        b'{"id":"%s","source":"sdk","data":{}}\n' % item_id.encode()
+        for item_id in returned_ids
+    )
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+        mock.patch.object(resume_checkpoint, "write_checkpoint") as write,
+    ):
+        evaluation.evaluate(
+            dataset=version,
+            task=lambda _: {},
+            dataset_item_ids=["a", "b"],
+            **selection,
+        )
+
+    write.assert_called_once_with(mock.ANY, expected)
+    forwarded = evaluate_task.call_args.kwargs
+    assert [item.id for item in forwarded["items_iter"]] == expected
+    assert forwarded["total_items"] == len(expected)
+
+
+def test_evaluate__explicit_ids_only__keeps_stream_lazy(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version, task=lambda _: {}, dataset_item_ids=["fixture-item"]
+        )
+
+    stream.assert_not_called()
+    assert next(evaluate_task.call_args.kwargs["items_iter"]).id == "fixture-item"
 
 
 def test_evaluate__empty_dataset_item_ids__selects_no_items(
