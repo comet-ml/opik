@@ -135,7 +135,12 @@ def aggregate(
             aggregated_response["choices"][0]["message"]["tool_calls"] = (
                 aggregated_tool_calls
             )
-        return litellm.types.utils.ModelResponse(**aggregated_response)
+        response = litellm.types.utils.ModelResponse(**aggregated_response)
+        hidden_params: Dict[str, Any] = {}
+        for item in items:
+            hidden_params.update(getattr(item, "_hidden_params", None) or {})
+        response._hidden_params = hidden_params
+        return response
 
     except Exception as exception:
         LOGGER.error(
