@@ -103,7 +103,8 @@ class GenerateContentTrackDecorator(base_track_decorator.BaseTrackDecorator):
         ), f"{output}"
 
         # `output` is rebound below to the logged dict, so keep the response object
-        # for `cost_callback`, which is documented to receive the GenerateContentResponse.
+        # for `cost_callback`, which is documented to receive the
+        # GenerateContentResponse.
         response = output
         result_dict = output.model_dump(mode="json")
         output, metadata = dict_utils.split_dict_by_keys(
