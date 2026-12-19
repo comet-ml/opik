@@ -7,7 +7,9 @@ import pytest
 import opik
 from opik.integrations.litellm import track_completion
 
-MODEL = "deepseek/deepseek-chat"
+from ... import llm_constants
+
+MODEL = llm_constants.LITELLM_DEEPSEEK_CHAT
 MESSAGES = [{"role": "user", "content": "What is 6 times 7?"}]
 
 

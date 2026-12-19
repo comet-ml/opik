@@ -136,7 +136,10 @@ def aggregate(
                 aggregated_tool_calls
             )
         response = litellm.types.utils.ModelResponse(**aggregated_response)
-        response._hidden_params = dict(getattr(items[-1], "_hidden_params", {}))
+        hidden_params: Dict[str, Any] = {}
+        for item in items:
+            hidden_params.update(getattr(item, "_hidden_params", None) or {})
+        response._hidden_params = hidden_params
         return response
 
     except Exception as exception:

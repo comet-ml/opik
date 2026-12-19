@@ -97,6 +97,13 @@ LITELLM_BEDROCK_CLAUDE_SONNET = f"bedrock/{BEDROCK_CLAUDE_SONNET}"
 MISTRAL_SMALL = "mistral-small-latest"
 
 # ---------------------------------------------------------------------------
+# DeepSeek
+# ---------------------------------------------------------------------------
+# LiteLLM prices this model only under its provider prefix.
+DEEPSEEK_CHAT = "deepseek-chat"
+LITELLM_DEEPSEEK_CHAT = f"deepseek/{DEEPSEEK_CHAT}"
+
+# ---------------------------------------------------------------------------
 # Ollama
 # ---------------------------------------------------------------------------
 # A small local model. The integration tests fake the server, but this is
