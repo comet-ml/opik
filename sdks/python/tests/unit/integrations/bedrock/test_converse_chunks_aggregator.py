@@ -197,6 +197,14 @@ def test_aggregate_converse_stream_chunks__optional_response_fields_present__cop
     }
 
 
+def test_aggregate_converse_stream_chunks__empty_additional_model_response_fields__copies_field():
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [{"messageStop": {"additionalModelResponseFields": {}}}]
+    )
+
+    assert result["additionalModelResponseFields"] == {}
+
+
 def test_aggregate_converse_stream_chunks__optional_response_fields_absent__keeps_legacy_output():
     result = chunks_aggregator.aggregate_converse_stream_chunks(
         [
@@ -216,6 +224,48 @@ def test_aggregate_converse_stream_chunks__optional_response_fields_absent__keep
         "usage": {"inputTokens": 10, "outputTokens": 2},
         "metrics": {"latencyMs": 125},
     }
+
+
+@pytest.mark.parametrize(
+    "second_metadata, expected_trace",
+    [
+        (
+            {"usage": {"inputTokens": 11, "outputTokens": 3}},
+            {"guardrail": {"action": "NONE", "details": {"topic": "safe"}}},
+        ),
+        (
+            {
+                "usage": {"inputTokens": 11, "outputTokens": 3},
+                "trace": {"guardrail": {"action": "BLOCKED"}},
+            },
+            {"guardrail": {"action": "BLOCKED"}},
+        ),
+    ],
+)
+def test_aggregate_converse_stream_chunks__repeated_metadata__last_value_wins_per_key(
+    second_metadata, expected_trace
+):
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 10, "outputTokens": 2},
+                    "trace": {
+                        "guardrail": {
+                            "action": "NONE",
+                            "details": {"topic": "safe"},
+                        }
+                    },
+                    "serviceTier": {"type": "priority"},
+                }
+            },
+            {"metadata": second_metadata},
+        ]
+    )
+
+    assert result["usage"] == {"inputTokens": 11, "outputTokens": 3}
+    assert result["trace"] == expected_trace
+    assert result["serviceTier"] == {"type": "priority"}
 
 
 def test_aggregate_converse_stream_chunks__optional_response_fields_none__does_not_copy_fields():
