@@ -16,6 +16,11 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     nested data structures such as dictionaries, lists, tuples, sets, and strings.
     Subclasses must implement the anonymize_text() method to define the specific
     anonymization logic.
+
+    Elements of unordered sets and frozensets are visited with a deterministic
+    ``*`` path segment (``f"{field_name}.*"``) rather than iteration-order
+    indices. Standard set semantics apply to the anonymized output, so distinct
+    elements that anonymize to the same value collapse into a single element.
     """
 
     def __init__(self, max_depth: int = 10):
@@ -120,22 +125,22 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                 self._recursive_anonymize(
                     item,
                     depth + 1,
-                    field_name=f"{field_name}.{i}",
+                    field_name=f"{field_name}.*",
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
-                for i, item in enumerate(data)
+                for item in data
             }
         elif isinstance(data, frozenset):
             return frozenset(
                 self._recursive_anonymize(
                     item,
                     depth + 1,
-                    field_name=f"{field_name}.{i}",
+                    field_name=f"{field_name}.*",
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
-                for i, item in enumerate(data)
+                for item in data
             )
         else:
             return data
