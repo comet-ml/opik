@@ -34,6 +34,19 @@ requires_meteorjson = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize(
+    "mode,accelerated_flag,expected",
+    [("stdlib", False, b'{"v": 1}'), ("accelerated", True, b'{"v":1}')],
+)
+def test_dumps__forced_mode__matches_accelerated_flag(
+    mode, accelerated_flag, expected, request
+):
+    request.getfixturevalue(mode)
+
+    assert json_helpers.ACCELERATED is accelerated_flag
+    assert json_helpers.dumps({"v": 1}, default=None, sort_keys=False) == expected
+
+
 def flexible(value):
     if isinstance(value, datetime.datetime):
         return value.isoformat()
@@ -105,6 +118,23 @@ def test_dumps__unserialisable_value__raises_type_error(mode, request):
 
     with pytest.raises(TypeError):
         json_helpers.dumps({"v": Opaque()}, default=flexible, sort_keys=False)
+
+
+@pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
+@pytest.mark.parametrize(
+    "kind,value,expected", [(float, 1.25, 1.25), (tuple, (1, 2), [1, 2])]
+)
+def test_dumps__no_default__accepts_stdlib_native_subclasses(
+    mode, kind, value, expected, request
+):
+    request.getfixturevalue(mode)
+
+    class Native(kind):
+        pass
+
+    encoded = json_helpers.dumps({"v": Native(value)}, default=None, sort_keys=False)
+
+    assert json.loads(encoded) == {"v": expected}
 
 
 @pytest.mark.parametrize("mode", ["stdlib", "accelerated"])
@@ -562,11 +592,10 @@ def test_dumps__non_finite_float__differs_by_encoder(value, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# import-time state, which the fixtures above deliberately cannot reach
+# import-time state
 # --------------------------------------------------------------------------- #
-# The fixtures swap `_meteorjson` on an already-imported module, which exercises `dumps`
-# but leaves `ACCELERATED` at whatever import decided. Reloading under a blocked import
-# is the only way to run the `except ImportError` branch itself.
+# The shared fixtures switch modes after import. Reload under a blocked import
+# to exercise the `except ImportError` branch itself.
 def _with_meteorjson_unavailable(probe):
     """Reload json_helpers with `import meteorjson` failing, run `probe` on it, restore.
 

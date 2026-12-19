@@ -158,10 +158,7 @@ class _Encoder:
         self.needs_normalization = False
 
     def _convert(self, item: Any, depth: int) -> bytes:
-        if self.default is None:
-            raise TypeError(
-                f"Object of type {type(item).__name__} is not JSON serializable"
-            )
+        assert self.default is not None
         result = self.default(item)
         # Follow same-type replacements without holding an encoder frame per call.
         # Keep intermediate objects alive while later conversions run.
@@ -201,7 +198,10 @@ class _Encoder:
 
         try:
             return _meteorjson.dumps(
-                value, default=guarded_default, option=self.options
+                value,
+                # Without a callback, any refusal should reach the stdlib retry.
+                default=guarded_default if self.default is not None else None,
+                option=self.options,
             )
         except TypeError:
             if raised_by_default:
