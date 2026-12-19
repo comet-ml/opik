@@ -181,6 +181,13 @@ class _Encoder:
         raised_by_default: list[BaseException] = []
 
         def guarded_default(item: Any) -> Any:
+            if self.default is None:
+                # The stdlib accepts float and tuple subclasses natively. For
+                # hashes, encode their readback as ordinary floats and lists.
+                self.needs_normalization = self.sort_keys
+                raise TypeError(
+                    f"Object of type {type(item).__name__} is not JSON serializable"
+                )
             try:
                 encoded = self._convert(item, depth + 1)
             except BaseException as exception:
@@ -198,10 +205,7 @@ class _Encoder:
 
         try:
             return _meteorjson.dumps(
-                value,
-                # Without a callback, any refusal should reach the stdlib retry.
-                default=guarded_default if self.default is not None else None,
-                option=self.options,
+                value, default=guarded_default, option=self.options
             )
         except TypeError:
             if raised_by_default:
@@ -250,9 +254,8 @@ def dumps(
     if not encoder.needs_normalization:
         return encoded
 
-    # A fragment can contain a stdlib fallback (e.g. a large integer). Encode the
-    # completed JSON value once in the mode its JSON-native readback would use, so
-    # typed dataset items and their stored form keep the same content hash.
+    # After a stdlib fallback, use the encoder that would handle the JSON-native
+    # readback so typed dataset items and their stored form hash the same way.
     normalized = json.loads(encoded)
     try:
         return _meteorjson.dumps(normalized, option=encoder.options)

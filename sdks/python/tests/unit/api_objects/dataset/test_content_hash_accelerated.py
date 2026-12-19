@@ -17,6 +17,7 @@ asserted here instead is that the accelerated path is self-consistent, separates
 that differs, and agrees with itself across the two callers that have to agree.
 """
 
+import collections
 import dataclasses
 import datetime
 import hashlib
@@ -121,6 +122,30 @@ def test_content_hash__unserializable_value__still_raises():
 
     with pytest.raises(TypeError):
         dataset_item.DatasetItem(input=NotSerializable()).content_hash()
+
+
+class _Ratio(float):
+    pass
+
+
+_Coordinates = collections.namedtuple("_Coordinates", ["x", "y"])
+
+
+@pytest.mark.parametrize(
+    "value,expected_json",
+    [
+        (_Coordinates(1, 2), b'{"input":[1,2]}'),
+        (_Ratio(9.79e-05), b'{"input":0.0000979}'),
+    ],
+)
+def test_content_hash__stdlib_native_subclasses__matches_stored_content(
+    value, expected_json
+):
+    item = dataset_item.DatasetItem(input=value)
+    stored = dataset_item.DatasetItem(**json.loads(expected_json))
+
+    assert item.content_hash() == hashlib.sha256(expected_json).hexdigest()
+    assert item.content_hash() == stored.content_hash()
 
 
 def test_content_hash__integer_beyond_meteorjson_range__still_hashes():
