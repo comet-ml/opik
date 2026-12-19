@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
 import lombok.Builder;
@@ -80,13 +81,13 @@ class ModelPriceStore {
      * deleted by a concurrent save can't be left rated.
      */
     ModelPriceReplaceResult replaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
-            @Nullable Long expectedVersion, @NonNull String userName) {
+            @NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @Nullable List<ModelPriceField> fields, @Nullable Long expectedVersion, @NonNull String userName) {
         var dao = handle.attach(ModelPriceDAO.class);
         dao.lockOrCreateList(organizationId, userName);
         long current = dao.lockList(organizationId);
         checkExpectedVersion(expectedVersion, current);
-        var planned = plan(dao, organizationId, drafts, fields);
+        var planned = plan(dao, organizationId, sentRows, drafts, fields);
         var diff = planned.diff();
         var fieldDiff = planned.fieldDiff();
         if (diff.isEmpty() && fieldDiff.isEmpty()) {
@@ -131,12 +132,12 @@ class ModelPriceStore {
     }
 
     ModelPriceReplaceResult previewReplaceAll(@NonNull Handle handle, @NonNull String organizationId,
-            @NonNull List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields,
-            @Nullable Long expectedVersion) {
+            @NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @Nullable List<ModelPriceField> fields, @Nullable Long expectedVersion) {
         var dao = handle.attach(ModelPriceDAO.class);
         long current = dao.findVersion(organizationId).orElse(0L);
         checkExpectedVersion(expectedVersion, current);
-        var planned = plan(dao, organizationId, drafts, fields);
+        var planned = plan(dao, organizationId, sentRows, drafts, fields);
         return unsaved(current, planned.diff(), planned.fieldDiff());
     }
 
@@ -144,13 +145,14 @@ class ModelPriceStore {
     private record Planned(@NonNull ModelPriceDiff diff, @NonNull ModelPriceFieldDiff fieldDiff) {
     }
 
-    private Planned plan(ModelPriceDAO dao, String organizationId, List<ModelPriceDraft> drafts,
-            @Nullable List<ModelPriceField> fields) {
+    private Planned plan(ModelPriceDAO dao, String organizationId, List<JsonNode> sentRows,
+            List<ModelPriceDraft> drafts, @Nullable List<ModelPriceField> fields) {
         List<ModelPriceRow> storedRows = dao.findRows(organizationId);
         List<ModelPriceFieldRow> storedFields = dao.findFields(organizationId);
         List<ModelPriceDraft> complete = ModelPriceDiff.keepOmittedRates(storedRows, drafts);
-        var errors = CustomModelPriceValidator.checkSavedRows(complete, fields,
-                storedFields.stream().map(ModelPriceFieldRow::field).toList());
+        var errors = new ArrayList<>(CustomModelPriceValidator.checkSavedRows(complete, fields,
+                storedFields.stream().map(ModelPriceFieldRow::field).toList()));
+        errors.addAll(CustomModelPriceValidator.checkNewZeroRates(sentRows, complete, storedRows));
         if (!errors.isEmpty()) {
             throw new ModelPriceValidationException(CustomModelPriceValidator.Result.builder()
                     .rows(List.of())

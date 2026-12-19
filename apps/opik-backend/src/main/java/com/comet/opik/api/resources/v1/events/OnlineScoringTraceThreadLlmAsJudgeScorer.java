@@ -24,9 +24,11 @@ import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
@@ -77,6 +79,8 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
             Trace.TraceField.INPUT, Trace.TraceField.OUTPUT)));
 
     private final ChatCompletionService aiProxyService;
+
+    private final TemplateConfig templateConfig;
     private final Logger userFacingLogger;
     private final LlmProviderFactory llmProviderFactory;
     private final TraceThreadService traceThreadService;
@@ -91,6 +95,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
     @Inject
     public OnlineScoringTraceThreadLlmAsJudgeScorer(@NonNull @Config("onlineScoring") OnlineScoringConfig config,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
+            @NonNull @Config("templates") TemplateConfig templateConfig,
             @NonNull RedissonReactiveClient redisson,
             @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull ChatCompletionService aiProxyService,
@@ -106,6 +111,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
             @NonNull ModelPriceService modelPriceService) {
         super(config, redisson, feedbackScoreService, traceService, spanService, TRACE_THREAD_LLM_AS_JUDGE,
                 Constants.TRACE_THREAD_LLM_AS_JUDGE);
+        this.templateConfig = templateConfig;
         this.modelPriceService = modelPriceService;
         this.aiProxyService = aiProxyService;
         this.llmProviderFactory = llmProviderFactory;
@@ -643,7 +649,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                     // the trace-level path uses. Spans for any one trace are fetched reactively in
                     // ReadTool.readTrace only when the model actually asks for that trace.
                     scoreRequest = OnlineScoringEngine.prepareThreadLlmRequestWithTools(
-                            message.code(), traces, strategy);
+                            message.code(), traces, strategy, new RenderBudget(templateConfig.maxRenderedChars()));
                     // The post-tool-loop wrap-up uses the same structured-output strategy — for
                     // threads there is no separate InstructionStrategy variant, so the initial and
                     // wrap-up requests share a shape (modulo tool specs).
@@ -653,7 +659,7 @@ public class OnlineScoringTraceThreadLlmAsJudgeScorer extends OnlineScoringBaseS
                     // shape. When `spans` is empty the JSON is wire-identical to the legacy
                     // [{role, content}, ...] shape.
                     scoreRequest = OnlineScoringEngine.prepareThreadLlmRequest(message.code(), traces, strategy,
-                            spans);
+                            spans, new RenderBudget(templateConfig.maxRenderedChars()));
                     structuredRequest = scoreRequest;
                 }
             } catch (Exception exception) {

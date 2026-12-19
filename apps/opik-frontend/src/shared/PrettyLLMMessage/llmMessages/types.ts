@@ -5,6 +5,7 @@ import {
   PrettyLLMMessageVideoBlockProps,
   PrettyLLMMessageAudioPlayerBlockProps,
   PrettyLLMMessageCodeBlockProps,
+  PrettyLLMMessageThinkingBlockProps,
   PrettyLLMMessageUsageProps,
   MessageRole,
 } from "@/shared/PrettyLLMMessage/types";
@@ -52,6 +53,11 @@ export type LLMBlockDescriptor =
       blockType: "code";
       component: ComponentType<PrettyLLMMessageCodeBlockProps>;
       props: PrettyLLMMessageCodeBlockProps;
+    }
+  | {
+      blockType: "thinking";
+      component: ComponentType<PrettyLLMMessageThinkingBlockProps>;
+      props: PrettyLLMMessageThinkingBlockProps;
     };
 
 // Message descriptor

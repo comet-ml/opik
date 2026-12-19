@@ -1,6 +1,7 @@
 import {
   CatalogEntry,
   CatalogType,
+  CUSTOM_LABEL,
   catalogTypeLabel,
   describePricedBy,
   isCatalogType,
@@ -39,8 +40,9 @@ type PriceFromOf = Pick<CatalogEntry, "type" | "pricedBy" | "builtIn" | "row">;
 const aliasTargetOf = ({ row }: Pick<CatalogEntry, "row">) =>
   row?.kind === "alias" ? row.alias_of?.model : undefined;
 
-export const priceFromLabelOf = (entry: Pick<CatalogEntry, "type" | "row">) =>
-  aliasTargetOf(entry) || catalogTypeLabel(entry.type);
+export const priceFromLabelOf = (
+  entry: Pick<CatalogEntry, "type" | "pricedBy">,
+) => (entry.pricedBy ? CUSTOM_LABEL : catalogTypeLabel(entry.type));
 
 export const typeDescriptionOf = (entry: PriceFromOf) => {
   if (entry.pricedBy) return describePricedBy(entry.pricedBy);

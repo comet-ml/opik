@@ -36,10 +36,16 @@ import {
   PRICE_FIELDS,
   PRICE_LABELS,
   PriceField,
+  SORTABLE_PRICE_COLUMNS,
   describeAliasTarget,
   describeRatePer,
+  priceFromTypeOf,
 } from "@/lib/model-prices";
-import { PRICE_UNIT_SUFFIX, formatPrice } from "@/shared/CostBreakdown/format";
+import {
+  PRICE_UNIT_SUFFIX,
+  formatExactPrice,
+  formatPrice,
+} from "@/shared/CostBreakdown/format";
 import { priceFromLabelOf, typeDescriptionOf } from "./format";
 
 const NO_VALUE = "-";
@@ -53,7 +59,7 @@ const TypeCell = (context: CellContext<CatalogEntry, unknown>) => {
       tableMetadata={context.table.options.meta}
     >
       <PriceFromTag
-        type={entry.type}
+        type={priceFromTypeOf(entry)}
         label={priceFromLabelOf(entry)}
         tooltip={typeDescriptionOf(entry)}
         size={getCellTagSize(context, TAG_SIZE_MAP)}
@@ -85,6 +91,21 @@ const PriceCell = (context: CellContext<CatalogEntry, unknown>) => {
     );
   }
 
+  if (entry.billedPer) {
+    return (
+      <CellWrapper
+        metadata={context.column.columnDef.meta}
+        tableMetadata={context.table.options.meta}
+      >
+        <TooltipWrapper
+          content={`Priced per ${entry.billedPer}, not per token`}
+        >
+          <span className="truncate text-muted-slate">{NO_VALUE}</span>
+        </TooltipWrapper>
+      </CellWrapper>
+    );
+  }
+
   const text = formatPrice(entry.prices[field]) ?? NO_VALUE;
   return (
     <CellWrapper
@@ -108,7 +129,7 @@ const RateCell = (context: CellContext<CatalogEntry, unknown>) => {
     {}) as Partial<RateColumnMeta>;
   const entry = context.row.original;
   const applied = fieldKey ? rateOf?.(entry, fieldKey) : undefined;
-  const text = formatPrice(applied?.rate) ?? NO_VALUE;
+  const text = applied ? formatExactPrice(applied.rate) : NO_VALUE;
 
   return (
     <CellWrapper
@@ -296,10 +317,13 @@ const PricesTable: React.FC<PricesTableProps> = ({
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>([MODEL_COLUMN], {
         sortableColumns: ["model"],
       }),
+      // TanStack starts a column high to low unless its first row's value is text, and these columns read no value
+      // (the list comes sorted), so a price would sort from the most expensive first.
       ...convertColumnDataToColumn<CatalogEntry, CatalogEntry>(priceColumns, {
         selectedColumns,
         columnsOrder,
-      }),
+        sortableColumns: SORTABLE_PRICE_COLUMNS,
+      }).map((column) => ({ ...column, sortDescFirst: false })),
       ...(canEdit
         ? [
             {

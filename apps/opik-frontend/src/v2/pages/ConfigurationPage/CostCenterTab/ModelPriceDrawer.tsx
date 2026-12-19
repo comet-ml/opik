@@ -2,9 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import uniqBy from "lodash/uniqBy";
 import {
   Calendar,
+  Copy,
   Info,
-  Link2,
   Lock,
+  Pencil,
   Pin,
   PinOff,
   Plus,
@@ -32,11 +33,11 @@ import { formatDate } from "@/lib/date";
 import {
   ANY_PROVIDER_LABEL,
   BuiltInPrice,
-  CACHE_FIELDS,
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
-  catalogTypeLabel,
+  CopySource,
+  CopySourceOf,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
@@ -48,6 +49,8 @@ import {
   PRICE_LABELS,
   PriceField,
   blockingWarnings,
+  describeFarFromSavedRate,
+  priceFromTypeOf,
   byFieldKey,
   canonicalFieldKey,
   canonicalPrice,
@@ -62,6 +65,9 @@ import {
   fieldsOf,
   findBuiltIn,
   findField,
+  findKnownUsageKey,
+  KNOWN_USAGE_KEYS,
+  knownFieldOf,
   followInheritedCache,
   identityOf,
   isSetAsideRow,
@@ -75,6 +81,7 @@ import {
   priceKeyOf,
   problemsForRow,
   rateKeyNamedIn,
+  rebasePrices,
   rebaseRates,
   rebaseValues,
   replaceOne,
@@ -103,7 +110,6 @@ import {
 import { FieldEdit } from "./FieldEditPopover";
 import UsageHint from "./UsageHint";
 import PriceFromTag from "@/shared/CostBreakdown/PriceFromTag";
-import { TYPE_ICON } from "@/shared/CostBreakdown/format";
 import {
   DELETE_MODEL_LABEL,
   RESTORE_DEFAULTS_LABEL,
@@ -115,7 +121,6 @@ import useSaveModelPrices, {
   SAVE_FAILURE_TITLE,
   failureMessageOf,
 } from "./useSaveModelPrices";
-import PriceFormula from "./PriceFormula";
 import { chargedPriceFieldsOf } from "./priceTerms";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
@@ -138,22 +143,16 @@ const PROVIDER_EMPTY_MESSAGE =
 const MODEL_EMPTY_MESSAGE = "Not in the list. Will be saved as a custom model.";
 const ALIAS_TARGET_EMPTY_MESSAGE =
   "Not in the list. Saving checks that this model has a price.";
-const SPANS_OWN_PROVIDER_LABEL = "The span's own provider";
+const SPANS_OWN_PROVIDER_LABEL = "Span's own provider";
+const SET_PRICES_LABEL = "Set prices";
+const COPY_FROM_MODEL_LABEL = "Copy from existing model";
 const MAX_MODEL_SUGGESTIONS = 50;
 
 const PROVIDER_LABEL_ID = "model-price-provider";
 const MODEL_LABEL_ID = "model-price-model";
 const ALIAS_PROVIDER_LABEL_ID = "model-price-alias-provider";
 const ALIAS_MODEL_LABEL_ID = "model-price-alias-model";
-
-const CACHE_HINTS: Record<string, string> = {
-  "cache_read_price,cache_write_price":
-    "Cache reads and writes are billed at the input price unless you add their own price.",
-  cache_read_price:
-    "Cache reads are billed at the input price unless you add a cache read price.",
-  cache_write_price:
-    "Cache writes are billed at the input price unless you add a cache write price.",
-};
+const COPY_FROM_LABEL_ID = "model-price-copy-from";
 
 const modelsMatching = (
   pricedModels: PricedModel[],
@@ -183,6 +182,7 @@ type ModelPriceDrawerProps = {
   builtIns: BuiltInPrice[];
   providers: string[];
   pricedModels: PricedModel[];
+  copySourceOf: CopySourceOf;
   canEdit: boolean;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -217,6 +217,30 @@ const initialLines = (entry?: CatalogEntry): Line[] => {
     }),
   );
 };
+
+// Marked edited so followInheritedCache leaves them alone: a copied price is this model's own, not a built-in one to
+// keep in step with its input price.
+const copiedLinesOf = (
+  prices: CopySource["prices"],
+  newId: () => number,
+): Line[] =>
+  PRICE_FIELDS.filter((field) => prices[field]).map((field) => ({
+    id: newId(),
+    field,
+    value: prices[field] ?? "",
+    locked: true,
+    edited: true,
+  }));
+
+type Copied = CopySource & { key: string };
+
+const NOTHING_COPIED: Copied = { key: "", from: "", prices: {}, rates: [] };
+
+const copyFingerprintOf = (copy: CopySource) =>
+  JSON.stringify([
+    PRICE_FIELDS.map((field) => canonicalPrice(copy.prices[field])),
+    canonicalRates(copy.rates),
+  ]);
 
 const rebaseLines = (
   lines: Line[],
@@ -257,10 +281,10 @@ const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>
   row?.kind === "alias" ? [] : (row?.custom_rates ?? []);
 
 const rateLinesOf = (
-  row: ModelPriceRow | undefined,
+  rates: ModelPriceRate[],
   nextId: () => number,
 ): RateLine[] =>
-  ratesOf(row).map((rate) => ({
+  rates.map((rate) => ({
     id: nextId(),
     fieldKey: rate.field_key,
     rate: rate.rate,
@@ -276,19 +300,47 @@ const DISCARD_MESSAGES = {
   other: "Your changes here aren't saved yet.",
 };
 
-// Literal classes, so Tailwind finds them: the picked kind takes its tag's colours from the table.
-const TYPE_TOGGLE_ON: Partial<Record<CatalogType, string>> = {
-  override:
-    "data-[state=on]:bg-[var(--tag-yellow-bg)] data-[state=on]:text-[var(--tag-yellow-text)] hover:data-[state=on]:bg-[var(--tag-yellow-bg)] active:data-[state=on]:bg-[var(--tag-yellow-bg)]",
-  custom:
-    "data-[state=on]:bg-[var(--tag-green-bg)] data-[state=on]:text-[var(--tag-green-text)] hover:data-[state=on]:bg-[var(--tag-green-bg)] active:data-[state=on]:bg-[var(--tag-green-bg)]",
-  alias:
-    "data-[state=on]:bg-[var(--tag-blue-bg)] data-[state=on]:text-[var(--tag-blue-text)] hover:data-[state=on]:bg-[var(--tag-blue-bg)] active:data-[state=on]:bg-[var(--tag-blue-bg)]",
+type Draft = {
+  model: string;
+  provider: string;
+  kind: ModelPriceRow["kind"];
+  aliasModel: string;
+  aliasProvider: string;
+  note: string;
+  lines: Line[];
+  rateLines: RateLine[];
+  fieldEdits: Record<string, FieldEdit>;
 };
+
+// One comparable string, so an edit that is typed and then undone doesn't count as unsaved.
+const draftKeyOf = (draft: Draft) =>
+  JSON.stringify({
+    model: draft.model.trim(),
+    provider: draft.provider.trim(),
+    kind: draft.kind,
+    alias:
+      draft.kind === "alias"
+        ? [draft.aliasModel.trim(), draft.aliasProvider.trim()]
+        : [],
+    note: draft.note.trim(),
+    prices: draft.lines
+      .map((line) => `${line.field}=${canonicalPrice(line.value)}`)
+      .filter((price) => !price.endsWith("="))
+      .sort(),
+    rates: draft.rateLines
+      .filter((line) => line.rate.trim())
+      .map(
+        (line) =>
+          `${canonicalFieldKey(line.fieldKey).toLowerCase()}=${canonicalPrice(line.rate)}`,
+      )
+      .sort(),
+    fieldEdits: draft.fieldEdits,
+  });
 
 const NEW_FIELD_OPTION = "new";
 const PRICE_OPTION = "price:";
 const FIELD_OPTION = "field:";
+const KNOWN_KEY_OPTION = "known:";
 
 const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   setOpen,
@@ -297,6 +349,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   builtIns,
   providers,
   pricedModels,
+  copySourceOf,
   canEdit,
   isPinned = false,
   onTogglePin,
@@ -321,10 +374,49 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [aliasProvider, setAliasProvider] = useState(
     entry?.row?.alias_of?.provider ?? "",
   );
-  const [lines, setLines] = useState<Line[]>(() => initialLines(entry));
+  const copySourceFor = (
+    target: { model: string; provider: string },
+    ownProvider: string,
+  ): Copied => {
+    const found =
+      copySourceOf(target, ownProvider) ??
+      (entry?.row?.kind === "alias" &&
+      entry.aliasPrices &&
+      identityOf(target) ===
+        identityOf({
+          model: entry.row.alias_of?.model ?? "",
+          provider: entry.row.alias_of?.provider ?? "",
+        })
+        ? {
+            from: `saved:${identityOf(target)}`,
+            prices: entry.aliasPrices,
+            rates: [],
+          }
+        : undefined);
+    return found ? { ...found, key: found.from } : NOTHING_COPIED;
+  };
+  const [copied, setCopied] = useState<Copied>(() =>
+    entry?.row?.kind === "alias"
+      ? copySourceFor(
+          {
+            model: entry.row.alias_of?.model?.trim() ?? "",
+            provider: entry.row.alias_of?.provider?.trim() ?? "",
+          },
+          entry.provider.trim(),
+        )
+      : NOTHING_COPIED,
+  );
+  const [lines, setLines] = useState<Line[]>(() =>
+    copied.key
+      ? copiedLinesOf(copied.prices, () => (nextId.current += 1))
+      : initialLines(entry),
+  );
   const [note, setNote] = useState(entry?.row?.note ?? "");
   const [rateLines, setRateLines] = useState<RateLine[]>(() =>
-    rateLinesOf(entry?.row, () => (nextId.current += 1)),
+    rateLinesOf(
+      copied.key ? copied.rates : ratesOf(entry?.row),
+      () => (nextId.current += 1),
+    ),
   );
   const [autoFocusId, setAutoFocusId] = useState<number>();
   const [focusRateId, setFocusRateId] = useState<number>();
@@ -377,10 +469,25 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         field.unit,
       )}`,
     });
+    const known = canRateMore
+      ? KNOWN_USAGE_KEYS.flatMap((usageKey) => {
+          const saved = findField(fields, usageKey.key);
+          return !isRatedElsewhere(line, usageKey.key) &&
+            matches(usageKey.label, usageKey.key, saved?.label ?? "")
+            ? [{ usageKey, saved }]
+            : [];
+        })
+      : [];
+    const shownAsKnown = new Set(
+      known.flatMap(({ saved }) =>
+        saved ? [saved.field_key.toLowerCase()] : [],
+      ),
+    );
     const open = canRateMore
       ? fields.filter(
           (field) =>
             !isRatedElsewhere(line, field.field_key) &&
+            !shownAsKnown.has(field.field_key.toLowerCase()) &&
             matches(field.label, field.field_key),
         )
       : [];
@@ -399,6 +506,17 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       {
         heading: "Built-in fields",
         options: open.filter((field) => field.built_in).map(fieldOption),
+      },
+      {
+        heading: "Provider keys",
+        options: known.map(({ usageKey, saved }) =>
+          saved
+            ? { ...fieldOption(saved), label: usageKey.label }
+            : {
+                ...fieldOption(knownFieldOf(usageKey)),
+                value: `${KNOWN_KEY_OPTION}${usageKey.key}`,
+              },
+        ),
       },
       {
         heading: "Your fields",
@@ -423,7 +541,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     ) {
       return { key, field: undefined, isNew: false };
     }
-    const field = withEdit(newFieldOf(key));
+    const usageKey = findKnownUsageKey(key);
+    const field = withEdit(usageKey ? knownFieldOf(usageKey) : newFieldOf(key));
     return {
       key,
       field: { ...field, category: fieldCategoryOf(key, field.unit) },
@@ -442,8 +561,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     newFields.findIndex(
       (field) => field.field_key.toLowerCase() === key.toLowerCase(),
     );
-  const formulaRates = sentRates.flatMap((sent) =>
-    sent.field ? [{ field: sent.field, rate: sent.rate }] : [],
+  const ratedFields = sentRates.flatMap((sent) =>
+    sent.field ? [sent.field] : [],
   );
   const [problems, setProblems] = useState<ModelPriceProblem[]>([]);
   const [sentFieldKeys, setSentFieldKeys] = useState<string[]>([]);
@@ -474,17 +593,106 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   }));
   const [changedElsewhere, setChangedElsewhere] = useState<ChangedElsewhere>();
 
+  const copyTarget = {
+    model: aliasModel.trim(),
+    provider: aliasProvider.trim(),
+  };
+  const source =
+    kind === "alias" ? copySourceFor(copyTarget, provider.trim()) : copied;
+  const rebasedRateLines = (
+    base: ModelPriceRate[],
+    theirs: ModelPriceRate[],
+  ): RateLine[] =>
+    rebaseRates(
+      base,
+      rateLines.map((line) => ({
+        id: line.id,
+        field_key: line.fieldKey,
+        rate: line.rate,
+        isTyped: line.isTyped,
+        pickedAsNew: line.pickedAsNew,
+      })),
+      theirs,
+      (rate) => ({
+        ...rate,
+        id: (nextId.current += 1),
+        isTyped: false,
+        pickedAsNew: false,
+      }),
+    ).map((rate) => ({
+      id: rate.id,
+      fieldKey: rate.field_key,
+      rate: rate.rate,
+      isTyped: rate.isTyped,
+      pickedAsNew: rate.pickedAsNew,
+    }));
+  // A target that finds no row, as while its provider is retyped, keeps the copy and the prices typed over it, hidden
+  // until the same row is found again.
+  if (source.key && source.key !== copied.key) {
+    setCopied(source);
+    setLines(copiedLinesOf(source.prices, () => (nextId.current += 1)));
+    setRateLines(rateLinesOf(source.rates, () => (nextId.current += 1)));
+  } else if (
+    source.key === copied.key &&
+    copyFingerprintOf(source) !== copyFingerprintOf(copied)
+  ) {
+    // The model copied from got new prices while the drawer was open: a price still as copied takes the new one, and
+    // an edited one stays.
+    const shown = Object.fromEntries(
+      lines.map((line) => [line.field, line.value]),
+    );
+    setCopied(source);
+    setLines(
+      rebaseLines(
+        lines,
+        rebasePrices(copied.prices, shown, source.prices),
+        () => (nextId.current += 1),
+      ).map((line) => ({ ...line, edited: true })),
+    );
+    setRateLines(rebasedRateLines(copied.rates, source.rates));
+  }
+  const rateKeyOf = (fieldKey: string) =>
+    (
+      findField(fields, fieldKey)?.field_key ?? canonicalFieldKey(fieldKey)
+    ).toLowerCase();
+  const ratesKeyOf = (rates: { fieldKey: string; rate: string }[]) =>
+    rates
+      .filter((rate) => rate.rate.trim())
+      .map((rate) => `${rateKeyOf(rate.fieldKey)}=${canonicalPrice(rate.rate)}`)
+      .sort()
+      .join();
+  const isCopyShown =
+    kind === "alias" && Boolean(copied.key) && source.key === copied.key;
+  const isCopyEdited =
+    isCopyShown &&
+    (PRICE_FIELDS.some(
+      (field) =>
+        canonicalPrice(lines.find((line) => line.field === field)?.value) !==
+        canonicalPrice(copied.prices[field]),
+    ) ||
+      ratesKeyOf(rateLines) !==
+        ratesKeyOf(
+          copied.rates.map((rate) => ({
+            fieldKey: rate.field_key,
+            rate: rate.rate,
+          })),
+        ));
+  // A copy left as it is stays tied to the model it came from, and follows its price changes; an edit to any of its
+  // prices saves them as this model's own.
+  const rowKind: ModelPriceRow["kind"] =
+    kind === "alias" && !isCopyEdited ? "alias" : "fixed";
+  const showsPrices = kind === "fixed" || isCopyShown;
+
   const builtIn = useMemo(
     () =>
       entry?.builtIn ??
-      (kind === "fixed" ? findBuiltIn(builtIns, model, provider) : undefined),
-    [entry, builtIns, model, provider, kind],
+      (rowKind === "fixed"
+        ? entry
+          ? identityBuiltIn
+          : findBuiltIn(builtIns, model, provider)
+        : undefined),
+    [entry, identityBuiltIn, builtIns, model, provider, rowKind],
   );
-  // What the table will call the model once it's saved with its own prices.
-  const ownType: CatalogType = findBuiltIn(builtIns, model, provider)
-    ? "override"
-    : "custom";
-  const OwnTypeIcon = TYPE_ICON[ownType];
   const type = entry
     ? typeOf(loaded.row, identityBuiltIn)
     : builtIn
@@ -493,7 +701,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const pricedBy = loaded.row ? undefined : entry?.pricedBy;
   const isOrganizationOnly = type === "custom" || type === "alias";
   const keepsBuiltIn = Boolean(builtIn);
-  const isCustomPrice = !keepsBuiltIn && kind === "fixed";
   const readOnly = !canEdit;
 
   const values = useMemo(() => {
@@ -506,6 +713,22 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const savedPrices = keepsBuiltIn
     ? overrideFields(builtIn, values, loaded.row)
     : values;
+
+  const draftKey = draftKeyOf({
+    model,
+    provider,
+    kind,
+    aliasModel,
+    aliasProvider,
+    note,
+    lines,
+    rateLines,
+    fieldEdits,
+  });
+  // Unknown once someone else's save is merged in: then any edit counts as unsaved.
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | undefined>(
+    draftKey,
+  );
 
   const identity = entry ? identityOf(entry.row ?? entry) : undefined;
   // A default has no row of its own. Only an override saved for it later is its row; an alias with the same name is
@@ -523,42 +746,26 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     const theirs = drawerValuesOf(latestRow, identityBuiltIn);
     const merged = rebaseValues(
       loaded.values,
-      { kind, aliasModel, aliasProvider, note, prices: values },
+      {
+        kind: rowKind,
+        aliasModel,
+        aliasProvider,
+        note,
+        prices: rowKind === "alias" ? loaded.values.prices : values,
+      },
       theirs,
     );
     setKind(merged.kind);
+    if (merged.kind === "alias") setCopied(NOTHING_COPIED);
     setAliasModel(merged.aliasModel);
     setAliasProvider(merged.aliasProvider);
     setNote(merged.note);
     setLines((current) =>
       rebaseLines(current, merged.prices, () => (nextId.current += 1)),
     );
-    setRateLines(
-      rebaseRates(
-        ratesOf(loaded.row),
-        rateLines.map((line) => ({
-          id: line.id,
-          field_key: line.fieldKey,
-          rate: line.rate,
-          isTyped: line.isTyped,
-          pickedAsNew: line.pickedAsNew,
-        })),
-        ratesOf(latestRow),
-        (rate) => ({
-          ...rate,
-          id: (nextId.current += 1),
-          isTyped: false,
-          pickedAsNew: false,
-        }),
-      ).map((rate) => ({
-        id: rate.id,
-        fieldKey: rate.field_key,
-        rate: rate.rate,
-        isTyped: rate.isTyped,
-        pickedAsNew: rate.pickedAsNew,
-      })),
-    );
+    setRateLines(rebasedRateLines(ratesOf(loaded.row), ratesOf(latestRow)));
     setLoaded({ row: latestRow, values: theirs });
+    setLoadedDraftKey(undefined);
     setChangedElsewhere({ version: list.version, removed: !latestRow });
     setProblems([]);
     setWarnings([]);
@@ -569,18 +776,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     const base: ModelPriceRow = {
       model: model.trim(),
       provider: provider.trim(),
-      kind,
+      kind: rowKind,
       note: note.trim() || undefined,
     };
     // Sent whole, even empty, which clears the saved rates. With custom rates off the backend refuses any, so
     // none are sent and it keeps what is saved.
-    if (customRatesEnabled && kind === "fixed") {
+    if (customRatesEnabled && rowKind === "fixed") {
       base.custom_rates = sentRates.map((sent) => ({
         field_key: sent.key,
         rate: sent.rate.trim(),
       }));
     }
-    if (kind === "alias") {
+    if (rowKind === "alias") {
       return {
         ...base,
         alias_of: { model: aliasModel.trim(), provider: aliasProvider.trim() },
@@ -607,14 +814,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     setIsDirty(true);
   };
 
-  const hasUnsavedChanges = isDirty && canEdit;
+  const hasUnsavedChanges = isDirty && canEdit && draftKey !== loadedDraftKey;
   // Names what changed, as EM does: the prices (rates among them), the note, both, or something else.
   const discardMessage = () => {
     const saved = loaded.row;
     const isOtherChange =
       (isNew && Boolean(model.trim() || provider.trim())) ||
-      kind !== (saved?.kind ?? "fixed") ||
-      (kind === "alias" &&
+      rowKind !== (saved?.kind ?? "fixed") ||
+      (rowKind === "alias" &&
         (aliasModel.trim() !== (saved?.alias_of?.model ?? "") ||
           aliasProvider.trim() !== (saved?.alias_of?.provider ?? ""))) ||
       hasOwnFieldEdit;
@@ -728,6 +935,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       openFieldEditor(line.id, key);
       return;
     }
+    if (option.value.startsWith(KNOWN_KEY_OPTION)) {
+      if (focusRate) setFocusRateId(line.id);
+      changeRate(line.id, {
+        fieldKey: option.value.slice(KNOWN_KEY_OPTION.length),
+        isTyped: true,
+        pickedAsNew: true,
+      });
+      return;
+    }
     if (focusRate) setFocusRateId(line.id);
     changeRate(
       line.id,
@@ -773,6 +989,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       key &&
       !isTokenName &&
       !findField(fields, key) &&
+      !findKnownUsageKey(key) &&
       !isRatedElsewhere(line, key)
     ) {
       const field = newFieldOf(key);
@@ -836,7 +1053,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     const isBuiltInPrice =
       next &&
       keepsBuiltIn &&
-      kind === "fixed" &&
+      rowKind === "fixed" &&
       PRICE_FIELDS.every((field) => !next[field]) &&
       !next.custom_rates?.length;
     // A saved override with every price back on the built-in one goes, note
@@ -916,7 +1133,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       // With no built-in rate to compare with, the save's own check can't catch a price typed per token, and the
       // popover that does opens as the field loses focus: the moment a click on Save lands.
       const perTokenLine =
-        kind === "fixed" &&
+        rowKind === "fixed" &&
         lines.find(
           (line) =>
             looksPerToken(line.value) &&
@@ -1020,25 +1237,23 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   );
   const providerProblems = fieldProblems("provider");
   const isPriceShownByItsField = (field?: string | null) =>
-    kind === "fixed" && usedFields.has(field as PriceField);
+    showsPrices && usedFields.has(field as PriceField);
   const isShownByItsField = (field?: string | null) => {
     if (!field) return false;
     if (field === "note") return true;
     if (field === "model" || field === "provider") return isNew;
     if (field.startsWith("alias_of")) return kind === "alias";
     if (field === "custom_rates" || field.startsWith("custom_rates[")) {
-      return customRatesEnabled && kind === "fixed";
+      return customRatesEnabled && showsPrices;
     }
     if (field.startsWith("fields[")) {
-      return (
-        customRatesEnabled && kind === "fixed" && Boolean(newFieldAt(field))
-      );
+      return customRatesEnabled && showsPrices && Boolean(newFieldAt(field));
     }
     return isPriceShownByItsField(field);
   };
   const isRateWarning = (warning: ModelPriceProblem) =>
     customRatesEnabled &&
-    kind === "fixed" &&
+    showsPrices &&
     Boolean(
       warning.field === "custom_rates" ||
       warning.field?.startsWith("custom_rates["),
@@ -1061,23 +1276,10 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     (problem) =>
       problem.code !== "no_price" && !isShownByItsField(problem.field),
   );
-  const unpricedCache = CACHE_FIELDS.filter(
-    (field) =>
-      !lines.some(
-        (line) => line.field === field && canonicalPrice(line.value) !== "",
-      ),
-  );
-  const cacheHint = CACHE_HINTS[unpricedCache.join(",")];
 
-  const title = entry
-    ? entry.model
-    : kind === "alias"
-      ? "New model priced like another"
-      : type === "override"
-        ? "New override"
-        : "New custom model";
+  const title = entry ? entry.model : "New model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
-  const hasRates = customRatesEnabled && kind === "fixed";
+  const hasRates = customRatesEnabled && showsPrices;
   const linePrices = Object.fromEntries(
     lines.map((line) => [line.field, line.value]),
   );
@@ -1141,8 +1343,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       >
         {!isNew && (
           <PriceFromTag
-            type={type}
-            label={priceFromLabelOf({ type, row: loaded.row })}
+            type={priceFromTypeOf({
+              type,
+              pricedBy,
+              pricedByType: entry?.pricedByType,
+            })}
+            label={priceFromLabelOf({ type, pricedBy })}
             tooltip={typeDescriptionOf({
               type,
               pricedBy,
@@ -1163,8 +1369,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         )}
       </SheetTopBar>
       <SheetDescription className="sr-only">
-        <span>{`Price from ${priceFromLabelOf({ type, row: loaded.row })}`}</span>
-        , <span>{providerLabel}</span>
+        <span>{`Price from ${priceFromLabelOf({ type, pricedBy })}`}</span>,{" "}
+        <span>{providerLabel}</span>
       </SheetDescription>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6">
         {!isNew && (
@@ -1223,17 +1429,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                   setProvider(emptyIfLabel(value, ANY_PROVIDER_LABEL));
                 }}
               />
-              {providerProblems.length > 0 ? (
-                providerProblems.map((problem, i) => (
-                  <p key={i} className="comet-body-xs text-destructive">
-                    {problem.message}
-                  </p>
-                ))
-              ) : (
-                <p className="comet-body-xs text-muted-slate">
-                  Empty = any provider
+              {providerProblems.map((problem, i) => (
+                <p key={i} className="comet-body-xs text-destructive">
+                  {problem.message}
                 </p>
-              )}
+              ))}
             </div>
             <div className="space-y-1.5">
               <Label id={MODEL_LABEL_ID}>Model name</Label>
@@ -1288,26 +1488,23 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             onValueChange={(value) => {
               if (!value) return;
               resetFeedback();
+              if (value === "alias") {
+                setCopied(NOTHING_COPIED);
+              } else if (!lines.length) {
+                setLines(initialLines());
+              }
               setKind(value as ModelPriceRow["kind"]);
             }}
             variant="secondary"
             className="!-mb-2 !mt-3 w-fit"
           >
-            <ToggleGroupItem
-              value="fixed"
-              size="xs"
-              className={cn("gap-1", TYPE_TOGGLE_ON[ownType])}
-            >
-              <OwnTypeIcon className="size-3.5" />
-              {catalogTypeLabel(ownType)}
+            <ToggleGroupItem value="fixed" size="xs" className="gap-1">
+              <Pencil className="size-3.5" />
+              {SET_PRICES_LABEL}
             </ToggleGroupItem>
-            <ToggleGroupItem
-              value="alias"
-              size="xs"
-              className={cn("gap-1", TYPE_TOGGLE_ON.alias)}
-            >
-              <Link2 className="size-3.5" />
-              {catalogTypeLabel("alias")}
+            <ToggleGroupItem value="alias" size="xs" className="gap-1">
+              <Copy className="size-3.5" />
+              {COPY_FROM_MODEL_LABEL}
               <ExplainerIcon
                 {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_a_model_alias]}
               />
@@ -1315,86 +1512,102 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </ToggleGroup>
         )}
 
-        {kind === "alias" ? (
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label id={ALIAS_PROVIDER_LABEL_ID}>On provider</Label>
-              {readOnly ? (
-                <Input
-                  aria-labelledby={ALIAS_PROVIDER_LABEL_ID}
-                  dimension="sm"
-                  className={READ_ONLY_INPUT}
-                  placeholder={SPANS_OWN_PROVIDER_LABEL}
-                  value={aliasProvider}
-                  readOnly
-                />
-              ) : (
-                <Autocomplete
-                  aria-labelledby={ALIAS_PROVIDER_LABEL_ID}
-                  dimension="sm"
-                  placeholder={SPANS_OWN_PROVIDER_LABEL}
-                  value={aliasProvider}
-                  items={matchingNames(providers, aliasProvider)}
-                  emptyMessage={PROVIDER_EMPTY_MESSAGE}
-                  onValueChange={(value) => {
-                    resetFeedback();
-                    setAliasProvider(
-                      emptyIfLabel(value, SPANS_OWN_PROVIDER_LABEL),
-                    );
-                  }}
-                />
-              )}
-              <p className="comet-body-xs text-muted-slate">
-                Empty = the span&apos;s own provider
-              </p>
+        {kind === "alias" && (
+          <div className="space-y-1.5">
+            <h4 id={COPY_FROM_LABEL_ID} className="comet-body-s-accented">
+              Copy from
+            </h4>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label id={ALIAS_PROVIDER_LABEL_ID}>Provider</Label>
+                {readOnly ? (
+                  <Input
+                    aria-labelledby={`${COPY_FROM_LABEL_ID} ${ALIAS_PROVIDER_LABEL_ID}`}
+                    dimension="sm"
+                    className={READ_ONLY_INPUT}
+                    placeholder={SPANS_OWN_PROVIDER_LABEL}
+                    value={aliasProvider}
+                    readOnly
+                  />
+                ) : (
+                  <Autocomplete
+                    aria-labelledby={`${COPY_FROM_LABEL_ID} ${ALIAS_PROVIDER_LABEL_ID}`}
+                    dimension="sm"
+                    placeholder={SPANS_OWN_PROVIDER_LABEL}
+                    value={aliasProvider}
+                    items={matchingNames(providers, aliasProvider)}
+                    emptyMessage={PROVIDER_EMPTY_MESSAGE}
+                    onValueChange={(value) => {
+                      resetFeedback();
+                      setAliasProvider(
+                        emptyIfLabel(value, SPANS_OWN_PROVIDER_LABEL),
+                      );
+                    }}
+                    // Typing keeps the model, so fixing a letter of the provider, or typing it after the model, loses
+                    // nothing. Only a picked provider that doesn't price the model clears it.
+                    onPick={(picked) => {
+                      const target = {
+                        model: aliasModel.trim(),
+                        provider: emptyIfLabel(
+                          picked,
+                          SPANS_OWN_PROVIDER_LABEL,
+                        ).trim(),
+                      };
+                      if (
+                        target.model &&
+                        !copySourceFor(target, provider.trim()).key
+                      ) {
+                        setAliasModel("");
+                        setCopied(NOTHING_COPIED);
+                      }
+                    }}
+                  />
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label id={ALIAS_MODEL_LABEL_ID}>Model</Label>
+                {readOnly ? (
+                  <Input
+                    aria-labelledby={`${COPY_FROM_LABEL_ID} ${ALIAS_MODEL_LABEL_ID}`}
+                    dimension="sm"
+                    className={READ_ONLY_INPUT}
+                    placeholder="e.g. gpt-4o"
+                    value={aliasModel}
+                    readOnly
+                  />
+                ) : (
+                  <Autocomplete
+                    aria-labelledby={`${COPY_FROM_LABEL_ID} ${ALIAS_MODEL_LABEL_ID}`}
+                    dimension="sm"
+                    placeholder="e.g. gpt-4o"
+                    value={aliasModel}
+                    items={aliasModelSuggestions}
+                    emptyMessage={ALIAS_TARGET_EMPTY_MESSAGE}
+                    onValueChange={(value) => {
+                      resetFeedback();
+                      setAliasModel(value);
+                    }}
+                  />
+                )}
+              </div>
+              {problems
+                .filter((problem) => problem.field?.startsWith("alias_of"))
+                .map((problem, i) => (
+                  <p
+                    key={i}
+                    className="comet-body-xs col-span-2 text-destructive"
+                  >
+                    {problem.message}
+                  </p>
+                ))}
             </div>
-            <div className="space-y-1.5">
-              <Label id={ALIAS_MODEL_LABEL_ID}>Priced like</Label>
-              {readOnly ? (
-                <Input
-                  aria-labelledby={ALIAS_MODEL_LABEL_ID}
-                  dimension="sm"
-                  className={READ_ONLY_INPUT}
-                  placeholder="e.g. gpt-4o"
-                  value={aliasModel}
-                  readOnly
-                />
-              ) : (
-                <Autocomplete
-                  aria-labelledby={ALIAS_MODEL_LABEL_ID}
-                  dimension="sm"
-                  placeholder="e.g. gpt-4o"
-                  value={aliasModel}
-                  items={aliasModelSuggestions}
-                  emptyMessage={ALIAS_TARGET_EMPTY_MESSAGE}
-                  onValueChange={(value) => {
-                    resetFeedback();
-                    setAliasModel(value);
-                  }}
-                />
-              )}
-            </div>
-            {problems
-              .filter((problem) => problem.field?.startsWith("alias_of"))
-              .map((problem, i) => (
-                <p
-                  key={i}
-                  className="comet-body-xs col-span-2 text-destructive"
-                >
-                  {problem.message}
-                </p>
-              ))}
           </div>
-        ) : (
+        )}
+        {showsPrices && (
           <div className="space-y-3">
             <div>
               <h4 className="comet-body-s-accented">Prices</h4>
               <p className="comet-body-xs text-muted-slate">{helpText}</p>
-              {canEdit && isCustomPrice && cacheHint && (
-                <p className="comet-body-xs mt-1 text-light-slate">
-                  {cacheHint}
-                </p>
-              )}
             </div>
             {lines.map((line) => {
               const builtInValue = builtIn?.[line.field];
@@ -1554,8 +1767,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     groups={line.isTyped ? rateGroupsOf(line) : []}
                     readOnly={readOnly}
                     problems={rateProblemsOf(line)}
-                    warnings={rateWarningsOf(line).map(
-                      ({ message }) => message,
+                    warnings={rateWarningsOf(line).map((warning) =>
+                      describeFarFromSavedRate(warning, fields),
                     )}
                     autoFocus={line.id === autoFocusId}
                     focusRate={line.id === focusRateId}
@@ -1597,7 +1810,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 className="comet-body-xs text-warning-box-text"
                 data-testid="custom-rate-warning"
               >
-                {warning.message}
+                {describeFarFromSavedRate(warning, fields)}
               </p>
             ))}
             {showsAddPrice && (
@@ -1655,18 +1868,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </div>
         )}
 
-        {kind !== "alias" && (
-          <PriceFormula
-            prices={linePrices}
-            builtIn={builtIn}
-            savedRow={loaded.row}
-            rates={customRatesEnabled ? formulaRates : undefined}
-          />
-        )}
-
-        {customRatesEnabled && kind === "fixed" && (
+        {hasRates && (
           <UsageHint
-            fields={formulaRates.map(({ field }) => field)}
+            fields={ratedFields}
             provider={provider}
             model={model}
             hasTokenPrices={
@@ -1719,15 +1923,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               {isSetAsideUnpriced
                 ? "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."
                 : "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."}
-            </AlertDescription>
-          </Alert>
-        )}
-        {canEdit && (
-          <Alert variant="callout" size="sm">
-            <Info />
-            <AlertDescription size="sm">
-              New prices apply to new spans only. Existing spans keep their
-              estimated cost.
             </AlertDescription>
           </Alert>
         )}

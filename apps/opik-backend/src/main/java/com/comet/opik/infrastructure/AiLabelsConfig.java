@@ -1,7 +1,9 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.utils.CommaSeparatedSetDeserializer;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.dropwizard.util.Duration;
 import io.dropwizard.validation.MaxDuration;
 import io.dropwizard.validation.MinDuration;
@@ -12,6 +14,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,6 +26,11 @@ public class AiLabelsConfig {
 
     @JsonProperty
     private boolean enabled = false;
+
+    /** The workspace ids labeled, or {@code *} for every one. Read it through {@code AiLabelWorkspaceService}. */
+    @NotNull @JsonProperty
+    @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    private Set<String> enabledWorkspaces;
 
     /** Optional directory of task YAML, loaded instead of the classpath tasks, so prompts can live outside the repo. */
     @JsonProperty

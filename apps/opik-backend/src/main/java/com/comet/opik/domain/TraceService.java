@@ -13,7 +13,6 @@ import com.comet.opik.api.TraceDetails;
 import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUserCount;
-import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
@@ -26,7 +25,6 @@ import com.comet.opik.api.sorting.TraceSortingFactory;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.topics.TopicReadService;
 import com.comet.opik.domain.topics.TopicsReadErrors;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
@@ -92,8 +90,10 @@ public interface TraceService {
     /**
      * Creates the traces of one project the caller already resolved, for callers that store many batches of one
      * project.
+     *
+     * @param threadTagsByTraceId the tags the thread registration of each trace adds to its thread, by trace id
      */
-    Mono<Long> create(TraceBatch batch, ProjectIdName project);
+    Mono<Long> create(TraceBatch batch, ProjectIdName project, Map<UUID, Set<String>> threadTagsByTraceId);
 
     /** The project of each of the given traces that is stored, in the request's workspace. */
     Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(Set<UUID> traceIds);
@@ -245,7 +245,7 @@ class TraceServiceImpl implements TraceService {
         return create(batch, projectNames -> Flux.fromIterable(projectNames)
                 .flatMap(projectService::getOrCreate)
                 .map(ProjectIdName::from)
-                .collectList());
+                .collectList(), Map.of());
     }
 
     @Override
@@ -255,12 +255,14 @@ class TraceServiceImpl implements TraceService {
 
     @Override
     @WithSpan
-    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull ProjectIdName project) {
-        return create(batch, __ -> Mono.just(List.of(project)));
+    public Mono<Long> create(@NonNull TraceBatch batch, @NonNull ProjectIdName project,
+            @NonNull Map<UUID, Set<String>> threadTagsByTraceId) {
+        return create(batch, __ -> Mono.just(List.of(project)), threadTagsByTraceId);
     }
 
     private Mono<Long> create(TraceBatch batch,
-            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames,
+            Map<UUID, Set<String>> threadTagsByTraceId) {
 
         Preconditions.checkArgument(!batch.traces().isEmpty(), "Batch traces cannot be empty");
 
@@ -315,6 +317,7 @@ class TraceServiceImpl implements TraceService {
                                     .doOnSuccess(__ -> {
                                         eventBus.post(TracesCreated.builder()
                                                 .traces(traces)
+                                                .threadTagsByTraceId(threadTagsByTraceId)
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
                                                 .workspaceName(workspaceName)
@@ -537,17 +540,11 @@ class TraceServiceImpl implements TraceService {
             // Step 3: Update in database transaction
             template.nonTransaction(connection -> dao.update(processedUpdate, id, connection))
                     .then(Mono.defer(() -> {
-                        // Step 4: Delete only auto-stripped attachments from the old data
+                        // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
-                                .filterAutoStrippedAttachments(existingAttachments);
-
-                        if (autoStrippedAttachments.isEmpty()) {
-                            return Mono.empty();
-                        }
-
-                        return attachmentService.deleteSpecificAttachments(autoStrippedAttachments, id,
-                                EntityType.TRACE, trace.projectId());
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, EntityType.TRACE, trace.projectId());
                     }))));
         });
     }

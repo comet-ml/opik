@@ -13,7 +13,6 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
 
 @Slf4j
 public class JsonProcessingExceptionMapper implements ExceptionMapper<JsonProcessingException> {
@@ -32,13 +31,9 @@ public class JsonProcessingExceptionMapper implements ExceptionMapper<JsonProces
 
     @Override
     public Response toResponse(JsonProcessingException exception) {
-        // A StreamConstraintsException (often wrapped by Jackson during binding) is a stream-read limit
-        // tripping mid-parse. getThrowableList is cycle-safe, so no manual bound is needed. A size limit
+        // A StreamConstraintsException is a stream-read limit tripping mid-parse. A size limit
         // (document/string length) -> 413; a structural limit (nesting/number) or anything else -> 400.
-        StreamConstraintsException streamConstraint = ExceptionUtils.getThrowableList(exception).stream()
-                .filter(StreamConstraintsException.class::isInstance)
-                .map(StreamConstraintsException.class::cast)
-                .findFirst()
+        StreamConstraintsException streamConstraint = IngestionSizeGuardMetrics.findStreamConstraint(exception)
                 .orElse(null);
 
         Response.Status status;
@@ -50,7 +45,7 @@ public class JsonProcessingExceptionMapper implements ExceptionMapper<JsonProces
                     || IngestionSizeGuardMetrics.GUARD_STRING_LENGTH.equals(guard)) {
                 log.debug("Ingestion size guard rejected a request", exception); // expected; already on the metric
                 status = Response.Status.REQUEST_ENTITY_TOO_LARGE;
-                clientMessage = "Request payload exceeds the maximum allowed size."; // redacted; detail in the log
+                clientMessage = IngestionSizeGuardMetrics.PAYLOAD_TOO_LARGE_MESSAGE; // redacted; detail in the log
             } else {
                 // A structural limit (nesting/number depth), not an oversize -> 400; kept generic since the
                 // message also carries Jackson internals.
