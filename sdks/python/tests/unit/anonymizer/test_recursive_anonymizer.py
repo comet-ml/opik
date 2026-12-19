@@ -664,10 +664,13 @@ class TestRecursiveAnonymizer:
     def test_recursive_anonymizer__set_and_frozenset__anonymizes_elements_and_preserves_type(
         self,
     ):
-        """Test that sets and frozensets are recursively anonymized and keep their type."""
+        """Test that sets and frozensets use deterministic wildcard paths and keep their type."""
+
+        seen_field_names: Dict[str, Any] = {}
 
         class PrefixAnonymizer(RecursiveAnonymizer):
             def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                seen_field_names[data] = kwargs.get("field_name")
                 return f"[ANON:{data}]"
 
         anonymizer = PrefixAnonymizer()
@@ -695,6 +698,34 @@ class TestRecursiveAnonymizer:
         assert isinstance(result["empty_set"], set)
         assert result["empty_frozenset"] == frozenset()
         assert isinstance(result["empty_frozenset"], frozenset)
+        assert seen_field_names == {
+            "alice@example.com": "input.emails.*",
+            "bob@example.com": "input.emails.*",
+            "secret-tag": "input.frozen_tags.*",
+            "nested@example.com": "input.frozen_tags.*.0",
+        }
+
+    def test_recursive_anonymizer__set_and_frozenset__deduplicates_colliding_redactions(
+        self,
+    ):
+        """Test that distinct set/frozenset elements collapsing to the same placeholder deduplicate."""
+
+        class ConstantRedactor(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                return "[REDACTED]"
+
+        anonymizer = ConstantRedactor()
+        result: Dict[str, Any] = anonymizer.anonymize(
+            {
+                "emails": {"alice@example.com", "bob@example.com"},
+                "frozen_emails": frozenset({"carol@example.com", "dave@example.com"}),
+            }
+        )
+
+        assert result["emails"] == {"[REDACTED]"}
+        assert len(result["emails"]) == 1
+        assert result["frozen_emails"] == frozenset({"[REDACTED]"})
+        assert len(result["frozen_emails"]) == 1
 
     def test_recursive_anonymizer__tuple_set_frozenset_max_depth__replaces_with_placeholder(
         self,
