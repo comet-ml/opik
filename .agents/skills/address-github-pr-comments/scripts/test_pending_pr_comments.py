@@ -169,6 +169,13 @@ class InlineThreads(unittest.TestCase):
     def test_own_review_github_pr_comment_counts_as_feedback(self):
         self.assertEqual(ids(self.classify(thread(node(AUTHOR, "Bug" + REVIEW_FOOTER, 1)))), ["inline:1"])
 
+    def test_long_thread_replies_to_its_root(self):
+        # comments holds the latest 100; the root comes from its own field.
+        long_thread = thread(node("alice", "Still wrong", 150))
+        long_thread["root"] = {"nodes": [{"databaseId": 1}]}
+        items = self.classify(long_thread)
+        self.assertEqual((ids(items), items[0]["thread_root_id"]), (["inline:150"], 1))
+
     def test_own_note_is_not_pending(self):
         self.assertEqual(self.classify(thread(node(AUTHOR, "note to self", 1))), [])
 
@@ -201,6 +208,20 @@ class IssueComments(unittest.TestCase):
             issue(2, AUTHOR, "@alice because the DAO already scopes it.", "2026-12-01T11:00:00Z"),
         )
         self.assertEqual(items, [])
+
+    def test_mention_of_a_longer_login_does_not_answer(self):
+        comments = [
+            issue(1, "alice", "Why this default?", "2026-12-01T10:00:00Z"),
+            issue(2, AUTHOR, "@alice2 thanks, fixed", "2026-12-01T11:00:00Z"),
+        ]
+        self.assertEqual(ids(self.classify(*comments)), ["issue:1"])
+
+    def test_mention_ignores_case(self):
+        comments = [
+            issue(1, "alice", "Why this default?", "2026-12-01T10:00:00Z"),
+            issue(2, AUTHOR, "@Alice it matches the backend default.", "2026-12-01T11:00:00Z"),
+        ]
+        self.assertEqual(self.classify(*comments), [])
 
     def test_qa_radar_failure_is_its_own_category(self):
         items = self.classify(issue(1, "comet-ci-bot", "### QA radar · ❌ 2 of 9 flows failed", "2026-12-01T10:00:00Z"))
@@ -479,6 +500,143 @@ class Arguments(unittest.TestCase):
     def test_defaults_parse(self):
         args = ppc.parse_args(["watch"])
         self.assertEqual((args.repeat, args.poll), (ppc.DEFAULT_REPEAT, ppc.DEFAULT_POLL))
+
+
+class FakeGitHub:
+    # Stands in for the gh CLI: answers the REST and GraphQL calls the script makes.
+    def __init__(self, threads=(), issue_comments=(), reviews=(), states=("OPEN",)):
+        self.threads = list(threads)
+        self.issue_comments = list(issue_comments)
+        self.reviews = list(reviews)
+        self.states = list(states)
+        self.pr_calls = 0
+        self.fail_pr_calls = set()
+        self.calls = []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if "graphql" in args:
+            return [{"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": self.threads}}}}}]
+        path = next(arg for arg in args if arg.startswith("repos/"))
+        if "/issues/" in path:
+            return [self.issue_comments]
+        if path.endswith("/reviews?per_page=100"):
+            return [self.reviews]
+        self.pr_calls += 1
+        if self.pr_calls in self.fail_pr_calls:
+            raise ppc.GhError("HTTP 502")
+        state = self.states[min(self.pr_calls, len(self.states)) - 1]
+        return {
+            "user": {"login": AUTHOR},
+            "state": "open" if state == "OPEN" else "closed",
+            "merged_at": "2026-12-01T12:00:00Z" if state == "MERGED" else None,
+            "head": {"sha": "a"},
+            "html_url": "https://github.com/o/r/pull/1",
+        }
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = ppc.State(self.tmp.name, "o/r", 1)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def main(self, github, *argv, clock=None):
+        out, err = io.StringIO(), io.StringIO()
+        patches = [
+            mock.patch.object(ppc, "gh", github),
+            mock.patch("sys.stdout", out),
+            mock.patch("sys.stderr", err),
+        ]
+        if clock:
+            patches += [
+                mock.patch.object(ppc.time, "time", clock.now),
+                mock.patch.object(ppc.time, "sleep", clock.sleep),
+            ]
+        for patch in patches:
+            patch.start()
+        try:
+            code = ppc.main(["--repo", "o/r", *argv])
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        return code, out.getvalue(), err.getvalue()
+
+    def watch(self, github, *extra):
+        return self.main(
+            github,
+            "watch",
+            "--pr",
+            "1",
+            "--state-dir",
+            self.tmp.name,
+            "--schedule",
+            "600",
+            "--poll",
+            "60",
+            *extra,
+            clock=FakeClock(),
+        )
+
+    def pending_thread(self):
+        return thread(node("baz-reviewer", "### Bug in the retry", 11))
+
+    def test_check_prints_a_summary_and_one_line_per_item(self):
+        code, out, _ = self.main(FakeGitHub(threads=[self.pending_thread()]), "check", "--pr", "1")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("1 pending on PR #1 (https://github.com/o/r/pull/1) from @baz-reviewer"))
+        self.assertIn("- [inline comment] @baz-reviewer a.py:3: ### Bug in the retry", out)
+
+    def test_check_json_lists_items(self):
+        code, out, _ = self.main(FakeGitHub(threads=[self.pending_thread()]), "check", "--pr", "1", "--json")
+        report = ppc.json.loads(out)
+        self.assertEqual((code, report["state"], ids(report["items"])), (0, "OPEN", ["inline:11"]))
+
+    def test_check_with_nothing_pending(self):
+        _, out, _ = self.main(FakeGitHub(), "check", "--pr", "1")
+        self.assertEqual(out.strip(), "No pending PR comments to address on PR #1 (OPEN).")
+
+    def test_gh_failure_prints_error_and_exits_1(self):
+        def broken(args):
+            raise ppc.GhError("gh: not logged in")
+
+        code, out, err = self.main(broken, "check", "--pr", "1")
+        self.assertEqual((code, out, err.strip()), (1, "", "ERROR gh: not logged in"))
+
+    def test_watch_reports_new_then_releases_its_claim(self):
+        code, out, _ = self.watch(FakeGitHub(threads=[self.pending_thread()]))
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("NEW 1 new, 1 pending on PR #1"), out)
+        self.assertFalse(self.state.pid_path.exists())
+        self.assertEqual(self.state.load()["reported"], ["inline:11"])
+        code, out, _ = self.watch(FakeGitHub(threads=[self.pending_thread()], states=("MERGED",)))
+        self.assertTrue(out.startswith("STOPPED PR #1: PR is merged"), out)
+
+    def test_watch_defers_to_a_running_watcher(self):
+        self.state.pid_path.write_text(f'{{"pid": {os.getppid()}, "poll": 60}}', encoding="utf-8")
+        github = FakeGitHub(threads=[self.pending_thread()])
+        code, out, _ = self.main(github, "watch", "--pr", "1", "--state-dir", self.tmp.name)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith(f"ALREADY_WATCHING PR #1 (pid {os.getppid()})"), out)
+        self.assertEqual(github.calls, [])
+        self.assertTrue(self.state.pid_path.exists())
+
+    def test_watch_rides_out_failures_while_polling(self):
+        github = FakeGitHub(threads=[self.pending_thread()])
+        github.fail_pr_calls = {2, 3}
+        _, out, _ = self.watch(github)
+        self.assertTrue(out.startswith("NEW 1 new"), out)
+
+    def test_optout_then_optin(self):
+        args = ("--pr", "1", "--state-dir", self.tmp.name)
+        _, out, _ = self.main(FakeGitHub(), "optout", *args)
+        self.assertEqual(out.strip(), "PR #1: follow-up checks off.")
+        _, out, _ = self.watch(FakeGitHub(threads=[self.pending_thread()]))
+        self.assertEqual(out.strip(), "STOPPED PR #1: opted out for this PR")
+        self.main(FakeGitHub(), "optin", *args)
+        self.assertFalse(self.state.opted_out())
 
 
 class Portability(unittest.TestCase):

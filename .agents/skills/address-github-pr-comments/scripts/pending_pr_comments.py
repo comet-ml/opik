@@ -88,6 +88,11 @@ def is_acknowledgement(body):
     return bool(ACKNOWLEDGEMENT.match(body)) and not CONTRAST.search(body) and "\n###" not in "\n" + body
 
 
+def mentions(body, login):
+    # A whole-word, case-insensitive @mention: "@alice" never matches "@alice2".
+    return re.search(rf"(?<![\w-])@{re.escape(login)}(?![\w-])", body, re.IGNORECASE) is not None
+
+
 def normalize(body):
     lines = []
     for line in body.strip().split("\n"):
@@ -154,6 +159,13 @@ def last_substantive(comments, pr_author):
     return holder
 
 
+def thread_root_id(thread):
+    # Comments are the thread's latest 100 (they decide who holds the ball);
+    # the root comes separately so a longer thread still replies to its root.
+    root = (thread.get("root") or {}).get("nodes") or thread.get("comments", {}).get("nodes") or [{}]
+    return root[0].get("databaseId")
+
+
 def pending_inline(threads, pr_author):
     items = []
     for thread in threads:
@@ -177,7 +189,7 @@ def pending_inline(threads, pr_author):
                 "path": thread.get("path"),
                 "line": thread.get("line"),
                 "outdated": bool(thread.get("isOutdated")),
-                "thread_root_id": comments[0].get("databaseId"),
+                "thread_root_id": thread_root_id(thread),
                 "excerpt": excerpt(body),
             }
         )
@@ -208,7 +220,7 @@ def pending_issue_comments(issue_comments, pr_author):
         if is_quote_replied(body, later, pr_author):
             continue
         if category == "issue-comment" and any(
-            is_answer(login_of(c.get("user")), c.get("body") or "", pr_author) and f"@{login}" in (c.get("body") or "")
+            is_answer(login_of(c.get("user")), c.get("body") or "", pr_author) and mentions(c.get("body") or "", login)
             for c in later
         ):
             continue
@@ -297,7 +309,8 @@ query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
           isOutdated
           path
           line
-          comments(first: 100) {
+          root: comments(first: 1) { nodes { databaseId } }
+          comments(last: 100) {
             nodes { databaseId url createdAt body author { login } }
           }
         }
@@ -527,13 +540,15 @@ def watch(
     fetch_items,
     state,
     *,
-    now=time.time,
-    sleep=time.sleep,
+    now=None,
+    sleep=None,
     schedule=DEFAULT_SCHEDULE,
     repeat=DEFAULT_REPEAT,
     window=DEFAULT_WINDOW,
     poll=DEFAULT_POLL,
 ):
+    now = now or time.time
+    sleep = sleep or time.sleep
     # Returns (outcome, payload). outcome is "new" (payload: new items, all
     # pending items) or "stopped" (payload: reason). Only "new" warrants a prompt.
     if state.opted_out():
