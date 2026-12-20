@@ -119,6 +119,37 @@ class InlineThreads(unittest.TestCase):
         )
         self.assertEqual(ids(items), ["inline:3"])
 
+    def test_baz_pushback_that_opens_with_thanks_is_pending(self):
+        for reply in (
+            "Thanks, but this is still wrong: the retry skips the check.",
+            "Got it — however the null path still leaks.",
+            "Understood, though the timeout is still unbounded.",
+            "Thanks for the reply.\n\n### Retry still skips the check\nThe retry path ...",
+        ):
+            with self.subTest(reply=reply):
+                items = self.classify(
+                    thread(
+                        node("baz-reviewer", "### Bug", 1),
+                        node(AUTHOR, "Fixed in abc", 2),
+                        node("baz-reviewer", reply, 3),
+                    )
+                )
+                self.assertEqual(ids(items), ["inline:3"])
+
+    def test_long_baz_acknowledgement_is_not_pending(self):
+        reply = (
+            "Got it—task-level catches are still appropriate when the task performs additional fallible operations "
+            "beyond a self-handling method. I'll save this guidance to memory after the PR is merged."
+        )
+        items = self.classify(
+            thread(
+                node("baz-reviewer", "### Bug", 1),
+                node(AUTHOR, "Skipping — by design", 2),
+                node("baz-reviewer", reply, 3),
+            )
+        )
+        self.assertEqual(items, [])
+
     def test_baz_resolution_notice_is_not_pending(self):
         items = self.classify(
             thread(
@@ -392,6 +423,18 @@ class Claim(unittest.TestCase):
         self.state.pid_path.write_text(f'{{"pid": {pid}, "poll": 60}}', encoding="utf-8")
         stamp = ppc.time.time() - age
         os.utime(self.state.pid_path, (stamp, stamp))
+
+    def test_claim_publishes_a_complete_record_and_leaves_no_draft(self):
+        self.assertIsNone(self.state.claim(60))
+        self.assertEqual(
+            ppc.json.loads(self.state.pid_path.read_text(encoding="utf-8")), {"pid": os.getpid(), "poll": 60}
+        )
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), [self.state.pid_path.name])
+
+    def test_losing_claim_leaves_no_draft(self):
+        self.write_owner(os.getppid())
+        self.assertEqual(self.state.claim(60), os.getppid())
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()), [self.state.pid_path.name])
 
     def test_second_claim_sees_the_first_owner(self):
         self.assertIsNone(self.state.claim(60))

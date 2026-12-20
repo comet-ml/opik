@@ -36,12 +36,14 @@ QA_RADAR_FAILED = re.compile(r"^###\s*QA radar\s*·\s*❌")
 
 # AI reviewers whose "Commit <sha> **addressed** this comment" notes report a
 # resolution, and whose reply after our answer may only acknowledge it. A reply
-# counts as an acknowledgement when it opens like one ("Got it", "Understood",
-# "Thanks"): every Baz reply on 60 recent PRs was a notice or opened this way.
-# Anything else after our answer is pushback, and the ball is ours again.
+# is an acknowledgement when it opens like one ("Got it", "Understood",
+# "Thanks"), its first sentence doesn't turn ("Thanks, but ..."), and it doesn't
+# open a new "###" finding. On 150 recent PRs, all 75 Baz replies that open this
+# way are acknowledgements. Anything else after our answer is pushback.
 ACKNOWLEDGING_REVIEWERS = {"baz-reviewer"}
 RESOLUTION_NOTICE = "**addressed** this comment"
 ACKNOWLEDGEMENT = re.compile(r"^\s*(got it|understood|thanks|thank you)\b", re.IGNORECASE)
+CONTRAST = re.compile(r"^[^.!?\n]*\b(but|however|though|although)\b", re.IGNORECASE)
 
 # Issue-thread comments that are summaries, not feedback.
 IGNORED_BODY_PREFIXES = ("<!-- baz-pr-header -->",)
@@ -80,6 +82,10 @@ def is_answer(login, body, pr_author):
     if REPLY_MARKER in body:
         return True
     return login == pr_author and REVIEW_MARKER not in body
+
+
+def is_acknowledgement(body):
+    return bool(ACKNOWLEDGEMENT.match(body)) and not CONTRAST.search(body) and "\n###" not in "\n" + body
 
 
 def normalize(body):
@@ -141,9 +147,7 @@ def last_substantive(comments, pr_author):
             answered = True
             holder = comment
             continue
-        if login in ACKNOWLEDGING_REVIEWERS and (
-            RESOLUTION_NOTICE in body or (answered and ACKNOWLEDGEMENT.match(body))
-        ):
+        if login in ACKNOWLEDGING_REVIEWERS and (RESOLUTION_NOTICE in body or (answered and is_acknowledgement(body))):
             continue
         answered = False
         holder = comment
@@ -410,8 +414,11 @@ def pid_alive(pid):
 
 class State:
     # Per PR: <slug>.json holds the items already shown, <slug>.pid the running
-    # watcher (written atomically, refreshed every poll), and <slug>.optout the
-    # opt-out. The opt-out is its own file so the watcher never overwrites it.
+    # watcher, and <slug>.optout the opt-out. The PID record is written in full
+    # to a private file, then published with a hard link, which fails if a
+    # record already exists, so no reader ever sees a partial one. The watcher
+    # touches it every poll. The opt-out is its own file so the watcher never
+    # overwrites it.
     def __init__(self, directory, repo, number):
         self.directory = Path(directory)
         slug = repo.replace("/", "_")
@@ -466,9 +473,20 @@ class State:
         # Returns None once this process owns the PR, or the live owner's PID.
         self.directory.mkdir(parents=True, exist_ok=True)
         record = json.dumps({"pid": os.getpid(), "poll": poll})
+        draft = self.pid_path.with_suffix(f".{os.getpid()}.draft")
+        draft.write_text(record, encoding="utf-8")
+        try:
+            return self._publish(draft)
+        finally:
+            try:
+                draft.unlink()
+            except FileNotFoundError:
+                pass
+
+    def _publish(self, draft):
         for _ in range(3):
             try:
-                fd = os.open(self.pid_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.link(draft, self.pid_path)
             except FileExistsError:
                 text, owner = self._read_owner()
                 if owner is not None:
@@ -480,8 +498,6 @@ class State:
                 except FileNotFoundError:
                     pass
                 continue
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(record)
             return None
         return self.running_pid() or -1
 
