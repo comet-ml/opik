@@ -15,6 +15,7 @@ import io
 import logging
 import math
 import re
+import statistics
 from typing import List
 from unittest import mock
 
@@ -347,7 +348,7 @@ def _trials(values_by_item) -> List[test_result.TestResult]:
     ]
 
 
-def test_the_confidence_interval_counts_items_not_trials():
+def test_calculate_aggregated_statistics__several_trials_per_item__ci_counts_items_not_trials():
     # Three items, three trials each. Trials of one item agree with each other,
     # so the 9 scores carry about as much information as 3 item means.
     results = _trials({"a": [1, 1, 1], "b": [0, 0, 0], "c": [1, 1, 0]})
@@ -367,7 +368,7 @@ def test_the_confidence_interval_counts_items_not_trials():
     assert stats.ci_high - stats.ci_low > 2 * naive_half_width
 
 
-def test_with_one_trial_the_confidence_interval_is_the_usual_t_interval():
+def test_calculate_aggregated_statistics__one_trial_per_item__ci_is_usual_t_interval():
     values = [0.2, 0.9, 0.4, 0.7, 0.5]
     results = _trials({f"item-{i}": [value] for i, value in enumerate(values)})
 
@@ -378,7 +379,7 @@ def test_with_one_trial_the_confidence_interval_is_the_usual_t_interval():
     assert stats.ci_high == pytest.approx(np.mean(values) + half_width)
 
 
-def test_the_confidence_interval_is_centred_on_the_reported_mean_with_unequal_trials():
+def test_calculate_aggregated_statistics__unequal_trials__ci_centred_on_reported_mean():
     # A failed trial leaves item "b" with fewer scores; the interval stays
     # centred on the pooled mean that is reported.
     results = _trials({"a": [1, 1, 0], "b": [0], "c": [1, 0, 1], "d": [1, 1, 1]})
@@ -389,9 +390,9 @@ def test_the_confidence_interval_is_centred_on_the_reported_mean_with_unequal_tr
     assert (stats.ci_low + stats.ci_high) / 2 == pytest.approx(stats.mean)
 
 
-def test_scores_near_the_float_maximum_do_not_overflow_the_confidence_interval():
-    # Summing two of these overflows a float; scaling by a power of two keeps
-    # the interval exact relative to the same values at an ordinary size.
+def test_item_clustered_ci__scores_near_float_max__no_overflow_and_scales_exactly():
+    # Summing two of these overflows a float. The interval of the same scores
+    # at an ordinary size, scaled by a power of two, is the exact answer.
     small = {"a": [1.0, 1.0], "b": [1.0, 0.5], "c": [0.25, 1.0]}
     scale = 2.0**1023
     large = {
@@ -403,14 +404,54 @@ def test_scores_near_the_float_maximum_do_not_overflow_the_confidence_interval()
 
     assert large_stats["accuracy"].ci_low == small_stats["accuracy"].ci_low * scale
     assert large_stats["accuracy"].ci_high == small_stats["accuracy"].ci_high * scale
+    assert math.isfinite(large_stats["accuracy"].ci_low)
+    assert math.isfinite(large_stats["accuracy"].ci_high)
 
 
-def test_a_non_finite_value_gives_no_confidence_interval():
-    assert score_statistics.item_clustered_ci([[math.inf], [1.0]]) is None
-    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1.0]]) is not None
+def test_item_clustered_ci__item_totals_overflow__finite_interval():
+    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1e308, 1e308]]) == (
+        1e308,
+        1e308,
+    )
 
 
-def test_one_item_has_no_confidence_interval():
+def test_item_clustered_ci__cancellation_leaves_small_mean__small_terms_kept():
+    values = [[1e308, -1e308, 1e-20], [0.0]]
+
+    ci_low, ci_high = score_statistics.item_clustered_ci(values)
+
+    # Exact: mean 2.5e-21, item deviations +-6.25e-22, standard error
+    # sqrt(2) * 8.8388e-22 = 1.25e-21, t(1) = 12.7062, half-width 1.5883e-20.
+    assert (ci_low + ci_high) / 2 == pytest.approx(
+        statistics.mean([1e308, -1e308, 1e-20, 0.0])
+    )
+    assert ci_low == pytest.approx(2.5e-21 - 12.7062 * 1.25e-21)
+    assert ci_high == pytest.approx(2.5e-21 + 12.7062 * 1.25e-21)
+
+
+def test_item_clustered_ci__true_bounds_beyond_float_range__infinite_bounds():
+    # Mean 6.67e307 and standard error 4.44e307 on 1 degree of freedom: the
+    # half-width 12.7062 * 4.44e307 = 5.6e308 exceeds the largest float.
+    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1.0]]) == (
+        -math.inf,
+        math.inf,
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [[math.inf], [1.0]],
+        [[1.0, math.nan], [0.5]],
+        [[math.nan], [1.0]],
+        [[0.5], [1.0, -math.inf]],
+    ],
+)
+def test_item_clustered_ci__non_finite_value_anywhere__no_interval(values):
+    assert score_statistics.item_clustered_ci(values) is None
+
+
+def test_calculate_aggregated_statistics__one_item__no_ci():
     results = _trials({"a": [1, 0, 1]})
 
     stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
@@ -431,13 +472,15 @@ def test_one_item_has_no_confidence_interval():
         (1000, 1.9623),
     ],
 )
-def test_t_quantile(degrees_of_freedom, expected):
+def test_t_quantile_975__known_degrees_of_freedom__matches_scipy(
+    degrees_of_freedom, expected
+):
     assert score_statistics.t_quantile_975(degrees_of_freedom) == pytest.approx(
         expected, abs=1e-4
     )
 
 
-def test_the_console_table_shows_the_confidence_interval(
+def test_display_evaluation_scores_statistics__ci_present__table_shows_ci(
     monkeypatch: pytest.MonkeyPatch,
 ):
     eval_result = evaluation_result.EvaluationResult(

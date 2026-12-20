@@ -1,4 +1,5 @@
 import dataclasses
+import fractions
 import logging
 import math
 import numbers
@@ -62,6 +63,25 @@ def t_quantile_975(degrees_of_freedom: int) -> float:
     return z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
 
 
+def _root_sum_of_squares(values: List[fractions.Fraction]) -> float:
+    """``sqrt(sum(v**2))`` for exact values, without overflow or underflow.
+
+    The values are divided by a power of two near the largest magnitude before
+    they become floats, and the root is scaled back at the end. A root beyond
+    the float range is returned as ``inf``.
+    """
+    largest = max(abs(value) for value in values)
+    if largest == 0:
+        return 0.0
+    exponent = largest.numerator.bit_length() - largest.denominator.bit_length()
+    scale = fractions.Fraction(2) ** exponent
+    root = math.sqrt(math.fsum(float(value / scale) ** 2 for value in values))
+    try:
+        return math.ldexp(root, exponent)
+    except OverflowError:
+        return math.inf
+
+
 def item_clustered_ci(
     item_values: Iterable[List[float]],
 ) -> Optional[Tuple[float, float]]:
@@ -72,33 +92,29 @@ def item_clustered_ci(
     t interval for a mean; with the same number of values per item it is the t
     interval over the item means.
 
-    Values are first divided by the power of two just below the largest
-    magnitude, so the sums cannot overflow for finite scores near the float
-    maximum; scaling by a power of two is exact, so ordinary results are
-    unchanged. Returns None if any value is not finite.
+    The sums are exact (rational arithmetic, as ``statistics.mean`` uses), so
+    scores near the float maximum cannot overflow, small terms are not lost to
+    cancellation, and the interval is centred on the same mean that
+    ``statistics.mean`` reports. A bound beyond the float range is returned as
+    ``-inf`` or ``inf``. Returns None if fewer than 2 items have values or if
+    any value is not finite.
     """
-    item_lists = [values for values in item_values if values]
+    item_lists = [list(values) for values in item_values if values]
     if len(item_lists) < 2:
         return None
-    largest = max(abs(value) for values in item_lists for value in values)
-    if not math.isfinite(largest):
+    if not all(math.isfinite(value) for values in item_lists for value in values):
         return None
-    scale = math.ldexp(1.0, math.frexp(largest)[1] - 1) if largest > 0 else 1.0
-    clusters = [
-        (math.fsum(value / scale for value in values), len(values))
-        for values in item_lists
-    ]
-    items = len(clusters)
-    count = sum(size for _, size in clusters)
-    mean = math.fsum(total for total, _ in clusters) / count
-    variance = (
-        items
-        / (items - 1)
-        * math.fsum((total - size * mean) ** 2 for total, size in clusters)
-        / count**2
-    )
-    half_width = t_quantile_975(items - 1) * math.sqrt(variance)
-    return (mean - half_width) * scale, (mean + half_width) * scale
+    zero = fractions.Fraction(0)
+    totals = [sum(map(fractions.Fraction, values), zero) for values in item_lists]
+    sizes = [len(values) for values in item_lists]
+    items, count = len(totals), sum(sizes)
+    mean = sum(totals, zero) / count
+    # Each item's share of the deviation of the pooled mean.
+    deviations = [(total - size * mean) / count for total, size in zip(totals, sizes)]
+    standard_error = math.sqrt(items / (items - 1)) * _root_sum_of_squares(deviations)
+    half_width = t_quantile_975(items - 1) * standard_error
+    centre = float(mean)
+    return centre - half_width, centre + half_width
 
 
 def calculate_aggregated_statistics(

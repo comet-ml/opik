@@ -264,7 +264,7 @@ def test_versus_baseline__baseline_of_another_type__raises_naming_test_results(
         comparison.versus_baseline(metric_name="quality", baseline=baseline)
 
 
-def test_versus_baseline__confidence_interval_of_the_mean_change():
+def test_versus_baseline__several_paired_items__ci_is_paired_t_interval_of_mean_change():
     # Changes of +1, +2, 0, +1 over 4 items: mean 1, sample SD sqrt(2/3).
     scores = _compare(_results([1, 1, 1, 1]), _results([2, 3, 1, 2]))
 
