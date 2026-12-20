@@ -122,7 +122,7 @@ jobs:
         - name: Set up Python
           uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
           with:
-                python-version: ${{ fromJSON(vars.PYTHON_VERSIONS || '["3.10","3.11","3.12","3.13","3.14"]')[0] }}
+                python-version: ${{ fromJSON(vars.PYTHON_VERSIONS)[0] }}
 
         - name: Build pip package
           env:
