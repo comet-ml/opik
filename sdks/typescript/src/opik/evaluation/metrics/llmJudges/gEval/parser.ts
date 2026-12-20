@@ -95,13 +95,6 @@ const SCORE_TOKEN_POSITION = 3;
 // above 10 (10.000000000000002), so the score lands just above 1.0.
 const ROUNDING_TOLERANCE = 1e-9;
 
-/**
- * Checks a score computed from logprobs and returns it on the [0, 1] scale.
- *
- * Every candidate is on the 0-10 scale, so a weighted mean above 10 can only
- * come from float rounding: a score above 1.0 by at most `ROUNDING_TOLERANCE`
- * is set to 1.0. Anything further above 1.0, below 0.0, or NaN throws.
- */
 export function checkLogprobScore(score: number): number {
   if (score > 1.0 && score <= 1.0 + ROUNDING_TOLERANCE) {
     return 1.0;

@@ -5,38 +5,10 @@ import {
   parseProviderResponse,
 } from "@/evaluation/metrics/llmJudges/gEval/parser";
 import { MetricComputationError } from "@/evaluation/metrics/errors";
+import { openAILogprobResponse } from "./gEval.fixtures";
 
 describe("GEval Parser", () => {
   const metricName = "g_eval_metric";
-
-  // A provider response whose score token (position 3) carries the given
-  // top_logprobs, as the Vercel AI SDK returns it for OpenAI.
-  const logprobResponse = (
-    text: string,
-    scoreToken: string,
-    candidates: Array<[string, number]>
-  ) => ({
-    text,
-    providerMetadata: {
-      openai: {
-        logprobs: [
-          [
-            { token: '{"', logprob: -0.01 },
-            { token: "score", logprob: -0.01 },
-            { token: '":', logprob: -0.01 },
-            {
-              token: scoreToken,
-              logprob: candidates[0][1],
-              top_logprobs: candidates.map(([token, logprob]) => ({
-                token,
-                logprob,
-              })),
-            },
-          ],
-        ],
-      },
-    },
-  });
 
   describe("parseModelOutputString", () => {
     describe("Valid JSON parsing", () => {
@@ -650,7 +622,7 @@ describe("GEval Parser", () => {
         },
       ])("should reject a reply of $score", ({ score, candidates }) => {
         const text = JSON.stringify({ score, reason: "Off scale" });
-        const response = logprobResponse(text, String(score), candidates);
+        const response = openAILogprobResponse(text, String(score), candidates);
 
         expect(() => parseModelOutputString(text, metricName)).toThrow(
           MetricComputationError
@@ -664,7 +636,7 @@ describe("GEval Parser", () => {
     describe("Weighted score", () => {
       it("should weight the candidates rather than return the text score", () => {
         // (0.6 * 7 + 0.3 * 8 + 0.1 * 6) / (0.6 + 0.3 + 0.1) / 10 = 0.72
-        const response = logprobResponse(
+        const response = openAILogprobResponse(
           JSON.stringify({ score: 7, reason: "Good" }),
           "7",
           [
@@ -686,7 +658,7 @@ describe("GEval Parser", () => {
         const failures: string[] = [];
         for (let step = 1; step <= 2000; step++) {
           const logprob = -step / 1000;
-          const response = logprobResponse(
+          const response = openAILogprobResponse(
             JSON.stringify({ score: 10, reason: "Perfect" }),
             "10",
             [["10", logprob]]
@@ -705,7 +677,7 @@ describe("GEval Parser", () => {
       });
 
       it("should throw on a NaN logprob", () => {
-        const response = logprobResponse(
+        const response = openAILogprobResponse(
           JSON.stringify({ score: 10, reason: "Perfect" }),
           "10",
           [["10", NaN]]
