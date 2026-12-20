@@ -17,6 +17,6 @@ dataset.insert([
 result = evaluate_prompt(
     dataset=dataset,
     messages=[{"role": "user", "content": "Translate the following text to French: {{input}}"}],
-    model="gpt-4o-mini",  # or your preferred model
+    model="gpt-6-luna",  # or your preferred model
     scoring_metrics=[Hallucination()]
 )

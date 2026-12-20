@@ -81,8 +81,7 @@ def levenshtein_ratio(dataset_item, llm_output):
 
 # Run the optimization
 optimizer = MetaPromptOptimizer(
-    model="openai/gpt-4o-mini",  # Task model (LiteLLM name)
-    model_parameters={"temperature": 0.0},
+    model="openai/gpt-6-luna",  # Task model (LiteLLM name)
     prompts_per_round=4,
     n_threads=8,
     enable_context=True,
@@ -131,7 +130,7 @@ def levenshtein_ratio(dataset_item, llm_output):
 
 # Run the optimization
 optimizer = FewShotBayesianOptimizer(
-    model="openai/gpt-4o",  # LiteLLM name
+    model="openai/gpt-6-luna",  # LiteLLM name
     min_examples=3,
     max_examples=8,
     n_threads=8,
@@ -181,7 +180,7 @@ def levenshtein_ratio(dataset_item, llm_output):
 
 # Run the optimization
 optimizer = EvolutionaryOptimizer(
-    model="openai/gpt-4o",  # LiteLLM name
+    model="openai/gpt-6-luna",  # LiteLLM name
     population_size=10,
     num_generations=3,
     mutation_rate=0.2,
@@ -235,8 +234,11 @@ def levenshtein_ratio(dataset_item, llm_output):
 
 # Run the optimization
 optimizer = GepaOptimizer(
-    model="openai/gpt-4o-mini",  # Task model (LiteLLM name)
-    model_parameters={"temperature": 0.0, "max_tokens": 400},
+    model="openai/gpt-6-luna",  # Task model (LiteLLM name)
+    model_parameters={
+        "reasoning_effort": "none",
+        "max_completion_tokens": 400,
+    },
 )
 
 result = optimizer.optimize_prompt(

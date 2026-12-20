@@ -40,7 +40,7 @@ AgnoInstrumentor().instrument()
 # Create and configure the agent
 agent = Agent(
     name="Stock Price Agent",
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="gpt-6-luna", reasoning_effort="none"),
     tools=[YFinanceTools()],
     instructions="You are a stock price agent. Answer questions in the style of a stock analyst.",
     debug_mode=True,
