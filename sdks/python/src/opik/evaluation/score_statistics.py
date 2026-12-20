@@ -94,7 +94,7 @@ def item_clustered_ci(
 
     The sums are exact (rational arithmetic, as ``statistics.mean`` uses), so
     scores near the float maximum cannot overflow, small terms are not lost to
-    cancellation, and the interval is centred on the same mean that
+    cancellation, and the interval is centered on the same mean that
     ``statistics.mean`` reports. A bound beyond the float range is returned as
     ``-inf`` or ``inf``. Returns None if fewer than 2 items have values or if
     any value is not finite.
@@ -113,8 +113,8 @@ def item_clustered_ci(
     deviations = [(total - size * mean) / count for total, size in zip(totals, sizes)]
     standard_error = math.sqrt(items / (items - 1)) * _root_sum_of_squares(deviations)
     half_width = t_quantile_975(items - 1) * standard_error
-    centre = float(mean)
-    return centre - half_width, centre + half_width
+    center = float(mean)
+    return center - half_width, center + half_width
 
 
 def calculate_aggregated_statistics(

@@ -379,9 +379,9 @@ def test_calculate_aggregated_statistics__one_trial_per_item__ci_is_usual_t_inte
     assert stats.ci_high == pytest.approx(np.mean(values) + half_width)
 
 
-def test_calculate_aggregated_statistics__unequal_trials__ci_centred_on_reported_mean():
+def test_calculate_aggregated_statistics__unequal_trials__ci_centered_on_reported_mean():
     # A failed trial leaves item "b" with fewer scores; the interval stays
-    # centred on the pooled mean that is reported.
+    # centered on the pooled mean that is reported.
     results = _trials({"a": [1, 1, 0], "b": [0], "c": [1, 0, 1], "d": [1, 1, 1]})
 
     stats = score_statistics.calculate_aggregated_statistics(results)["accuracy"]
