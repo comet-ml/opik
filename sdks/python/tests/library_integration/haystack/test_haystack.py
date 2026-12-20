@@ -30,6 +30,27 @@ def enable_haystack_content_tracing():
 MODEL_NAME = llm_constants.OPENAI_GPT_LUNA
 
 
+def _expected_trace(name: str, *children: str) -> TraceModel:
+    return TraceModel(
+        id=ANY_BUT_NONE,
+        name=name,
+        metadata={"created_from": "haystack", "operation": name},
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name=child,
+                metadata={"created_from": "haystack", "operation": child},
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+            )
+            for child in children
+        ],
+    )
+
+
 @pytest.mark.asyncio
 async def test_haystack__overlapping_tasks__connector_returns_task_local_trace_id(
     fake_backend,
@@ -62,7 +83,10 @@ async def test_haystack__overlapping_tasks__connector_returns_task_local_trace_i
 
     await asyncio.gather(first_run(), second_run())
     tracer.flush()
-    assert len(fake_backend.trace_trees) == 2
+    assert_equal(
+        [_expected_trace("first"), _expected_trace("second")],
+        fake_backend.trace_trees,
+    )
 
 
 @pytest.mark.asyncio
@@ -84,7 +108,7 @@ async def test_haystack__stream_closed_in_another_task__parent_scope_restored(
         assert tracer.current_span() is parent
 
     tracer.flush()
-    assert fake_backend.trace_trees[0].spans[0].end_time is not None
+    assert_equal([_expected_trace("parent", "stream")], fake_backend.trace_trees)
 
 
 def test_haystack__child_raises__parent_scope_restored(fake_backend):
@@ -100,7 +124,7 @@ def test_haystack__child_raises__parent_scope_restored(fake_backend):
 
     tracer.flush()
     assert tracer.current_span() is None
-    assert fake_backend.trace_trees[0].spans[0].name == "child"
+    assert_equal([_expected_trace("parent", "child")], fake_backend.trace_trees)
 
 
 @pytest.mark.parametrize(
