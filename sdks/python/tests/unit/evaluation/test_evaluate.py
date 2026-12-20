@@ -3581,15 +3581,37 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
 
 
 @pytest.mark.parametrize(
+    "entrypoint, kwargs",
+    [
+        (evaluation.evaluate, {"task": lambda _: {}}),
+        (evaluation.evaluate_prompt, {"messages": [{"role": "user", "content": "hi"}]}),
+        (
+            evaluator_module.evaluate_optimization_trial,
+            {"optimization_id": "opt-123", "task": lambda _: {}},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
     "selection, returned_ids, expected",
     [
-        ({"nb_samples": 1}, ["b", "a"], ["b"]),
+        ({"nb_samples": 1}, ["b", "a", "c"], ["b"]),
+        ({"nb_samples": 4}, ["a", "b", "c"], ["a", "b", "c"]),
         ({"dataset_filter_string": 'tags contains "keep"'}, ["b"], ["b"]),
         ({"dataset_filter_string": 'tags contains "missing"'}, [], []),
+        (
+            {"nb_samples": 1, "dataset_filter_string": 'tags contains "keep"'},
+            ["b", "a"],
+            ["b"],
+        ),
     ],
 )
 def test_evaluate__constrained_explicit_ids__checkpoints_only_selected_items(
-    nonempty_dataset_version_with_mock_stream, selection, returned_ids, expected
+    nonempty_dataset_version_with_mock_stream,
+    entrypoint,
+    kwargs,
+    selection,
+    returned_ids,
+    expected,
 ):
     version, stream = nonempty_dataset_version_with_mock_stream
     # The backend applies the filter. The SDK applies the limit in stream order.
@@ -3597,21 +3619,26 @@ def test_evaluate__constrained_explicit_ids__checkpoints_only_selected_items(
         b'{"id":"%s","source":"sdk","data":{}}\n' % item_id.encode()
         for item_id in returned_ids
     )
+    experiment, create, get_url = create_mock_experiment()
+    get_model, _ = create_mock_model()
     with (
-        mock.patch.object(opik_client.Opik, "create_experiment"),
-        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+        patch_evaluation_dependencies(create, get_url, get_model),
+        mock.patch.object(
+            engine.EvaluationEngine, "run_and_score", return_value=[]
+        ) as run,
         mock.patch.object(resume_checkpoint, "write_checkpoint") as write,
     ):
-        evaluation.evaluate(
+        entrypoint(
             dataset=version,
-            task=lambda _: {},
-            dataset_item_ids=["a", "b"],
+            dataset_item_ids=["a", "b", "c"],
+            verbose=0,
+            **kwargs,
             **selection,
         )
 
-    write.assert_called_once_with(mock.ANY, expected)
-    forwarded = evaluate_task.call_args.kwargs
-    assert [item.id for item in forwarded["items_iter"]] == expected
+    write.assert_called_once_with(experiment.id, expected)
+    forwarded = run.call_args.kwargs
+    assert [item.id for item in forwarded["dataset_items"]] == expected
     assert forwarded["total_items"] == len(expected)
 
 
