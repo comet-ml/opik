@@ -62,6 +62,17 @@ def test_from_jsonl_file__still_returns_a_list(tmp_path):
     assert len(result) == 2
 
 
+def test_stream_from_jsonl_file__utf8_bom_prefix_is_tolerated(tmp_path):
+    """JSONL files saved by Excel, Notepad or PowerShell start with a BOM; the
+    first line must still parse instead of aborting the whole import."""
+    path = tmp_path / "items.jsonl"
+    path.write_bytes(b'\xef\xbb\xbf{"input": "a"}\n{"input": "b"}\n')
+
+    items = list(converters.stream_from_jsonl_file(str(path), {}, []))
+
+    assert [item.get_content()["input"] for item in items] == ["a", "b"]
+
+
 def test_stream_from_jsonl_file__is_lazy(tmp_path):
     """Creating the iterator must not read the file."""
     file_path = _write_jsonl(

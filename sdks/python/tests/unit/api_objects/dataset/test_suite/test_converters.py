@@ -427,6 +427,19 @@ def test_from_jsonl_file__empty_lines__skipped():
         os.unlink(path)
 
 
+def test_from_jsonl_file__utf8_bom_prefix_is_tolerated():
+    with tempfile.NamedTemporaryFile(mode="wb", delete=False) as f:
+        f.write(b'\xef\xbb\xbf{"data": {"question": "Q1"}}\n')
+        path = f.name
+
+    try:
+        assert converters.from_jsonl_file(path, {}, []) == [
+            {"data": {"question": "Q1"}}
+        ]
+    finally:
+        os.unlink(path)
+
+
 def test_from_jsonl_file__with_keys_mapping():
     jsonl_content = '{"test_data": {"question": "Hello"}}\n'
     with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
