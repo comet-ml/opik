@@ -34,11 +34,14 @@ QA_RADAR_LOGIN = "comet-ci-bot"
 QA_RADAR_PREFIX = "### QA radar"
 QA_RADAR_FAILED = re.compile(r"^###\s*QA radar\s*·\s*❌")
 
-# AI reviewers whose reply after our answer acknowledges it ("Got it",
-# "Understood") rather than reopening the point, and whose "Commit <sha>
-# **addressed** this comment" notes report a resolution.
+# AI reviewers whose "Commit <sha> **addressed** this comment" notes report a
+# resolution, and whose reply after our answer may only acknowledge it. A reply
+# counts as an acknowledgement when it opens like one ("Got it", "Understood",
+# "Thanks"): every Baz reply on 60 recent PRs was a notice or opened this way.
+# Anything else after our answer is pushback, and the ball is ours again.
 ACKNOWLEDGING_REVIEWERS = {"baz-reviewer"}
 RESOLUTION_NOTICE = "**addressed** this comment"
+ACKNOWLEDGEMENT = re.compile(r"^\s*(got it|understood|thanks|thank you)\b", re.IGNORECASE)
 
 # Issue-thread comments that are summaries, not feedback.
 IGNORED_BODY_PREFIXES = ("<!-- baz-pr-header -->",)
@@ -51,6 +54,10 @@ DEFAULT_REPEAT = 28800
 DEFAULT_WINDOW = 72 * 3600
 DEFAULT_POLL = 60
 CLOSED_GRACE = 600
+# A watcher touches its PID file on every poll. A file left untouched this many
+# polls is stale, even if its PID now belongs to some other process.
+STALE_POLLS = 3
+MIN_STALE_SECONDS = 300
 MAX_CONSECUTIVE_ERRORS = 10
 
 
@@ -134,7 +141,9 @@ def last_substantive(comments, pr_author):
             answered = True
             holder = comment
             continue
-        if login in ACKNOWLEDGING_REVIEWERS and (RESOLUTION_NOTICE in body or answered):
+        if login in ACKNOWLEDGING_REVIEWERS and (
+            RESOLUTION_NOTICE in body or (answered and ACKNOWLEDGEMENT.match(body))
+        ):
             continue
         answered = False
         holder = comment
@@ -212,13 +221,7 @@ def pending_issue_comments(issue_comments, pr_author):
     return items
 
 
-def pending_review_bodies(reviews, inline_comments, issue_comments, pr_author):
-    inline_count = {}
-    for comment in inline_comments:
-        review_id = comment.get("pull_request_review_id")
-        if review_id is not None:
-            inline_count[review_id] = inline_count.get(review_id, 0) + 1
-
+def pending_review_bodies(reviews, issue_comments, pr_author):
     latest = {}
     for review in reviews:
         if not review.get("submitted_at"):
@@ -240,12 +243,9 @@ def pending_review_bodies(reviews, inline_comments, issue_comments, pr_author):
         if not body.strip():
             continue
         state = review.get("state")
-        if state == "CHANGES_REQUESTED":
-            pass
-        elif state == "COMMENTED":
-            if inline_count.get(review.get("id"), 0) > 0:
-                continue
-        else:
+        # A COMMENTED review's body is read on its own, even when the review
+        # also has inline comments: "also update the docs" lives only there.
+        if state not in ("CHANGES_REQUESTED", "COMMENTED"):
             continue
         later = [c for c in ordered_issue if (c.get("created_at") or "") >= review["submitted_at"]]
         if is_quote_replied(body, later, pr_author):
@@ -264,12 +264,12 @@ def pending_review_bodies(reviews, inline_comments, issue_comments, pr_author):
     return items
 
 
-def classify(pr, threads, issue_comments, reviews, inline_comments):
+def classify(pr, threads, issue_comments, reviews):
     pr_author = login_of(pr.get("user"))
     items = (
         pending_inline(threads, pr_author)
         + pending_issue_comments(issue_comments, pr_author)
-        + pending_review_bodies(reviews, inline_comments, issue_comments, pr_author)
+        + pending_review_bodies(reviews, issue_comments, pr_author)
     )
     return sorted(items, key=lambda item: item.get("created_at") or "")
 
@@ -364,7 +364,6 @@ def fetch_pending(repo, number):
         fetch_threads(repo, number),
         gh_list(repo, f"issues/{number}/comments"),
         gh_list(repo, f"pulls/{number}/reviews"),
-        gh_list(repo, f"pulls/{number}/comments"),
     )
     return pr, items
 
@@ -410,41 +409,94 @@ def pid_alive(pid):
 
 
 class State:
+    # Per PR: <slug>.json holds the items already shown, <slug>.pid the running
+    # watcher (written atomically, refreshed every poll), and <slug>.optout the
+    # opt-out. The opt-out is its own file so the watcher never overwrites it.
     def __init__(self, directory, repo, number):
         self.directory = Path(directory)
         slug = repo.replace("/", "_")
         self.path = self.directory / f"{slug}_{number}.json"
         self.pid_path = self.directory / f"{slug}_{number}.pid"
+        self.optout_path = self.directory / f"{slug}_{number}.optout"
 
     def load(self):
         if not self.path.exists():
-            return {"reported": [], "opted_out": False}
+            return {"reported": []}
         return json.loads(self.path.read_text(encoding="utf-8"))
 
     def save(self, data):
         self.directory.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
+        tmp = self.path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    def running_pid(self):
-        if not self.pid_path.exists():
-            return None
-        try:
-            pid = int(self.pid_path.read_text(encoding="utf-8").strip())
-        except ValueError:
-            return None
-        return pid if pid_alive(pid) else None
+    def opted_out(self):
+        return self.optout_path.exists()
 
-    def claim(self):
+    def set_opted_out(self, opted_out):
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.pid_path.write_text(str(os.getpid()), encoding="utf-8")
+        if opted_out:
+            self.optout_path.touch()
+        else:
+            try:
+                self.optout_path.unlink()
+            except FileNotFoundError:
+                pass
+
+    def _read_owner(self):
+        # (text, pid) of the live watcher, or (text, None) when the file is stale.
+        try:
+            text = self.pid_path.read_text(encoding="utf-8")
+            age = time.time() - self.pid_path.stat().st_mtime
+        except FileNotFoundError:
+            return None, None
+        try:
+            owner = json.loads(text)
+            pid, poll = int(owner["pid"]), int(owner["poll"])
+        except (ValueError, KeyError, TypeError):
+            return text, None
+        if age > max(MIN_STALE_SECONDS, STALE_POLLS * poll) or not pid_alive(pid):
+            return text, None
+        return text, pid
+
+    def running_pid(self):
+        return self._read_owner()[1]
+
+    def claim(self, poll=DEFAULT_POLL):
+        # Returns None once this process owns the PR, or the live owner's PID.
+        self.directory.mkdir(parents=True, exist_ok=True)
+        record = json.dumps({"pid": os.getpid(), "poll": poll})
+        for _ in range(3):
+            try:
+                fd = os.open(self.pid_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                text, owner = self._read_owner()
+                if owner is not None:
+                    return owner
+                # Stale: remove it, unless another watcher replaced it meanwhile.
+                try:
+                    if text is not None and self.pid_path.read_text(encoding="utf-8") == text:
+                        self.pid_path.unlink()
+                except FileNotFoundError:
+                    pass
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(record)
+            return None
+        return self.running_pid() or -1
+
+    def heartbeat(self):
+        try:
+            os.utime(self.pid_path)
+        except FileNotFoundError:
+            pass
 
     def release(self):
         try:
-            if self.pid_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            owner = json.loads(self.pid_path.read_text(encoding="utf-8"))
+            if owner.get("pid") == os.getpid():
                 self.pid_path.unlink()
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError, AttributeError):
             pass
 
 
@@ -468,8 +520,7 @@ def watch(
 ):
     # Returns (outcome, payload). outcome is "new" (payload: new items, all
     # pending items) or "stopped" (payload: reason). Only "new" warrants a prompt.
-    data = state.load()
-    if data.get("opted_out"):
+    if state.opted_out():
         return "stopped", "opted out for this PR"
 
     meta = fetch_meta()
@@ -480,12 +531,15 @@ def watch(
     errors = 0
 
     while True:
-        if closed_at is None and meta["state"] != "OPEN":
+        if meta["state"] == "OPEN":
+            closed_at = None  # reopened: back to the normal schedule
+        elif closed_at is None:
             closed_at = now()
         elapsed = now() - push_at
         due = offset(index, schedule, repeat) <= elapsed
         final = closed_at is not None and now() - closed_at >= CLOSED_GRACE
-        expired = elapsed >= window
+        # The window never ends before a pending post-close check has run.
+        expired = elapsed >= window and closed_at is None
 
         if due or final or expired:
             try:
@@ -497,9 +551,9 @@ def watch(
                     return "stopped", f"gh kept failing: {error}"
                 sleep(poll)
                 continue
-            data = state.load()
-            if data.get("opted_out"):
+            if state.opted_out():
                 return "stopped", "opted out for this PR"
+            data = state.load()
             reported = set(data.get("reported", []))
             new = [item for item in items if item["id"] not in reported]
             if new:
@@ -513,7 +567,10 @@ def watch(
             while offset(index, schedule, repeat) <= elapsed:
                 index += 1
 
+        state.heartbeat()
         sleep(poll)
+        if state.opted_out():
+            return "stopped", "opted out for this PR"
         try:
             meta = fetch_meta()
             errors = 0
@@ -579,11 +636,10 @@ def cmd_check(args):
 def cmd_watch(args):
     number = resolve_pr_number(args.repo, args.pr)
     state = State(args.state_dir or default_state_dir(), args.repo, number)
-    running = state.running_pid()
-    if running and running != os.getpid():
+    running = state.claim(args.poll)
+    if running is not None:
         print(f"ALREADY_WATCHING PR #{number} (pid {running}); it restarts its schedule on every push.")
         return 0
-    state.claim()
     try:
 
         def fetch_meta():
@@ -616,11 +672,20 @@ def cmd_watch(args):
 def cmd_optout(args, opted_out):
     number = resolve_pr_number(args.repo, args.pr)
     state = State(args.state_dir or default_state_dir(), args.repo, number)
-    data = state.load()
-    data["opted_out"] = opted_out
-    state.save(data)
+    state.set_opted_out(opted_out)
     print(f"PR #{number}: follow-up checks {'off' if opted_out else 'on'}.")
     return 0
+
+
+def positive_int(value):
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number of seconds, got {value}")
+    return number
+
+
+def positive_ints(value):
+    return [positive_int(part) for part in value.split(",")]
 
 
 def parse_args(argv):
@@ -637,13 +702,13 @@ def parse_args(argv):
     watch_parser.add_argument("--state-dir")
     watch_parser.add_argument(
         "--schedule",
-        type=lambda value: [int(part) for part in value.split(",")],
+        type=positive_ints,
         default=list(DEFAULT_SCHEDULE),
         help="Seconds after the latest push for each check, comma separated.",
     )
-    watch_parser.add_argument("--repeat", type=int, default=DEFAULT_REPEAT)
-    watch_parser.add_argument("--window", type=int, default=DEFAULT_WINDOW)
-    watch_parser.add_argument("--poll", type=int, default=DEFAULT_POLL)
+    watch_parser.add_argument("--repeat", type=positive_int, default=DEFAULT_REPEAT)
+    watch_parser.add_argument("--window", type=positive_int, default=DEFAULT_WINDOW)
+    watch_parser.add_argument("--poll", type=positive_int, default=DEFAULT_POLL)
 
     for name in ("optout", "optin"):
         toggle = sub.add_parser(name, help=f"Turn follow-up checks {'off' if name == 'optout' else 'on'} for a PR.")

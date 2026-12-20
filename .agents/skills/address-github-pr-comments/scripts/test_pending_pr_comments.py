@@ -69,7 +69,7 @@ def quote_reply(login, body, response="Fixed in abc123."):
 
 class InlineThreads(unittest.TestCase):
     def classify(self, *threads):
-        return ppc.classify(PR, list(threads), [], [], [])
+        return ppc.classify(PR, list(threads), [], [])
 
     def test_unanswered_reviewer_comment_is_pending(self):
         self.assertEqual(ids(self.classify(thread(node("baz-reviewer", "### Bug", 1)))), ["inline:1"])
@@ -99,6 +99,26 @@ class InlineThreads(unittest.TestCase):
         )
         self.assertEqual(items, [])
 
+    def test_baz_thanks_after_answer_is_not_pending(self):
+        items = self.classify(
+            thread(
+                node("baz-reviewer", "### Bug", 1),
+                node(AUTHOR, "Skipping — by design", 2),
+                node("baz-reviewer", "Thanks for the detailed context—I agree", 3),
+            )
+        )
+        self.assertEqual(items, [])
+
+    def test_baz_pushback_after_answer_is_pending_again(self):
+        items = self.classify(
+            thread(
+                node("baz-reviewer", "### Bug", 1),
+                node(AUTHOR, "Fixed in abc", 2),
+                node("baz-reviewer", "Still wrong: the retry path skips the check", 3),
+            )
+        )
+        self.assertEqual(ids(items), ["inline:3"])
+
     def test_baz_resolution_notice_is_not_pending(self):
         items = self.classify(
             thread(
@@ -124,7 +144,7 @@ class InlineThreads(unittest.TestCase):
 
 class IssueComments(unittest.TestCase):
     def classify(self, *comments):
-        return ppc.classify(PR, [], list(comments), [], [])
+        return ppc.classify(PR, [], list(comments), [])
 
     def test_ci_bots_and_baz_header_are_ignored(self):
         items = self.classify(
@@ -164,8 +184,8 @@ class IssueComments(unittest.TestCase):
 
 
 class ReviewBodies(unittest.TestCase):
-    def classify(self, reviews, inline=(), issue_comments=()):
-        return ppc.classify(PR, [], list(issue_comments), list(reviews), list(inline))
+    def classify(self, reviews, issue_comments=()):
+        return ppc.classify(PR, [], list(issue_comments), list(reviews))
 
     def test_changes_requested_body_is_pending(self):
         items = self.classify(
@@ -173,12 +193,13 @@ class ReviewBodies(unittest.TestCase):
         )
         self.assertEqual(ids(items), ["review:1"])
 
-    def test_commented_body_with_inline_comments_belongs_to_inline(self):
-        items = self.classify(
-            [review(1, "alice", "COMMENTED", "See inline", "2026-12-01T10:00:00Z")],
-            inline=[{"pull_request_review_id": 1}],
-        )
-        self.assertEqual(items, [])
+    def test_commented_body_is_pending_even_with_inline_comments(self):
+        # The inline nit is its own thread; the body's request is only here.
+        items = self.classify([review(1, "alice", "COMMENTED", "Also update the API docs", "2026-12-01T10:00:00Z")])
+        self.assertEqual(ids(items), ["review:1"])
+
+    def test_empty_commented_review_is_not_pending(self):
+        self.assertEqual(self.classify([review(1, "baz-reviewer", "COMMENTED", "", "2026-12-01T10:00:00Z")]), [])
 
     def test_only_latest_review_per_reviewer_counts(self):
         items = self.classify(
@@ -276,12 +297,12 @@ class Watch(unittest.TestCase):
         self.assertEqual(ids(new), ["inline:1"])
 
     def test_already_reported_items_do_not_prompt_again(self):
-        self.state.save({"reported": ["inline:1"], "opted_out": False})
+        self.state.save({"reported": ["inline:1"]})
         outcome, _ = self.run_watch(lambda t: [{"id": "inline:1"}])
         self.assertEqual(outcome, "stopped")
 
     def test_one_new_item_prompts_with_all_pending(self):
-        self.state.save({"reported": ["inline:1"], "opted_out": False})
+        self.state.save({"reported": ["inline:1"]})
         outcome, (new, everything) = self.run_watch(
             lambda t: [{"id": "inline:1"}] + ([{"id": "inline:2"}] if t >= 1800 else [])
         )
@@ -315,10 +336,40 @@ class Watch(unittest.TestCase):
         self.assertEqual((outcome, ids(new)), ("new", ["issue:7"]))
 
     def test_opted_out_pr_is_not_watched(self):
-        self.state.save({"reported": [], "opted_out": True})
+        self.state.set_opted_out(True)
         outcome, _ = self.run_watch(lambda t: [{"id": "inline:1"}])
         self.assertEqual(outcome, "stopped")
         self.assertEqual(self.checks, [])
+
+    def test_reopened_pr_keeps_its_schedule(self):
+        outcome, (new, _) = self.run_watch(
+            lambda t: [{"id": "issue:7"}] if t >= 1800 else [],
+            meta_at=lambda t: {"head": "a", "state": "CLOSED" if 60 <= t < 300 else "OPEN"},
+        )
+        self.assertEqual((outcome, ids(new)), ("new", ["issue:7"]))
+        self.assertEqual(self.checks, [600, 1800])
+
+    def test_close_near_window_end_still_gets_its_final_check(self):
+        outcome, (new, _) = self.run_watch(
+            lambda t: [{"id": "issue:7"}] if t >= 7300 else [],
+            meta_at=lambda t: {"head": "a", "state": "MERGED" if t >= 7000 else "OPEN"},
+        )
+        self.assertEqual((outcome, ids(new)), ("new", ["issue:7"]))
+
+    def test_optout_stops_a_running_watch_within_a_poll(self):
+        def meta(t):
+            if t >= 900:
+                self.state.set_opted_out(True)
+            return {"head": "a", "state": "OPEN"}
+
+        outcome, reason = self.run_watch(lambda t: [], meta_at=meta)
+        self.assertEqual((outcome, reason), ("stopped", "opted out for this PR"))
+        self.assertEqual(self.checks, [600])
+
+    def test_new_items_do_not_undo_an_optout(self):
+        self.state.set_opted_out(True)
+        self.state.save({"reported": ["inline:1"]})
+        self.assertTrue(self.state.opted_out())
 
     def test_gh_failures_retry_then_give_up(self):
         def failing(t):
@@ -327,6 +378,64 @@ class Watch(unittest.TestCase):
         outcome, reason = self.run_watch(failing)
         self.assertEqual(outcome, "stopped")
         self.assertIn("boom", reason)
+
+
+class Claim(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = ppc.State(self.tmp.name, "o/r", 1)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_owner(self, pid, age=0):
+        self.state.pid_path.write_text(f'{{"pid": {pid}, "poll": 60}}', encoding="utf-8")
+        stamp = ppc.time.time() - age
+        os.utime(self.state.pid_path, (stamp, stamp))
+
+    def test_second_claim_sees_the_first_owner(self):
+        self.assertIsNone(self.state.claim(60))
+        self.assertEqual(self.state.claim(60), os.getpid())
+
+    def test_live_owner_blocks_a_claim(self):
+        self.write_owner(os.getppid())
+        self.assertEqual(self.state.claim(60), os.getppid())
+
+    def test_reused_pid_in_an_old_file_is_stale(self):
+        # The PID is alive, but no watcher has touched the file for an hour.
+        self.write_owner(os.getppid(), age=3600)
+        self.assertIsNone(self.state.claim(60))
+        self.assertEqual(self.state.running_pid(), os.getpid())
+
+    def test_dead_owner_is_stale(self):
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        self.write_owner(child.pid)
+        self.assertIsNone(self.state.claim(60))
+
+    def test_release_keeps_another_owners_file(self):
+        self.write_owner(os.getppid())
+        self.state.release()
+        self.assertTrue(self.state.pid_path.exists())
+
+    def test_heartbeat_keeps_the_claim_fresh(self):
+        self.assertIsNone(self.state.claim(60))
+        old = ppc.time.time() - 3600
+        os.utime(self.state.pid_path, (old, old))
+        self.state.heartbeat()
+        self.assertEqual(self.state.running_pid(), os.getpid())
+
+
+class Arguments(unittest.TestCase):
+    def test_non_positive_intervals_are_rejected(self):
+        for flag, value in (("--repeat", "0"), ("--window", "-1"), ("--poll", "0"), ("--schedule", "600,0")):
+            with self.subTest(flag=flag), mock.patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    ppc.parse_args(["watch", flag, value])
+
+    def test_defaults_parse(self):
+        args = ppc.parse_args(["watch"])
+        self.assertEqual((args.repeat, args.poll), (ppc.DEFAULT_REPEAT, ppc.DEFAULT_POLL))
 
 
 class Portability(unittest.TestCase):
