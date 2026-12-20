@@ -1,0 +1,328 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import pending_pr_comments as ppc
+
+AUTHOR = "dev"
+PR = {"user": {"login": AUTHOR}, "state": "open", "merged_at": None}
+REPLY_FOOTER = "\n\n🤖 *Reply posted via /address-github-pr-comments*"
+REVIEW_FOOTER = "\n\n🤖 *Review posted via /review-github-pr*"
+
+
+def node(login, body, database_id, created="2026-12-01T10:00:00Z"):
+    return {
+        "databaseId": database_id,
+        "url": f"https://x/{database_id}",
+        "createdAt": created,
+        "body": body,
+        "author": {"login": login},
+    }
+
+
+def thread(*comments, resolved=False):
+    return {
+        "isResolved": resolved,
+        "isOutdated": False,
+        "path": "a.py",
+        "line": 3,
+        "comments": {"nodes": list(comments)},
+    }
+
+
+def issue(comment_id, login, body, created):
+    return {
+        "id": comment_id,
+        "user": {"login": login},
+        "body": body,
+        "created_at": created,
+        "html_url": f"https://x/i{comment_id}",
+    }
+
+
+def review(review_id, login, state, body, submitted):
+    return {
+        "id": review_id,
+        "user": {"login": login},
+        "state": state,
+        "body": body,
+        "submitted_at": submitted,
+        "html_url": f"https://x/r{review_id}",
+    }
+
+
+def ids(items):
+    return [item["id"] for item in items]
+
+
+def quote_reply(login, body, response="Fixed in abc123."):
+    quoted = "\n".join(f"> {line}" for line in ppc.normalize(body).split("\n"))
+    return f"> @{login} wrote in their review (COMMENTED):\n>\n{quoted}\n\n{response}{REPLY_FOOTER}"
+
+
+class InlineThreads(unittest.TestCase):
+    def classify(self, *threads):
+        return ppc.classify(PR, list(threads), [], [], [])
+
+    def test_unanswered_reviewer_comment_is_pending(self):
+        self.assertEqual(ids(self.classify(thread(node("baz-reviewer", "### Bug", 1)))), ["inline:1"])
+
+    def test_resolved_thread_is_not_pending(self):
+        self.assertEqual(self.classify(thread(node("alice", "nit", 1), resolved=True)), [])
+
+    def test_author_reply_returns_the_ball(self):
+        self.assertEqual(self.classify(thread(node("alice", "nit", 1), node(AUTHOR, "Done.", 2))), [])
+
+    def test_marker_reply_returns_the_ball(self):
+        self.assertEqual(self.classify(thread(node("alice", "nit", 1), node("someone", "Fixed" + REPLY_FOOTER, 2))), [])
+
+    def test_reviewer_pushback_after_answer_is_pending_again(self):
+        items = self.classify(
+            thread(node("alice", "nit", 1), node(AUTHOR, "Done.", 2), node("alice", "Still wrong", 3))
+        )
+        self.assertEqual(ids(items), ["inline:3"])
+
+    def test_baz_acknowledgement_after_answer_is_not_pending(self):
+        items = self.classify(
+            thread(
+                node("baz-reviewer", "### Bug", 1),
+                node(AUTHOR, "Skipping — by design", 2),
+                node("baz-reviewer", "Got it", 3),
+            )
+        )
+        self.assertEqual(items, [])
+
+    def test_baz_resolution_notice_is_not_pending(self):
+        items = self.classify(
+            thread(
+                node("baz-reviewer", "### Bug", 1),
+                node(AUTHOR, "Fixed in abc", 2),
+                node("baz-reviewer", "Commit abc **addressed** this comment by …", 3),
+            )
+        )
+        self.assertEqual(items, [])
+
+    def test_baz_resolution_notice_before_our_reply_still_needs_one(self):
+        items = self.classify(
+            thread(node("baz-reviewer", "### Bug", 1), node("baz-reviewer", "Commit abc **addressed** this comment", 2))
+        )
+        self.assertEqual(ids(items), ["inline:1"])
+
+    def test_own_review_github_pr_comment_counts_as_feedback(self):
+        self.assertEqual(ids(self.classify(thread(node(AUTHOR, "Bug" + REVIEW_FOOTER, 1)))), ["inline:1"])
+
+    def test_own_note_is_not_pending(self):
+        self.assertEqual(self.classify(thread(node(AUTHOR, "note to self", 1))), [])
+
+
+class IssueComments(unittest.TestCase):
+    def classify(self, *comments):
+        return ppc.classify(PR, [], list(comments), [], [])
+
+    def test_ci_bots_and_baz_header_are_ignored(self):
+        items = self.classify(
+            issue(1, "github-actions[bot]", "<!-- precommit-timing --> table", "2026-12-01T10:00:00Z"),
+            issue(2, "comet-ci-bot", "✅ **Test environment is now available!**", "2026-12-01T10:01:00Z"),
+            issue(3, "baz-reviewer", "<!-- baz-pr-header --> summary", "2026-12-01T10:02:00Z"),
+            issue(4, "copilot-swe-agent", "Resolved in merge commit", "2026-12-01T10:03:00Z"),
+        )
+        self.assertEqual(items, [])
+
+    def test_reviewer_comment_is_pending_until_quote_replied(self):
+        body = "Could you also cover the empty case?"
+        self.assertEqual(ids(self.classify(issue(1, "alice", body, "2026-12-01T10:00:00Z"))), ["issue:1"])
+        replied = self.classify(
+            issue(1, "alice", body, "2026-12-01T10:00:00Z"),
+            issue(2, AUTHOR, quote_reply("alice", body), "2026-12-01T11:00:00Z"),
+        )
+        self.assertEqual(replied, [])
+
+    def test_author_mention_reply_answers(self):
+        items = self.classify(
+            issue(1, "alice", "Why this approach?", "2026-12-01T10:00:00Z"),
+            issue(2, AUTHOR, "@alice because the DAO already scopes it.", "2026-12-01T11:00:00Z"),
+        )
+        self.assertEqual(items, [])
+
+    def test_qa_radar_failure_is_its_own_category(self):
+        items = self.classify(issue(1, "comet-ci-bot", "### QA radar · ❌ 2 of 9 flows failed", "2026-12-01T10:00:00Z"))
+        self.assertEqual([(i["id"], i["category"]) for i in items], [("issue:1", "qa-radar")])
+
+    def test_qa_radar_pass_and_superseded_failure_are_not_pending(self):
+        items = self.classify(
+            issue(1, "comet-ci-bot", "### QA radar · ❌ 2 of 9 flows failed", "2026-12-01T10:00:00Z"),
+            issue(2, "comet-ci-bot", "### QA radar · ✅ Already covered by a test", "2026-12-01T12:00:00Z"),
+        )
+        self.assertEqual(items, [])
+
+
+class ReviewBodies(unittest.TestCase):
+    def classify(self, reviews, inline=(), issue_comments=()):
+        return ppc.classify(PR, [], list(issue_comments), list(reviews), list(inline))
+
+    def test_changes_requested_body_is_pending(self):
+        items = self.classify(
+            [review(1, "alice", "CHANGES_REQUESTED", "Please investigate RQ", "2026-12-01T10:00:00Z")]
+        )
+        self.assertEqual(ids(items), ["review:1"])
+
+    def test_commented_body_with_inline_comments_belongs_to_inline(self):
+        items = self.classify(
+            [review(1, "alice", "COMMENTED", "See inline", "2026-12-01T10:00:00Z")],
+            inline=[{"pull_request_review_id": 1}],
+        )
+        self.assertEqual(items, [])
+
+    def test_only_latest_review_per_reviewer_counts(self):
+        items = self.classify(
+            [
+                review(1, "alice", "CHANGES_REQUESTED", "Blockers", "2026-12-01T10:00:00Z"),
+                review(2, "alice", "APPROVED", "LGTM", "2026-12-02T10:00:00Z"),
+            ]
+        )
+        self.assertEqual(items, [])
+
+    def test_approved_and_dismissed_are_not_pending(self):
+        items = self.classify(
+            [
+                review(1, "alice", "APPROVED", "Looks good!", "2026-12-01T10:00:00Z"),
+                review(2, "bob", "DISMISSED", "Approving.", "2026-12-01T10:00:00Z"),
+            ]
+        )
+        self.assertEqual(items, [])
+
+    def test_quote_reply_addresses_long_body(self):
+        body = "Thanks for the PR. " * 40
+        reply = issue(9, AUTHOR, quote_reply("alice", body), "2026-12-01T11:00:00Z")
+        items = self.classify([review(1, "alice", "COMMENTED", body, "2026-12-01T10:00:00Z")], issue_comments=[reply])
+        self.assertEqual(items, [])
+
+    def test_author_thread_reply_reviews_do_not_hide_review_github_pr_review(self):
+        items = self.classify(
+            [
+                review(1, AUTHOR, "COMMENTED", "Two blockers" + REVIEW_FOOTER, "2026-12-01T10:00:00Z"),
+                review(2, AUTHOR, "COMMENTED", "", "2026-12-01T11:00:00Z"),
+            ]
+        )
+        self.assertEqual(ids(items), ["review:1"])
+
+
+class Normalize(unittest.TestCase):
+    def test_round_trip_through_quote(self):
+        body = "> quoted\nline   with   spaces\n\nnext"
+        reply = quote_reply("alice", body)
+        self.assertEqual(ppc.extract_quote(reply), ppc.normalize(body))
+
+    def test_truncates_at_limit(self):
+        self.assertEqual(len(ppc.normalize("x" * 500)), ppc.QUOTE_LIMIT + 1)
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = ppc.State(self.tmp.name, "o/r", 1)
+        self.clock = FakeClock()
+        self.checks = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_watch(self, items_at, meta_at=lambda t: {"head": "a", "state": "OPEN"}, **kwargs):
+        def fetch_items():
+            self.checks.append(self.clock.t)
+            return items_at(self.clock.t)
+
+        kwargs.setdefault("schedule", (600, 1800))
+        kwargs.setdefault("repeat", 3600)
+        kwargs.setdefault("window", 7200)
+        return ppc.watch(
+            lambda: meta_at(self.clock.t),
+            fetch_items,
+            self.state,
+            now=self.clock.now,
+            sleep=self.clock.sleep,
+            poll=60,
+            **kwargs,
+        )
+
+    def test_nothing_pending_stops_quietly_at_window_end(self):
+        outcome, reason = self.run_watch(lambda t: [])
+        self.assertEqual(outcome, "stopped")
+        self.assertIn("window", reason)
+        self.assertEqual(self.checks[:3], [600, 1800, 5400])
+
+    def test_first_check_is_ten_minutes_after_push(self):
+        outcome, (new, _) = self.run_watch(lambda t: [{"id": "inline:1"}])
+        self.assertEqual(outcome, "new")
+        self.assertEqual(self.checks, [600])
+        self.assertEqual(ids(new), ["inline:1"])
+
+    def test_already_reported_items_do_not_prompt_again(self):
+        self.state.save({"reported": ["inline:1"], "opted_out": False})
+        outcome, _ = self.run_watch(lambda t: [{"id": "inline:1"}])
+        self.assertEqual(outcome, "stopped")
+
+    def test_one_new_item_prompts_with_all_pending(self):
+        self.state.save({"reported": ["inline:1"], "opted_out": False})
+        outcome, (new, everything) = self.run_watch(
+            lambda t: [{"id": "inline:1"}] + ([{"id": "inline:2"}] if t >= 1800 else [])
+        )
+        self.assertEqual(outcome, "new")
+        self.assertEqual(ids(new), ["inline:2"])
+        self.assertEqual(ids(everything), ["inline:1", "inline:2"])
+        self.assertEqual(self.state.load()["reported"], ["inline:1", "inline:2"])
+
+    def test_new_push_restarts_the_schedule(self):
+        outcome, _ = self.run_watch(
+            lambda t: [],
+            meta_at=lambda t: {"head": "a" if t < 900 else "b", "state": "OPEN"},
+        )
+        self.assertEqual(outcome, "stopped")
+        self.assertEqual(self.checks[:2], [600, 1500])
+
+    def test_merged_pr_gets_a_final_check_then_stops(self):
+        outcome, reason = self.run_watch(
+            lambda t: [],
+            meta_at=lambda t: {"head": "a", "state": "MERGED" if t >= 120 else "OPEN"},
+        )
+        self.assertEqual(outcome, "stopped")
+        self.assertIn("merged", reason)
+        self.assertEqual(self.checks, [600, 720])
+
+    def test_comment_after_merge_is_caught(self):
+        outcome, (new, _) = self.run_watch(
+            lambda t: [{"id": "issue:7"}] if t >= 500 else [],
+            meta_at=lambda t: {"head": "a", "state": "MERGED"},
+        )
+        self.assertEqual((outcome, ids(new)), ("new", ["issue:7"]))
+
+    def test_opted_out_pr_is_not_watched(self):
+        self.state.save({"reported": [], "opted_out": True})
+        outcome, _ = self.run_watch(lambda t: [{"id": "inline:1"}])
+        self.assertEqual(outcome, "stopped")
+        self.assertEqual(self.checks, [])
+
+    def test_gh_failures_retry_then_give_up(self):
+        def failing(t):
+            raise ppc.GhError("boom")
+
+        outcome, reason = self.run_watch(failing)
+        self.assertEqual(outcome, "stopped")
+        self.assertIn("boom", reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

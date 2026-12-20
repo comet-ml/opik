@@ -1,6 +1,6 @@
 ---
 name: address-github-pr-comments
-description: "Fetch the open GitHub PR for the current branch, list the review comments not yet addressed, and propose how to address or close each one."
+description: "Fetch the GitHub PR for the current branch (open, merged or closed), list the review comments not yet addressed, and propose how to address or close each one."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 ## Overview
 
-Given the current working branch (which must include an Opik ticket number), fetch the open GitHub PR for this branch in `comet-ml/opik`, collect comments/discussions that are not addressed yet, list them clearly, and propose how to address each one (or suggest closing when appropriate). Provide options to proceed with fixes or mark items as not needed.
+Given the current working branch (which must include an Opik ticket number), fetch the GitHub PR for this branch in `comet-ml/opik` (open, merged or closed — reviewers comment after merge too), collect comments/discussions that are not addressed yet, list them clearly, and propose how to address each one (or suggest closing when appropriate). Provide options to proceed with fixes or mark items as not needed.
 
 - **Execution model**: Always runs from scratch. Each invocation re-checks `gh` authentication, re-validates the branch, re-detects the PR, and re-collects pending comments.
 
@@ -16,11 +16,12 @@ This workflow will:
 
 - Validate branch name and extract the Opik ticket number
 - Verify the GitHub CLI is authenticated (stop if not)
-- Find the existing open PR for the branch (stop if none)
-- Fetch pending/unaddressed feedback across **three categories**: inline review comments, issue thread comments, and PR-level review bodies (including reviews with no inline comments)
+- Find the PR for the branch, in any state (stop if none)
+- Fetch pending/unaddressed feedback across **three categories**: inline review comments, issue thread comments, and PR-level review bodies (including reviews with no inline comments), with `scripts/pending_pr_comments.py` deciding what is pending
 - Summarize findings and propose solutions or next actions
 - Ask for confirmation before proceeding with fixes, skipping, or replying
-- Post replies on the PR using `gh api` (immediate for skips, deferred for fixes): threaded replies for inline comments, quote-replies on the issue thread for PR-level review bodies
+- Post replies on the PR using `gh api` (immediate for skips, deferred for fixes): threaded replies for inline comments, quote-replies on the issue thread for PR-level review bodies and issue thread comments
+- Restart the follow-up checks (`pr-comments-watch`) so the next round of feedback is caught
 
 ---
 
@@ -45,9 +46,10 @@ This workflow will:
 
 ### 2. Locate Existing PR
 
-- **Search PRs**: Find the open PR for the current branch in `comet-ml/opik` with `gh pr view --json number,url,title,body` (fails when the current branch has no open PR)
-- **If no PR exists**: Print: "No open PR found for this branch." and stop
-- **If PR exists**: Capture PR number, URL, and title for later use
+- **Search PRs**: Find the PR for the current branch in `comet-ml/opik` with `gh pr view "$(git rev-parse --abbrev-ref HEAD)" --json number,url,title,body,state`. Passing the branch name finds merged and closed PRs too, not only the open one.
+- **If no PR exists**: Print: "No PR found for this branch." and stop
+- **If PR exists**: Capture PR number, URL, title and state for later use
+- **If the PR is merged or closed**: Say so, then continue. Comments posted after merge still deserve an answer. Code fixes can't land on the merged branch: propose them as a follow-up (a new branch and PR, or a ticket), and reply with that link instead of "Fixed in <sha>".
 
 ---
 
@@ -61,42 +63,22 @@ There are **three distinct categories** of feedback to collect — missing any o
 
 > **Why category 3 matters**: A reviewer can submit `state=CHANGES_REQUESTED` (or `COMMENTED`) with all their feedback in the review body and no inline comments. Such reviews do **not** appear in the GraphQL `reviewThreads` query (which only surfaces reviews containing inline comments) and they do **not** appear in `pulls/{N}/comments` or `issues/{N}/comments`. They are only visible via `pulls/{N}/reviews`. Past incident: PR #6507 had a `CHANGES_REQUESTED` review whose body asked us to investigate a regression; it was missed on re-runs of this skill because the body wasn't surfaced.
 
-- **Fetch all three sources** with `gh api`. For any list endpoint, **always** use `--paginate` to ensure all results are fetched:
+- **Run the detector**: `scripts/pending_pr_comments.py` (next to this file) is the single source of truth for what is pending. The follow-up checks after a push (`pr-comments-watch`) run the same code, so the two never disagree. Don't re-derive the rules by hand; if a rule is wrong, fix the script and its tests (`test_pending_pr_comments.py`).
 
   ```bash
-  # 1. Inline review comments (code-line-anchored)
-  gh api repos/comet-ml/opik/pulls/{pr_number}/comments --paginate
-
-  # 2. Issue thread comments (general PR comments)
-  gh api repos/comet-ml/opik/issues/{pr_number}/comments --paginate
-
-  # 3. PR-level reviews (includes review BODY text — required for category 3)
-  gh api repos/comet-ml/opik/pulls/{pr_number}/reviews --paginate
+  python3 .agents/skills/address-github-pr-comments/scripts/pending_pr_comments.py check --pr {pr_number} --json
   ```
 
-  > **Why pagination is required**: GitHub API returns 30 items per page by default. Opik PRs regularly exceed this — 17 CI test group comments + deployment bot comments + reviewer comments can push past 30 total. Without `--paginate`, the agent silently gets only the first page and may miss real review feedback.
-- **Determine pending/unaddressed items** — evaluate each category separately:
+  It reads all three sources with `gh api` (paginated, `per_page=100`) plus GraphQL `reviewThreads`, and returns each pending item with its `category`, `author`, `url`, an `excerpt`, and for inline items `path`, `line`, `outdated` and `thread_root_id` (the comment id to reply to). Fetch the full body of each item before proposing anything; the excerpt is for listing only.
 
-  **Category 1 — Inline review comments** (`pulls/{N}/comments`):
-  - Prefer unresolved review threads when available (via GraphQL `reviewThreads`)
-  - Otherwise, treat comments as pending if they are not from the latest code line (not "outdated") or explicitly unresolved, and have no author follow-up confirmation
-  - Skip if the comment already has a threaded "Fixed" or "Skipping" reply with the `/address-github-pr-comments` marker
+- **What the detector counts as pending** (summary; the script and its tests are authoritative):
+  - **Category 1 — inline threads**: unresolved threads where the last *substantive* comment isn't an answer from us. An answer is a reply carrying the `/address-github-pr-comments` marker, or any reply by the PR author that isn't a `/review-github-pr` review. Baz's "Commit <sha> **addressed** this comment" notes and its acknowledgements after our answer ("Got it", "Understood") don't reopen a thread; a reviewer's pushback after our answer does. Outdated threads still count: the comment was never answered.
+  - **Category 2 — issue thread comments**: comments from anyone but the PR author, unless a later reply quotes them (see Step 6) or the PR author replied with an `@mention` of the commenter.
+  - **QA radar**: the latest `comet-ci-bot` "QA radar" comment, only when it reports failed flows (`### QA radar · ❌ …`). It has its own `qa-radar` category, so it is listed apart from review feedback.
+  - **Category 3 — PR-level review bodies**: each reviewer's latest review only; non-empty body; `CHANGES_REQUESTED`, or `COMMENTED` with zero inline comments (otherwise the feedback lives in Category 1); and no later quote-reply on the issue thread whose quote matches `normalize(<review body>)` from Step 6.
+  - **Never pending**: CI and deploy bots (`github-actions`, `comet-ci-bot` apart from failed QA radar runs), the Baz PR summary header, Copilot answering our own requests, and anything already answered as above.
+  - **AI-posted review comments count**: comments or reviews carrying `🤖 *Review posted via /review-github-pr*` are external review feedback even when posted from the PR author's account.
 
-  **Category 2 — Issue thread comments** (`issues/{N}/comments`):
-  - Treat as pending if from a reviewer (not the PR author) and there's no follow-up author response addressing the point
-  - Skip the skill's own auto-posted replies (those carrying the `/address-github-pr-comments` marker)
-
-  **Category 3 — PR-level review bodies** (`pulls/{N}/reviews`):
-  - **Per-reviewer latest-review selection (required)**: First, sort all reviews by `submitted_at` descending and group by `user.login`. For each reviewer, keep **only the newest review** as the authoritative one — older reviews from the same reviewer are always considered superseded and are never pending, regardless of state. All checks below evaluate against this latest-per-reviewer set only.
-  - **Inline-comment association gate (required for COMMENTED)**: Build a map from `pull_request_review_id` (present on each item in `pulls/{N}/comments`) to the count of inline comments. A `COMMENTED` review whose id has any associated inline comments is **not** Category 3 — its feedback lives in Category 1 (those inline comments) and is handled there. Apply this gate before evaluating pending status, so a review body is never double-counted.
-  - A reviewer's **latest** review is pending when it has a non-empty `body` AND meets one of:
-    - `state=CHANGES_REQUESTED`, AND not later dismissed (no `dismissed_at` or `state=DISMISSED`). Per-reviewer dedup already handles supersession (e.g., a later `APPROVED` from the same reviewer wins because it's the newest).
-    - `state=COMMENTED` with non-empty `body`, AND the inline-comment association gate above shows zero inline comments for this `review.id`, AND no follow-up addressing it (no later quote-reply on the issue thread carrying the `/address-github-pr-comments` marker that quotes this review body — see "Idempotency on re-runs" below)
-  - Note: these reviews do **not** appear in GraphQL `reviewThreads`, so they must be sourced from `pulls/{N}/reviews` directly
-  - Idempotency on re-runs: a PR-level review body has been "addressed" if there exists an issue-thread comment carrying the `/address-github-pr-comments` AI marker whose quote block, normalized per the "Quote-body normalization" rule in Step 6, matches the same normalized form of this review body. Both quote generation and the addressed check **must** use the identical normalization function — otherwise a long body's truncated quote on first run won't match the full body on re-run, causing duplicate replies.
-
-  **All categories**:
-  - **Include AI-posted review comments**: Comments/reviews containing AI markers (e.g., `🤖 *Review posted via /review-github-pr*`) are external review feedback even if posted from the same GitHub account. Never skip them based on the commenter's identity — only skip if the item already has the matching `/address-github-pr-comments` reply marker.
   - Group by file and topic for inline; group PR-level reviews under their reviewer
 - **If none pending across all three categories**: Print: "No pending PR comments to address." and stop
 
@@ -109,6 +91,7 @@ There are **three distinct categories** of feedback to collect — missing any o
   - Concrete code changes with short rationale
   - Clarifications when code is already correct
   - Mark as "not needed" candidates with justification (ask for confirmation)
+- **QA radar findings**: open the linked run, say which flows failed, and propose reproducing them on the PR environment, fixing, or explaining why they are unrelated.
 - **Format output** with a clear list:
   - Item id, file:line (if available), short quote of feedback, proposed action
 
@@ -128,7 +111,7 @@ There are **three distinct categories** of feedback to collect — missing any o
 
 ### 6. Post Replies to PR
 
-Replies are posted differently depending on the feedback category. Inline review comments use threaded replies via `in_reply_to`; PR-level review bodies (which have no thread to attach to) use a quote-reply on the issue thread.
+Replies are posted differently depending on the feedback category. Inline review comments use threaded replies via `in_reply_to`; PR-level review bodies, issue thread comments and QA radar findings (none of which have a thread to attach to) use a quote-reply on the issue thread.
 
 #### Inline Review Comments — Threaded Reply
 
@@ -138,13 +121,13 @@ gh api repos/comet-ml/opik/pulls/{pr_number}/comments \
   -F in_reply_to={comment_id}
 ```
 
-#### PR-level Review Replies — Quote Reply on Issue Thread
+#### PR-level Review and Issue Comment Replies — Quote Reply on Issue Thread
 
-PR-level review bodies (Category 3) have no thread to attach to (`in_reply_to` is not applicable). Acknowledge them by posting a **quote-reply** on the issue thread. The quoted body provides explicit linkage back to the review and makes the response visible in the conversation timeline; reviewer is notified via the standard PR-comment notification.
+PR-level review bodies (Category 3), issue thread comments (Category 2) and QA radar findings have no thread to attach to (`in_reply_to` is not applicable). Acknowledge them by posting a **quote-reply** on the issue thread. The quoted body provides explicit linkage back to the review and makes the response visible in the conversation timeline; reviewer is notified via the standard PR-comment notification.
 
 ##### Quote-body normalization (shared rule)
 
-Both quote generation here AND the addressed-check in Step 3 (Category 3 idempotency) MUST use this exact same `normalize(body)` function — otherwise a long body's truncated quote on first run won't match the full body on a re-run and the skill will post duplicate "Fixed"/"Skipping" replies.
+Both quote generation here AND the addressed-check in the detector (`normalize()` and `extract_quote()` in `scripts/pending_pr_comments.py`) MUST use this exact same `normalize(body)` function — otherwise a long body's truncated quote on first run won't match the full body on a re-run and the skill will post duplicate "Fixed"/"Skipping" replies.
 
 `normalize(body)`:
 
@@ -156,7 +139,7 @@ Both quote generation here AND the addressed-check in Step 3 (Category 3 idempot
 
 For the **on-the-wire quote block** in the comment body, prefix each line of the normalized string with `>` (greater-than + single space). For the **addressed-check**, extract candidate quote blocks from existing issue-thread comments by stripping that same `>` prefix per line, then compare the resulting string to `normalize(<review body>)` — exact equality.
 
-The 280-char limit is a hard contract, not a heuristic: changing it without updating both call sites silently breaks idempotency for previously-addressed long reviews.
+The 280-char limit is a hard contract, not a heuristic: changing it without updating both this rule and `QUOTE_LIMIT` in the script silently breaks idempotency for previously-addressed long reviews.
 
 ##### Reply template
 
@@ -174,7 +157,9 @@ EOF
 )"
 ```
 
-The quoted, normalized body is the idempotency key for re-runs: on the next invocation, Step 3's Category 3 "addressed" check looks for an issue-thread comment carrying the `/address-github-pr-comments` marker whose extracted quote block equals `normalize(<review body>)`. Always include the quote — it's the matching key.
+For an issue thread comment or a QA radar finding, use the header `> @<commenter-login> wrote:` instead of `wrote in their review (<review-state>):`; the rest of the template is the same.
+
+The quoted, normalized body is the idempotency key for re-runs: on the next invocation, the detector's "addressed" check looks for an issue-thread comment carrying the `/address-github-pr-comments` marker whose extracted quote block equals `normalize(<review body>)`. Always include the quote — it's the matching key.
 
 #### AI Marker
 
@@ -227,6 +212,8 @@ When the user opts to fix an item, **defer the reply** until the fix is pushed t
    ```
 
 If the user declines to push immediately, remind them which items still need deferred replies and provide the reply commands they can run manually later.
+
+On a merged or closed PR, there is no push to this branch: reply with the follow-up link (a new PR or a ticket) as the "Fixed" reply once it exists.
 
 ---
 
@@ -294,6 +281,12 @@ gh api graphql -f query='
 
 ---
 
+### 8. Restart Follow-up Checks
+
+At the end of every run, whether or not anything was pushed, invoke the `pr-comments-watch` skill (`.agents/skills/pr-comments-watch/SKILL.md`) with `pr_number = {pr_number}`. Reviewers answer our replies and review new pushes; the watch checks again 10 minutes after each push and prompts only when something new is pending. It is a no-op when a watch for this PR is already running (that watch restarts its schedule on each push by itself) or when the user turned follow-up checks off for this PR.
+
+---
+
 ## Error Handling
 
 ### **GitHub CLI Errors**
@@ -308,8 +301,8 @@ gh api graphql -f query='
 
 ### **PR Discovery Errors**
 
-- No PR found for branch: Print and stop the flow
-- API limitation locating unresolved state: Fall back to heuristics and clearly label items as "potentially pending"
+- No PR found for branch (in any state): Print and stop the flow
+- Detector fails (`ERROR …` on stderr, non-zero exit): show the error and stop. Don't fall back to judging pending items by hand: the result would disagree with the follow-up checks.
 
 ---
 
@@ -319,27 +312,27 @@ The command is successful when:
 
 1. ✅ The GitHub CLI is authenticated
 2. ✅ Feature branch is validated with Opik ticket number
-3. ✅ An open PR for the branch is found (or we clearly stop if not)
+3. ✅ The PR for the branch is found in any state (or we clearly stop if not)
 4. ✅ Pending/unaddressed feedback is listed across **all three categories** — inline review comments, issue thread comments, and PR-level review bodies — or we clearly state none
 5. ✅ Proposed solutions are provided per item
 6. ✅ User can choose actions (fix, skip, reply) per item
 7. ✅ "Skipping" replies posted immediately with AI marker (threaded for inline; quote-reply on issue thread for PR-level review bodies)
 8. ✅ "Fixed" replies posted after push with commit SHA and AI marker (same per-category posting)
 9. ✅ Addressed inline review threads resolved (if user opted in); PR-level review bodies are not part of thread resolution
+10. ✅ Follow-up checks restarted through `pr-comments-watch` (or skipped, with the reason)
 
 ---
 
 ## Notes
 
 - **Repository**: Always targets `comet-ml/opik`
-- **Three feedback sources**: Always fetch from `pulls/{N}/comments` (inline), `issues/{N}/comments` (issue thread), AND `pulls/{N}/reviews` (PR-level review bodies). Skipping any source silently drops feedback.
-- **Replies via gh CLI**: Uses `gh api` for posting. Inline comments → threaded reply via `in_reply_to` on `pulls/{N}/comments`. PR-level review bodies → quote-reply on `issues/{N}/comments` (no thread exists to attach to).
-- **Quote-reply quoting**: For PR-level review replies, the reviewer's body must be quoted in the reply — it's how re-runs detect that the review has already been addressed (idempotency).
+- **One detector**: `scripts/pending_pr_comments.py` fetches all three sources (`pulls/{N}/comments`, `issues/{N}/comments`, `pulls/{N}/reviews`) plus GraphQL `reviewThreads`, and decides what is pending, for this skill and for the follow-up checks alike. Change the rules there, with a test, not in this file.
+- **Replies via gh CLI**: Uses `gh api` for posting. Inline comments → threaded reply via `in_reply_to` on `pulls/{N}/comments`. PR-level review bodies, issue thread comments and QA radar findings → quote-reply on `issues/{N}/comments` (no thread exists to attach to).
+- **Quote-reply quoting**: For quote-replies, the original body must be quoted in the reply — it's how re-runs detect that the review has already been addressed (idempotency).
 - **AI marker required**: Every auto-posted reply must include the `🤖 *Reply posted via /address-github-pr-comments*` footer — never omit it
 - **Deferred replies**: "Fixed" replies are only posted after the fix commit is pushed to remote. Never post a "Fixed" reply before the code is on the remote.
-- **Heuristics**: If unresolved review thread flags are not available (GraphQL `reviewThreads`), use best-effort heuristics (latest commit context, lack of author confirmation, not marked as outdated) and clearly label them
 - **User control**: Ask before proceeding with any fixes, skipping, or posting replies
-- **Stateless**: Re-runs discovery and analysis on every invocation
+- **Stateless**: Re-runs discovery and analysis on every invocation. The only state is the follow-up watch's record of which items it already prompted about, under `.git/opik-pr-comments/`; this skill always lists every pending item regardless.
 - **No Delete Operations**: This command only creates and updates content; it never deletes files, comments, or other content
 
 ---
