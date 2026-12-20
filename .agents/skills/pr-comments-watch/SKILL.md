@@ -54,9 +54,16 @@ The first output line says why it exited:
 
 - **`STOPPED …`**: nothing new is pending (window ended, PR merged or closed, or the user turned checks off). **Don't prompt.** At most mention it in one line if the user is otherwise idle.
 - **`ERROR …`** (on stderr, exit code 1): mention it in one line; don't retry in a loop.
-- **`NEW …`**: something new is waiting. The first line counts new and pending items, names the authors and links the PR; one line per new item follows, with its category (inline comment, PR conversation comment, review body, QA radar finding), author, location and an excerpt. Show those lines, then tell the user: "To address them, type `/address-github-pr-comments`." Only the user can start it: the skill sets `disable-model-invocation`, so the agent can't run it, and no option in the question below may offer to address the comments. Typing the command is the user's go-ahead, and the run restarts the watch when it finishes. Then ask with `AskUserQuestion`:
+- **`NEW …`**: something new is waiting. The first line counts new and pending items, names the authors and links the PR; one line per new item follows, with its category (inline comment, PR conversation comment, review body, QA radar finding), author, location and an excerpt. Show those lines, then tell the user how to address them. `/address-github-pr-comments` works on the current branch's PR, so first compare it with the watched PR:
+
+  ```bash
+  gh pr view --json number --jq .number            # the current branch's PR, if any
+  gh pr view {pr_number} --json headRefName --jq .headRefName
+  ```
+
+  If they match, say: "To address them, type `/address-github-pr-comments`." If they don't (the user switched branches since the watch started), say: "To address them, switch to `{headRefName}`, then type `/address-github-pr-comments`." Only the user can start it: the skill sets `disable-model-invocation`, so the agent can't run it, and no option in the question below may offer to address the comments. Typing the command is the user's go-ahead, and the run restarts the watch when it finishes. Then ask with `AskUserQuestion`:
   1. **Keep watching**: start the watch again (Step 2). The items just shown won't prompt again; a new one will.
-  2. **Stop watching this PR**: run `pending_pr_comments.py optout --pr {pr_number}`. Turn it back on with `optin --pr {pr_number}`.
+  2. **Stop watching this PR**: run `python3 .agents/skills/address-github-pr-comments/scripts/pending_pr_comments.py optout --pr {pr_number}`. Turn it back on with the same command and `optin` instead of `optout`.
 
 If the user is in the middle of other work when the watch exits, finish the current step first, then ask.
 
