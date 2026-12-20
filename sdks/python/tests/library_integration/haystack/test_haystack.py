@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from typing import Any, List, Optional, Tuple
 
@@ -27,6 +28,79 @@ def enable_haystack_content_tracing():
 
 
 MODEL_NAME = llm_constants.OPENAI_GPT_LUNA
+
+
+@pytest.mark.asyncio
+async def test_haystack__overlapping_tasks__connector_returns_task_local_trace_id(
+    fake_backend,
+):
+    from opik.integrations.haystack import OpikConnector
+
+    connector = OpikConnector("shared")
+    tracer = connector.tracer
+    first_entered = asyncio.Event()
+    second_entered = asyncio.Event()
+    first_exited = asyncio.Event()
+
+    async def first_run():
+        with tracer.trace("first") as first:
+            first_entered.set()
+            await second_entered.wait()
+            assert connector.run()["trace_id"] == first.get_opik_span_or_trace_data().id
+        first_exited.set()
+        assert tracer.current_span() is None
+
+    async def second_run():
+        await first_entered.wait()
+        with tracer.trace("second") as second:
+            second_entered.set()
+            await first_exited.wait()
+            assert (
+                connector.run()["trace_id"] == second.get_opik_span_or_trace_data().id
+            )
+        assert tracer.current_span() is None
+
+    await asyncio.gather(first_run(), second_run())
+    tracer.flush()
+    assert len(fake_backend.trace_trees) == 2
+
+
+@pytest.mark.asyncio
+async def test_haystack__stream_closed_in_another_task__parent_scope_restored(
+    fake_backend,
+):
+    from opik.integrations.haystack.opik_tracer import OpikTracer
+
+    tracer = OpikTracer()
+
+    async def stream(parent):
+        with tracer.trace("stream", parent_span=parent):
+            yield "token"
+
+    with tracer.trace("parent") as parent:
+        generator = stream(parent)
+        assert await anext(generator) == "token"
+        await asyncio.create_task(generator.aclose())
+        assert tracer.current_span() is parent
+
+    tracer.flush()
+    assert fake_backend.trace_trees[0].spans[0].end_time is not None
+
+
+def test_haystack__child_raises__parent_scope_restored(fake_backend):
+    from opik.integrations.haystack.opik_tracer import OpikTracer
+
+    tracer = OpikTracer()
+    with tracer.trace("parent") as parent:
+        with pytest.raises(ValueError, match="component failed"):
+            with tracer.trace("child", parent_span=parent) as child:
+                assert tracer.current_span() is child
+                raise ValueError("component failed")
+        assert tracer.current_span() is parent
+
+    tracer.flush()
+    assert tracer.current_span() is None
+    assert fake_backend.trace_trees[0].spans[0].name == "child"
 
 
 @pytest.mark.parametrize(
