@@ -569,6 +569,53 @@ def test_corpus_bleu__empty_sequences__raise_metric_error(
     assert str(exc_info.value) == expected_message
 
 
+@pytest.mark.parametrize(
+    "candidate,reference",
+    [
+        ("the cat sat", "the dog ran"),
+        ("the cat sat", "the cat sat on the mat"),
+        ("the cat sat", "the cat sat"),
+    ],
+)
+def test_sentence_bleu__weight_only_on_orders_longer_than_candidate__matches_nltk(
+    candidate, reference
+):
+    # A 3-word candidate has no 4-grams. Truncating [0, 0, 0, 1] to its length
+    # left all-zero weights, so the score was the brevity penalty alone (1.0
+    # for the first pair).
+    nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
+    weights = [0.0, 0.0, 0.0, 1.0]
+    metric = SentenceBLEU(weights=weights, track=False)
+
+    result = metric.score(output=candidate, reference=reference)
+
+    expected = nltk_bleu_score.sentence_bleu(
+        [reference.split()],
+        candidate.split(),
+        weights=weights,
+        smoothing_function=nltk_bleu_score.SmoothingFunction().method1,
+    )
+    assert result.value == pytest.approx(expected)
+
+
+def test_corpus_bleu__weight_only_on_orders_longer_than_candidates__matches_nltk():
+    nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
+    weights = [0.0, 0.0, 0.0, 1.0]
+    metric = CorpusBLEU(weights=weights, track=False)
+
+    result = metric.score(
+        output=["the cat sat", "a b"], reference=["the dog ran", "c d"]
+    )
+
+    expected = nltk_bleu_score.corpus_bleu(
+        [[["the", "dog", "ran"]], [["c", "d"]]],
+        [["the", "cat", "sat"], ["a", "b"]],
+        weights=weights,
+        smoothing_function=nltk_bleu_score.SmoothingFunction().method1,
+    )
+    assert result.value == pytest.approx(expected)
+
+
 def test_js_divergence_identical_text():
     metric = JSDivergence(track=False)
     result = metric.score(
