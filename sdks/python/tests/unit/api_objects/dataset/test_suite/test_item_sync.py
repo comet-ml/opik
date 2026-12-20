@@ -20,7 +20,7 @@ def test_plan_sync__items_matched_on_data():
     assert plan.deleted_ids == ["removed"]
 
 
-def test_read_sync_file__json_with_utf8_bom(tmp_path):
+def test_read_sync_file__json_with_utf8_bom__items_parsed(tmp_path):
     sync_file = tmp_path / "suite.json"
     sync_file.write_bytes(b'\xef\xbb\xbf{"items": [{"data": {"q": "hi"}}]}')
 
