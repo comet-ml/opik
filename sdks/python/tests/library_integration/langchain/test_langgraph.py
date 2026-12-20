@@ -1844,7 +1844,7 @@ def test_langgraph__interrupt_resume__second_trace_has_correct_input(
             "Option 3: Product recommendations",
             "Option 4: General information",
         ]
-        response = "Please select one of these options:\n" + "\n".join(
+        response = "请选择 🌍\n" + "\n".join(
             f"{i + 1}. {opt}" for i, opt in enumerate(options)
         )
 
@@ -1901,6 +1901,7 @@ def test_langgraph__interrupt_resume__second_trace_has_correct_input(
     # First invocation - will hit the interrupt
     first_result = app.invoke(initial_input, config=config)
     assert LANGGRAPH_INTERRUPT_OUTPUT_KEY in first_result
+    prompt = first_result[LANGGRAPH_INTERRUPT_OUTPUT_KEY][0].value
 
     tracer.flush()
 
@@ -1919,7 +1920,7 @@ def test_langgraph__interrupt_resume__second_trace_has_correct_input(
         id=ANY_BUT_NONE,
         name="LangGraph",
         input=initial_input,
-        output=ANY_DICT.containing({LANGGRAPH_INTERRUPT_OUTPUT_KEY: ANY_STRING}),
+        output=ANY_DICT.containing({LANGGRAPH_INTERRUPT_OUTPUT_KEY: prompt}),
         metadata=ANY_DICT.containing(
             {"created_from": "langchain", LANGGRAPH_INTERRUPT_METADATA_KEY: True}
         ),
@@ -1958,9 +1959,7 @@ def test_langgraph__interrupt_resume__second_trace_has_correct_input(
                 id=ANY_BUT_NONE,
                 name="provide_options",
                 input=ANY_DICT,
-                output=ANY_DICT.containing(
-                    {LANGGRAPH_INTERRUPT_OUTPUT_KEY: ANY_STRING}
-                ),
+                output=ANY_DICT.containing({LANGGRAPH_INTERRUPT_OUTPUT_KEY: prompt}),
                 metadata=ANY_DICT.containing(
                     {
                         "created_from": "langchain",

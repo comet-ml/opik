@@ -223,7 +223,9 @@ def parse_graph_interrupt_value(error_traceback: str) -> Optional[str]:
     # Decode escape sequences for string values
     if was_quoted_string:
         try:
-            value = value.encode("utf-8").decode("unicode_escape")
+            # unicode_escape reads each byte as a character. Escape non-ASCII
+            # code points first so literal text survives alongside repr escapes.
+            value = value.encode("ascii", "backslashreplace").decode("unicode_escape")
         except (UnicodeDecodeError, AttributeError):
             # If decoding fails, return the original value
             pass

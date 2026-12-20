@@ -428,6 +428,10 @@ def test_opik_tracer__init_validation():
             'GraphInterrupt(Interrupt(value="line1\\nline2\\tindented\\rcarriage"))',
             "line1\nline2\tindented\rcarriage",
         ),
+        (
+            'GraphInterrupt(Interrupt(value="Café\\n确认预订？ 🌍\\\\path"))',
+            "Café\n确认预订？ 🌍\\path",
+        ),
         # Value with unicode escape (\u0020 -> space)
         (
             'GraphInterrupt(Interrupt(value="hello\\u0020world"))',
