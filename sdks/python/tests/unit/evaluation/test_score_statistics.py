@@ -13,6 +13,7 @@ crashed metric read as one that deliberately scored zero.
 
 import io
 import logging
+import math
 import re
 from typing import List
 from unittest import mock
@@ -386,6 +387,27 @@ def test_the_confidence_interval_is_centred_on_the_reported_mean_with_unequal_tr
 
     assert stats.ci_low is not None and stats.ci_high is not None
     assert (stats.ci_low + stats.ci_high) / 2 == pytest.approx(stats.mean)
+
+
+def test_scores_near_the_float_maximum_do_not_overflow_the_confidence_interval():
+    # Summing two of these overflows a float; scaling by a power of two keeps
+    # the interval exact relative to the same values at an ordinary size.
+    small = {"a": [1.0, 1.0], "b": [1.0, 0.5], "c": [0.25, 1.0]}
+    scale = 2.0**1023
+    large = {
+        item: [value * scale for value in values] for item, values in small.items()
+    }
+
+    small_stats = score_statistics.calculate_aggregated_statistics(_trials(small))
+    large_stats = score_statistics.calculate_aggregated_statistics(_trials(large))
+
+    assert large_stats["accuracy"].ci_low == small_stats["accuracy"].ci_low * scale
+    assert large_stats["accuracy"].ci_high == small_stats["accuracy"].ci_high * scale
+
+
+def test_a_non_finite_value_gives_no_confidence_interval():
+    assert score_statistics.item_clustered_ci([[math.inf], [1.0]]) is None
+    assert score_statistics.item_clustered_ci([[1e308, 1e308], [1.0]]) is not None
 
 
 def test_one_item_has_no_confidence_interval():

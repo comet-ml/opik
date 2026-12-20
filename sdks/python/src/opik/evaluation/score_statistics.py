@@ -71,11 +71,24 @@ def item_clustered_ci(
     on (items - 1) degrees of freedom. With one value per item this is the usual
     t interval for a mean; with the same number of values per item it is the t
     interval over the item means.
+
+    Values are first divided by the power of two just below the largest
+    magnitude, so the sums cannot overflow for finite scores near the float
+    maximum; scaling by a power of two is exact, so ordinary results are
+    unchanged. Returns None if any value is not finite.
     """
-    clusters = [(math.fsum(values), len(values)) for values in item_values if values]
-    items = len(clusters)
-    if items < 2:
+    item_lists = [values for values in item_values if values]
+    if len(item_lists) < 2:
         return None
+    largest = max(abs(value) for values in item_lists for value in values)
+    if not math.isfinite(largest):
+        return None
+    scale = math.ldexp(1.0, math.frexp(largest)[1] - 1) if largest > 0 else 1.0
+    clusters = [
+        (math.fsum(value / scale for value in values), len(values))
+        for values in item_lists
+    ]
+    items = len(clusters)
     count = sum(size for _, size in clusters)
     mean = math.fsum(total for total, _ in clusters) / count
     variance = (
@@ -85,7 +98,7 @@ def item_clustered_ci(
         / count**2
     )
     half_width = t_quantile_975(items - 1) * math.sqrt(variance)
-    return mean - half_width, mean + half_width
+    return (mean - half_width) * scale, (mean + half_width) * scale
 
 
 def calculate_aggregated_statistics(
