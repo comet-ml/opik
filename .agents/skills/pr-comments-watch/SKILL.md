@@ -16,7 +16,7 @@ A PR is a rally: we push, and Baz, the other AI reviewers and human reviewers se
 
 ## What it does
 
-Runs `pending_pr_comments.py watch` in the background. The script uses the same detector as `/address-github-pr-comments` Step 3, so the follow-up and the manual run never disagree about what is pending. It only reads from GitHub; it never posts, edits or resolves anything.
+Runs `pending_pr_comments.py watch` (the script's own subcommand, not the Unix `watch` tool) in the background. The script uses the same detector as `/address-github-pr-comments` Step 3, so the follow-up and the manual run never disagree about what is pending. It only reads from GitHub; it never posts, edits or resolves anything.
 
 - **Schedule**: checks at 10 min, 30 min, 1 h, 2 h, 4 h and 8 h after the latest push, then every 8 h, up to 72 h after it.
 - **A new push restarts the schedule**: the script reads the PR head every minute, so a new commit, push, force-push or rebase moves the clock back to "10 minutes after this push", whoever pushed and however.
@@ -41,6 +41,8 @@ Run in the background:
 ```bash
 python3 .agents/skills/address-github-pr-comments/scripts/pending_pr_comments.py watch --pr {pr_number}
 ```
+
+`watch` is a subcommand of the script, not the Unix `watch(1)` tool: the schedule runs inside Python (standard library plus `gh`), so it works the same on macOS, Linux and Windows. On Windows, use `py -3` or `python` if `python3` isn't on `PATH`.
 
 Don't wait on it. Tell the user in one line: "Watching PR #{pr_number}: I'll check for review comments 10 minutes after each push and speak up only when something new needs an answer."
 

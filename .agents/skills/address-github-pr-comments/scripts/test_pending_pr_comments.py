@@ -1,6 +1,11 @@
+import ctypes
+import io
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -322,6 +327,53 @@ class Watch(unittest.TestCase):
         outcome, reason = self.run_watch(failing)
         self.assertEqual(outcome, "stopped")
         self.assertIn("boom", reason)
+
+
+class Portability(unittest.TestCase):
+    def test_subprocess_output_is_decoded_as_utf8(self):
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen.update(kwargs)
+            return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+        with mock.patch.object(ppc.subprocess, "run", fake_run):
+            ppc.gh(["api", "x"])
+        self.assertEqual((seen["encoding"], seen["errors"]), ("utf-8", "replace"))
+
+    def test_output_survives_a_non_utf8_pipe(self):
+        raw = io.BytesIO()
+        cp1252 = io.TextIOWrapper(raw, encoding="cp1252")
+        with mock.patch.object(ppc.sys, "stdout", cp1252), mock.patch.object(ppc.sys, "stderr", cp1252):
+            ppc.use_utf8_output()
+            print("QA radar · ❌ 2 of 9 flows failed 🤖")
+            ppc.sys.stdout.flush()
+        self.assertIn("❌".encode(), raw.getvalue())
+
+    def test_live_and_dead_pids_on_this_platform(self):
+        self.assertTrue(ppc.pid_alive(os.getpid()))
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        self.assertFalse(ppc.pid_alive(child.pid))
+
+    def test_windows_probe_never_sends_a_signal(self):
+        kernel32 = mock.Mock()
+        kernel32.OpenProcess.return_value = 1234
+
+        def exit_code(handle, ref):
+            ref._obj.value = 259
+            return 1
+
+        kernel32.GetExitCodeProcess.side_effect = exit_code
+        with (
+            mock.patch.object(ppc.os, "name", "nt"),
+            mock.patch.object(ppc.os, "kill", side_effect=AssertionError("os.kill must not run on Windows")),
+            mock.patch.object(ctypes, "windll", mock.Mock(kernel32=kernel32), create=True),
+        ):
+            self.assertTrue(ppc.pid_alive(42))
+            kernel32.OpenProcess.return_value = 0
+            self.assertFalse(ppc.pid_alive(43))
+        kernel32.CloseHandle.assert_called_once_with(1234)
 
 
 if __name__ == "__main__":

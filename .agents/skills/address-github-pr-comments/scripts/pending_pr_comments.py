@@ -308,9 +308,15 @@ class GhError(RuntimeError):
     pass
 
 
+def run(cmd, check=False):
+    # Decode as UTF-8 everywhere: on Windows text=True alone would use the locale
+    # code page and fail on the emoji and ❌ that review comments contain.
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=check)
+
+
 def gh(args):
     try:
-        result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+        result = run(["gh", *args])
     except FileNotFoundError as error:
         raise GhError("gh CLI not found: install it and run `gh auth login`") from error
     if result.returncode != 0:
@@ -366,9 +372,7 @@ def fetch_pending(repo, number):
 def resolve_pr_number(repo, pr):
     if pr:
         return int(pr)
-    branch = subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
+    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], check=True).stdout.strip()
     found = gh(["pr", "view", branch, "--repo", repo, "--json", "number"])
     return int(found["number"])
 
@@ -377,13 +381,32 @@ def resolve_pr_number(repo, pr):
 
 
 def default_state_dir():
-    common = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], check=True).stdout.strip()
     return Path(common) / "opik-pr-comments"
+
+
+def pid_alive(pid):
+    if os.name == "nt":
+        # os.kill(pid, 0) is not a probe on Windows: signal 0 is CTRL_C_EVENT,
+        # so it would interrupt the running watch. Ask the kernel instead.
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 class State:
@@ -396,31 +419,30 @@ class State:
     def load(self):
         if not self.path.exists():
             return {"reported": [], "opted_out": False}
-        return json.loads(self.path.read_text())
+        return json.loads(self.path.read_text(encoding="utf-8"))
 
     def save(self, data):
         self.directory.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2))
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
     def running_pid(self):
         if not self.pid_path.exists():
             return None
         try:
-            pid = int(self.pid_path.read_text().strip())
-            os.kill(pid, 0)
-        except (ValueError, ProcessLookupError, PermissionError):
+            pid = int(self.pid_path.read_text(encoding="utf-8").strip())
+        except ValueError:
             return None
-        return pid
+        return pid if pid_alive(pid) else None
 
     def claim(self):
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.pid_path.write_text(str(os.getpid()))
+        self.pid_path.write_text(str(os.getpid()), encoding="utf-8")
 
     def release(self):
         try:
-            if self.pid_path.read_text().strip() == str(os.getpid()):
+            if self.pid_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
                 self.pid_path.unlink()
         except FileNotFoundError:
             pass
@@ -630,7 +652,14 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def use_utf8_output():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv=None):
+    use_utf8_output()
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
         if args.command == "check":

@@ -69,6 +69,8 @@ There are **three distinct categories** of feedback to collect — missing any o
   python3 .agents/skills/address-github-pr-comments/scripts/pending_pr_comments.py check --pr {pr_number} --json
   ```
 
+  On Windows, run it with `py -3` or `python` if `python3` isn't on `PATH`; the script itself is portable (standard library plus `gh`).
+
   It reads all three sources with `gh api` (paginated, `per_page=100`) plus GraphQL `reviewThreads`, and returns each pending item with its `category`, `author`, `url`, an `excerpt`, and for inline items `path`, `line`, `outdated` and `thread_root_id` (the comment id to reply to). Fetch the full body of each item before proposing anything; the excerpt is for listing only.
 
 - **What the detector counts as pending** (summary; the script and its tests are authoritative):
