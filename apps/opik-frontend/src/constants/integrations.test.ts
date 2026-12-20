@@ -1,3 +1,4 @@
+import escapeRegExp from "lodash/escapeRegExp";
 import { describe, expect, it } from "vitest";
 
 import pydanticAICode from "@/integrations/integration-scripts/PydanticAI.py?raw";
@@ -78,9 +79,8 @@ describe("published setup snippets", () => {
 
   it.each(ALL_SNIPPETS)("%s should not name a retired model", (_, code) => {
     RETIRED_MODELS.forEach((model) => {
-      const escapedModel = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       expect(code).not.toMatch(
-        new RegExp(`(?<![\\w.-])${escapedModel}(?![\\w.-])`),
+        new RegExp(`(?<![\\w.-])${escapeRegExp(model)}(?![\\w.-])`),
       );
     });
   });
