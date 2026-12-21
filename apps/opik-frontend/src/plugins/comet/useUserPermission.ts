@@ -274,8 +274,9 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
 
   const canConfigureDiagnostics = useMemo(
     () =>
+      canUseDiagnostics &&
       checkNullablePermission(ManagementPermissionsNames.DIAGNOSTICS_CONFIGURE),
-    [checkNullablePermission],
+    [canUseDiagnostics, checkNullablePermission],
   );
 
   const canUseDailyBriefing = useMemo(
@@ -286,10 +287,11 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
 
   const canConfigureDailyBriefing = useMemo(
     () =>
+      canUseDailyBriefing &&
       checkNullablePermission(
         ManagementPermissionsNames.DAILY_BRIEFING_CONFIGURE,
       ),
-    [checkNullablePermission],
+    [canUseDailyBriefing, checkNullablePermission],
   );
 
   const canViewAlerts = useMemo(
