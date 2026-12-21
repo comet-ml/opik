@@ -286,6 +286,37 @@ class TestFlush:
         callback.assert_not_called()
         assert manager.database_manager.failed_messages_count() == 3
 
+    def test_flush__final_batch_in_progress__returns_false_on_timeout(
+        self, manager: replay_manager.ReplayManager
+    ):
+        manager.database_manager.register_message(
+            _create_trace_message(message_id=1), status=db_manager.MessageStatus.failed
+        )
+        manager.set_replay_callback(mock.Mock())
+        started = threading.Event()
+        release = threading.Event()
+
+        def hold_callback(message):
+            started.set()
+            release.wait(timeout=5)
+
+        replay = threading.Thread(
+            target=manager.database_manager.replay_failed_messages,
+            args=(hold_callback,),
+        )
+        replay.start()
+        try:
+            assert started.wait(timeout=2)
+            assert manager.database_manager.failed_messages_count() == 0
+            start = time.monotonic()
+            assert manager.flush(timeout=0.05) is False
+            assert 0.04 <= time.monotonic() - start < 1
+        finally:
+            release.set()
+            replay.join(timeout=5)
+
+        assert manager.flush(timeout=1) is True
+
     def test_flush__callback_failure__re_marks_message_as_failed(
         self, manager: replay_manager.ReplayManager
     ):
@@ -297,7 +328,7 @@ class TestFlush:
         callback = mock.Mock(side_effect=RuntimeError("send error"))
         manager.set_replay_callback(callback)
 
-        manager.flush()
+        assert manager.flush() is False
 
         db_msg = manager.database_manager.get_db_message(1)
         assert db_msg is not None
