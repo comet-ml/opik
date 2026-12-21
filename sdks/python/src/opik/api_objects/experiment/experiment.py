@@ -663,7 +663,9 @@ class Experiment:
                 ) from error
             size_MB = bulk_converters.size_MB(payload)
 
-            if sizes_MB is None and size_MB >= max_size_MB:
+            # Checked even after the eager pass: a stateful anonymizer can return a
+            # larger record here than the one that was measured.
+            if size_MB >= max_size_MB:
                 raise exceptions.ValidationError(
                     prefix="batch_upload_items",
                     failure_reasons=[

@@ -13,6 +13,7 @@ import pytest
 
 import opik
 from opik import exceptions
+from opik.anonymizer import anonymizer
 from opik.anonymizer import factory as anonymizer_factory
 from opik.api_objects import constants
 from opik.api_objects.experiment import (
@@ -1678,3 +1679,24 @@ def test_batch_upload_items__anonymizer_registered__trace_span_and_task_result_a
             "traceback": "tb [EMAIL]",
         }
     assert sent["with-task-result"].evaluate_task_result == {"output": "[EMAIL]"}
+
+
+def test_batch_upload_items__anonymizer_grows_record_after_check__raises_before_sending():
+    class _GrowsOnSecondCall(anonymizer.Anonymizer):
+        calls = 0
+
+        def anonymize(self, data: Any, **kwargs: Any) -> Any:
+            self.calls += 1
+            return data if self.calls == 1 else "y" * 2_000_000
+
+    opik.hooks.add_anonymizer(_GrowsOnSecondCall())
+    try:
+        experiment, mock_rest_client = _create_experiment()
+        with patch.object(constants, "EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB", 1.0):
+            with pytest.raises(exceptions.ValidationError) as exc_info:
+                experiment.batch_upload_items([_record()])
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert "at or above the" in str(exc_info.value)
+    assert mock_rest_client.experiments.experiment_items_bulk.call_count == 0
