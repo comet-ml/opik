@@ -76,7 +76,7 @@ class OnlineScorePublisherIntegrationTest {
         streamName = randomStreamName();
         pythonStreamName = randomStreamName();
         // The Python evaluator is behind a toggle; without it the publisher skips the enqueue entirely.
-        serviceTogglesConfig.setTraceThreadPythonEvaluatorEnabled(true);
+        serviceTogglesConfig.setPythonEvaluatorEnabled(true);
         config = OnlineScoringConfig.builder()
                 .streamMaxLen(10_000)
                 .streamTrimLimit(100)

@@ -1,0 +1,200 @@
+---
+description: Export AISIX AI Gateway LLM and MCP traces to Opik over OpenTelemetry, or trace calls from Python with the Opik OpenAI SDK wrapper.
+headline: AISIX
+og:description: Learn how to integrate AISIX AI Gateway with Opik using built-in OTLP/HTTP trace export or the Opik OpenAI SDK wrapper.
+og:site_name: Opik Documentation
+og:title: Integrate AISIX AI Gateway with Opik
+title: Observability for AISIX with Opik
+---
+
+[AISIX](https://github.com/api7/aisix) is an open-source, Rust-native AI gateway (Apache-2.0, built by the creators of Apache APISIX) that fronts LLM providers, MCP servers, and A2A agents as a single static binary.
+
+You can trace AISIX traffic in Opik in two ways:
+
+- **Gateway-level OpenTelemetry export (`otlp_http`)**: AISIX exports OpenTelemetry GenAI spans over HTTP directly to Opik's native OTLP endpoint, with no collector or application code changes. This covers routed LLM requests, MCP tool calls, and A2A agent invocations across every language and client.
+- **SDK-level OpenAI wrapper (`track_openai`)**: Because AISIX exposes an OpenAI-compatible `/v1` API, Python applications can wrap an `OpenAI` client pointed at AISIX to group multi-step workflows under `@track`.
+
+## Account Setup
+
+[Comet](https://www.comet.com/site?from=llm&utm_source=opik&utm_medium=colab&utm_content=aisix&utm_campaign=opik) provides a hosted version of the Opik platform. [Simply create an account](https://www.comet.com/signup?from=llm&utm_source=opik&utm_medium=colab&utm_content=aisix&utm_campaign=opik) and grab your API Key.
+
+> You can also run the Opik platform locally, see the [installation guide](/self-host/overview) for more information.
+
+For gateway-level OTLP export, prepare three values:
+
+- **API key**: your Opik API key from account settings (passed as the raw key in `Authorization`, without a `Bearer ` prefix). Self-hosted open-source deployments without authentication can omit `Authorization` and `Comet-Workspace`.
+- **Workspace**: your Opik workspace name (`Comet-Workspace` header).
+- **Project**: the target Opik project name (`projectName` header). Opik creates the project automatically on the first trace.
+
+## Option 1: Gateway-Level OTLP Export
+
+### Trace Endpoints
+
+AISIX's `otlp_http` exporter sends JSON-encoded OpenTelemetry trace batches over HTTP POST. Choose the full URL matching your Opik deployment:
+
+| Deployment | OTLP/HTTP `endpoint` |
+| --- | --- |
+| Opik Cloud | `https://www.comet.com/opik/api/v1/private/otel/v1/traces` |
+| Enterprise deployment | `https://<your-comet-host>/opik/api/v1/private/otel/v1/traces` |
+| Self-hosted open source | `http://<your-opik-host>:5173/api/v1/private/otel/v1/traces` |
+
+<Steps>
+  <Step title="Configure AISIX">
+    Create a configuration directory (for example, `aisix-conf/`) and add `config.yaml` to run AISIX in declarative file mode:
+
+    ```yaml title="aisix-conf/config.yaml"
+    resources_file: /etc/aisix/resources.yaml
+    proxy:
+      addr: "0.0.0.0:3000"
+    admin:
+      enabled: false
+    ```
+
+    Add `resources.yaml` declaring your upstream provider key, model alias, caller API key, and an `otlp_http` observability exporter pointing to Opik. AISIX interpolates `${VAR}` placeholders from its process environment at load time:
+
+    ```yaml title="aisix-conf/resources.yaml"
+    _format_version: "2"
+
+    provider_keys:
+      - id: 0b6f3c1e-2f0a-4c5e-9d55-7d1a8b0c2e11
+        display_name: openai-main
+        provider: openai
+        api_key: ${OPENAI_API_KEY}
+
+    models:
+      - id: 6efd592d-a73b-573d-8e2c-e9e103692f92
+        display_name: gpt-4o-mini
+        provider: openai
+        model_name: gpt-4o-mini
+        provider_key_id: 0b6f3c1e-2f0a-4c5e-9d55-7d1a8b0c2e11
+
+    api_keys:
+      - id: 4a1c9e2b-7d3f-4b6a-8c5e-1f2a3b4c5d6e
+        display_name: local-caller
+        key_hash: ${CALLER_API_KEY_SHA256}
+        allowed_model_ids: ["6efd592d-a73b-573d-8e2c-e9e103692f92"]
+
+    observability_exporters:
+      - id: b46a9f5d-6a4d-4bb1-ae2c-4ab1b22f5e80
+        name: opik
+        kind: otlp_http
+        endpoint: https://www.comet.com/opik/api/v1/private/otel/v1/traces
+        headers:
+          Authorization: ${OPIK_API_KEY}
+          Comet-Workspace: ${OPIK_WORKSPACE}
+          projectName: aisix-gateway
+        content_mode: full
+        sample_rate: 1
+    ```
+
+    <Note>
+      **Content privacy by default**: AISIX defaults `content_mode` to `metadata_only`, which exports model, provider, token counts, status, and latency without prompt or response bodies. Set `content_mode: full` (optionally bounded by `content_max_bytes`, default `131072`) when you want Opik to capture `gen_ai.input.messages`, `gen_ai.system_instructions`, and `gen_ai.output.messages`.
+    </Note>
+  </Step>
+
+  <Step title="Validate and Start the Gateway">
+    Export your credentials, validate `resources.yaml` offline via `--entrypoint aisix`, and start the AISIX container mounting the `aisix-conf` directory:
+
+    ```bash wordWrap
+    export OPENAI_API_KEY="<your-openai-api-key>"
+    export OPIK_API_KEY="<your-opik-api-key>"
+    export OPIK_WORKSPACE="<your-opik-workspace>"
+    export CALLER_API_KEY="<your-caller-api-key>"
+    export CALLER_API_KEY_SHA256="$(printf '%s' "$CALLER_API_KEY" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+
+    # Optional offline validation before starting
+    docker run --rm --entrypoint aisix \
+      -v "$(pwd)/aisix-conf:/etc/aisix:ro" \
+      -e OPENAI_API_KEY -e OPIK_API_KEY -e OPIK_WORKSPACE -e CALLER_API_KEY_SHA256 \
+      ghcr.io/api7/aisix:latest validate --resources /etc/aisix/resources.yaml
+
+    # Start AISIX proxy on port 3000
+    docker run -d --name aisix \
+      -v "$(pwd)/aisix-conf:/etc/aisix:ro" \
+      -e OPENAI_API_KEY -e OPIK_API_KEY -e OPIK_WORKSPACE -e CALLER_API_KEY_SHA256 \
+      -p 3000:3000 \
+      ghcr.io/api7/aisix:latest
+    ```
+  </Step>
+
+  <Step title="Send a Test Request">
+    Send a chat completion request through AISIX:
+
+    ```bash wordWrap
+    curl -sS http://localhost:3000/v1/chat/completions \
+      -H "Authorization: Bearer ${CALLER_API_KEY}" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "model": "gpt-4o-mini",
+        "messages": [
+          {"role": "user", "content": "Explain what an AI gateway does in one sentence."}
+        ]
+      }'
+    ```
+
+    Open the `aisix-gateway` project in Opik to inspect the ingested trace (`POST /v1/chat/completions` root span with a `chat gpt-4o-mini` child `llm` span), including the resolved upstream model (`gen_ai.response.model`), provider (`gen_ai.provider.name`), input/output token usage, message payloads, and — when `"stream": true` is set — time to first token (`gen_ai.response.time_to_first_chunk`).
+  </Step>
+</Steps>
+
+### Distributed Trace Propagation
+
+When an upstream application instruments traces with OpenTelemetry and forwards a W3C `traceparent` header (`00-<trace-id>-<span-id>-<flags>`) to AISIX, AISIX parents its `SERVER` span under that context. To join application and gateway spans into one Opik trace, route both exports through an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) (or export OTLP/HTTP JSON on both sides) to the same Opik project so `traceId` and `parentSpanId` share the same wire encoding.
+
+## Option 2: Python SDK Wrapper (`track_openai`)
+
+If you prefer client-side instrumentation in Python (for example, to nest multiple gateway calls inside `@track` functions without enabling gateway-wide OTLP export), install the SDKs, configure Opik (via `opik configure` or `OPIK_API_KEY` / `OPIK_WORKSPACE` — see [Python SDK Configuration](/tracing/advanced/sdk_configuration)), and wrap an `OpenAI` client pointed at AISIX with [`track_openai`](/integrations/openai):
+
+```bash wordWrap
+pip install opik openai
+opik configure
+```
+
+```python wordWrap
+import os
+from openai import OpenAI
+from opik import track
+from opik.integrations.openai import track_openai
+
+client = OpenAI(
+    api_key=os.environ["CALLER_API_KEY"],
+    base_url="http://localhost:3000/v1",
+)
+client = track_openai(client, project_name="aisix-sdk-demo")
+
+
+@track(project_name="aisix-sdk-demo")
+def ask_gateway(question: str) -> str:
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": question}],
+    )
+    return response.choices[0].message.content
+
+
+print(ask_gateway("Give one benefit of centralizing LLM routing."))
+```
+
+<Tip>
+  Enable **either** gateway-level `otlp_http` export **or** client-side `track_openai` for a given service so calls are not logged twice. Opik's `@track` and `track_openai` log via Opik's REST API rather than W3C `traceparent`; use `track_openai` when you want `@track` function nesting in Python without running an OpenTelemetry Collector.
+</Tip>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="401 or 403 errors when exporting traces to Opik Cloud">
+    Opik's `Authorization` header expects the raw Opik API key without a `Bearer ` prefix. Also confirm that `Comet-Workspace` matches a workspace your API key can access.
+  </Accordion>
+  <Accordion title="Traces show token counts and latency, but no prompt or response text">
+    AISIX sets `content_mode: metadata_only` by default. Add `content_mode: full` to the `observability_exporters` entry in `aisix-conf/resources.yaml` and reload AISIX (`docker kill -s HUP aisix` when mounting the `aisix-conf` directory, or recreate the container if using a single-file bind mount).
+  </Accordion>
+  <Accordion title="Connecting AISIX in Docker to a self-hosted Opik instance on the same machine">
+    Inside a container, `localhost` refers to the AISIX container itself. Set `endpoint` to the Docker network service URL (for example, `http://opik-frontend:5173/api/v1/private/otel/v1/traces`) or `http://host.docker.internal:5173/api/v1/private/otel/v1/traces` (add `--add-host=host.docker.internal:host-gateway` on Linux).
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+- [AISIX Observability Exporters](https://docs.api7.ai/ai-gateway/observability/exporters): full `otlp_http` schema, content capture limits, and sampling configuration.
+- [AISIX OSS Quickstart](https://docs.api7.ai/ai-gateway/getting-started/aisix-oss): declarative `resources.yaml` setup and `SIGHUP` hot reload.
+- [Opik OpenTelemetry Integration](/integrations/opentelemetry): OTLP headers and attribute mapping rules.
+- [Gateway Integrations](/production/gateway-guardrails/gateway): other LLM gateways supported by Opik.
