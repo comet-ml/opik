@@ -194,10 +194,6 @@ class ExperimentTracePersistence {
         return input;
     }
 
-    /**
-     * Logged as the SDK logs a provider's usage, the totals next to every count under original_usage, so the cost
-     * bills the cached and reasoning tokens as it does on an SDK span.
-     */
     private static Map<String, Integer> spanUsageOf(Usage usage) {
         var providerUsage = new LinkedHashMap<String, Integer>();
         putIfPresent(providerUsage, "prompt_tokens", usage.promptTokens());

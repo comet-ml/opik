@@ -69,9 +69,7 @@ public class ChatCompletionUsage {
                         usage.cacheCreationInputTokens);
     }
 
-    /**
-     * Claude's input leaves out the tokens it read from or wrote to the cache, while OpenAI's prompt includes them.
-     */
+    // Claude's input leaves out the tokens it read from or wrote to the cache, while OpenAI's prompt includes them.
     private static Usage anthropic(Integer inputTokens, Integer outputTokens, Integer cacheReads,
             Integer cacheWrites) {
         int reads = Objects.requireNonNullElse(cacheReads, 0);
