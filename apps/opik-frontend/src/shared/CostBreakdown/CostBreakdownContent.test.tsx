@@ -100,6 +100,7 @@ const TARGETS: Record<CostBreakdownTarget["kind"], CostBreakdownTarget> = {
 
 const ADMIN_TEXT =
   "An organization admin can manage prices in Admin → Organization → Opik cost center.";
+const DOCS_LINK_NAME = "How costs are computed";
 
 const renderCost = (
   target: CostBreakdownTarget = TARGETS.span,
@@ -201,7 +202,21 @@ describe("CostBreakdownContent Cost center footer", () => {
     hoverCost();
 
     expect(await screen.findByText(ADMIN_TEXT)).toBeTruthy();
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
+      [DOCS_LINK_NAME],
+    );
+  });
+
+  it("links how a span's cost is computed in the Cost center docs, in a new tab", async () => {
+    renderCost();
+
+    hoverCost();
+
+    const docsLink = await screen.findByRole("link", { name: DOCS_LINK_NAME });
+    expect(docsLink.getAttribute("href")).toBe(
+      "https://www.comet.com/docs/opik/tracing/advanced/cost-center?from=llm#how-a-spans-cost-is-computed",
+    );
+    expect(docsLink.getAttribute("target")).toBe("_blank");
   });
 
   it("shows no link when model prices are off and the breakdown never opens", () => {
@@ -217,5 +232,6 @@ describe("CostBreakdownContent Cost center footer", () => {
     expect(screen.queryByText("span breakdown")).toBeNull();
     expect(screen.queryByTestId("link")).toBeNull();
     expect(screen.queryByText(ADMIN_TEXT)).toBeNull();
+    expect(screen.queryByText(DOCS_LINK_NAME)).toBeNull();
   });
 });

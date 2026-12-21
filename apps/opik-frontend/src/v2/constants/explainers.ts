@@ -41,6 +41,10 @@ export const EXPLAINERS_MAP: Record<EXPLAINER_ID, Explainer> = {
     ...BASE_EXPLAINERS[EXPLAINER_ID.hows_the_thread_cost_estimated],
     docLink: buildDocsUrl("/tracing/advanced/cost_tracking"),
   },
+  [EXPLAINER_ID.what_is_the_cost_center]: {
+    ...BASE_EXPLAINERS[EXPLAINER_ID.what_is_the_cost_center],
+    docLink: buildDocsUrl("/tracing/advanced/cost-center"),
+  },
   [EXPLAINER_ID.whats_that_prompt_select]: {
     ...BASE_EXPLAINERS[EXPLAINER_ID.whats_that_prompt_select],
     docLink: buildDocsUrl(
