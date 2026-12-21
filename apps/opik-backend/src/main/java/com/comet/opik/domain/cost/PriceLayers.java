@@ -3,6 +3,7 @@ package com.comet.opik.domain.cost;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NonNull;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nullable;
 
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 public final class PriceLayers {
 
     /** Built-in prices only, with custom model prices switched off: spans are stamped exactly as before them. */
@@ -52,23 +54,25 @@ public final class PriceLayers {
         this.origin = origin;
         this.organizationId = organizationId;
         this.listVersion = listVersion;
-        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'.
+        // A row keeps its model name as typed, while a span is looked up by its name after the first '/'. Its provider
+        // is keyed the way span providers are looked up, so a row saved under a name since aliased still matches.
         this.rowsByKey = rows.stream()
                 .collect(Collectors.toUnmodifiableMap(
-                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()), row.provider()),
-                        Function.identity(), (first, duplicate) -> first));
+                        row -> RowKey.of(ModelPriceTable.rowModelName(row.modelName()),
+                                ProviderRegistry.toLiteLlmName(row.provider())),
+                        Function.identity(), this::savedUnderCanonicalProvider));
         this.fieldsByKey = fields.stream()
                 .collect(Collectors.toUnmodifiableMap(ModelPriceField::fieldKey, Function.identity(),
                         (first, duplicate) -> first));
         this.fixedRowProvidersByName = rows.stream()
                 .filter(row -> row.kind() == CustomModelPrice.Kind.FIXED && !row.provider().isEmpty())
                 .collect(Collectors.groupingBy(row -> nameKey(row.modelName()),
-                        Collectors.mapping(row -> row.provider().toLowerCase(Locale.ROOT),
+                        Collectors.mapping(row -> ProviderRegistry.toLiteLlmName(row.provider()),
                                 Collectors.toUnmodifiableSet())));
         this.rowProviders = rows.stream()
                 .map(CustomModelPrice::provider)
                 .filter(provider -> !provider.isEmpty())
-                .map(provider -> provider.toLowerCase(Locale.ROOT))
+                .map(ProviderRegistry::toLiteLlmName)
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -99,9 +103,22 @@ public final class PriceLayers {
         return rowProviders;
     }
 
-    /** The providers, in lower case, of the fixed rows named {@code modelName} as typed, ignoring case. */
+    /** The providers, canonical, of the fixed rows named {@code modelName} as typed, ignoring case. */
     Set<String> fixedRowProvidersNamed(@NonNull String modelName) {
         return fixedRowProvidersByName.getOrDefault(nameKey(modelName), Set.of());
+    }
+
+    /** Only rows saved before an alias existed collide, as saving refuses the pair; the canonical one wins. */
+    private CustomModelPrice savedUnderCanonicalProvider(CustomModelPrice first, CustomModelPrice second) {
+        var kept = isSavedUnderCanonicalName(second) && !isSavedUnderCanonicalName(first) ? second : first;
+        log.warn("Aliased custom price rows collide, organizationId '{}', model '{}', kept '{}', dropped '{}'",
+                organizationId, first.modelName(), kept.provider(),
+                kept == first ? second.provider() : first.provider());
+        return kept;
+    }
+
+    private static boolean isSavedUnderCanonicalName(CustomModelPrice row) {
+        return row.provider().trim().equalsIgnoreCase(ProviderRegistry.toLiteLlmName(row.provider()));
     }
 
     private static String nameKey(String modelName) {

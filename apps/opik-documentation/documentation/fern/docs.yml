@@ -559,6 +559,9 @@ navigation:
               - page: Cookbook - Evaluate moderation metric
                 path: ./docs-v2/evaluation/evaluate_moderation_metric.mdx
                 slug: evaluate_moderation_metric
+              - page: Cookbook - Measure reliability across repeated runs
+                path: ./docs-v2/evaluation/evaluate_reliability_across_trials.mdx
+                slug: evaluate_reliability_across_trials
       - section: Guardrails
         slug: /guardrails
         contents:
@@ -973,6 +976,9 @@ navigation:
               - page: agentgateway
                 path: ./docs-v2/integrations/agentgateway.mdx
                 slug: agentgateway
+              - page: AISIX
+                path: ./docs-v2/integrations/aisix.mdx
+                slug: aisix
               - page: AISuite
                 path: ./docs-v2/integrations/aisuite.mdx
                 slug: aisuite
@@ -1150,6 +1156,9 @@ navigation:
           - page: LLM model registry
             path: ./docs-v2/self-host/configure/llm-model-registry.mdx
             slug: llm-model-registry
+          - page: MCP server
+            path: ./docs-v2/self-host/configure/mcp-server.mdx
+            slug: mcp-server
           - page: MCP OAuth
             path: ./docs-v2/self-host/configure/mcp-oauth.mdx
             slug: mcp-oauth

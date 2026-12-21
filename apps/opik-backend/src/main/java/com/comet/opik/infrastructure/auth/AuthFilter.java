@@ -1,8 +1,6 @@
 package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.domain.mcpoauth.McpOAuthService;
-import com.comet.opik.domain.mcpoauth.McpOAuthTokenUtils;
-import com.comet.opik.domain.mcpoauth.ValidatedToken;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -13,7 +11,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.UriInfo;
-import lombok.RequiredArgsConstructor;
+import lombok.NonNull;
 
 import java.io.IOException;
 import java.util.Date;
@@ -23,7 +21,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-@RequiredArgsConstructor(onConstructor_ = @Inject)
 public class AuthFilter implements ContainerRequestFilter {
 
     // Compiled once and reused across requests rather than recompiled on every path check.
@@ -33,10 +30,18 @@ public class AuthFilter implements ContainerRequestFilter {
     private static final Pattern SESSION_PATH_PATTERN = Pattern.compile("/v1/session/.*");
 
     private final AuthService authService;
-    private final McpOAuthService mcpOAuthService;
-    private final CipxTokenValidationService cipxTokenValidationService;
-    private final OpikConfiguration opikConfig;
+    private final RequestAuthenticator authenticator;
     private final Provider<RequestContext> requestContext;
+
+    @Inject
+    public AuthFilter(@NonNull AuthService authService, @NonNull McpOAuthService mcpOAuthService,
+            @NonNull CipxTokenValidationService cipxTokenValidationService, @NonNull OpikConfiguration opikConfig,
+            @NonNull Provider<RequestContext> requestContext) {
+        this.authService = authService;
+        this.authenticator = new RequestAuthenticator(authService, mcpOAuthService, cipxTokenValidationService,
+                opikConfig);
+        this.requestContext = requestContext;
+    }
 
     @Override
     public void filter(ContainerRequestContext context) throws IOException {
@@ -53,22 +58,7 @@ public class AuthFilter implements ContainerRequestFilter {
         // workspace_id from auth (see OPIK-6814 / Agent Insights technical design), so they go through the same
         // authentication path as /v1/private/*.
         if (templatePath.map(AuthFilter::requiresAuthentication).orElse(true)) {
-            ContextInfoHolder contextInfo = ContextInfoHolder.builder()
-                    .uriInfo(uriInfo)
-                    .method(context.getMethod())
-                    .requiredPermissions(getRequiredPermissions(context))
-                    .build();
-            String authHeader = context.getHeaderString(HttpHeaders.AUTHORIZATION);
-            if (opikConfig.getMcpOAuth().isEnabled() && McpOAuthTokenUtils.isMcpOAuthToken(authHeader)) {
-                String token = McpOAuthTokenUtils.extractBearerToken(authHeader);
-                ValidatedToken validatedToken = mcpOAuthService.validateAccessTokenForWorkspace(
-                        token, context.getHeaderString(RequestContext.WORKSPACE_HEADER));
-                authService.authorizeOAuth(validatedToken, contextInfo);
-            } else if (opikConfig.getCipxTokenValidation().isEnabled() && CipxTokenUtils.isCipxToken(authHeader)) {
-                cipxTokenValidationService.authenticate(authHeader, contextInfo);
-            } else {
-                authService.authenticate(headers, sessionToken, contextInfo);
-            }
+            authenticator.authenticate(headers, uriInfo, context.getMethod(), getRequiredPermissions(context));
         } else if (templatePath.filter(path -> SESSION_PATH_PATTERN.matcher(path).matches()).isPresent()) {
             authService.authenticateSession(sessionToken);
         }

@@ -19,6 +19,7 @@ import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
@@ -124,7 +126,7 @@ class OpenTelemetryServiceUnitTest {
         doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
         lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
         lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
-        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<TraceBatch>getArgument(0).traces().size()));
         lenient().when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<SpanBatch>getArgument(0).spans().size()));
@@ -165,7 +167,7 @@ class OpenTelemetryServiceUnitTest {
                 .executeAsync();
         var traceAttempts = new AtomicInteger();
         var spanAttempts = new AtomicInteger();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> timesOutOnce(traceAttempts,
                         (long) invocation.<TraceBatch>getArgument(0).traces().size()));
         when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
@@ -207,7 +209,7 @@ class OpenTelemetryServiceUnitTest {
         doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
                 .executeAsync();
         var traceWriteCompleted = new AtomicBoolean();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.delay(Duration.ofMillis(100))
                         .thenReturn((long) invocation.<TraceBatch>getArgument(0).traces().size())
                         .doOnSuccess(__ -> traceWriteCompleted.set(true)));
@@ -261,7 +263,7 @@ class OpenTelemetryServiceUnitTest {
                                 .addAllSpans(largeResourceSpans)))
                 .build();
 
-        StepVerifier.create(service.parseAndStoreSpans(request, projectName)
+        StepVerifier.create(service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
                 .expectNext(5L)
                 .verifyComplete();
@@ -276,7 +278,10 @@ class OpenTelemetryServiceUnitTest {
                                 opikTraceId, null)
                         .toBuilder()
                         .projectName(projectName)
-                        .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
+                        .metadata(JsonUtils.createObjectNode()
+                                .put("service.name", smallService)
+                                .put("otel.trace_id", Hex.encodeHexString(otelTraceId))
+                                .put("otel.span_id", Hex.encodeHexString(smallResourceSpan.getSpanId().toByteArray())))
                         .build()),
                 largeResourceSpans.stream()
                         .map(largeResourceSpan -> {
@@ -284,6 +289,9 @@ class OpenTelemetryServiceUnitTest {
                             if (largeResourceSpan == largeResourceRoot) {
                                 expectedMetadata.put("route", route);
                             }
+                            expectedMetadata.put("otel.trace_id", Hex.encodeHexString(otelTraceId));
+                            expectedMetadata.put("otel.span_id",
+                                    Hex.encodeHexString(largeResourceSpan.getSpanId().toByteArray()));
                             return OpenTelemetryMapper
                                     .toOpikSpan(largeResourceSpan,
                                             OpenTelemetryMapper.extractOpikIdAttributes(largeResourceSpan), opikTraceId,
@@ -328,7 +336,7 @@ class OpenTelemetryServiceUnitTest {
                 .verifyComplete();
 
         var traceBatchCaptor = ArgumentCaptor.forClass(TraceBatch.class);
-        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class));
+        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class), anyMap());
         assertThat(traceBatchCaptor.getValue().traces()).hasSize(1);
         var traceId = traceBatchCaptor.getValue().traces().getFirst().id();
         assertThat(traceId.version()).isEqualTo(7);
@@ -377,7 +385,7 @@ class OpenTelemetryServiceUnitTest {
                         .addScopeSpans(ScopeSpans.newBuilder().addSpans(root).addSpans(child)))
                 .build();
 
-        return service.parseAndStoreSpans(request, projectName)
+        return service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId));
     }
 

@@ -2,6 +2,7 @@ package com.comet.opik.api.resources.v1.internal;
 
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.BiInformationResponse;
+import com.comet.opik.api.InstallationIdResponse;
 import com.comet.opik.api.SpansCountResponse;
 import com.comet.opik.api.TraceCountResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse;
@@ -13,7 +14,9 @@ import com.comet.opik.domain.ExperimentService;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.utils.Offload;
+import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,6 +27,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -50,6 +54,16 @@ public class UsageResource {
     private final @NonNull ExperimentService experimentService;
     private final @NonNull DatasetService datasetService;
     private final @NonNull ProjectService projectService;
+    private final @NonNull UsageReportService usageReportService;
+
+    @GET
+    @Path("/installation-id")
+    @Hidden // Read by the MCP server of the same deployment, so it stays out of the SDKs.
+    public Response getInstallationId() {
+        return usageReportService.getAnonymousId()
+                .map(id -> Response.ok(InstallationIdResponse.builder().installationId(id).build()).build())
+                .orElseThrow(() -> new NotFoundException("Installation id not found"));
+    }
 
     @GET
     @Path("/workspace-trace-counts")

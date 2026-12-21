@@ -8,6 +8,7 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanType;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.ResponseFormattingConfig;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
@@ -325,7 +326,7 @@ class EvaluationEntityFactory {
         var cause = rootCause != null ? rootCause : error;
         var message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
         return ErrorInfo.builder()
-                .exceptionType(cause.getClass().getSimpleName())
+                .exceptionType(ProviderFailures.rootType(error))
                 .message(message)
                 .traceback(ExceptionUtils.getStackTrace(error))
                 .build();

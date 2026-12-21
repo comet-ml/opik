@@ -10,6 +10,7 @@ import lombok.experimental.Accessors;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -18,6 +19,8 @@ import java.util.stream.Collectors;
 @Accessors(fluent = true)
 public class TracesCreated extends BaseEvent {
     private final @NonNull List<Trace> traces;
+    /** The tags the thread registration of each trace adds to its thread, by trace id. */
+    private final @NonNull Map<UUID, Set<String>> threadTagsByTraceId;
     // Resolved from RequestContext.WORKSPACE_NAME at publish time (TraceService). May be null/blank
     // for callers that don't carry it; consumers fall back to workspaceId.
     private final @Nullable String workspaceName;
@@ -35,14 +38,16 @@ public class TracesCreated extends BaseEvent {
 
     public TracesCreated(@NonNull List<Trace> traces, @NonNull String workspaceId, @NonNull String userName,
             @Nullable String workspaceName, @Nullable String cipxDeviceId) {
-        this(traces, workspaceId, userName, workspaceName, cipxDeviceId, null);
+        this(traces, null, workspaceId, userName, workspaceName, cipxDeviceId, null);
     }
 
     @Builder(toBuilder = true)
-    private TracesCreated(@NonNull List<Trace> traces, @NonNull String workspaceId, @NonNull String userName,
-            @Nullable String workspaceName, @Nullable String cipxDeviceId, @Nullable Mono<String> organizationId) {
+    private TracesCreated(@NonNull List<Trace> traces, @Nullable Map<UUID, Set<String>> threadTagsByTraceId,
+            @NonNull String workspaceId, @NonNull String userName, @Nullable String workspaceName,
+            @Nullable String cipxDeviceId, @Nullable Mono<String> organizationId) {
         super(workspaceId, userName);
         this.traces = traces;
+        this.threadTagsByTraceId = threadTagsByTraceId == null ? Map.of() : threadTagsByTraceId;
         this.workspaceName = workspaceName;
         this.cipxDeviceId = cipxDeviceId;
         this.organizationId = organizationId == null ? Mono.empty() : organizationId;

@@ -15,6 +15,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.WorkspaceUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.inject.ImplementedBy;
 import com.google.inject.Singleton;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -109,6 +110,13 @@ public interface AttachmentService {
      */
     Mono<Void> deleteSpecificAttachments(List<AttachmentInfo> attachments, UUID entityId, EntityType entityType,
             UUID containerId);
+
+    /**
+     * Delete the auto-stripped attachments an update makes obsolete: the update replaces the field they were stripped
+     * from, and none of the new values references them. A null input, output or metadata means the update keeps it.
+     */
+    Mono<Void> deleteReplacedAttachments(List<AttachmentInfo> existingAttachments, JsonNode input, JsonNode output,
+            JsonNode metadata, UUID entityId, EntityType entityType, UUID containerId);
 
     /**
      * Delete only auto-stripped attachments (those matching the pattern {context}-attachment-{num}-{timestamp}.{ext})
@@ -453,6 +461,21 @@ class AttachmentServiceImpl implements AttachmentService {
                     return Mono.empty(); // Continue processing
                 })
                 .then();
+    }
+
+    @Override
+    public Mono<Void> deleteReplacedAttachments(@NonNull List<AttachmentInfo> existingAttachments, JsonNode input,
+            JsonNode output, JsonNode metadata, @NonNull UUID entityId, @NonNull EntityType entityType,
+            @NonNull UUID containerId) {
+        var candidates = AttachmentUtils.filterReplacedFieldAttachments(existingAttachments, input, output, metadata);
+        if (candidates.isEmpty()) {
+            return Mono.empty();
+        }
+
+        // Finding the references parses the new values, so it runs off the request thread
+        return Offload.cpu(() -> AttachmentUtils.filterUnreferencedAttachments(candidates, input, output, metadata))
+                .flatMap(replacedAttachments -> deleteSpecificAttachments(replacedAttachments, entityId, entityType,
+                        containerId));
     }
 
     @Override

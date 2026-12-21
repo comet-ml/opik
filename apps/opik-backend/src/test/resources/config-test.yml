@@ -699,6 +699,14 @@ optimizerJobCredential:
   # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: ""
 
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: 4000000
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
@@ -1357,8 +1365,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: false for testing. It should be enabled for test scenarios when it's relevant.
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: "false"
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: ""
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: "false"
@@ -1369,15 +1384,9 @@ serviceToggles:
   # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
   # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
   guardrailsFineTuningEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: "false"
   # Default: true
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: "false"
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: "false"
@@ -1446,6 +1455,10 @@ serviceToggles:
   # Default: false
   # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
   evaluationStartersEnabled: "false"
+  # Default: false
+  # Description: Whether Opik Connect is available. On here so the runner and bridge tests exercise the feature;
+  #   the disabled behaviour is covered by tests that switch it off.
+  opikConnectEnabled: "true"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be
@@ -1455,6 +1468,9 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: "true"
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, starting a Studio run answers 503.
+  optimizationStudioRunsEnabled: "true"
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   eventBridgeAlertsEnabled: "false"

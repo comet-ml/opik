@@ -265,6 +265,21 @@ await client.searchPrompts("name = my-prompt"); // Will fail
 await client.searchPrompts("name = 'my-prompt'"); // Will fail
 ```
 
+### Metadata Keys That Contain a Dot
+
+In a quoted metadata key, a dot separates nested keys: `metadata."service.name"` looks for `{"service": {"name": ...}}`.
+For a key stored with a dot in its name, such as the OpenTelemetry resource attribute `service.name`, put the key in
+brackets inside double quotes:
+
+```typescript wordWrap
+await client.searchTraces({
+  projectName: "my-project",
+  filterString: `metadata."['service.name']" = "checkout"`,
+});
+```
+
+See [Filtering on a key that contains a dot](/integrations/opentelemetry#filtering-on-a-key-that-contains-a-dot).
+
 ### Error Handling
 
 ```typescript wordWrap

@@ -31,8 +31,9 @@ final class AnthropicUsageFormat implements UsageFormat {
             // Also the short cache names of Pydantic AI (cache_write_tokens) and Claude Code (cache_creation_tokens).
             new InputVariant("litellm",
                     keys -> keys.has("prompt_tokens") && keys.hasAny("cache_read_input_tokens",
-                            "prompt_tokens_details.cached_tokens", "cache_creation_input_tokens", "cache_read_tokens",
-                            "cache_write_tokens", "cache_creation_tokens"),
+                            "prompt_tokens_details.cached_tokens", "prompt_tokens_details.cache_write_tokens",
+                            "cache_creation_input_tokens", "cache_read_tokens", "cache_write_tokens",
+                            "cache_creation_tokens"),
                     AnthropicUsageFormat::fromLiteLlm),
             new InputVariant("openinference",
                     keys -> keys.has("prompt"),
@@ -102,12 +103,13 @@ final class AnthropicUsageFormat implements UsageFormat {
         // A client that saw no cache reads may still send its zero next to another client's count of them.
         long cacheRead = Math.max(keys.get("cache_read_input_tokens"),
                 Math.max(keys.get("prompt_tokens_details.cached_tokens"), keys.get("cache_read_tokens")));
-        var cacheWrites = CacheWrites.of(keys,
-                keys.first("cache_creation_input_tokens", "cache_write_tokens", "cache_creation_tokens"));
+        // Opik's own chat completions report the writes as OpenAI does, in the prompt's details.
+        var cacheWrites = CacheWrites.of(keys, keys.first("cache_creation_input_tokens", "cache_write_tokens",
+                "cache_creation_tokens", "prompt_tokens_details.cache_write_tokens"));
         long promptTokens = keys.get("prompt_tokens");
         return builder(input)
                 .inputTokens(keys.hasAny("prompt_tokens_details.cached_tokens",
-                        "prompt_tokens_details.cache_creation_tokens")
+                        "prompt_tokens_details.cache_creation_tokens", "prompt_tokens_details.cache_write_tokens")
                                 ? input.excludingCache(promptTokens, cacheRead + cacheWrites.total(),
                                         keys.get("completion_tokens"))
                                 : promptTokens)

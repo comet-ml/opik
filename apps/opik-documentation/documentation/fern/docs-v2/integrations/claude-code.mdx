@@ -95,18 +95,25 @@ follows its steps.
     If you also installed the Opik plugin, disable `plugin:opik:opik-cloud` in `/mcp`.
   </Tab>
   <Tab value="Self-hosted instance" title="Self-hosted instance">
-    Open-source Opik has no hosted MCP server, and the Opik plugin connects to Opik Cloud only.
-    Claude Code runs the MCP server on your machine with `uvx opik-mcp`.
+    The Opik plugin connects to Opik Cloud only. Open-source Opik serves the MCP server at
+    `<your Opik URL>/api/v1/mcp` when it runs it (see [MCP server](/self-host/configure/mcp-server));
+    otherwise Claude Code runs it on your machine with `uvx opik-mcp`.
 
     Run this command in a terminal. It finds an Opik that runs on localhost, or the one in
-    `~/.opik.config`, registers the MCP server and installs the Opik skills. It needs
-    [uv](https://docs.astral.sh/uv/).
+    `~/.opik.config`, registers the server your Opik serves or the local one, and installs the
+    Opik skills. It needs [uv](https://docs.astral.sh/uv/).
 
     ```bash
     uvx opik@latest mcp configure
     ```
 
-    To register the server by hand:
+    To register the server your Opik serves by hand, with no sign-in:
+
+    ```bash
+    claude mcp add --scope user --transport http opik-mcp http://localhost:5173/api/v1/mcp
+    ```
+
+    To register the local server by hand:
 
     ```bash
     claude mcp add --scope user opik-mcp --env OPIK_URL=http://localhost:5173/api -- uvx opik-mcp
