@@ -301,15 +301,15 @@ def test_track__input_with_large_base64__anonymizers_applied_once_and_attachment
 
 def test_message_serialization__anonymized_survives_replay_round_trip():
     message = _update_span_message(error_info=None)
-    message.anonymized = True
+    message.anonymized_through = 3
 
     restored = message_serialization.deserialize_message(
         messages.UpdateSpanMessage,
         message_serialization.serialize_message(message),
     )
 
-    assert restored.anonymized is True
-    assert "anonymized" not in restored.as_payload_dict()
+    assert restored.anonymized_through == 3
+    assert "anonymized_through" not in restored.as_payload_dict()
 
 
 def _extract_attachments(message: messages.BaseMessage) -> messages.BaseMessage:
@@ -422,3 +422,57 @@ def test_message_processor__anonymizers_registered__input_encoded_once():
 
     assert len(encoded_with_input) == 1
     assert rest_client.spans.update_span.call_args.kwargs["input"] == {"note": "note*"}
+
+
+class _TagAnonymizer(recursive_anonymizer.RecursiveAnonymizer):
+    def __init__(self, tag: str) -> None:
+        super().__init__()
+        self.tag = tag
+
+    def anonymize_text(self, data: str, **kwargs: Any) -> str:
+        return data + self.tag if data.startswith("note") else data
+
+
+def _online_processor(rest_client=None, replay_manager=None):
+    return online_message_processor.OpikMessageProcessor(
+        rest_client=rest_client or mock.Mock(),
+        file_upload_manager=mock.Mock(),
+        fallback_replay_manager=replay_manager or mock.Mock(),
+        unauthorized_message_types_registry=mock.Mock(),
+        data_loss_tracker=mock.Mock(),
+    )
+
+
+def test_message_processor__anonymizer_added_after_message_anonymized__new_anonymizer_applied():
+    rest_client = mock.Mock()
+    message = _update_span_message(
+        error_info={"exception_type": "E", "message": "note", "traceback": "t"},
+        input={"note": "note"},
+    )
+    opik.hooks.add_anonymizer(_TagAnonymizer("a"))
+    try:
+        encoder_helpers.anonymize_message_in_place(message)
+        opik.hooks.add_anonymizer(_TagAnonymizer("b"))
+        _online_processor(rest_client).process(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    sent = rest_client.spans.update_span.call_args.kwargs
+    assert sent["input"] == {"note": "noteab"}
+    assert sent["error_info"]["message"] == "noteab"
+
+
+def test_anonymize_message_in_place__registry_cleared_after_check__message_not_marked():
+    message = _update_span_message(error_info=None, input={"note": "note"})
+
+    with mock.patch.object(opik.hooks, "has_anonymizers", return_value=True):
+        encoder_helpers.anonymize_message_in_place(message)
+
+    opik.hooks.add_anonymizer(_TagAnonymizer("a"))
+    try:
+        rest_client = mock.Mock()
+        _online_processor(rest_client).process(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert rest_client.spans.update_span.call_args.kwargs["input"] == {"note": "notea"}

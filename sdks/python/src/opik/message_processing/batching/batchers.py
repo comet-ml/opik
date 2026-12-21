@@ -22,6 +22,8 @@ def _to_write(
     object_type: Literal["span", "trace"],
 ) -> WriteT:
     message = cast(Union[messages.CreateSpanMessage, messages.CreateTraceMessage], item)
+    # applies anonymizers registered since the message was anonymized, if it was
+    encoder_helpers.anonymize_message_in_place(message)
     write_kwargs = dict_utils.remove_none_from_dict(message.as_payload_dict())
     write_kwargs = encoder_helpers.encode_and_anonymize(
         write_kwargs,

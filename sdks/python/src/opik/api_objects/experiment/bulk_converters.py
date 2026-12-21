@@ -336,14 +336,12 @@ def payload_size_MB(rest_record: Any) -> float:
 def _anonymized(
     fields: Dict[str, Any], object_type: Literal["span", "trace"]
 ) -> Dict[str, Any]:
-    if not opik.hooks.has_anonymizers():
+    anonymizers = list(opik.hooks.get_anonymizers())
+    if not anonymizers:
         return fields
-    present = {name: value for name, value in fields.items() if value is not None}
     return {
         **fields,
-        **encoder_helpers.encode_and_anonymize(
-            present, fields_to_anonymize=set(present), object_type=object_type
-        ),
+        **encoder_helpers.anonymize_fields(fields, object_type, anonymizers),
     }
 
 

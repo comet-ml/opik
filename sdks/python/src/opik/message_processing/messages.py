@@ -31,20 +31,28 @@ def _as_str_tags(tags: Any) -> Any:
     return [_as_str(tag) for tag in tags if tag is not None]
 
 
-def _fields_to_anonymize(anonymized: bool) -> Set[str]:
-    # A message is anonymized in place once, before attachment extraction or
-    # replay storage; the fields must not go through the anonymizers again.
-    if anonymized:
-        return set()
-    return set(_DATA_FIELDS)
-
-
-def _encoded_fields(anonymized: bool) -> Set[str]:
-    # Anonymizing in place encodes the data fields, so they are not encoded again.
-    return set(_DATA_FIELDS) if anonymized else set()
-
-
 _DATA_FIELDS = ("input", "output", "metadata", "error_info")
+
+
+class AnonymizableMessage:
+    """A span or trace message whose data fields are anonymized in place.
+
+    ``anonymized_through`` is the registration number of the last anonymizer applied
+    (0: none). The fields are encoded when the first anonymizer is applied, so they
+    are not encoded or anonymized again when the message is sent.
+    """
+
+    input: Any
+    output: Any
+    metadata: Any
+    error_info: Any
+    anonymized_through: int
+
+    def fields_to_anonymize(self) -> Set[str]:
+        return set() if self.anonymized_through else set(_DATA_FIELDS)
+
+    def encoded_fields(self) -> Set[str]:
+        return set(_DATA_FIELDS) if self.anonymized_through else set()
 
 
 def from_db_message_dict(message_class: Type[T], data: Dict[str, Any]) -> T:
@@ -91,7 +99,7 @@ class BaseMessage:
             constants.MARKER_ATTRIBUTE_NAME,
             "message_id",
             "message_type",
-            "anonymized",
+            "anonymized_through",
         ]
         for attribute in attributes_to_remove:
             data.pop(attribute, None)
@@ -112,7 +120,7 @@ class BaseMessage:
 
 
 @dataclasses.dataclass
-class CreateTraceMessage(BaseMessage):
+class CreateTraceMessage(BaseMessage, AnonymizableMessage):
     trace_id: str
     project_name: str
     name: Optional[str]
@@ -127,7 +135,7 @@ class CreateTraceMessage(BaseMessage):
     last_updated_at: Optional[datetime.datetime]
     source: TraceSource
     environment: Optional[str] = None
-    anonymized: bool = field(init=False, default=False)
+    anonymized_through: int = field(init=False, default=0)
 
     message_type = "CreateTraceMessage"
 
@@ -145,15 +153,9 @@ class CreateTraceMessage(BaseMessage):
         data["id"] = data.pop("trace_id")
         return data
 
-    def fields_to_anonymize(self) -> Set[str]:
-        return _fields_to_anonymize(self.anonymized)
-
-    def encoded_fields(self) -> Set[str]:
-        return _encoded_fields(self.anonymized)
-
 
 @dataclasses.dataclass
-class UpdateTraceMessage(BaseMessage):
+class UpdateTraceMessage(BaseMessage, AnonymizableMessage):
     """
     "Not recommended to use. Kept only for low level update operations in public API"
     """
@@ -169,7 +171,7 @@ class UpdateTraceMessage(BaseMessage):
     thread_id: Optional[str]
     source: str
     environment: Optional[str] = None
-    anonymized: bool = field(init=False, default=False)
+    anonymized_through: int = field(init=False, default=0)
 
     message_type = "UpdateTraceMessage"
 
@@ -184,15 +186,9 @@ class UpdateTraceMessage(BaseMessage):
         data["id"] = data.pop("trace_id")
         return data
 
-    def fields_to_anonymize(self) -> Set[str]:
-        return _fields_to_anonymize(self.anonymized)
-
-    def encoded_fields(self) -> Set[str]:
-        return _encoded_fields(self.anonymized)
-
 
 @dataclasses.dataclass
-class CreateSpanMessage(BaseMessage):
+class CreateSpanMessage(BaseMessage, AnonymizableMessage):
     span_id: str
     trace_id: str
     project_name: str
@@ -213,7 +209,7 @@ class CreateSpanMessage(BaseMessage):
     last_updated_at: Optional[datetime.datetime]
     source: TraceSource
     environment: Optional[str] = None
-    anonymized: bool = field(init=False, default=False)
+    anonymized_through: int = field(init=False, default=0)
 
     message_type = "CreateSpanMessage"
 
@@ -231,15 +227,9 @@ class CreateSpanMessage(BaseMessage):
         data["total_estimated_cost"] = data.pop("total_cost")
         return data
 
-    def fields_to_anonymize(self) -> Set[str]:
-        return _fields_to_anonymize(self.anonymized)
-
-    def encoded_fields(self) -> Set[str]:
-        return _encoded_fields(self.anonymized)
-
 
 @dataclasses.dataclass
-class UpdateSpanMessage(BaseMessage):
+class UpdateSpanMessage(BaseMessage, AnonymizableMessage):
     """Not recommended to use. Kept only for low-level update operations in public API"""
 
     span_id: str
@@ -258,7 +248,7 @@ class UpdateSpanMessage(BaseMessage):
     total_cost: Optional[float]
     source: str
     environment: Optional[str] = None
-    anonymized: bool = field(init=False, default=False)
+    anonymized_through: int = field(init=False, default=0)
 
     message_type = "UpdateSpanMessage"
 
@@ -273,12 +263,6 @@ class UpdateSpanMessage(BaseMessage):
         data["id"] = data.pop("span_id")
         data["total_estimated_cost"] = data.pop("total_cost")
         return data
-
-    def fields_to_anonymize(self) -> Set[str]:
-        return _fields_to_anonymize(self.anonymized)
-
-    def encoded_fields(self) -> Set[str]:
-        return _encoded_fields(self.anonymized)
 
 
 @dataclasses.dataclass
@@ -544,11 +528,3 @@ def _serialize_pydantic_batch_to_dict(
     """Serialize a Pydantic model batch to dict."""
     batch_items = [item.dict() for item in batch]
     return {**instance_dict, "batch": batch_items}
-
-
-AnonymizableMessage = Union[
-    CreateSpanMessage,
-    UpdateSpanMessage,
-    CreateTraceMessage,
-    UpdateTraceMessage,
-]

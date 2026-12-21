@@ -90,9 +90,8 @@ class AttachmentsExtractionProcessor(message_processors.BaseMessageProcessor):
 
         # Anonymize before extracting, so that what anonymizers remove or
         # replace is never uploaded as an attachment.
-        encoder_helpers.anonymize_message_in_place(
-            cast(messages.AnonymizableMessage, original)
-        )
+        if isinstance(original, messages.AnonymizableMessage):
+            encoder_helpers.anonymize_message_in_place(original)
 
         attachments = []
 
