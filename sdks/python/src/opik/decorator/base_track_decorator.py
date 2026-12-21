@@ -352,7 +352,7 @@ class BaseTrackDecorator(abc.ABC):
             func_exception = None
             try:
                 result = func(*args, **kwargs)
-            except Exception as exception:
+            except BaseException as exception:
                 LOGGER.debug(
                     logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
                     inspect_helpers.get_function_name(func),
@@ -414,7 +414,7 @@ class BaseTrackDecorator(abc.ABC):
             func_exception = None
             try:
                 result = await func(*args, **kwargs)
-            except Exception as exception:
+            except BaseException as exception:
                 LOGGER.debug(
                     logging_messages.EXCEPTION_RAISED_FROM_TRACKED_FUNCTION,
                     inspect_helpers.get_function_name(func),
