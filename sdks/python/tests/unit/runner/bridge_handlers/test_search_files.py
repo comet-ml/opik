@@ -129,6 +129,34 @@ class TestSearchFiles:
         files = [m["file"] for m in result["matches"]]
         assert "untracked.py" in files
 
+    def test_search_files__file_not_valid_utf8__other_matches_still_returned(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        (tmp_path / "latin1.txt").write_bytes(b"TARGET caf\xe9\n")
+        (tmp_path / "plain.txt").write_text("TARGET plain\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TARGET"}, timeout=_TEST_TIMEOUT)
+
+        assert result["total_matches"] == 2
+        by_file = {m["file"]: m["content"] for m in result["matches"]}
+        assert by_file["plain.txt"] == "TARGET plain"
+        assert by_file["latin1.txt"] == "TARGET caf\ufffd"
+
+    @patch("subprocess.run")
+    def test_search_files__decodes_output_as_utf8(
+        self, mock_run: MagicMock, tmp_path: Path
+    ) -> None:
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+
+        self._handler(tmp_path).execute({"pattern": "target"}, timeout=_TEST_TIMEOUT)
+
+        grep_call = [c for c in mock_run.call_args_list if "grep" in c[0][0]][0]
+        assert grep_call.kwargs["encoding"] == "utf-8"
+        assert grep_call.kwargs["errors"] == "replace"
+
     @patch("subprocess.run")
     def test_search_files__uses_untracked_flag(
         self, mock_run: MagicMock, tmp_path: Path
