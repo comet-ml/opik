@@ -3,11 +3,52 @@ import time
 
 import pytest
 
+import opik
+from opik.anonymizer import create_anonymizer
 from opik.message_processing.batching import batchers
 from opik.message_processing import messages
 from ....testlib import fake_message_factory
 
 NOT_USED = mock.sentinel.NOT_USED
+
+
+def test_create_span_message_batcher__error_info_is_anonymized_before_batching():
+    batches = []
+    span_message = fake_message_factory.fake_span_create_message_batch(
+        count=1, approximate_span_size=fake_message_factory.ONE_KILOBYTE
+    )[0]
+    span_message.error_info = {
+        "exception_type": "ValueError",
+        "message": "contact secret@example.com with key sk-1234567890abcdef",
+        "traceback": "failed for secret@example.com using sk-1234567890abcdef",
+    }
+    batcher = batchers.CreateSpanMessageBatcher(
+        max_batch_size=5,
+        flush_callback=batches.append,
+        flush_interval_seconds=NOT_USED,
+    )
+    opik.hooks.add_anonymizer(
+        create_anonymizer(
+            [
+                {
+                    "regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+                    "replace": "[EMAIL]",
+                },
+                {"regex": r"\bsk-[A-Za-z0-9]{12,}\b", "replace": "[API_KEY]"},
+            ]
+        )
+    )
+    try:
+        batcher.add(span_message)
+        batcher.flush()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    error_info = batches[0].batch[0].error_info
+    assert error_info is not None
+    assert error_info.exception_type == "ValueError"
+    assert error_info.message == "contact [EMAIL] with key [API_KEY]"
+    assert error_info.traceback == "failed for [EMAIL] using [API_KEY]"
 
 
 def test_create_span_message_batcher__exactly_max_batch_size_reached__batch_is_flushed():
