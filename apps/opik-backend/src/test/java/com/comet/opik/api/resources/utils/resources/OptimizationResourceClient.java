@@ -330,6 +330,23 @@ public class OptimizationResourceClient {
                 .get();
     }
 
+    public Response callCount(String apiKey, String workspaceName) {
+        return client.target(RESOURCE_PATH.formatted(baseURI))
+                .path("count")
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .get();
+    }
+
+    public Response callCountByProject(UUID projectId, String apiKey, String workspaceName) {
+        return client.target("%s/v1/private/projects/%s/optimizations/count".formatted(baseURI, projectId))
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(RequestContext.WORKSPACE_HEADER, workspaceName)
+                .get();
+    }
+
     public Response callFindByProject(UUID projectId, String apiKey, String workspaceName) {
         return client.target("%s/v1/private/projects/%s/optimizations".formatted(baseURI, projectId))
                 .request()

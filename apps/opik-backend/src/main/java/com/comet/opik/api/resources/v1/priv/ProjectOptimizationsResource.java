@@ -70,7 +70,7 @@ public class ProjectOptimizationsResource {
             @QueryParam("dataset_deleted") Boolean datasetDeleted,
             @QueryParam("filters") String filters) {
 
-        var searchCriteria = searchCriteria(projectId, datasetId, datasetName, name, datasetDeleted, filters);
+        var searchCriteria = searchCriteria(datasetId, name, datasetName, datasetDeleted, projectId, filters);
 
         log.info("Finding optimizations by project '{}', page '{}', size '{}'", projectId, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
@@ -97,7 +97,7 @@ public class ProjectOptimizationsResource {
             @QueryParam("dataset_deleted") Boolean datasetDeleted,
             @QueryParam("filters") String filters) {
 
-        var searchCriteria = searchCriteria(projectId, datasetId, datasetName, name, datasetDeleted, filters);
+        var searchCriteria = searchCriteria(datasetId, name, datasetName, datasetDeleted, projectId, filters);
 
         log.info("Counting optimizations by project '{}'", projectId);
         long total = optimizationService.count(searchCriteria)
@@ -109,8 +109,8 @@ public class ProjectOptimizationsResource {
         return Response.ok().entity(CountResponse.builder().total(total).build()).build();
     }
 
-    private OptimizationSearchCriteria searchCriteria(UUID projectId, UUID datasetId, String datasetName,
-            String name, Boolean datasetDeleted, String filters) {
+    private OptimizationSearchCriteria searchCriteria(UUID datasetId, String name, String datasetName,
+            Boolean datasetDeleted, UUID projectId, String filters) {
         List<OptimizationFilter> parsedFilters = (List<OptimizationFilter>) filtersFactory.newFilters(filters,
                 OptimizationFilter.LIST_TYPE_REFERENCE);
 

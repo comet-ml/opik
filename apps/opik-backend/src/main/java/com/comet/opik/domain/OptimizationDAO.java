@@ -1418,10 +1418,7 @@ class OptimizationDAOImpl implements OptimizationDAO {
                         row.get("most_recent_optimization_at", Instant.class))));
     }
 
-    /**
-     * Runs {@link #COUNT} alone: {@link #FIND} scans the traces of the projects in scope to build rows a caller
-     * that only needs the total never reads.
-     */
+    /** Counts the optimizations matching the criteria, without loading them. */
     @Override
     public Mono<Long> count(@NonNull OptimizationSearchCriteria searchCriteria) {
         var template = TemplateUtils.newST(COUNT);

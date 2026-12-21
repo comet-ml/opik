@@ -425,6 +425,37 @@ class OptimizationsResourceTest {
         }
 
         @Test
+        @DisplayName("Count optimizations passes required permissions to auth endpoint")
+        void countOptimizationsPassesRequiredPermissionsToAuthEndpoint() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            wireMock.server().resetRequests();
+            optimizationResourceClient.callCount(apiKey, workspaceName).close();
+
+            wireMock.server().verify(
+                    postRequestedFor(urlPathEqualTo("/opik/auth"))
+                            .withRequestBody(matchingJsonPath("$.requiredPermissions[0]",
+                                    equalTo(WorkspaceUserPermission.OPTIMIZATION_RUN_VIEW.getValue()))));
+        }
+
+        @Test
+        @DisplayName("Count optimizations returns 403 when permission is denied")
+        void countOptimizationsReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.OPTIMIZATION_RUN_VIEW.getValue());
+
+            try (var response = optimizationResourceClient.callCount(apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
+
+        @Test
         @DisplayName("Get optimization passes required permissions to auth endpoint")
         void getOptimizationPassesRequiredPermissionsToAuthEndpoint() {
             String apiKey = UUID.randomUUID().toString();

@@ -18,6 +18,7 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
+import lombok.Builder;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -212,18 +213,6 @@ class OptimizationsResourceFindProjectOptimizationsTest {
         assertThat(page.content()).isEmpty();
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("countCases")
-    @DisplayName("when counting optimizations, then return the total of the matching scope")
-    void whenCountingOptimizations__thenReturnTotalOfMatchingScope(
-            String scope, Function<CountFixture, CountResponse> count, long expectedTotal) {
-        var fixture = createCountFixture();
-
-        var actual = count.apply(fixture);
-
-        assertThat(actual).isEqualTo(CountResponse.builder().total(expectedTotal).build());
-    }
-
     Stream<Arguments> countCases() {
         var runningFilter = OptimizationFilter.builder()
                 .field(OptimizationField.STATUS)
@@ -254,6 +243,21 @@ class OptimizationsResourceFindProjectOptimizationsTest {
         return arguments(scope, count, expectedTotal);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("countCases")
+    @DisplayName("when counting optimizations, then return the total of the matching scope")
+    void whenCountingOptimizations__thenReturnTotalOfMatchingScope(
+            String scope, Function<CountFixture, CountResponse> count, long expectedTotal) {
+        var fixture = createCountFixture();
+
+        var expectedCount = CountResponse.builder().total(expectedTotal).build();
+
+        var actualCount = count.apply(fixture);
+
+        assertThat(actualCount).isEqualTo(expectedCount);
+    }
+
+    @Builder(toBuilder = true)
     private record CountFixture(String apiKey, String workspaceName, UUID projectId, UUID emptyProjectId,
             String matchingName) {
     }
@@ -283,7 +287,13 @@ class OptimizationsResourceFindProjectOptimizationsTest {
                 optimizationResourceClient.createPartialOptimization().projectName(otherProjectName).build())
                 .forEach(optimization -> optimizationResourceClient.create(optimization, apiKey, workspaceName));
 
-        return new CountFixture(apiKey, workspaceName, projectId, emptyProjectId, matchingName);
+        return CountFixture.builder()
+                .apiKey(apiKey)
+                .workspaceName(workspaceName)
+                .projectId(projectId)
+                .emptyProjectId(emptyProjectId)
+                .matchingName(matchingName)
+                .build();
     }
 
     @Test
