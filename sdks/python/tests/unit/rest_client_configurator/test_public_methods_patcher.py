@@ -43,6 +43,7 @@ def test_public_methods_patcher():
     child_instance.parent_f()
     decorator_mock.assert_called_once()
 
+
 @pytest.fixture
 def client():
     class Client:
