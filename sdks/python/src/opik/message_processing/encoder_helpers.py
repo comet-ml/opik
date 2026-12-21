@@ -68,7 +68,9 @@ def anonymize_encoded_obj(
     """
     if isinstance(obj, dict):
         for field_name in fields_to_anonymize:
-            if field_name in obj:
+            if field_name == "error_info":
+                _anonymize_error_info(obj.get(field_name), anonymizers, object_type)
+            elif field_name in obj:
                 for anonymizer_instance in anonymizers:
                     anonymize_kwargs: Dict[str, Any] = {
                         "field_name": field_name,
@@ -79,3 +81,28 @@ def anonymize_encoded_obj(
                     )
 
     return obj
+
+
+_ERROR_INFO_TEXT_FIELDS = ("message", "traceback")
+
+
+def _anonymize_error_info(
+    error_info: Any,
+    anonymizers: List[anonymizer.Anonymizer],
+    object_type: Literal["span", "trace"],
+) -> None:
+    # Only the free-text parts are anonymized, one string at a time: error_info
+    # must keep its shape and exception_type, or the whole span or trace fails
+    # validation and is dropped, e.g. when an anonymizer returns one fixed value.
+    if not isinstance(error_info, dict):
+        return
+
+    for key in _ERROR_INFO_TEXT_FIELDS:
+        value = error_info.get(key)
+        if not isinstance(value, str):
+            continue
+        for anonymizer_instance in anonymizers:
+            value = anonymizer_instance.anonymize(
+                value, field_name=f"error_info.{key}", object_type=object_type
+            )
+        error_info[key] = value if isinstance(value, str) else str(value)

@@ -129,7 +129,7 @@ class CreateTraceMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
@@ -165,7 +165,7 @@ class UpdateTraceMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
@@ -209,7 +209,7 @@ class CreateSpanMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
@@ -249,7 +249,7 @@ class UpdateSpanMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
@@ -337,7 +337,7 @@ class CreateSpansBatchMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
@@ -354,7 +354,7 @@ class CreateTraceBatchMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata"}
+        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass
