@@ -11,7 +11,9 @@ from unittest.mock import ANY, Mock, patch
 import httpx
 import pytest
 
+import opik
 from opik import exceptions
+from opik.anonymizer import factory as anonymizer_factory
 from opik.api_objects import constants
 from opik.api_objects.experiment import (
     bulk_converters,
@@ -1613,3 +1615,66 @@ class TestBulkUploadItemsRestRetry:
         experiment.batch_upload_items([_record()], num_threads=1)
 
         assert order == ["retry-wrapped", "rate-limit-entered", "retry-ran"]
+
+
+def test_batch_upload_items__anonymizer_registered__trace_span_and_task_result_anonymized():
+    email = "jane.doe@example.com"
+    error_info = {
+        "exception_type": "ValueError",
+        "message": f"bad user {email}",
+        "traceback": f"tb {email}",
+    }
+    opik.hooks.add_anonymizer(
+        anonymizer_factory.create_anonymizer(
+            [{"regex": r"[\w.+-]+@[\w-]+\.[\w.]+", "replace": "[EMAIL]"}]
+        )
+    )
+    try:
+        experiment, mock_rest_client = _create_experiment()
+        experiment.batch_upload_items(
+            [
+                _record(
+                    dataset_item_id="with-trace",
+                    trace=bulk_item.ExperimentItemBulkTrace(
+                        start_time=START_TIME,
+                        input={"question": email},
+                        output={"answer": email},
+                        metadata={"user": email},
+                        error_info=error_info,
+                    ),
+                    spans=[
+                        bulk_item.ExperimentItemBulkSpan(
+                            start_time=START_TIME,
+                            input={"question": email},
+                            output={"answer": email},
+                            metadata={"user": email},
+                            error_info=error_info,
+                        )
+                    ],
+                ),
+                _record(
+                    dataset_item_id="with-task-result",
+                    evaluate_task_result={"output": email},
+                ),
+            ]
+        )
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    body = b"".join(mock_rest_client.transport.bodies).decode()
+    assert email not in body
+    sent = {
+        item.dataset_item_id: item
+        for call in mock_rest_client.experiments.experiment_items_bulk.call_args_list
+        for item in call.kwargs["items"]
+    }
+    for entity in (sent["with-trace"].trace, sent["with-trace"].spans[0]):
+        assert entity.input == {"question": "[EMAIL]"}
+        assert entity.output == {"answer": "[EMAIL]"}
+        assert entity.metadata == {"user": "[EMAIL]"}
+        assert entity.error_info == {
+            "exception_type": "ValueError",
+            "message": "bad user [EMAIL]",
+            "traceback": "tb [EMAIL]",
+        }
+    assert sent["with-task-result"].evaluate_task_result == {"output": "[EMAIL]"}
