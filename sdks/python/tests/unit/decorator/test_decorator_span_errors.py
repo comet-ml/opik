@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 
@@ -334,3 +335,53 @@ def test_track__self_referencing_input__span_logged_and_next_call_gets_own_trace
     assert len(fake_backend.trace_trees) == 2
     for expected, actual in zip(EXPECTED_TRACE_TREES, fake_backend.trace_trees):
         assert_equal(expected=expected, actual=actual)
+
+
+@pytest.mark.asyncio
+async def test_track__child_cancelled_in_same_task__preserves_parent_context(
+    fake_backend,
+):
+    @tracker.track
+    async def child():
+        raise asyncio.CancelledError()
+
+    @tracker.track
+    async def parent():
+        with pytest.raises(asyncio.CancelledError):
+            await child()
+        return "recovered"
+
+    assert await parent() == "recovered"
+    assert context_storage.span_data_stack_empty()
+    assert context_storage.get_trace_data() is None
+
+    tracker.flush_tracker()
+    (trace,) = fake_backend.trace_trees
+    (parent_span,) = trace.spans
+    assert parent_span.output == {"output": "recovered"}
+    assert parent_span.error_info is None
+    (child_span,) = parent_span.spans
+    assert child_span.end_time is not None
+    assert child_span.output is None
+    assert child_span.error_info["exception_type"] == "CancelledError"
+
+
+def test_track__sync_keyboard_interrupt__finalizes_trace_and_reraises(fake_backend):
+    @tracker.track
+    def interrupted():
+        raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        interrupted()
+
+    assert context_storage.span_data_stack_empty()
+    assert context_storage.get_trace_data() is None
+
+    tracker.flush_tracker()
+    (trace,) = fake_backend.trace_trees
+    assert trace.id not in base_track_decorator.TRACES_CREATED_BY_DECORATOR
+    assert trace.end_time is not None
+    assert trace.error_info["exception_type"] == "KeyboardInterrupt"
+    (span,) = trace.spans
+    assert span.end_time is not None
+    assert span.error_info["exception_type"] == "KeyboardInterrupt"
