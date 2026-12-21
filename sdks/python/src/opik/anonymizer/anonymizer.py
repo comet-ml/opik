@@ -1,9 +1,7 @@
 import abc
-from typing import Any, Dict, FrozenSet, List, Set, Tuple, Union
+from typing import Dict, Any, Union, List
 
-AnonymizerDataType = Union[
-    Dict[str, Any], str, List[Any], Tuple[Any, ...], Set[Any], FrozenSet[Any]
-]
+AnonymizerDataType = Union[Dict[str, Any], str, List[Any]]
 
 
 class Anonymizer(abc.ABC):
