@@ -1030,7 +1030,7 @@ clickhouse:
   # clones the schema to the new replicas. Installing directly on >= 2 replicas prevents the analytics
   # migrations from completing on a fresh cluster. See the self-host/scaling docs.
   replicasCount: 1
-  image: clickhouse/clickhouse-server:26.8.53.10
+  image: clickhouse/clickhouse-server:26.8.72.6
   storage: 50Gi
   logsLevel: information
   # -- Rotation cap for the ClickHouse file logs. No volume is mounted for them, so they land on the node's root disk
@@ -1327,7 +1327,7 @@ clickhouse:
       tolerations: []  # Defaults to .Values.clickhouse.tolerations if not specified
   backupServer:
     enabled: false
-    image: altinity/clickhouse-backup:2.8.3
+    image: altinity/clickhouse-backup:2.8.5
     port: 7171
     # -- (object) securityContext of the clickhouse-backup sidecar; it inherits the pod's uid 101,
     # so it needs the same explicit allowPrivilegeEscalation as `clickhouse.securityContext`.
