@@ -208,7 +208,8 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                             .toList(),
                     rule.getType(), organizationId);
             case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython definedMetricPython -> {
-                if (serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                // The scorer checks the rule's last saver, and says in the rule's logs when it is not allowed.
+                if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
                     yield enqueueMessage(
                             threadIds.stream()
                                     .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
@@ -217,8 +218,7 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                                     .toList(),
                             rule.getType(), organizationId);
                 }
-                log.warn("Python evaluator is not allowed for the rule's author, skipping enqueueing for ruleId '{}'",
-                        rule.getId());
+                log.warn("Python evaluator is disabled, skipping enqueueing for ruleId '{}'", rule.getId());
                 yield Mono.<Void>empty();
             }
             default -> Mono.<Void>error(new IllegalStateException("Unknown rule evaluator type: " + rule));

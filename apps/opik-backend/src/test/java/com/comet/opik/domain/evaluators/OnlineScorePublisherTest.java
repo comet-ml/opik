@@ -142,8 +142,9 @@ class OnlineScorePublisherTest {
         @ParameterizedTest(name = "python: {0} thread ids -> {0} entries, one id each")
         @ValueSource(ints = {1, 2, 5})
         void shouldPublishOnePythonEntryPerThreadId(int threadCount) {
+            var ruleAuthor = podamFactory.manufacturePojo(String.class);
             serviceTogglesConfig.setPythonEvaluatorEnabled(true);
-            serviceTogglesConfig.setPythonEvaluatorUsers(Set.of("*"));
+            serviceTogglesConfig.setPythonEvaluatorUsers(Set.of(ruleAuthor));
             var config = createConfig(AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON);
             var publisher = createPublisher(config);
             var threadIds = threadIds(threadCount);
@@ -151,6 +152,7 @@ class OnlineScorePublisherTest {
                     .id(UUID.randomUUID())
                     .name(podamFactory.manufacturePojo(String.class))
                     .code(podamFactory.manufacturePojo(TraceThreadUserDefinedMetricPythonCode.class))
+                    .lastUpdatedBy(ruleAuthor)
                     .build();
 
             publisher.enqueueThreadMessage(threadIds, rule, UUID.randomUUID(),
@@ -160,6 +162,7 @@ class OnlineScorePublisherTest {
             var published = capturePayloads(TraceThreadToScoreUserDefinedMetricPython.class);
             assertThat(published).hasSize(threadCount);
             assertThat(published).allSatisfy(message -> assertThat(message.threadIds()).hasSize(1));
+            assertThat(published).allSatisfy(message -> assertThat(message.ruleLastUpdatedBy()).isEqualTo(ruleAuthor));
             assertThat(published.stream().map(message -> message.threadIds().getFirst()).toList())
                     .containsExactlyInAnyOrderElementsOf(threadIds);
         }

@@ -119,8 +119,9 @@ With this strategy the chart runs the Python backend container in privileged mod
 default `process` strategy runs it unprivileged.
 
 Python online evaluation rules are off until you list the users allowed them. Only those users can create or edit a
-Python rule, of any scope (traces, threads and spans), and a rule runs only while the user who last edited its code is
-on the list. Set `*` to allow every user:
+Python rule, of any scope (traces, threads and spans), and a rule runs only while the user who last saved it is
+on the list, so a listed user saving it again lets it run. Set `*` to allow every user. Without authentication every
+request is the user `admin`, so `admin` and `*` are equivalent there:
 
 ```yaml
 component:

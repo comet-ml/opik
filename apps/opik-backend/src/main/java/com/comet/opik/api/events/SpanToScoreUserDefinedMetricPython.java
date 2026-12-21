@@ -20,7 +20,7 @@ public record SpanToScoreUserDefinedMetricPython(
         @NotNull String workspaceId,
         @NotNull String userName,
         @Nullable String workspaceName,
-        // The user who last edited the rule's code, checked before the code runs. Null in a message queued by an
+        // The user who last saved the rule, checked before the code runs. Null in a message queued by an
         // earlier build.
         @Nullable String ruleLastUpdatedBy) implements RedisSubscriberMessage {
 

@@ -260,10 +260,9 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     // Enqueue Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(pythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                                    log.warn(
-                                            "Python evaluator is not allowed for the rule's author, skipping rule '{}'",
-                                            rule.getId());
+                                // The scorer checks the rule's last saver, and says in the rule's logs when it is not allowed.
+                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<TraceToScoreUserDefinedMetricPython> messages = traces.stream()
@@ -352,10 +351,9 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     // Enqueue Span Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(spanPythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                                    log.warn(
-                                            "Python evaluator is not allowed for the rule's author, skipping rule '{}'",
-                                            rule.getId());
+                                // The scorer checks the rule's last saver, and says in the rule's logs when it is not allowed.
+                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,19 +35,20 @@ public class ServiceTogglesConfig {
     // pythonEvaluatorEnabled for its own user. Check isPythonEvaluatorAllowed instead.
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    @Schema(hidden = true)
     @NotNull Set<String> pythonEvaluatorUsers;
     // Set per request by the toggles endpoint, never from config: the caller's isPythonEvaluatorAllowed, since one check
     // covers trace, thread and span Python evaluators. Kept as fields because the frontend reads them.
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     @With
     @Getter(AccessLevel.NONE)
-    boolean traceThreadPythonEvaluatorEnabled;
+    @NotNull boolean traceThreadPythonEvaluatorEnabled;
     @JsonProperty
     @NotNull boolean spanLlmAsJudgeEnabled;
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     @With
     @Getter(AccessLevel.NONE)
-    boolean spanUserDefinedMetricPythonEnabled;
+    @NotNull boolean spanUserDefinedMetricPythonEnabled;
     @JsonProperty
     @NotNull boolean guardrailsEnabled;
     @JsonProperty
@@ -136,7 +138,7 @@ public class ServiceTogglesConfig {
     /**
      * The one check for every Python evaluator, trace, thread and span alike: they are on, and the user is in
      * {@link #pythonEvaluatorUsers} or it holds {@value #ALL_USERS}. Creating or editing a rule checks the caller; running
-     * one checks the user who last edited its code. A null user, such as a message queued before the author was
+     * one checks the user who last saved it. A null user, such as a message queued before the author was
      * recorded, is allowed only when every user is.
      */
     @JsonIgnore

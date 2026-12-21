@@ -286,7 +286,7 @@ public class OnlineScoringSampler {
                                         workspaceName);
                             }
                         } else {
-                            log.warn("Python evaluator is not allowed for the rule's author, skipping rule '{}'",
+                            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId,
                                     evaluator.getId());
                         }
                     }

@@ -92,6 +92,7 @@ class OnlineScoringSamplerTest {
 
     private OnlineScoringSampler onlineScoringSampler;
     private MockedStatic<UserFacingLoggingFactory> mockedFactory;
+    private Logger userFacingLogger;
 
     private UUID projectId;
     private String workspaceId;
@@ -100,8 +101,9 @@ class OnlineScoringSamplerTest {
     @BeforeEach
     void setUp() throws NoSuchAlgorithmException {
         mockedFactory = mockStatic(UserFacingLoggingFactory.class);
+        userFacingLogger = mock(Logger.class);
         mockedFactory.when(() -> UserFacingLoggingFactory.getLogger(any(Class.class)))
-                .thenReturn(mock(Logger.class));
+                .thenReturn(userFacingLogger);
 
         onlineScoringSampler = new OnlineScoringSampler(
                 serviceTogglesConfig,
@@ -152,6 +154,8 @@ class OnlineScoringSamplerTest {
             onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
 
             verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
+            verify(userFacingLogger)
+                    .warn("Rule not run: Python evaluators are not enabled for the user who last saved it");
         }
     }
 

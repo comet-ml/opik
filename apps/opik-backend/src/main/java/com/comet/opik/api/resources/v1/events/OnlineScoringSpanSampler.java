@@ -153,8 +153,8 @@ public class OnlineScoringSpanSampler {
                         logUnsupportedEvaluatorType(rule);
                     case AutomationRuleEvaluatorSpanUserDefinedMetricPython rule -> {
                         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                            log.warn("Python evaluator is not allowed for the rule's author, skipping rule '{}'",
-                                    rule.getId());
+                            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log,
+                                    spansBatch.workspaceId(), rule.getId());
                             return;
                         }
                         var samples = scorableSpans.stream()

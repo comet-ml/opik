@@ -10,6 +10,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeMessage;
 import com.comet.opik.api.evaluators.LlmAsJudgeMessageContent;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.resources.v1.events.tools.StringTruncator;
+import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.evaluators.python.PythonScoreResult;
 import com.comet.opik.domain.evaluators.python.TraceThreadPythonEvaluatorRequest;
 import com.comet.opik.domain.llm.ProviderFailures;
@@ -90,7 +91,7 @@ public class OnlineScoringEngine {
     private static final String UNRESOLVED_ARGUMENTS_LOG = "None of the metric's declared arguments resolved,"
             + " so there is no data to evaluate. Check the declared paths against the input, output and"
             + " metadata present on the entity. {} '{}', rule '{}', unresolved arguments: {}";
-    private static final String PYTHON_EVALUATOR_NOT_ALLOWED_LOG = "Rule not run: Python evaluators are not enabled for the user who last edited it";
+    private static final String PYTHON_EVALUATOR_NOT_ALLOWED_LOG = "Rule not run: Python evaluators are not enabled for the user who last saved it";
 
     private static final Map<String, Boolean> PASS_FAIL_SCORES = Map.of(
             "pass", true, "passed", true, "fail", false, "failed", false);
@@ -1537,10 +1538,8 @@ public class OnlineScoringEngine {
             TraceSection traceSection, String variableName, String jsonPath, String valueToReplace) {
     }
 
-    // Paths and names are rule configuration the user controls, so they are sanitized like judge-supplied
-    // text: a newline must not forge an entry in the persisted log, nor one rule decide how much it carries.
     /**
-     * A Python rule runs only while the user who last edited its code is allowed Python evaluators. The message is
+     * A Python rule runs only while the user who last saved it is allowed Python evaluators. The message is
      * acked and dropped, since running it later would need that user allowed again, and the rule's logs say why.
      */
     public static void logPythonEvaluatorNotAllowed(
@@ -1554,6 +1553,19 @@ public class OnlineScoringEngine {
         }
     }
 
+    public static void logPythonEvaluatorNotAllowed(
+            @NonNull Logger userFacingLogger,
+            @NonNull Logger internalLogger,
+            @NonNull String workspaceId,
+            @NonNull UUID ruleId) {
+        logPythonEvaluatorNotAllowed(userFacingLogger, internalLogger, Map.of(
+                UserLog.MARKER, UserLog.AUTOMATION_RULE_EVALUATOR.name(),
+                UserLog.WORKSPACE_ID, workspaceId,
+                UserLog.RULE_ID, ruleId.toString()), ruleId);
+    }
+
+    // Paths and names are rule configuration the user controls, so they are sanitized like judge-supplied
+    // text: a newline must not forge an entry in the persisted log, nor one rule decide how much it carries.
     public static void logUnresolvedEvaluatorArguments(
             @NonNull Logger userFacingLogger,
             @NonNull Logger internalLogger,

@@ -10,6 +10,7 @@ import com.comet.opik.api.evaluators.LlmAsJudgeModelParameters;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
 import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.api.events.SpanToScoreLlmAsJudge;
+import com.comet.opik.api.events.SpanToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.SpansCreated;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
@@ -419,6 +420,35 @@ class OnlineScoringSpanSamplerTest {
 
             // With rate 0.0, messages list is empty -> enqueueMessage must NOT be called
             verifyNoInteractions(onlineScorePublisher);
+        }
+
+        @Test
+        @DisplayName("Should enqueue a python message carrying the rule's last saver")
+        void shouldEnqueuePythonMessageWithRuleLastUpdatedBy() {
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
+            var span = createTestSpan();
+            var event = new SpansCreated(List.of(span), workspaceId, userName);
+
+            var evaluator = newPythonEvaluator().toBuilder().samplingRate(1.0f).build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
+            when(ruleEvaluatorService
+                    .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
+                            projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
+                    .thenReturn(List.of(evaluator));
+            lenient().when(filterEvaluationService.matchesAllFilters(any(), any())).thenReturn(true);
+
+            sampler.onSpansCreated(event);
+
+            verify(onlineScorePublisher).enqueueMessage(List.of(SpanToScoreUserDefinedMetricPython.builder()
+                    .span(span)
+                    .ruleId(evaluator.getId())
+                    .ruleName(evaluator.getName())
+                    .code(evaluator.getCode())
+                    .workspaceId(workspaceId)
+                    .userName(userName)
+                    .workspaceName(event.workspaceName())
+                    .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
+                    .build()), AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON, null);
         }
 
         @Test

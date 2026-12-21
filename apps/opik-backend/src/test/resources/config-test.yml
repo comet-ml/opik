@@ -1370,8 +1370,9 @@ serviceToggles:
   # Default: empty
   # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
   #   around names ignored), or * for every user. Only those users can create or edit a Python rule or see the option
-  #   in the UI, and a rule runs only while the user who last edited its code is allowed. Empty means nobody, so
+  #   in the UI, and a rule runs only while the user who last saved it is allowed. Empty means nobody, so
   #   Python evaluators stay off until users are listed. Needs pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours: a bare * is a YAML alias, so the value * would fail to parse.
   # Every user for testing, unlike the empty default: suites that enable Python evaluators run as random users.
   pythonEvaluatorUsers: "*"
   # Default: false
