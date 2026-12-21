@@ -224,7 +224,13 @@ class Streamer:
             sleep_time=upload_sleep_time,
         )
 
-        flushed = upload_flushed and self._all_done() and replayed
+        # Queue processing can park messages again after replay.
+        flushed = (
+            upload_flushed
+            and self._all_done()
+            and self._fallback_replay_manager.has_no_failed_messages()
+            and replayed
+        )
         LOGGER.debug(f"Streamer flushed completely: {flushed}")
 
         return flushed
