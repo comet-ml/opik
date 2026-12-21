@@ -11,7 +11,7 @@ vi.mock("@/contexts/feature-toggles-provider", () => ({
 }));
 
 describe("StudioRunsPausedNotice", () => {
-  it("says the Studio is limited when new runs are paused", () => {
+  it("says the Studio is unavailable when new runs are paused", () => {
     isEnabled.mockReturnValue(false);
 
     render(<StudioRunsPausedNotice />);
@@ -20,7 +20,7 @@ describe("StudioRunsPausedNotice", () => {
       FeatureToggleKeys.OPTIMIZATION_STUDIO_RUNS_ENABLED,
     );
     expect(
-      screen.getByText("Optimization Studio is temporarily limited"),
+      screen.getByText("Optimization Studio is temporarily unavailable"),
     ).toBeInTheDocument();
   });
 
