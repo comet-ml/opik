@@ -24,7 +24,6 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.domain.cost.BuiltInPricesVersion;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
-import com.comet.opik.domain.cost.ModelPriceEvents;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.bi.BiEvent;
@@ -486,7 +485,7 @@ class ModelPricesResourceCometTest {
             version = response.readEntity(CustomModelPriceReplaceResult.class).version();
         }
 
-        var event = sentEvent(ModelPriceEvents.SAVED, organizationId);
+        var event = sentEvent("opik_model_prices_saved", organizationId);
 
         assertThat(event.anonymousId()).isEqualTo(USER);
         assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
@@ -515,7 +514,7 @@ class ModelPricesResourceCometTest {
             assertThat(response.getStatus()).isEqualTo(200);
         }
 
-        var event = sentEvent(ModelPriceEvents.PREVIEWED, organizationId);
+        var event = sentEvent("opik_model_prices_previewed", organizationId);
 
         assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
                 Map.entry("workspace_id", workspace.id()),
@@ -532,7 +531,7 @@ class ModelPricesResourceCometTest {
                 Map.entry("warning_count", "1"),
                 Map.entry("warning_codes", "no_base")));
         wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(EVENTS_PATH))
-                .withRequestBody(matchingJsonPath("$.event_type", equalTo(ModelPriceEvents.SAVED))
+                .withRequestBody(matchingJsonPath("$.event_type", equalTo("opik_model_prices_saved"))
                         .and(matchingJsonPath("$.event_properties.organization_id", equalTo(organizationId)))));
     }
 
@@ -546,7 +545,7 @@ class ModelPricesResourceCometTest {
             assertThat(response.getStatus()).isEqualTo(422);
         }
 
-        var event = sentEvent(ModelPriceEvents.REJECTED, organizationId);
+        var event = sentEvent("opik_model_prices_rejected", organizationId);
 
         assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
                 Map.entry("workspace_id", workspace.id()),
@@ -570,7 +569,7 @@ class ModelPricesResourceCometTest {
             assertThat(response.getStatus()).isEqualTo(409);
         }
 
-        var event = sentEvent(ModelPriceEvents.REJECTED, organizationId);
+        var event = sentEvent("opik_model_prices_rejected", organizationId);
 
         assertThat(event.eventProperties()).isEqualTo(Map.of(
                 "workspace_id", workspace.id(),
