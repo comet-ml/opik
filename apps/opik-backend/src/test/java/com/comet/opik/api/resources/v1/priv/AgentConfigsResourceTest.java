@@ -181,14 +181,14 @@ class AgentConfigsResourceTest {
 
         @ParameterizedTest(name = "{0}")
         @MethodSource("environmentWrites")
-        @DisplayName("Agent config environment writes return 403 when PROMPT_EDIT permission is denied")
+        @DisplayName("Agent config environment writes return 403 when AGENT_CONFIG_UPDATE permission is denied")
         void environmentWriteReturnsForbiddenWhenPermissionDenied(String endpoint,
                 BiConsumer<String, String> callExpectingForbidden) {
             String apiKey = UUID.randomUUID().toString();
             String workspaceName = "test-workspace-" + UUID.randomUUID();
 
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROMPT_EDIT.getValue());
+                    WorkspaceUserPermission.AGENT_CONFIG_UPDATE.getValue());
 
             callExpectingForbidden.accept(apiKey, workspaceName);
         }

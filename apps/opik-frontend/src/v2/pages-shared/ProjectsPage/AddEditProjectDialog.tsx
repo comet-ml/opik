@@ -48,7 +48,7 @@ const AddEditProjectDialog: React.FC<AddEditProjectDialogProps> = ({
   );
 
   const {
-    permissions: { canCreateProjects },
+    permissions: { canCreateProjects, canEditProjects },
   } = usePermissions();
 
   const isEdit = Boolean(project);
@@ -136,7 +136,10 @@ const AddEditProjectDialog: React.FC<AddEditProjectDialogProps> = ({
   ]);
 
   return (
-    <Dialog open={open && canCreateProjects} onOpenChange={setOpen}>
+    <Dialog
+      open={open && (isEdit ? canEditProjects : canCreateProjects)}
+      onOpenChange={setOpen}
+    >
       <DialogContent className="max-w-lg sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

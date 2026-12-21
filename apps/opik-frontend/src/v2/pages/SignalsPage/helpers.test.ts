@@ -84,6 +84,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
+        canRunDiagnostics: true,
         canEditGuidance: true,
         showJobControls: false,
       }),
@@ -95,6 +96,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: true,
+        canRunDiagnostics: true,
         canEditGuidance: true,
         showJobControls: true,
       }),
@@ -106,10 +108,23 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
+        canRunDiagnostics: false,
         canEditGuidance: true,
         showJobControls: true,
       }),
     ).toEqual({ settings: true, run: false });
+  });
+
+  it("offers Run without Settings to callers who may run but not configure", () => {
+    expect(
+      getHeaderControls({
+        showClosed: false,
+        canConfigure: false,
+        canRunDiagnostics: true,
+        canEditGuidance: false,
+        showJobControls: true,
+      }),
+    ).toEqual({ settings: false, run: true });
   });
 
   it("offers neither to callers who can neither configure nor edit guidance, or on Closed issues", () => {
@@ -118,6 +133,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: false,
         canConfigure: false,
+        canRunDiagnostics: false,
         canEditGuidance: false,
         showJobControls: true,
       }),
@@ -126,6 +142,7 @@ describe("getHeaderControls", () => {
       getHeaderControls({
         showClosed: true,
         canConfigure: true,
+        canRunDiagnostics: true,
         canEditGuidance: true,
         showJobControls: true,
       }),
@@ -134,7 +151,7 @@ describe("getHeaderControls", () => {
 });
 
 describe("getGuidanceCalloutAction", () => {
-  const base = { canConfigure: true, canRun: true, isOutOfCredits: false };
+  const base = { canRunDiagnostics: true, canRun: true, isOutOfCredits: false };
 
   it("offers a run to users who can run", () => {
     expect(getGuidanceCalloutAction(base)).toBe("run");
@@ -153,12 +170,12 @@ describe("getGuidanceCalloutAction", () => {
   it("offers nothing while a run can't start, or without permission", () => {
     expect(getGuidanceCalloutAction({ ...base, canRun: false })).toBeNull();
     expect(
-      getGuidanceCalloutAction({ ...base, canConfigure: false }),
+      getGuidanceCalloutAction({ ...base, canRunDiagnostics: false }),
     ).toBeNull();
     expect(
       getGuidanceCalloutAction({
         ...base,
-        canConfigure: false,
+        canRunDiagnostics: false,
         isOutOfCredits: true,
       }),
     ).toBeNull();

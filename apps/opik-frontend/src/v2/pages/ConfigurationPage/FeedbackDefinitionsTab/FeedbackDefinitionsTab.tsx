@@ -141,7 +141,7 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
     );
 
   const {
-    permissions: { canAnnotateTraceSpanThread },
+    permissions: { canUpdateFeedbackDefinitions },
   } = usePermissions();
 
   const feedbackDefinitions = useMemo(
@@ -189,11 +189,11 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
           selectedColumns,
         },
       ),
-      ...(canAnnotateTraceSpanThread
+      ...(canUpdateFeedbackDefinitions
         ? [generateActionsColumDef({ cell: FeedbackDefinitionsRowActionsCell })]
         : []),
     ];
-  }, [columnsOrder, selectedColumns, canAnnotateTraceSpanThread]);
+  }, [columnsOrder, selectedColumns, canUpdateFeedbackDefinitions]);
 
   const resizeConfig = useMemo(
     () => ({
@@ -217,7 +217,7 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
     <div>
       <div className="mb-4 flex items-center justify-between">
         <h2 className="comet-title-xs">Feedback definitions</h2>
-        {canAnnotateTraceSpanThread && (
+        {canUpdateFeedbackDefinitions && (
           <Button
             variant="default"
             size="xs"
@@ -238,7 +238,7 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
         ></SearchInput>
 
         <div className="flex items-center gap-2">
-          {canAnnotateTraceSpanThread && (
+          {canUpdateFeedbackDefinitions && (
             <>
               <FeedbackDefinitionsActionsPanel
                 feedbackDefinitions={selectedRows}
@@ -271,7 +271,7 @@ const FeedbackDefinitionsTab: React.FunctionComponent = () => {
               title="No feedback definitions yet"
               description="Create a feedback definition to start evaluating your agent."
             >
-              {canAnnotateTraceSpanThread && (
+              {canUpdateFeedbackDefinitions && (
                 <button
                   onClick={handleNewFeedbackDefinitionClick}
                   className="comet-body-s underline underline-offset-4 hover:text-primary"

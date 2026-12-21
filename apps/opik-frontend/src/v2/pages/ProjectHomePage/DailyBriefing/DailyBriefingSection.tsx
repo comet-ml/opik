@@ -258,7 +258,7 @@ export default function DailyBriefingSection() {
   };
 
   const {
-    permissions: { canUpdateOnlineEvaluationRules: canManageBriefing },
+    permissions: { canUseDailyBriefing, canConfigureDailyBriefing },
   } = usePermissions();
   const [showTurnOnDialog, setShowTurnOnDialog] = useState(false);
   const [showSettingsDialog, setShowSettingsDialog] = useState(false);
@@ -360,7 +360,7 @@ export default function DailyBriefingSection() {
           {!isLoading &&
             (isPaused ? <PausedBadge /> : <StatusBadge enabled={isEnabled} />)}
         </div>
-        {isEnabled && canManageBriefing && (
+        {isEnabled && canConfigureDailyBriefing && (
           <TooltipWrapper content="Briefing settings">
             <button
               className="text-foreground hover:text-foreground"
@@ -381,7 +381,9 @@ export default function DailyBriefingSection() {
           description="Every day Ollie reviews the last 24 hours of your project — summarizing what changed, flagging anomalies, and suggesting what to do next."
           actionLabel="Turn on daily briefing"
           onAction={
-            canManageBriefing ? () => setShowTurnOnDialog(true) : undefined
+            canConfigureDailyBriefing
+              ? () => setShowTurnOnDialog(true)
+              : undefined
           }
         />
       )}
@@ -392,7 +394,7 @@ export default function DailyBriefingSection() {
           title="No briefings yet"
           description={`Next briefing is scheduled for ${nextRunLabel}.`}
           actionLabel="Run now"
-          onAction={canManageBriefing ? handleRunNow : undefined}
+          onAction={canUseDailyBriefing ? handleRunNow : undefined}
         />
       )}
 
@@ -400,7 +402,9 @@ export default function DailyBriefingSection() {
         <div className="flex flex-col gap-1.5">
           {isPaused && (
             <PausedRow
-              onReactivate={canManageBriefing ? handleReactivate : undefined}
+              onReactivate={
+                canConfigureDailyBriefing ? handleReactivate : undefined
+              }
             />
           )}
 
@@ -409,14 +413,14 @@ export default function DailyBriefingSection() {
           {isEnabled && hasFailed && (
             <FailedRow
               failureReason={latestReport?.failure_reason}
-              onRetry={canManageBriefing ? handleRunNow : undefined}
+              onRetry={canUseDailyBriefing ? handleRunNow : undefined}
             />
           )}
 
           {isEnabled && !hasRunning && !hasFailed && (
             <ScheduledRow
               nextRunLabel={nextRunLabel}
-              onRunNow={canManageBriefing ? handleRunNow : undefined}
+              onRunNow={canUseDailyBriefing ? handleRunNow : undefined}
             />
           )}
 

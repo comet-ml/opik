@@ -106,7 +106,7 @@ public class FeedbackDefinitionResource {
                     @Header(name = "Location", required = true, example = "${basePath}/v1/private/feedback-definitions/{feedbackId}", schema = @Schema(implementation = String.class))})
     })
     @RateLimited
-    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)
+    @RequiredPermissions(WorkspaceUserPermission.FEEDBACK_DEFINITION_UPDATE)
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = FeedbackDefinition.class))) @JsonView({
                     FeedbackDefinition.View.Create.class}) @NotNull @Valid FeedbackDefinition<?> feedbackDefinition,
@@ -131,7 +131,7 @@ public class FeedbackDefinitionResource {
             @ApiResponse(responseCode = "204", description = "No Content")
     })
     @RateLimited
-    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)
+    @RequiredPermissions(WorkspaceUserPermission.FEEDBACK_DEFINITION_UPDATE)
     public Response update(final @PathParam("id") UUID id,
             @RequestBody(content = @Content(schema = @Schema(implementation = FeedbackDefinition.class))) @JsonView({
                     FeedbackDefinition.View.Update.class}) @NotNull @Valid FeedbackDefinition<?> feedbackDefinition) {
@@ -152,7 +152,7 @@ public class FeedbackDefinitionResource {
             @ApiResponse(responseCode = "204", description = "No Content"),
             @ApiResponse(responseCode = "409", description = "Conflict", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
     })
-    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)
+    @RequiredPermissions(WorkspaceUserPermission.FEEDBACK_DEFINITION_UPDATE)
     public Response deleteById(@PathParam("id") UUID id) {
 
         String workspaceId = requestContext.get().getWorkspaceId();
@@ -170,7 +170,7 @@ public class FeedbackDefinitionResource {
             @ApiResponse(responseCode = "204", description = "No Content"),
             @ApiResponse(responseCode = "409", description = "Conflict", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
     })
-    @RequiredPermissions(WorkspaceUserPermission.TRACE_SPAN_THREAD_ANNOTATE)
+    @RequiredPermissions(WorkspaceUserPermission.FEEDBACK_DEFINITION_UPDATE)
     public Response deleteFeedbackDefinitionsBatch(
             @NotNull @RequestBody(content = @Content(schema = @Schema(implementation = BatchDelete.class))) @Valid BatchDelete batchDelete) {
         String workspaceId = requestContext.get().getWorkspaceId();

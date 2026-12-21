@@ -101,7 +101,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   const {
-    permissions: { canEditPrompts },
+    permissions: { canUpdateEnvironments },
   } = usePermissions();
 
   const { data, isPending, isPlaceholderData, isFetching } =
@@ -156,11 +156,11 @@ const EnvironmentsTab: React.FunctionComponent = () => {
         columnsOrder,
         selectedColumns,
       }),
-      ...(canEditPrompts
+      ...(canUpdateEnvironments
         ? [generateActionsColumDef({ cell: EnvironmentsRowActionsCell })]
         : []),
     ];
-  }, [columnsOrder, selectedColumns, canEditPrompts]);
+  }, [columnsOrder, selectedColumns, canUpdateEnvironments]);
 
   const resizeConfig = useMemo(
     () => ({
@@ -179,7 +179,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
   const isTableLoading =
     isPending || (isPlaceholderData && environments.length === 0);
 
-  const createButton = canEditPrompts ? (
+  const createButton = canUpdateEnvironments ? (
     <Button
       variant="default"
       size="xs"
@@ -218,7 +218,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
         />
 
         <div className="flex items-center gap-2">
-          {canEditPrompts && (
+          {canUpdateEnvironments && (
             <>
               <EnvironmentsActionsPanel environments={selectedRows} />
               <Separator orientation="vertical" className="mx-2 h-4" />
@@ -248,7 +248,7 @@ const EnvironmentsTab: React.FunctionComponent = () => {
               title="No environments yet"
               description="Create an environment to organize traces by deployment stage (development, staging, production, …)."
             >
-              {canEditPrompts && (
+              {canUpdateEnvironments && (
                 <button
                   onClick={handleNewEnvironmentClick}
                   className="comet-body-s underline underline-offset-4 hover:text-primary"
