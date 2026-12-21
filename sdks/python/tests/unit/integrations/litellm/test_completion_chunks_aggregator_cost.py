@@ -47,3 +47,23 @@ def test_aggregate__last_chunk_hidden_params_none__still_aggregates():
 
     assert aggregated.choices[0].message.content == "Hello"
     assert aggregated._hidden_params["custom_llm_provider"] == "deepseek"
+
+
+def test_aggregate__usage_on_final_chunk_without_choices__keeps_the_usage():
+    stream = [
+        _chunk(
+            PROVIDER,
+            choices=[StreamingChoices(index=0, delta=Delta(content="Hello"))],
+        ),
+        _chunk(
+            PROVIDER,
+            choices=[],
+            usage=Usage(prompt_tokens=1000, completion_tokens=200, total_tokens=1200),
+        ),
+    ]
+
+    aggregated = completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated.choices[0].message.content == "Hello"
+    assert aggregated.usage.prompt_tokens == 1000
+    assert aggregated.usage.completion_tokens == 200

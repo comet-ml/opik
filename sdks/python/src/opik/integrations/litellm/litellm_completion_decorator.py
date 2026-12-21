@@ -204,7 +204,9 @@ class LiteLLMCompletionTrackDecorator(base_track_decorator.BaseTrackDecorator):
         if provider is None and model:
             provider = _extract_provider_from_model(model)
         opik_usage = _extract_usage_from_response(response_dict)
-        total_cost = _calculate_completion_cost(output)
+        total_cost = (
+            _calculate_completion_cost(output) if opik_usage is not None else None
+        )
 
         return arguments_helpers.EndSpanParameters(
             output=output_data,

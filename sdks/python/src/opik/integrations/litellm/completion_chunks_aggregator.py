@@ -91,6 +91,10 @@ def aggregate(
         tool_calls = _streamed_tool_calls.StreamedToolCalls()
 
         for chunk in items:
+            chunk_usage = _extract_usage_from_chunk(chunk)
+            if chunk_usage:
+                aggregated_response["usage"] = chunk_usage
+
             if not hasattr(chunk, "choices") or not chunk.choices:
                 continue
 
@@ -121,10 +125,6 @@ def aggregate(
             finish_reason = _extract_finish_reason_from_choice(choice)
             if finish_reason:
                 aggregated_response["choices"][0]["finish_reason"] = finish_reason
-
-            chunk_usage = _extract_usage_from_chunk(chunk)
-            if chunk_usage:
-                aggregated_response["usage"] = chunk_usage
 
         aggregated_response["choices"][0]["message"]["content"] = "".join(text_chunks)
         if reasoning_chunks:

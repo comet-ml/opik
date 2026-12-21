@@ -36,3 +36,21 @@ def test_litellm_completion_stream__model_priced_under_provider_prefix__cost_log
     )
 
     assert span.total_cost == pytest.approx(prompt_cost + completion_cost)
+
+
+def test_litellm_completion_stream__no_usage__cost_not_logged(fake_backend):
+    stream = track_completion()(litellm.completion)(
+        model=MODEL,
+        messages=MESSAGES,
+        stream=True,
+        mock_response="42",
+    )
+    for _ in stream:
+        pass
+
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+
+    assert span.usage is None
+    assert span.total_cost is None
