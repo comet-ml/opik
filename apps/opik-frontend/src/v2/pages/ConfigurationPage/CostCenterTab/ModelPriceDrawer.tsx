@@ -36,14 +36,12 @@ import {
   MAX_RATES_PER_ROW,
   CatalogEntry,
   CatalogType,
-  CopySource,
   CopySourceOf,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
   ModelPriceList,
   ModelPriceProblem,
-  ModelPriceRate,
   ModelPriceRow,
   PRICE_FIELDS,
   PRICE_LABELS,
@@ -81,8 +79,6 @@ import {
   priceKeyOf,
   problemsForRow,
   rateKeyNamedIn,
-  rebasePrices,
-  rebaseRates,
   rebaseValues,
   replaceOne,
   toEditableField,
@@ -96,6 +92,17 @@ import {
   looksPerToken,
   validateRow,
 } from "@/lib/model-prices";
+import {
+  Line,
+  rateLinesOf,
+  ratesOf,
+  rebaseLines,
+  rebasedRateLinesOf,
+} from "./priceLines";
+import useCopiedPrices, {
+  copiedLinesOf,
+  openingCopyOf,
+} from "./useCopiedPrices";
 import RatePriceLine, {
   KeyName,
   PRICE_ROW_GRID,
@@ -128,14 +135,6 @@ import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 
 export type DrawerTarget = {
   entry?: CatalogEntry;
-};
-
-type Line = {
-  id: number;
-  field: PriceField;
-  value: string;
-  locked: boolean;
-  edited?: boolean;
 };
 
 const PROVIDER_EMPTY_MESSAGE =
@@ -218,52 +217,6 @@ const initialLines = (entry?: CatalogEntry): Line[] => {
   );
 };
 
-// Marked edited so followInheritedCache leaves them alone: a copied price is this model's own, not a built-in one to
-// keep in step with its input price.
-const copiedLinesOf = (
-  prices: CopySource["prices"],
-  newId: () => number,
-): Line[] =>
-  PRICE_FIELDS.filter((field) => prices[field]).map((field) => ({
-    id: newId(),
-    field,
-    value: prices[field] ?? "",
-    locked: true,
-    edited: true,
-  }));
-
-type Copied = CopySource & { key: string };
-
-const NOTHING_COPIED: Copied = { key: "", from: "", prices: {}, rates: [] };
-
-const copyFingerprintOf = (copy: CopySource) =>
-  JSON.stringify([
-    PRICE_FIELDS.map((field) => canonicalPrice(copy.prices[field])),
-    canonicalRates(copy.rates),
-  ]);
-
-const rebaseLines = (
-  lines: Line[],
-  prices: DrawerValues["prices"],
-  newId: () => number,
-): Line[] => {
-  const kept = lines.flatMap((line) => {
-    const value = prices[line.field];
-    if (value !== undefined) return [{ ...line, value }];
-    return line.locked ? [] : [{ ...line, value: "" }];
-  });
-  const shown = new Set(kept.map((line) => line.field));
-  const added = PRICE_FIELDS.filter(
-    (field) => prices[field] !== undefined && !shown.has(field),
-  ).map((field) => ({
-    id: newId(),
-    field,
-    value: prices[field] ?? "",
-    locked: true,
-  }));
-  return [...kept, ...added];
-};
-
 type Loaded = { row?: ModelPriceRow; values: DrawerValues };
 
 type ChangedElsewhere = { version: number; removed: boolean };
@@ -276,19 +229,6 @@ const typeOf = (
   if (!builtIn) return "custom";
   return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
 };
-
-const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>
-  row?.kind === "alias" ? [] : (row?.custom_rates ?? []);
-
-const rateLinesOf = (
-  rates: ModelPriceRate[],
-  nextId: () => number,
-): RateLine[] =>
-  rates.map((rate) => ({
-    id: nextId(),
-    fieldKey: rate.field_key,
-    rate: rate.rate,
-  }));
 
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
 const FIELD_PROBLEM_INDEX = /^fields\[(\d+)\]/;
@@ -374,48 +314,18 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   const [aliasProvider, setAliasProvider] = useState(
     entry?.row?.alias_of?.provider ?? "",
   );
-  const copySourceFor = (
-    target: { model: string; provider: string },
-    ownProvider: string,
-  ): Copied => {
-    const found =
-      copySourceOf(target, ownProvider) ??
-      (entry?.row?.kind === "alias" &&
-      entry.aliasPrices &&
-      identityOf(target) ===
-        identityOf({
-          model: entry.row.alias_of?.model ?? "",
-          provider: entry.row.alias_of?.provider ?? "",
-        })
-        ? {
-            from: `saved:${identityOf(target)}`,
-            prices: entry.aliasPrices,
-            rates: [],
-          }
-        : undefined);
-    return found ? { ...found, key: found.from } : NOTHING_COPIED;
-  };
-  const [copied, setCopied] = useState<Copied>(() =>
-    entry?.row?.kind === "alias"
-      ? copySourceFor(
-          {
-            model: entry.row.alias_of?.model?.trim() ?? "",
-            provider: entry.row.alias_of?.provider?.trim() ?? "",
-          },
-          entry.provider.trim(),
-        )
-      : NOTHING_COPIED,
-  );
+  const newId = () => (nextId.current += 1);
+  const [openingCopy] = useState(() => openingCopyOf(entry, copySourceOf));
   const [lines, setLines] = useState<Line[]>(() =>
-    copied.key
-      ? copiedLinesOf(copied.prices, () => (nextId.current += 1))
+    openingCopy.key
+      ? copiedLinesOf(openingCopy.prices, newId)
       : initialLines(entry),
   );
   const [note, setNote] = useState(entry?.row?.note ?? "");
   const [rateLines, setRateLines] = useState<RateLine[]>(() =>
     rateLinesOf(
-      copied.key ? copied.rates : ratesOf(entry?.row),
-      () => (nextId.current += 1),
+      openingCopy.key ? openingCopy.rates : ratesOf(entry?.row),
+      newId,
     ),
   );
   const [autoFocusId, setAutoFocusId] = useState<number>();
@@ -593,94 +503,24 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
   }));
   const [changedElsewhere, setChangedElsewhere] = useState<ChangedElsewhere>();
 
-  const copyTarget = {
-    model: aliasModel.trim(),
-    provider: aliasProvider.trim(),
-  };
-  const source =
-    kind === "alias" ? copySourceFor(copyTarget, provider.trim()) : copied;
-  const rebasedRateLines = (
-    base: ModelPriceRate[],
-    theirs: ModelPriceRate[],
-  ): RateLine[] =>
-    rebaseRates(
-      base,
-      rateLines.map((line) => ({
-        id: line.id,
-        field_key: line.fieldKey,
-        rate: line.rate,
-        isTyped: line.isTyped,
-        pickedAsNew: line.pickedAsNew,
-      })),
-      theirs,
-      (rate) => ({
-        ...rate,
-        id: (nextId.current += 1),
-        isTyped: false,
-        pickedAsNew: false,
-      }),
-    ).map((rate) => ({
-      id: rate.id,
-      fieldKey: rate.field_key,
-      rate: rate.rate,
-      isTyped: rate.isTyped,
-      pickedAsNew: rate.pickedAsNew,
-    }));
-  // A target that finds no row, as while its provider is retyped, keeps the copy and the prices typed over it, hidden
-  // until the same row is found again.
-  if (source.key && source.key !== copied.key) {
-    setCopied(source);
-    setLines(copiedLinesOf(source.prices, () => (nextId.current += 1)));
-    setRateLines(rateLinesOf(source.rates, () => (nextId.current += 1)));
-  } else if (
-    source.key === copied.key &&
-    copyFingerprintOf(source) !== copyFingerprintOf(copied)
-  ) {
-    // The model copied from got new prices while the drawer was open: a price still as copied takes the new one, and
-    // an edited one stays.
-    const shown = Object.fromEntries(
-      lines.map((line) => [line.field, line.value]),
-    );
-    setCopied(source);
-    setLines(
-      rebaseLines(
-        lines,
-        rebasePrices(copied.prices, shown, source.prices),
-        () => (nextId.current += 1),
-      ).map((line) => ({ ...line, edited: true })),
-    );
-    setRateLines(rebasedRateLines(copied.rates, source.rates));
-  }
   const rateKeyOf = (fieldKey: string) =>
     (
       findField(fields, fieldKey)?.field_key ?? canonicalFieldKey(fieldKey)
     ).toLowerCase();
-  const ratesKeyOf = (rates: { fieldKey: string; rate: string }[]) =>
-    rates
-      .filter((rate) => rate.rate.trim())
-      .map((rate) => `${rateKeyOf(rate.fieldKey)}=${canonicalPrice(rate.rate)}`)
-      .sort()
-      .join();
-  const isCopyShown =
-    kind === "alias" && Boolean(copied.key) && source.key === copied.key;
-  const isCopyEdited =
-    isCopyShown &&
-    (PRICE_FIELDS.some(
-      (field) =>
-        canonicalPrice(lines.find((line) => line.field === field)?.value) !==
-        canonicalPrice(copied.prices[field]),
-    ) ||
-      ratesKeyOf(rateLines) !==
-        ratesKeyOf(
-          copied.rates.map((rate) => ({
-            fieldKey: rate.field_key,
-            rate: rate.rate,
-          })),
-        ));
-  // A copy left as it is stays tied to the model it came from, and follows its price changes; an edit to any of its
-  // prices saves them as this model's own.
-  const rowKind: ModelPriceRow["kind"] =
-    kind === "alias" && !isCopyEdited ? "alias" : "fixed";
+  const { isCopyShown, rowKind, findsCopy, forgetCopy } = useCopiedPrices({
+    opening: openingCopy,
+    entry,
+    kind,
+    target: { model: aliasModel, provider: aliasProvider },
+    ownProvider: provider,
+    copySourceOf,
+    lines,
+    setLines,
+    rateLines,
+    setRateLines,
+    newId,
+    rateKeyOf,
+  });
   const showsPrices = kind === "fixed" || isCopyShown;
 
   const builtIn = useMemo(
@@ -756,14 +596,19 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       theirs,
     );
     setKind(merged.kind);
-    if (merged.kind === "alias") setCopied(NOTHING_COPIED);
+    if (merged.kind === "alias") forgetCopy();
     setAliasModel(merged.aliasModel);
     setAliasProvider(merged.aliasProvider);
     setNote(merged.note);
-    setLines((current) =>
-      rebaseLines(current, merged.prices, () => (nextId.current += 1)),
+    setLines((current) => rebaseLines(current, merged.prices, newId));
+    setRateLines(
+      rebasedRateLinesOf(
+        rateLines,
+        ratesOf(loaded.row),
+        ratesOf(latestRow),
+        newId,
+      ),
     );
-    setRateLines(rebasedRateLines(ratesOf(loaded.row), ratesOf(latestRow)));
     setLoaded({ row: latestRow, values: theirs });
     setLoadedDraftKey(undefined);
     setChangedElsewhere({ version: list.version, removed: !latestRow });
@@ -1489,7 +1334,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               if (!value) return;
               resetFeedback();
               if (value === "alias") {
-                setCopied(NOTHING_COPIED);
+                forgetCopy();
               } else if (!lines.length) {
                 setLines(initialLines());
               }
@@ -1553,12 +1398,9 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                           SPANS_OWN_PROVIDER_LABEL,
                         ).trim(),
                       };
-                      if (
-                        target.model &&
-                        !copySourceFor(target, provider.trim()).key
-                      ) {
+                      if (target.model && !findsCopy(target)) {
                         setAliasModel("");
-                        setCopied(NOTHING_COPIED);
+                        forgetCopy();
                       }
                     }}
                   />

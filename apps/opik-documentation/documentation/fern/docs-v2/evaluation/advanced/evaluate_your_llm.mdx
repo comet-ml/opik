@@ -775,6 +775,80 @@ for score in evaluation.experiment_scores:
 
 For a full walkthrough, from finding the items that flip to comparing two versions of an app, see the [measure reliability across repeated runs cookbook](/evaluation/evaluate_reliability_across_trials).
 
+#### Comparing with a baseline run
+
+A new prompt or model often scores a little higher or lower than the last one by chance alone. To see whether a change is more than noise, pass the results of an earlier run to the built-in `versus_baseline` experiment score function:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import comparison
+
+baseline = evaluate(
+    dataset=dataset,
+    task=current_task,
+    scoring_metrics=[Equals()],
+    experiment_name="Current prompt"
+)
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=new_task,
+    scoring_metrics=[Equals()],
+    experiment_scoring_functions=[
+        comparison.versus_baseline(metric_name="equals_metric", baseline=baseline)
+    ],
+    experiment_name="New prompt"
+)
+```
+
+</CodeBlocks>
+
+`baseline` is the `EvaluationResult` of the earlier run, or its `test_results`.
+
+Each dataset item is compared with itself in the other run. If you use `trial_count`, an item's value is its mean across trials. Two experiment scores are returned:
+
+- `<metric_name>_vs_baseline`: the mean change per item. `0.05` means the metric went up by 0.05 on average, and a negative value means it went down.
+- `<metric_name>_vs_baseline_p_value`: how often a change at least this large, up or down, would appear by chance if neither run were better (a two-sided paired sign-flip test). Below `0.05` is a common cut-off. A high value means the data can't tell the two runs apart, not that they are equal.
+
+With few items that changed, the p-value can't be small: 3 items that all improved give `0.25`, and it takes 6 to reach `0.03`.
+
+<Note>
+Items that only one of the runs scored are left out, and a warning says how many. If a run failed on the harder items, the comparison favours it. If no item has a usable score in both runs, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment. `versus_baseline` raises a `ValueError` before the new run starts if the baseline has no usable score named `metric_name`.
+</Note>
+
+As with `flakiness`, only the name and value of each score are logged to the experiment. The details are in the `metadata` of the scores returned in `EvaluationResult.experiment_scores`: `items` (items compared), `higher_items`, `lower_items`, `skipped_items`, `baseline_mean` and `mean`.
+
+To compare with an experiment logged earlier, for example in another session or a CI run, get its results with `evaluate_experiment`. It doesn't run the task again: it scores the outputs stored in that experiment with the metrics you pass, and logs those scores to its traces. LLM-as-a-judge metrics are called again, so their scores can differ from the first run's. If several experiments share the name, pass `experiment_id` instead.
+
+The experiment's scores don't say which run was the baseline, so record it in `experiment_config`:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate, evaluate_experiment
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import comparison
+
+baseline = evaluate_experiment(
+    experiment_name="Current prompt",
+    scoring_metrics=[Equals()],
+)
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=new_task,
+    scoring_metrics=[Equals()],
+    experiment_scoring_functions=[
+        comparison.versus_baseline(metric_name="equals_metric", baseline=baseline)
+    ],
+    experiment_name="New prompt",
+    experiment_config={"baseline_experiment_id": baseline.experiment_id},
+)
+```
+
+</CodeBlocks>
+
 ### Python SDK
 
 #### Using async evaluation tasks

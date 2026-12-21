@@ -23,6 +23,25 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
   Saved queries, dashboards and BI tools that query these tables directly don't fail; they return wrong results. See [Querying traces and spans in ClickHouse](/self-host/querying-traces-and-spans) for how to check each table and what to change. The REST API, the SDKs and the Opik UI are unaffected.
 </Warning>
 
+## Next release
+
+### Backward Incompatible Change
+
+`TOGGLE_PYTHON_EVALUATOR_ENABLED` now covers trace, thread and span Python online evaluation rules alike, and
+`TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED` and `TOGGLE_SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED` are no longer read:
+if you turned off only thread or span rules with them, those scopes now follow `TOGGLE_PYTHON_EVALUATOR_ENABLED`.
+
+The new optional backend setting `TOGGLE_PYTHON_EVALUATOR_USERS` limits Python rules to the Comet user names it lists.
+It is empty by default, which leaves Python rules to every user, as before. See [Kubernetes](/self-host/kubernetes)
+for details.
+
+### New MCP server
+
+Opik can now serve its [MCP server](/self-host/configure/mcp-server) at `<your Opik URL>/api/v1/mcp`. Like the rest of open-source Opik, it has no sign-in.
+
+- **Docker Compose:** `./opik.sh` starts it by default. Use `./opik.sh --no-mcp` to leave it out.
+- **Helm:** it is off by default. An upgrade with `--reuse-values` starts it without the chart's settings, because the old values don't mention it. Add `--set opik-mcp.enabled=false`, or upgrade with `--reset-then-reuse-values`.
+
 ## Release 2.4.0, 2026-11-30
 
 ### Backward Incompatible Change

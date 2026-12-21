@@ -1,6 +1,6 @@
 import abc
 import logging
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from . import anonymizer
 
@@ -23,15 +23,23 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     elements that anonymize to the same value collapse into a single element.
     """
 
-    def __init__(self, max_depth: int = 10):
+    def __init__(self, max_depth: int = 10, anonymize_dict_keys: bool = False):
         """Initialize the Anonymizer with depth limiting.
 
         Args:
             max_depth: Maximum recursion depth to prevent infinite loops when
                       processing deeply nested or circular data structures.
                       Defaults to 10.
+            anonymize_dict_keys: Also pass string dictionary keys through
+                      ``anonymize_text()``, so personal data used as a key
+                      (for example a mapping from e-mail to score) is redacted.
+                      Off by default because broad rules would also rename
+                      ordinary keys (``\\d+`` turns ``"level1"`` into
+                      ``"level***"``). Keys that redact to the same text are
+                      kept apart with a numeric suffix.
         """
         self.max_depth = max_depth
+        self.anonymize_dict_keys = anonymize_dict_keys
 
     def anonymize(
         self, data: anonymizer.AnonymizerDataType, **kwargs: Any
@@ -75,18 +83,45 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
         if isinstance(data, str):
             return self.anonymize_text(data, field_name=field_name, **kwargs)
         elif isinstance(data, dict):
-            return {
-                key: self._recursive_anonymize(
+            # Keys are anonymized whenever the option is on, even at the depth
+            # limit: a value there is replaced by the placeholder, and its key
+            # must not be left readable next to it.
+            anonymize_keys = self.anonymize_dict_keys
+            result: Dict[Any, Any] = {}
+            for key, value in data.items():
+                new_value = self._recursive_anonymize(
                     value,
                     depth + 1,
                     field_name=f"{field_name}.{key}",
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
-                for key, value in data.items()
-            }
-        elif isinstance(data, list):
-            return [
+                new_key = key
+                if anonymize_keys and isinstance(key, str):
+                    new_key = _unique_key(
+                        self.anonymize_text(
+                            key, field_name=f"{field_name}.{key}", **kwargs
+                        ),
+                        result,
+                    )
+                result[new_key] = new_value
+            return result
+        elif isinstance(data, (list, tuple)):
+            fields = getattr(data, "_fields", None) if isinstance(data, tuple) else None
+            make = getattr(type(data), "_make", None) if fields is not None else None
+            if fields is not None and callable(make):
+                items = [
+                    self._recursive_anonymize(
+                        item,
+                        depth + 1,
+                        field_name=f"{field_name}.{field}",
+                        _depth_warning=_depth_warning,
+                        **kwargs,
+                    )
+                    for field, item in zip(fields, data)
+                ]
+                return make(items)
+            items = [
                 self._recursive_anonymize(
                     item,
                     depth + 1,
@@ -96,51 +131,29 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                 )
                 for i, item in enumerate(data)
             ]
-        elif isinstance(data, tuple):
-            if hasattr(data, "_fields") and callable(
-                getattr(type(data), "_make", None)
-            ):
-                return type(data)._make(  # type: ignore[attr-defined]
-                    self._recursive_anonymize(
-                        item,
-                        depth + 1,
-                        field_name=f"{field_name}.{name}",
-                        _depth_warning=_depth_warning,
-                        **kwargs,
-                    )
-                    for name, item in zip(data._fields, data)  # type: ignore[attr-defined]
-                )
-            return tuple(
+            return items if isinstance(data, list) else tuple(items)
+        elif isinstance(data, (set, frozenset)):
+            items = [
                 self._recursive_anonymize(
                     item,
                     depth + 1,
-                    field_name=f"{field_name}.{i}",
-                    _depth_warning=_depth_warning,
-                    **kwargs,
-                )
-                for i, item in enumerate(data)
-            )
-        elif isinstance(data, set):
-            return {
-                self._recursive_anonymize(
-                    item,
-                    depth + 1,
-                    field_name=f"{field_name}.*",
+                    field_name=field_name,
                     _depth_warning=_depth_warning,
                     **kwargs,
                 )
                 for item in data
-            }
-        elif isinstance(data, frozenset):
-            return frozenset(
-                self._recursive_anonymize(
-                    item,
-                    depth + 1,
-                    field_name=f"{field_name}.*",
-                    _depth_warning=_depth_warning,
-                    **kwargs,
-                )
-                for item in data
-            )
+            ]
+            return set(items) if isinstance(data, set) else frozenset(items)
         else:
             return data
+
+
+def _unique_key(key: str, existing: Dict[Any, Any]) -> str:
+    """Keep keys distinct when several of them anonymize to the same text,
+    e.g. two different e-mail addresses that both become ``[EMAIL]``."""
+    if key not in existing:
+        return key
+    suffix = 2
+    while f"{key} ({suffix})" in existing:
+        suffix += 1
+    return f"{key} ({suffix})"

@@ -13,7 +13,6 @@ import com.comet.opik.api.TraceDetails;
 import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceUpdate;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUserCount;
-import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
@@ -26,7 +25,6 @@ import com.comet.opik.api.sorting.TraceSortingFactory;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.topics.TopicReadService;
 import com.comet.opik.domain.topics.TopicsReadErrors;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
@@ -542,17 +540,11 @@ class TraceServiceImpl implements TraceService {
             // Step 3: Update in database transaction
             template.nonTransaction(connection -> dao.update(processedUpdate, id, connection))
                     .then(Mono.defer(() -> {
-                        // Step 4: Delete only auto-stripped attachments from the old data
+                        // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
-                                .filterAutoStrippedAttachments(existingAttachments);
-
-                        if (autoStrippedAttachments.isEmpty()) {
-                            return Mono.empty();
-                        }
-
-                        return attachmentService.deleteSpecificAttachments(autoStrippedAttachments, id,
-                                EntityType.TRACE, trace.projectId());
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, EntityType.TRACE, trace.projectId());
                     }))));
         });
     }

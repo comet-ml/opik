@@ -54,6 +54,22 @@ data:
       keepalive 16;
     }
     {{- end }}
+    {{- $mcp := index .Values "opik-mcp" }}
+    {{- if and (kindIs "bool" $mcp.enabled) $mcp.enabled }}
+    {{- /* The subchart cannot read the backend's switch, so refuse a mismatch instead. */}}
+    {{- $usageReport := index (.Values.component.backend.env | default dict) "OPIK_USAGE_REPORT_ENABLED" }}
+    {{- if and (not (kindIs "invalid" $usageReport)) (eq (toString $usageReport | lower) "false") }}
+    {{- range $key := list "OPIK_MCP_ANALYTICS_ENABLED" "OPIK_MCP_SENTRY_ENABLED" }}
+    {{- if ne (toString (index ($mcp.env | default dict) $key) | lower) "false" }}
+    {{- fail (printf "component.backend.env.OPIK_USAGE_REPORT_ENABLED is false, so set opik-mcp.env.%s to \"false\" too" $key) }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    upstream opik-mcp {
+      server opik-mcp:8080;
+      keepalive 16;
+    }
+    {{- end }}
     {{- if .Values.localFE }}
     upstream local-fe {
       server {{ .Values.localFEAddress }};
@@ -244,6 +260,22 @@ data:
         location {{ $rootPath }}/api/ {
           try_files /dev/null @api;
         }
+        {{- if and (kindIs "bool" $mcp.enabled) $mcp.enabled }}
+
+        # MCP server (Streamable HTTP, no auth). The server always listens on
+        # /api/v1/mcp; X-Forwarded-Prefix tells it where the UI lives for links.
+        location = {{ $rootPath }}/api/v1/mcp {
+            rewrite ^.*$ /api/v1/mcp break;
+            proxy_pass http://opik-mcp;
+            # Host keeps its port; a proxy in front passes X-Forwarded-Host/Proto through.
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Prefix "{{ $rootPath }}";
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_buffering off;
+            proxy_cache off;
+            proxy_read_timeout 1800;
+        }
+        {{- end }}
         {{- if .Values.mcpOAuth.enabled }}
 
         # MCP OAuth — issuer at {{ $rootPath | default "/" }}.
