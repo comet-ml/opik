@@ -470,6 +470,7 @@ class DBManager:
         elif not self._replay_mutex.acquire(blocking=False):
             LOGGER.debug("Replay already in progress - skipping concurrent call")
             return 0
+
         try:
             return self._replay_failed_messages_impl(replay_callback, deadline)
         finally:
