@@ -7,7 +7,19 @@ authors = [
 ]
 license = {text = "Apache 2.0"}
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.10,<3.17"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: 3.16",
+]
 dependencies = [
     "datasets",
     "deap>=1.4.3",
@@ -70,7 +82,9 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-xdist",
-    "pytest-asyncio",
+    "pytest-asyncio<2; python_version < '3.16'",
+    # pytest-asyncio 1.x calls asyncio.get_event_loop_policy(), which Python 3.16 removed.
+    "pytest-asyncio>=2.0.0a1; python_version >= '3.16'",
     "pytest-env",
     "pytest-profiling",
     # Pre-commit
