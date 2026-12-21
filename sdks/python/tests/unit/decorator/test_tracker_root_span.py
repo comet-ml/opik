@@ -27,6 +27,42 @@ from ...testlib import (
 )
 
 
+@pytest.mark.parametrize("capture_output", [True, False])
+def test_track__disable_root_span__siblings_share_outer_trace(
+    fake_backend: Any, capture_output: bool
+) -> None:
+    @tracker.track
+    def step(value: str) -> str:
+        return value
+
+    @tracker.track(
+        create_duplicate_root_span=False,
+        project_name="outer-proj",
+        capture_output=capture_output,
+    )
+    def workflow() -> dict:
+        outer_trace = context_storage.get_trace_data()
+        assert outer_trace is not None
+        first = step("first")
+        assert context_storage.get_trace_data() is outer_trace
+        assert context_storage.get_context_project_name() == "outer-proj"
+        return {"steps": [first, step("second")]}
+
+    result = workflow()
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 1
+    tree = fake_backend.trace_trees[0]
+    assert tree.project_name == "outer-proj"
+    assert tree.output == (result if capture_output else None)
+    assert [child.output for child in tree.spans] == [
+        {"output": "first"},
+        {"output": "second"},
+    ]
+    assert context_storage.get_trace_data() is None
+    assert context_storage.get_context_project_name() is None
+
+
 def test_track__disable_root_span__no_root_span_created__happy_flow(
     fake_backend, capture_log_check_errors
 ):
@@ -48,7 +84,7 @@ def test_track__disable_root_span__no_root_span_created__happy_flow(
         id=ANY_BUT_NONE,
         name="f_outer",
         input={"x": "outer-input"},
-        output={"output": "inner-output"},
+        output={"output": "outer-output"},
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
@@ -294,7 +330,7 @@ async def test_track__disable_root_span__async_function__no_root_span_created__h
         id=ANY_BUT_NONE,
         name="async_f_outer",
         input={"x": "outer-input"},
-        output={"output": "inner-output"},
+        output={"output": "outer-output"},
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
@@ -407,7 +443,7 @@ def test_track__disable_root_span__no_root_span_created__show_warning_for_type(
         id=ANY_BUT_NONE,
         name="f_outer",
         input={"x": "outer-input"},
-        output={"output": "inner-output"},
+        output={"output": "outer-output"},
         start_time=ANY_BUT_NONE,
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
