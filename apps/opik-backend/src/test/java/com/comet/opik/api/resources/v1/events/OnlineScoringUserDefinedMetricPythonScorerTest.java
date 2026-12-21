@@ -200,6 +200,7 @@ class OnlineScoringUserDefinedMetricPythonScorerTest {
             scorer.score(message).block();
 
             verifyNoInteractions(pythonEvaluatorService, feedbackScoreService);
+            verify(scoringStatusService).recordSkipped(message.trace(), workspaceId, ruleId, false, Reason.REFUSED);
         }
 
         @Test

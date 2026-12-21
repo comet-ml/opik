@@ -8,6 +8,7 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUserDefinedMetricPython;
 import com.comet.opik.api.evaluators.EvalTriggerScope;
+import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.TracesCreated;
@@ -16,6 +17,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.evaluators.TraceFilterEvaluationService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
@@ -35,6 +37,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
@@ -74,6 +77,7 @@ public class OnlineScoringSampler {
     private static final String DECISION_SKIPPED_DISABLED = "skipped_disabled";
     private static final String DECISION_SKIPPED_FILTER = "skipped_filter";
     private static final String DECISION_SKIPPED_SAMPLING = "skipped_sampling";
+    private static final String DECISION_SKIPPED_NOT_ALLOWED = "skipped_not_allowed";
 
     private final AutomationRuleEvaluatorService ruleEvaluatorService;
     private final TraceFilterEvaluationService filterEvaluationService;
@@ -84,6 +88,7 @@ public class OnlineScoringSampler {
     private final ServiceTogglesConfig serviceTogglesConfig;
     private final OnlineScorePublisher onlineScorePublisher;
     private final LongCounter samplingDecisions;
+    private final OnlineScoringStatusService scoringStatusService;
 
     @Inject
     public OnlineScoringSampler(@NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
@@ -91,8 +96,10 @@ public class OnlineScoringSampler {
             @NonNull TraceFilterEvaluationService filterEvaluationService,
             @NonNull OnlineScorePublisher onlineScorePublisher,
             @NonNull TraceService traceService,
-            @NonNull ProjectService projectService) throws NoSuchAlgorithmException {
+            @NonNull ProjectService projectService,
+            @NonNull OnlineScoringStatusService scoringStatusService) throws NoSuchAlgorithmException {
         this.ruleEvaluatorService = ruleEvaluatorService;
+        this.scoringStatusService = scoringStatusService;
         this.filterEvaluationService = filterEvaluationService;
         this.onlineScorePublisher = onlineScorePublisher;
         this.serviceTogglesConfig = serviceTogglesConfig;
@@ -104,7 +111,7 @@ public class OnlineScoringSampler {
         Meter meter = GlobalOpenTelemetry.getMeter(ONLINE_SCORING_NAMESPACE);
         this.samplingDecisions = meter.counterBuilder("online_scoring_sampler_decisions_total")
                 .setDescription("Online-scoring sampling decisions, by workspace, evaluator type and outcome "
-                        + "(sampled / skipped_disabled / skipped_filter / skipped_sampling)")
+                        + "(sampled / skipped_disabled / skipped_filter / skipped_sampling / skipped_not_allowed)")
                 .build();
     }
 
@@ -272,7 +279,10 @@ public class OnlineScoringSampler {
                         }
                     }
                     case USER_DEFINED_METRIC_PYTHON -> {
-                        if (serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())) {
+                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())) {
+                            // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
+                            refuseNotAllowedPythonRule(samples.toList(), workspaceId, workspaceName, evaluator);
+                        } else {
                             var messages = samples
                                     .map(trace -> toScoreUserDefinedMetricPython(workspaceId, userName, workspaceName,
                                             (AutomationRuleEvaluatorUserDefinedMetricPython) evaluator, trace))
@@ -285,9 +295,6 @@ public class OnlineScoringSampler {
                                         AutomationRuleEvaluatorType.USER_DEFINED_METRIC_PYTHON, workspaceId,
                                         workspaceName);
                             }
-                        } else {
-                            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId,
-                                    evaluator.getId());
                         }
                     }
                     default -> log.warn("No process defined for evaluator type '{}'", evaluator.getType());
@@ -364,6 +371,25 @@ public class OnlineScoringSampler {
         }
         return matchesTriggerScope(evaluator, trace)
                 && shouldSampleTrace(evaluator, workspaceId, workspaceName, trace);
+    }
+
+    /**
+     * Once per batch, and only for traces the rule would have scored. An experiment waits for each rule's status, so it
+     * gets one for every refused trace; production traces record none.
+     */
+    private void refuseNotAllowedPythonRule(List<Trace> sampled, String workspaceId, String workspaceName,
+            AutomationRuleEvaluator<?, ?> evaluator) {
+        if (sampled.isEmpty()) {
+            return;
+        }
+        recordDecision(workspaceId, workspaceName, evaluator, DECISION_SKIPPED_NOT_ALLOWED, sampled.size());
+        OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId, evaluator.getId());
+        Flux.fromIterable(sampled)
+                .flatMap(trace -> scoringStatusService.recordSkipped(trace, workspaceId, evaluator.getId(), false,
+                        Reason.REFUSED))
+                .subscribe(unused -> {
+                }, error -> log.error("Error recording refused Python rule '{}' statuses, workspaceId '{}'",
+                        evaluator.getId(), workspaceId, error));
     }
 
     private boolean isPickedForTrace(AutomationRuleEvaluator<?, ?> evaluator, Trace trace,

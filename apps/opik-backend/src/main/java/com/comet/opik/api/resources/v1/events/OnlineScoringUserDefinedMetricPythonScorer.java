@@ -87,7 +87,8 @@ public class OnlineScoringUserDefinedMetricPythonScorer
 
         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
             OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
-            return Mono.empty();
+            return scoringStatusService.recordSkipped(trace, message.workspaceId(), message.ruleId(), false,
+                    Reason.REFUSED);
         }
 
         // Opt-in fetch: only call out to the span service when the user's metric actually

@@ -12,6 +12,7 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadUserDefin
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUserDefinedMetricPython;
 import com.comet.opik.api.evaluators.EvalTriggerScope;
+import com.comet.opik.api.evaluators.OnlineScoringStatus;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.TracesCreated;
@@ -23,6 +24,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.evaluators.TraceFilterEvaluationService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.FixedOrganizationResolver;
@@ -58,6 +60,7 @@ import java.util.UUID;
 import static com.comet.opik.api.resources.utils.AutomationRuleEvaluatorTestUtils.toProjects;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
@@ -91,6 +94,8 @@ class OnlineScoringSamplerTest {
     private ProjectService projectService;
 
     private OnlineScoringSampler onlineScoringSampler;
+    @Mock
+    private OnlineScoringStatusService scoringStatusService;
     private MockedStatic<UserFacingLoggingFactory> mockedFactory;
     private Logger userFacingLogger;
 
@@ -111,10 +116,13 @@ class OnlineScoringSamplerTest {
                 new TraceFilterEvaluationService(),
                 onlineScorePublisher,
                 traceService,
-                projectService);
+                projectService,
+                scoringStatusService);
 
         // enqueueMessage is reactive now; the sampler chains .contextWrite(...).subscribe() on the result.
         lenient().when(onlineScorePublisher.enqueueMessage(any(), any(), any())).thenReturn(Mono.empty());
+        lenient().when(scoringStatusService.recordSkipped(any(), any(), any(), anyBoolean(), any()))
+                .thenReturn(Mono.empty());
 
         projectId = UUID.randomUUID();
         workspaceId = UUID.randomUUID().toString();
@@ -156,6 +164,34 @@ class OnlineScoringSamplerTest {
             verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
             verify(userFacingLogger)
                     .warn("Rule not run: Python evaluators are not enabled for the user who last saved it");
+        }
+
+        @Test
+        void recordsRefusedStatusForExperimentTraceWhenRuleAuthorNotAllowed() {
+            var trace = createTrace(Source.EXPERIMENT);
+            var evaluator = createPythonEvaluator(1.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
+            whenFindAllPythonEvaluators(evaluator);
+
+            onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
+
+            verify(onlineScorePublisher, never()).enqueueMessage(any(), any(), any());
+            verify(scoringStatusService).recordSkipped(trace, workspaceId, evaluator.getId(), false,
+                    OnlineScoringStatus.Reason.REFUSED);
+        }
+
+        @Test
+        void keepsTheDisabledReasonWhenADisabledRuleAuthorIsNotAllowed() {
+            var trace = createTrace(Source.SDK);
+            var evaluator = createPythonEvaluator(1.0f).toBuilder().enabled(false).build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
+            whenFindAllPythonEvaluators(evaluator);
+
+            onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
+
+            verify(userFacingLogger, never())
+                    .warn("Rule not run: Python evaluators are not enabled for the user who last saved it");
+            verifyNoInteractions(scoringStatusService);
         }
     }
 

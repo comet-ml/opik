@@ -152,14 +152,17 @@ public class OnlineScoringSpanSampler {
                     case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython rule ->
                         logUnsupportedEvaluatorType(rule);
                     case AutomationRuleEvaluatorSpanUserDefinedMetricPython rule -> {
-                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log,
-                                    spansBatch.workspaceId(), rule.getId());
-                            return;
-                        }
                         var samples = scorableSpans.stream()
                                 .filter(span -> shouldSampleSpan(rule, spansBatch.workspaceId(), span))
                                 .toList();
+                        // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
+                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                            if (!samples.isEmpty()) {
+                                OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log,
+                                        spansBatch.workspaceId(), rule.getId());
+                            }
+                            return;
+                        }
                         var messages = samples.stream()
                                 .map(span -> toUserDefinedMetricPythonMessage(spansBatch, rule, span))
                                 .toList();
