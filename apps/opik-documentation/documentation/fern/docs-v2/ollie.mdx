@@ -16,22 +16,22 @@ Ollie is the AI agent built into Opik. It works on the data you already log (tra
 
 ## Four ways to use Ollie
 
-Ollie is more than a chat window. The same agent shows up in four places in Opik.
+Ollie is more than a chat window. The same agent shows up in four places in Opik. Custom dashboards, custom annotation views, and Diagnostics each have their own page, linked from the cards below.
 
 <CardGroup cols={2}>
   <Card title="Chat agent" icon="fa-regular fa-comments" href="#chat-agent">
     Ask about any trace, compare runs, query your whole workspace, and take a
     failure from root cause to a verified code fix.
   </Card>
-  <Card title="Custom dashboards" icon="fa-regular fa-chart-line" href="#custom-dashboards">
+  <Card title="Custom dashboards" icon="fa-regular fa-chart-line" href="/tracing/dashboards/custom_widgets">
     Describe a chart, table, or KPI. Ollie builds it from your data and adds it
     to a dashboard as a live widget.
   </Card>
-  <Card title="Custom annotation views" icon="fa-regular fa-table-layout" href="#custom-annotation-views">
+  <Card title="Custom annotation views" icon="fa-regular fa-table-layout" href="/evaluation/annotation_queues#customize-the-annotator-view">
     Describe what your reviewers need to see. Ollie builds the screen they
     annotate on, next to a live preview.
   </Card>
-  <Card title="Diagnostics" icon="fa-regular fa-stethoscope" href="#diagnostics">
+  <Card title="Diagnostics" icon="fa-regular fa-stethoscope" href="/tracing/diagnostics">
     Ollie scans a project's traces every day or on demand and reports recurring
     issues with a root cause and a suggested fix.
   </Card>
@@ -47,34 +47,6 @@ Open Ollie from any page and ask a question. Ollie sees the page you are on, so 
 - **Keep it fixed.** Ollie adds the failing trace to a [test suite](/evaluation/overview) and runs the suite against your updated agent, so the bug is caught if it comes back.
 
 See [Debugging agents with Ollie](/tracing/debug-agents) for the full loop and example prompts.
-
-### Custom dashboards
-
-Built-in widgets cover the common metrics. For everything else, describe the widget and Ollie generates it: *"total tokens by model as a bar chart"*, *"a table of the 10 slowest tool spans"*, *"cost by provider next to error rate by provider"*. Ollie writes a read-only query over your workspace, draws the result in the chat, and adds it to a dashboard when you are happy with it.
-
-<Frame>
-  <img src="/img/production/dashboard_custom_widgets.png" alt="A project dashboard with two custom widgets built by Ollie" />
-</Frame>
-
-The widget is live: it runs its query again when the dashboard loads and follows the dashboard's date range. You can restyle it, change what it measures, or go back to an earlier version, all by asking. See [Custom widgets](/tracing/dashboards/custom_widgets).
-
-### Custom annotation views
-
-Reviewers are slow on raw JSON. Tell Ollie what an annotator needs to decide, and it builds a view for the [annotation queue](/evaluation/annotation_queues#customize-the-annotator-view) around that decision: the customer email next to the agent's reply, the order next to the return policy, the judge's score hidden until the annotator has given their own.
-
-<Frame>
-  <img src="/img/evaluation/annotation_queue_warranty_view.png" alt="A custom annotator view that lays out a warranty claim for review" />
-</Frame>
-
-You refine the view in chat while a preview shows it on real items from the queue. Scoring, comments, and navigation stay in Opik's own panel, so the view only changes how each item reads.
-
-### Diagnostics
-
-[Diagnostics](/tracing/diagnostics) is Ollie working without you. It reads a project's traces on a schedule or when you click **Run diagnostic**, groups repeated failures into one issue, and gives each issue a severity, a likely root cause, a suggested fix, and sample traces. **Continue with Ollie** on an issue opens the chat with that issue loaded, so you can dig further or apply the fix.
-
-<Frame>
-  <img src="/img/v2/observability/diagnostics-overview.png" alt="The Diagnostics page with a detected issue, its summary, and Ollie's suggested fix" />
-</Frame>
 
 ## Why use Ollie
 

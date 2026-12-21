@@ -1,7 +1,7 @@
 ---
 headline: Get started with Ollie
 og:description: Turn Ollie on, ask your first question, connect your code, and
-  build your first custom widget, annotation view, and diagnostic.
+  find Ollie in dashboards, annotation queues, and Diagnostics.
 og:site_name: Opik Documentation
 og:title: Get started with Ollie - Opik
 title: Get started with Ollie
@@ -61,58 +61,15 @@ Now ask Ollie to fix what it found. It reads the relevant files, shows you a dif
   connect, and it asks before it writes a file or runs a command.
 </Tip>
 
-## Build a custom widget
+## Beyond chat
 
-<Steps>
-  <Step title="Start from a dashboard">
-    Open a [dashboard](/tracing/dashboards/dashboards), click **Add widget**, then **Ask Ollie**.
-  </Step>
-  <Step title="Describe it">
-    Say what to measure and how to break it down: *"Average trace duration per day, one line per tag"* or
-    *"A table of the 10 slowest tool spans"*. Ollie draws it in the chat. Reply to refine it.
-  </Step>
-  <Step title="Add it">
-    Click **Add to "Dashboard name"**. The widget stays live and follows the dashboard's date range.
-  </Step>
-</Steps>
+Ollie also works inside three other parts of Opik. Each has its own guide:
 
-See [Custom widgets](/tracing/dashboards/custom_widgets) for what you can ask for, editing, and version history.
-
-## Customize an annotation view
-
-<Steps>
-  <Step title="Open the queue">
-    Open an [annotation queue](/evaluation/annotation_queues), click **Edit**, and open the preview in the
-    **Annotator view** section.
-  </Step>
-  <Step title="Tell Ollie what reviewers need">
-    For example: *"Show the customer email next to the agent reply, the refund amount at the top, and hide the judge
-    score until the annotator reveals it."* Each version appears in the preview on real items from the queue.
-  </Step>
-  <Step title="Save the queue">
-    Nothing changes for your annotators until you save.
-  </Step>
-</Steps>
-
-See [Customize the annotator view](/evaluation/annotation_queues#customize-the-annotator-view).
-
-## Run a diagnostic
-
-<Steps>
-  <Step title="Open Diagnostics">
-    Open the **Diagnostics** page of your project and click **Run your first diagnostic**. Ollie scans the last 24
-    hours of traces.
-  </Step>
-  <Step title="Review the issues">
-    Each issue has a severity, a root cause, a suggested fix, and sample traces. Click **Continue with Ollie** to
-    investigate or fix it in chat.
-  </Step>
-  <Step title="Turn on daily scans">
-    Open **Settings** and switch on **Automatic daily diagnostics** for the projects you want watched.
-  </Step>
-</Steps>
-
-See [Diagnostics](/tracing/diagnostics) for project guidance, closing issues, and cost.
+| To | Where in Opik | Guide |
+| --- | --- | --- |
+| Build a dashboard widget from a description | A dashboard, **Add widget**, then **Ask Ollie** | [Custom widgets](/tracing/dashboards/custom_widgets) |
+| Build the screen your annotators review on | An annotation queue, **Edit**, then the **Annotator view** section | [Customize the annotator view](/evaluation/annotation_queues#customize-the-annotator-view) |
+| Scan a project for recurring issues | The project's **Diagnostics** page | [Diagnostics](/tracing/diagnostics) |
 
 ## Use your own model
 
@@ -143,5 +100,4 @@ The [data processing FAQ](/ollie/data-processing) explains what each option chan
 ## Next steps
 
 - [Debugging agents with Ollie](/tracing/debug-agents): the debug, fix, and verify loop with example prompts
-- [Custom widgets](/tracing/dashboards/custom_widgets): everything about widgets built by Ollie
 - [Data processing FAQ](/ollie/data-processing): what Ollie sends, stores, and tracks
