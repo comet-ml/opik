@@ -40,7 +40,9 @@ class ServiceTogglesConfigTest {
                 arguments(true, Set.of(USER), OTHER_USER, false),
                 arguments(true, Set.of(USER), null, false),
                 arguments(true, Set.of("*"), USER, false),
-                arguments(true, Set.of(), USER, false),
+                arguments(true, Set.of(), USER, true),
+                arguments(true, Set.of(), null, true),
+                arguments(false, Set.of(), USER, false),
                 arguments(false, Set.of(USER), USER, false));
     }
 

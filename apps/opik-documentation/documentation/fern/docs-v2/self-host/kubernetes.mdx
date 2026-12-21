@@ -118,10 +118,9 @@ component:
 With this strategy the chart runs the Python backend container in privileged mode, which its Docker daemon needs. The
 default `process` strategy runs it unprivileged.
 
-Python online evaluation rules are off until you list the users allowed them. Only those users can create or edit a
-Python rule, of any scope (traces, threads and spans), and a rule runs only while the user who last saved it is
-on the list, so a listed user saving it again lets it run. Without authentication every request is the user `admin`,
-so list `admin` there:
+To limit Python online evaluation rules to some users, list their Comet user names. Once the list is set, only those
+users can create or edit a Python rule, of any scope (traces, threads and spans), and a rule runs only while the user
+who last saved it is on the list. Empty, the default, leaves Python rules to every user:
 
 ```yaml
 component:
@@ -130,7 +129,8 @@ component:
       TOGGLE_PYTHON_EVALUATOR_USERS: "<user-name-1>,<user-name-2>"
 ```
 
-`TOGGLE_PYTHON_EVALUATOR_ENABLED: "false"` turns them off for everyone, whatever the list holds.
+To stop Python online evaluation rules from running for everyone, set `TOGGLE_PYTHON_EVALUATOR_ENABLED: "false"`. It
+covers all three scopes, whatever the list holds.
 
 These toggles do not affect Optimization Studio code metrics, which always run through the configured execution
 strategy.

@@ -29,12 +29,12 @@ public class ServiceTogglesConfig {
     @Valid @JsonProperty
     @With
     @NotNull boolean pythonEvaluatorEnabled;
-    // Comet user names allowed Python evaluators; empty means nobody. Not sent to the frontend, which reads
+    // Comet user names allowed Python evaluators; empty means every user. Not sent to the frontend, which reads
     // pythonEvaluatorEnabled for its own user. Check isPythonEvaluatorAllowed instead.
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
     @Schema(hidden = true)
-    @NotNull Set<String> pythonEvaluatorUsers;
+    @NotNull Set<String> pythonEvaluatorUsers = Set.of();
     // Set per request by the toggles endpoint, never from config: the caller's isPythonEvaluatorAllowed, since one check
     // covers trace, thread and span Python evaluators. Kept as fields because the frontend reads them.
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
@@ -134,13 +134,15 @@ public class ServiceTogglesConfig {
     boolean topicsEnabled;
 
     /**
-     * The one check for every Python evaluator, trace, thread and span alike: they are on, and the user is in
-     * {@link #pythonEvaluatorUsers}. Creating or editing a rule checks the caller; running one checks the user who
-     * last saved it. A null user, such as a message queued before that user was recorded, is never allowed.
+     * The one check for every Python evaluator, trace, thread and span alike: they are on, and either no users are
+     * listed in {@link #pythonEvaluatorUsers} or the user is one of them. Creating or editing a rule checks the caller;
+     * running one checks the user who last saved it. Once users are listed, a null user, such as a message queued
+     * before that user was recorded, is not allowed.
      */
     @JsonIgnore
     public boolean isPythonEvaluatorAllowed(String userName) {
-        return pythonEvaluatorEnabled && userName != null && pythonEvaluatorUsers.contains(userName);
+        return pythonEvaluatorEnabled
+                && (pythonEvaluatorUsers.isEmpty() || (userName != null && pythonEvaluatorUsers.contains(userName)));
     }
 
     @JsonIgnore

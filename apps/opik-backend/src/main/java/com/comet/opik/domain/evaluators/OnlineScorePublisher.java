@@ -7,10 +7,12 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.events.RedisSubscriberMessage;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceThreadToScoreUserDefinedMetricPython;
+import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.redis.OrganizationIdStamper;
 import com.comet.opik.infrastructure.redis.RedisStreamUtils;
 import com.google.inject.ImplementedBy;
@@ -208,18 +210,23 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                             .toList(),
                     rule.getType(), organizationId);
             case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython definedMetricPython -> {
-                // The scorer checks the rule's last saver, and says in the rule's logs when it is not allowed.
-                if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                    yield enqueueMessage(
-                            threadIds.stream()
-                                    .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
-                                            workspaceId, userName, rule.getLastUpdatedBy(),
-                                            definedMetricPython.getCode()))
-                                    .toList(),
-                            rule.getType(), organizationId);
+                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                    log.warn("Python evaluator is disabled, skipping enqueueing for ruleId '{}'", rule.getId());
+                    yield Mono.<Void>empty();
                 }
-                log.warn("Python evaluator is disabled, skipping enqueueing for ruleId '{}'", rule.getId());
-                yield Mono.<Void>empty();
+                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                    OnlineScoringEngine.logPythonEvaluatorNotAllowed(
+                            UserFacingLoggingFactory.getLogger(OnlineScorePublisherImpl.class), log, workspaceId,
+                            rule.getId());
+                    yield Mono.<Void>empty();
+                }
+                yield enqueueMessage(
+                        threadIds.stream()
+                                .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
+                                        workspaceId, userName, rule.getLastUpdatedBy(),
+                                        definedMetricPython.getCode()))
+                                .toList(),
+                        rule.getType(), organizationId);
             }
             default -> Mono.<Void>error(new IllegalStateException("Unknown rule evaluator type: " + rule));
         };
