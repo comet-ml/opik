@@ -3,10 +3,11 @@ from unittest import mock
 import pytest
 
 import opik
-from opik.anonymizer import create_anonymizer
+from opik.anonymizer import factory
 from opik.message_processing import data_loss, messages
 from opik.message_processing.batching import batchers
 
+from .. import anonymization_test_helpers
 from ....testlib import fake_message_factory
 
 NOT_USED = mock.sentinel.NOT_USED
@@ -28,13 +29,13 @@ def test_create_trace_message_batcher__error_info_is_anonymized_before_batching(
         flush_interval_seconds=NOT_USED,
     )
     opik.hooks.add_anonymizer(
-        create_anonymizer(
+        factory.create_anonymizer(
             [
                 {
-                    "regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+                    "regex": anonymization_test_helpers.EMAIL_REGEX,
                     "replace": "[EMAIL]",
                 },
-                {"regex": r"\bsk-[A-Za-z0-9]{12,}\b", "replace": "[API_KEY]"},
+                {"regex": anonymization_test_helpers.API_KEY_REGEX, "replace": "[API_KEY]"},
             ]
         )
     )

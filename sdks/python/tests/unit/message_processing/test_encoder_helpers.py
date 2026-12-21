@@ -2,10 +2,9 @@ from typing import Dict, Optional, Any
 
 import pytest
 
-from opik.anonymizer import anonymizer, recursive_anonymizer
+from opik.anonymizer import anonymizer, factory, recursive_anonymizer
 from opik.message_processing import encoder_helpers, messages
-
-EMAIL_REGEX = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+from . import anonymization_test_helpers
 
 
 class MockAnonymizer(anonymizer.Anonymizer):
@@ -178,10 +177,8 @@ class TestEncodeAndAnonymize:
     def test_anonymize_encoded_obj__respects_configured_max_depth(self):
         """The encoder path uses the user's configured max_depth, including
         values above the default."""
-        from opik.anonymizer import create_anonymizer
-
-        anonymizer = create_anonymizer(
-            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}],
+        anonymizer = factory.create_anonymizer(
+            [{"regex": anonymization_test_helpers.EMAIL_REGEX, "replace": "[EMAIL]"}],
             max_depth=200,
         )
 
@@ -203,10 +200,8 @@ class TestEncodeAndAnonymize:
 
     def test_anonymize_encoded_obj__replaces_data_beyond_max_depth(self):
         """Data past the configured max_depth is replaced, never sent raw."""
-        from opik.anonymizer import create_anonymizer
-
-        anonymizer = create_anonymizer(
-            [{"regex": EMAIL_REGEX, "replace": "[EMAIL]"}]
+        anonymizer = factory.create_anonymizer(
+            [{"regex": anonymization_test_helpers.EMAIL_REGEX, "replace": "[EMAIL]"}]
         )  # default max_depth=10
 
         value = "jane.doe@example.com"
@@ -506,8 +501,6 @@ class TestEncodeAndAnonymize:
     def test_anonymize_encoded_obj__error_info_is_anonymized_for_span_and_trace_messages(
         self, message_class, object_type
     ):
-        from opik.anonymizer import create_anonymizer
-
         obj = {
             "error_info": {
                 "exception_type": "ValueError",
@@ -515,10 +508,10 @@ class TestEncodeAndAnonymize:
                 "traceback": "failed for secret@example.com using sk-1234567890abcdef",
             }
         }
-        rules_anonymizer = create_anonymizer(
+        rules_anonymizer = factory.create_anonymizer(
             [
-                {"regex": EMAIL_REGEX, "replace": "[EMAIL]"},
-                {"regex": r"\bsk-[A-Za-z0-9]{12,}\b", "replace": "[API_KEY]"},
+                {"regex": anonymization_test_helpers.EMAIL_REGEX, "replace": "[EMAIL]"},
+                {"regex": anonymization_test_helpers.API_KEY_REGEX, "replace": "[API_KEY]"},
             ]
         )
 
@@ -537,9 +530,7 @@ class TestEncodeAndAnonymize:
 
 
 def test_anonymize_encoded_obj__email_used_as_dict_key_is_redacted_when_enabled():
-    from opik.anonymizer import create_anonymizer
-
-    anonymizer_instance = create_anonymizer(
+    anonymizer_instance = factory.create_anonymizer(
         {"regex": r"[\w.+-]+@[\w-]+\.[\w.]+", "replace": "[EMAIL]"},
         anonymize_dict_keys=True,
     )
