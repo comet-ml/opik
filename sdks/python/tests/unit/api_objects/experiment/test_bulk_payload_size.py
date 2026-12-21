@@ -22,17 +22,9 @@ from typing import Any
 
 import pytest
 
-from opik import json_helpers
 from opik.api_objects.experiment import bulk_converters, bulk_item
 from opik.rest_api.core import datetime_utils
 from opik.rest_api.core.jsonable_encoder import jsonable_encoder
-
-try:
-    import meteorjson
-except (
-    ImportError
-):  # no wheel for this platform; only the standard-library branch exists
-    meteorjson = None
 
 START_TIME = datetime.datetime(2026, 8, 4, 12, 0, 0)
 
@@ -40,27 +32,6 @@ MODES = [
     pytest.param("stdlib", id="stdlib"),
     pytest.param("accelerated", id="accelerated"),
 ]
-
-
-@pytest.fixture
-def stdlib(monkeypatch):
-    """Force the standard-library branch. Runs everywhere.
-
-    ``ACCELERATED`` is patched alongside the encoder because callers branch on the flag
-    rather than on the private module; patching only one simulates a platform that
-    cannot exist.
-    """
-    monkeypatch.setattr(json_helpers, "_meteorjson", None)
-    monkeypatch.setattr(json_helpers, "ACCELERATED", False)
-
-
-@pytest.fixture
-def accelerated(monkeypatch):
-    """Force the meteorjson branch, skipping where there is none to force."""
-    if meteorjson is None:
-        pytest.skip("meteorjson ships no wheel for this platform")
-    monkeypatch.setattr(json_helpers, "_meteorjson", meteorjson)
-    monkeypatch.setattr(json_helpers, "ACCELERATED", True)
 
 
 def _rest_record(**kwargs: Any):
