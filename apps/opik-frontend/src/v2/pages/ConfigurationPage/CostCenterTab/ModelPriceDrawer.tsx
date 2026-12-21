@@ -176,20 +176,6 @@ const modelsMatching = (
     typed,
   ).slice(0, MAX_MODEL_SUGGESTIONS);
 
-const trackAddedPrice = (
-  result: ModelPriceReplaceResult,
-  builtIns: BuiltInPrice[],
-) => {
-  const added = result.created[0];
-  if (!added) return;
-  trackEvent(OpikEvent.MODEL_PRICE_ADDED, {
-    kind: added.kind,
-    type: findBuiltIn(builtIns, added.model, added.provider ?? "")
-      ? "override"
-      : "custom",
-  });
-};
-
 type ModelPriceDrawerProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -291,6 +277,21 @@ const typeOf = (
   if (loadedRow?.kind === "alias") return "alias";
   if (!builtIn) return "custom";
   return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
+};
+
+const trackAddedPrice = (
+  result: ModelPriceReplaceResult,
+  builtIns: BuiltInPrice[],
+) => {
+  const added = result.created[0];
+  if (!added) return;
+  trackEvent(OpikEvent.MODEL_PRICE_ADDED, {
+    kind: added.kind,
+    type: typeOf(
+      added,
+      findBuiltIn(builtIns, added.model, added.provider ?? ""),
+    ),
+  });
 };
 
 const ratesOf = (row: ModelPriceRow | undefined): ModelPriceRate[] =>

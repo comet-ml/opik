@@ -4017,6 +4017,35 @@ describe("CostCenterTab", () => {
       );
     });
 
+    it("counts a new alias as an alias, as the table shows it", async () => {
+      savedWith([
+        {
+          model: "team-gpt",
+          provider: "",
+          kind: "alias",
+          alias_of: { model: "gpt-4o", provider: "" },
+        },
+      ]);
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+      fireEvent.click(
+        screen.getByRole("radio", { name: "Copy from existing model" }),
+      );
+      fireEvent.change(screen.getByLabelText("Model name"), {
+        target: { value: "team-gpt" },
+      });
+      fireEvent.focus(screen.getByLabelText("Copy from Model"));
+      fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+      await waitFor(() =>
+        expect(addedEvents()).toEqual([
+          [OpikEvent.MODEL_PRICE_ADDED, { kind: "alias", type: "alias" }],
+        ]),
+      );
+    });
+
     it("doesn't count an edit to a model that already has a price", async () => {
       savedWith([]);
       renderTab(ADMIN);
