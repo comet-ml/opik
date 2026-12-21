@@ -34,6 +34,12 @@ export type AttachmentPreviewData = {
   type: ATTACHMENT_TYPE;
   name: string;
   url: string;
+  /**
+   * "attachment" when the URL was issued by the Opik attachments API, which makes it
+   * trusted whatever object storage host it points to. Absent or "inline" for URLs
+   * found in user data.
+   */
+  source?: "inline" | "attachment";
 };
 
 export type ParsedVideoData = {

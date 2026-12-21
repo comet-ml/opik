@@ -41,3 +41,43 @@ describe("PDF thumbnails for dataset values", () => {
     expect(screen.getByRole("link")).toHaveAttribute("href", url);
   });
 });
+
+describe("thumbnails for links from the attachments API", () => {
+  const url =
+    "https://storage.googleapis.com/bucket/opik/attachment/report.pdf?X-Amz-Expires=3600";
+
+  const renderAttachment = (
+    type: ATTACHMENT_TYPE,
+    source?: "inline" | "attachment",
+  ) => {
+    const previewData = { type, name: "report", url, source };
+    const onExpand = vi.fn();
+    render(
+      <AttachmentThumbnail previewData={previewData} onExpand={onExpand} />,
+      { wrapper: TooltipProvider },
+    );
+    return { previewData, onExpand };
+  };
+
+  it.each([ATTACHMENT_TYPE.PDF, ATTACHMENT_TYPE.TEXT])(
+    "opens the %s preview on a storage host that is not AWS",
+    (type) => {
+      const { previewData, onExpand } = renderAttachment(type, "attachment");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open in fullscreen" }),
+      );
+      expect(onExpand).toHaveBeenCalledWith(previewData);
+    },
+  );
+
+  it.each([undefined, "inline" as const])(
+    "does not open a preview for the same URL when its source is %s",
+    (source) => {
+      const { onExpand } = renderAttachment(ATTACHMENT_TYPE.PDF, source);
+      expect(
+        screen.queryByRole("button", { name: "Open in fullscreen" }),
+      ).toBeNull();
+      expect(onExpand).not.toHaveBeenCalled();
+    },
+  );
+});
