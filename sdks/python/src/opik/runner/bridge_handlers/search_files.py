@@ -122,6 +122,12 @@ class SearchFilesHandler(BaseHandler):
         expect_file_name = True
 
         for raw_line in result.stdout.splitlines():
+            # Read the heading first: a file can be named "--".
+            if expect_file_name and raw_line != "":
+                current_file = raw_line
+                expect_file_name = False
+                continue
+
             if raw_line == "--" or raw_line == "":
                 _flush_entry()
                 current_entry = {}
@@ -129,11 +135,6 @@ class SearchFilesHandler(BaseHandler):
                 context_after = []
                 # A blank line separates files; the next line names the file.
                 expect_file_name = raw_line == ""
-                continue
-
-            if expect_file_name:
-                current_file = raw_line
-                expect_file_name = False
                 continue
 
             numbered = _NUMBERED_LINE.fullmatch(raw_line)

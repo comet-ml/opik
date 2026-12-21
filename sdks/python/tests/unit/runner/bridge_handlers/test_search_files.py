@@ -156,6 +156,20 @@ class TestSearchFiles:
         )
         assert started["context_before"] == ["intro"]
 
+    def test_search_files__file_named_double_dash__match_keeps_its_file(
+        self, tmp_path: Path
+    ) -> None:
+        _git_init(tmp_path)
+        (tmp_path / "a.txt").write_text("TODO a\n")
+        (tmp_path / "--").write_text("TODO dashes\n")
+        _git_add_commit(tmp_path)
+        handler = self._handler(tmp_path)
+
+        result = handler.execute({"pattern": "TODO"}, timeout=_TEST_TIMEOUT)
+
+        found = {(m["file"], m["content"]) for m in result["matches"]}
+        assert found == {("--", "TODO dashes"), ("a.txt", "TODO a")}
+
     def test_search_files__two_hunks_in_one_file__each_keeps_its_context(
         self, tmp_path: Path
     ) -> None:
