@@ -10,6 +10,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,6 +60,20 @@ class AiLabelsConfigTest {
                 .build());
 
         assertThat(VALIDATOR.validateProperty(config, "aiLabelsDataModelSupported")).isEmpty();
+    }
+
+    static Stream<Arguments> enabledWorkspaces() {
+        return Stream.of(
+                arguments(Map.of(), Set.of()),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", " , "), Set.of()),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", "*"), Set.of("*")),
+                arguments(Map.of("AI_LABELS_ENABLED_WORKSPACES", "ws-1, ws-2,,ws-1 "), Set.of("ws-1", "ws-2")));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void enabledWorkspaces(Map<String, String> environment, Set<String> expected) throws Exception {
+        assertThat(ShippedConfig.load(environment).getAiLabels().getEnabledWorkspaces()).isEqualTo(expected);
     }
 
     static Stream<Arguments> renderMaxExecutionTimes() {

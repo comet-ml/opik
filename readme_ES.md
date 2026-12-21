@@ -391,7 +391,13 @@ def my_llm_function(user_question: str) -> str:
 
 El SDK de Python de Opik incluye una serie de métricas de LLM como juez para ayudarte a evaluar tu aplicación de LLM. Obtén más información al respecto en la [documentación de métricas](https://www.comet.com/docs/opik/evaluation/metrics/overview/?from=llm&utm_source=opik&utm_medium=github&utm_content=metrics_2_link&utm_campaign=opik).
 
-Para usarlas, simplemente importa la métrica correspondiente y usa la función `score`:
+Estas métricas llaman a un LLM a través de LiteLLM, que es una dependencia opcional del SDK, así que instálala primero:
+
+```bash
+pip install "opik[evaluation]"
+```
+
+Después, simplemente importa la métrica correspondiente y usa la función `score`:
 
 ```python
 from opik.evaluation.metrics import Hallucination

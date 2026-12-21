@@ -3,6 +3,8 @@ package com.comet.opik.domain;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.SpanBatch;
 import com.comet.opik.api.TraceBatch;
+import com.comet.opik.domain.mapping.OpenTelemetryEventsMapper;
+import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.OpenTelemetryConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -17,6 +19,7 @@ import io.opentelemetry.proto.resource.v1.Resource;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import io.opentelemetry.proto.trace.v1.Span;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,8 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -75,6 +80,8 @@ class OpenTelemetryServiceUnitTest {
     private SpanService spanService;
     @Mock
     private ProjectService projectService;
+    @Mock
+    private FeedbackScoreService feedbackScoreService;
     @Mock
     private RedissonReactiveClient redisson;
     @Mock
@@ -111,7 +118,7 @@ class OpenTelemetryServiceUnitTest {
                 .build();
         var jacksonConfig = JacksonConfig.builder().maxDocumentLength(MAX_DOCUMENT_LENGTH).build();
         service = new OpenTelemetryServiceImpl(config, jacksonConfig, traceService, spanService, projectService,
-                redisson, redissonClient);
+                feedbackScoreService, redisson, redissonClient);
 
         when(projectService.getOrCreate(projectName)).thenReturn(Mono.just(podamFactory.manufacturePojo(Project.class)
                 .toBuilder().id(projectId).name(projectName).build()));
@@ -119,7 +126,7 @@ class OpenTelemetryServiceUnitTest {
         doReturn(lookupBucket).when(lookupBatch).getBucket(redisKey);
         lenient().doReturn(storeBucket).when(storeBatch).getBucket(redisKey);
         lenient().when(traceService.getProjectIdsByTraceIds(any())).thenReturn(Mono.just(Map.of()));
-        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        lenient().when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<TraceBatch>getArgument(0).traces().size()));
         lenient().when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
                 .thenAnswer(invocation -> Mono.just((long) invocation.<SpanBatch>getArgument(0).spans().size()));
@@ -160,7 +167,7 @@ class OpenTelemetryServiceUnitTest {
                 .executeAsync();
         var traceAttempts = new AtomicInteger();
         var spanAttempts = new AtomicInteger();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> timesOutOnce(traceAttempts,
                         (long) invocation.<TraceBatch>getArgument(0).traces().size()));
         when(spanService.create(any(SpanBatch.class), any(ProjectIdName.class)))
@@ -176,12 +183,33 @@ class OpenTelemetryServiceUnitTest {
     }
 
     @Test
+    void retriesScoreInsertsThatTimeOut() {
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
+        doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
+                .executeAsync();
+        var traceScoreAttempts = new AtomicInteger();
+        var spanScoreAttempts = new AtomicInteger();
+        when(feedbackScoreService.scoreBatchOfProject(eq(EntityType.TRACE), eq(projectId), any()))
+                .thenAnswer(__ -> scoreTimesOutOnce(traceScoreAttempts));
+        when(feedbackScoreService.scoreBatchOfProject(eq(EntityType.SPAN), eq(projectId), any()))
+                .thenAnswer(__ -> scoreTimesOutOnce(spanScoreAttempts));
+        var evaluation = evaluationEvent();
+
+        StepVerifier.create(parseAndStore(System.currentTimeMillis() - 1_000, List.of(evaluation)))
+                .expectNext(2L)
+                .verifyComplete();
+
+        assertThat(traceScoreAttempts).hasValue(2);
+        assertThat(spanScoreAttempts).hasValue(2);
+    }
+
+    @Test
     void completesTheTraceWriteWhenTheSpanWriteFails() {
         doReturn(new CompletableFutureWrapper<>((BatchResult<?>) lookupMissed())).when(lookupBatch).executeAsync();
         doReturn(new CompletableFutureWrapper<>((BatchResult<?>) new BatchResult<>(List.of(), 0))).when(storeBatch)
                 .executeAsync();
         var traceWriteCompleted = new AtomicBoolean();
-        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class)))
+        when(traceService.create(any(TraceBatch.class), any(ProjectIdName.class), anyMap()))
                 .thenAnswer(invocation -> Mono.delay(Duration.ofMillis(100))
                         .thenReturn((long) invocation.<TraceBatch>getArgument(0).traces().size())
                         .doOnSuccess(__ -> traceWriteCompleted.set(true)));
@@ -235,7 +263,7 @@ class OpenTelemetryServiceUnitTest {
                                 .addAllSpans(largeResourceSpans)))
                 .build();
 
-        StepVerifier.create(service.parseAndStoreSpans(request, projectName)
+        StepVerifier.create(service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId)))
                 .expectNext(5L)
                 .verifyComplete();
@@ -250,7 +278,10 @@ class OpenTelemetryServiceUnitTest {
                                 opikTraceId, null)
                         .toBuilder()
                         .projectName(projectName)
-                        .metadata(JsonUtils.createObjectNode().put("service.name", smallService))
+                        .metadata(JsonUtils.createObjectNode()
+                                .put("service.name", smallService)
+                                .put("otel.trace_id", Hex.encodeHexString(otelTraceId))
+                                .put("otel.span_id", Hex.encodeHexString(smallResourceSpan.getSpanId().toByteArray())))
                         .build()),
                 largeResourceSpans.stream()
                         .map(largeResourceSpan -> {
@@ -258,6 +289,9 @@ class OpenTelemetryServiceUnitTest {
                             if (largeResourceSpan == largeResourceRoot) {
                                 expectedMetadata.put("route", route);
                             }
+                            expectedMetadata.put("otel.trace_id", Hex.encodeHexString(otelTraceId));
+                            expectedMetadata.put("otel.span_id",
+                                    Hex.encodeHexString(largeResourceSpan.getSpanId().toByteArray()));
                             return OpenTelemetryMapper
                                     .toOpikSpan(largeResourceSpan,
                                             OpenTelemetryMapper.extractOpikIdAttributes(largeResourceSpan), opikTraceId,
@@ -302,7 +336,7 @@ class OpenTelemetryServiceUnitTest {
                 .verifyComplete();
 
         var traceBatchCaptor = ArgumentCaptor.forClass(TraceBatch.class);
-        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class));
+        verify(traceService).create(traceBatchCaptor.capture(), any(ProjectIdName.class), anyMap());
         assertThat(traceBatchCaptor.getValue().traces()).hasSize(1);
         var traceId = traceBatchCaptor.getValue().traces().getFirst().id();
         assertThat(traceId.version()).isEqualTo(7);
@@ -327,6 +361,11 @@ class OpenTelemetryServiceUnitTest {
     }
 
     private Mono<Long> parseAndStore(long startMillis) {
+        return parseAndStore(startMillis, List.of());
+    }
+
+    /** Stores a root and its child, both carrying {@code events}. */
+    private Mono<Long> parseAndStore(long startMillis, List<Span.Event> events) {
         var startNanos = startMillis * 1_000_000L;
         var root = Span.newBuilder()
                 .setName(RandomStringUtils.randomAlphanumeric(10))
@@ -334,6 +373,7 @@ class OpenTelemetryServiceUnitTest {
                 .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
                 .setStartTimeUnixNano(startNanos)
                 .setEndTimeUnixNano(startNanos + 1_000_000L)
+                .addAllEvents(events)
                 .build();
         var child = root.toBuilder()
                 .setName(RandomStringUtils.randomAlphanumeric(10))
@@ -345,7 +385,7 @@ class OpenTelemetryServiceUnitTest {
                         .addScopeSpans(ScopeSpans.newBuilder().addSpans(root).addSpans(child)))
                 .build();
 
-        return service.parseAndStoreSpans(request, projectName)
+        return service.parseAndStoreSpans(request, projectName, true)
                 .contextWrite(ctx -> ctx.put(RequestContext.WORKSPACE_ID, workspaceId));
     }
 
@@ -354,6 +394,23 @@ class OpenTelemetryServiceUnitTest {
         return Mono.defer(() -> attempts.incrementAndGet() == 1
                 ? Mono.error(new TimeoutException("insert timed out"))
                 : Mono.just(inserted));
+    }
+
+    /** A score insert that times out on its first subscription and stores the scores on the next. */
+    private static Mono<Void> scoreTimesOutOnce(AtomicInteger attempts) {
+        return Mono.defer(() -> attempts.incrementAndGet() == 1
+                ? Mono.error(new TimeoutException("insert timed out"))
+                : Mono.empty());
+    }
+
+    private static Span.Event evaluationEvent() {
+        return Span.Event.newBuilder()
+                .setName(OpenTelemetryEventsMapper.EVALUATION_RESULT_EVENT)
+                .addAttributes(KeyValue.newBuilder().setKey(GenAIMappingRules.EVALUATION_NAME_ATTR)
+                        .setValue(AnyValue.newBuilder().setStringValue(RandomStringUtils.randomAlphanumeric(10))))
+                .addAttributes(KeyValue.newBuilder().setKey(GenAIMappingRules.EVALUATION_SCORE_VALUE_ATTR)
+                        .setValue(AnyValue.newBuilder().setDoubleValue(0.5)))
+                .build();
     }
 
     /** The lookup batch's result when Redis holds no mapping for the request's one trace. */

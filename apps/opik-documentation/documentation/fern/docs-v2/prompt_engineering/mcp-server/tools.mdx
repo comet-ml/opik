@@ -13,7 +13,7 @@ these by hand — this page is here so you know what it can reach for.
 |---|---|
 | `read` | Fetch one thing by id, name, or `opik://` URI. |
 | `list` | Page through many, with filters, sorting and a time window. |
-| `write` | Create and annotate: traces, spans, scores, comments, prompt versions, test suites, experiments. |
+| `write` | Create and annotate: traces, spans, scores, comments, prompt versions, datasets and test suites, experiments, annotation queues, dashboards. |
 | `schema` | Look up the exact payload shape for a write, or the filter and sort vocabulary for a list. |
 | `read_skill` | Load one of the Opik skills on demand, when the skill pack isn't installed in the client. |
 
@@ -28,17 +28,21 @@ one call is usually enough:
 | `span` | One span |
 | `thread` | The thread plus its messages |
 | `prompt` | The prompt plus its versions |
-| `project`, `experiment`, `test_suite` | The entity itself |
+| `project` | The project plus a summary of its traces, errors, duration and cost for a time window |
+| `experiment`, `dataset`, `dataset_item` | The entity itself. A test suite is a dataset |
+| `annotation_queue` | The queue and its settings |
+| `dashboard` | The dashboard: its sections, and each widget with its settings and place on the grid |
 | Diagnostics issue | The issue, its details, and example trace ids |
 
-`project`, `experiment`, `prompt` and `test_suite` can be fetched by name as well
-as by id, so your assistant doesn't need a UUID to get started. Traces, spans and
-threads can be pasted in as an Opik URL.
+`project`, `experiment`, `prompt`, `dataset` and `dashboard` can be fetched by
+name as well as by id, so your assistant doesn't need a UUID to get started.
+Traces, spans, threads and dashboards can be pasted in as an Opik URL.
 
-`list` covers those plus test suite items and prompt versions. Traces, spans,
-threads and experiments also support filtering and sorting — by name, status,
-feedback score, token usage, duration or time window — which is how your
-assistant answers "the slowest failing traces from yesterday" in one call.
+`list` covers those plus prompt versions, a project's metrics over time, and the
+score names and online evaluation rules a project uses. Traces, spans, threads
+and experiments also support filtering and sorting — by name, status, feedback
+score, token usage, duration or time window — which is how your assistant
+answers "the slowest failing traces from yesterday" in one call.
 
 ## What it can write
 
@@ -49,15 +53,33 @@ One tool, `write`, covers every change:
 | Tracing | Create and update traces, create spans |
 | Annotation | Attach feedback scores and comments to a trace, span or thread |
 | Prompts | Save a new prompt version |
-| Evaluation | Create test suites and upsert their items; create experiments and experiment items |
+| Evaluation | Create datasets and test suites and upsert their items; create experiments and experiment items |
 | Threads | Open and close a thread |
 | Diagnostics | Enable or trigger a scan; resolve, close or reopen an issue |
+| Human review | Create and change annotation queues, with an optional custom annotator view |
+| Dashboards | Create a workspace or project dashboard; add, change, move, resize and remove widgets; add, rename and remove sections |
 
 <Note>
 **Nothing can be deleted.** There is no delete operation in the tool surface, on
-any entity. `write` also accepts a `dry_run` flag, which validates a payload and
-your permissions without sending anything to your workspace.
+any entity. The closest it gets is taking a widget or a section off a dashboard,
+and the answer lists what was removed. `write` also accepts a `dry_run` flag,
+which validates a payload and your permissions without sending anything to your
+workspace.
 </Note>
+
+### Dashboards
+
+Your assistant builds dashboards from the same widgets as the **Add widget** panel:
+time series, single metric, experiment metrics, leaderboard and markdown. It
+checks every widget against the rules of the Opik editor before saving, so a
+metric that takes no breakdown, or a widget placed on top of another one, comes
+back as a refusal that says what to change.
+
+[Custom widgets](/tracing/dashboards/custom_widgets) are the exception: your
+assistant can move, resize, rename and remove one, but creating it or changing
+what it shows is done with Ollie.
+[Build dashboards with your coding agent](/tracing/dashboards/dashboards#build-dashboards-with-your-coding-agent)
+has prompts to start from.
 
 ## The skills that ship with it
 
@@ -70,8 +92,16 @@ same way it picks tools:
 |---|---|
 | `opik-instrument` | "add Opik tracing", "instrument my code", "trace my agent" |
 | `opik-evaluate` | Measuring or improving quality — evals, judges, metrics |
+| `opik-compare` | "did my fix work", "compare against the baseline", "which cases regressed" |
+| `opik-verify` | "is this safe to ship", "go/no-go on this change" |
 | `opik-diagnose` | "what is broken in production", "triage my agent" |
 | `opik-explain` | "why did this trace fail", "why is my agent slow" |
+| `opik-test` | "turn this trace into a test", "add a regression case for this trace" |
+| `opik-online-eval` | "score production traces", "take this judge live" |
+| `opik-optimize` | "optimize this prompt", "tune the prompt against my dataset" |
+| `opik-annotate` | "set up human review", "create an annotation queue for these traces" |
+| `opik-build-dashboards` | "make a dashboard for this project", "add a cost chart to my dashboard" |
+| `opik-price` | "upload our negotiated model prices", "use this rate card for cost estimates" |
 | `opik` | SDK reference lookups: span types, metadata, flushing, prompt versioning |
 
 ## Looking at a payload yourself

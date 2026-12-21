@@ -65,7 +65,6 @@ import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.Lists;
 import com.redis.testcontainers.RedisContainer;
-import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -96,7 +95,6 @@ import uk.co.jemos.podam.api.PodamUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -123,7 +121,6 @@ import static com.comet.opik.api.filter.TraceField.CUSTOM;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.traces.TraceAssertions.IGNORED_FIELDS_TRACES;
-import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -234,51 +231,6 @@ class GetTracesByProjectResourceTest {
         private final TraceTestAssertion traceTestAssertion = new TraceTestAssertion(traceResourceClient, USER);
         private final TraceStreamTestAssertion traceStreamTestAssertion = new TraceStreamTestAssertion(
                 traceResourceClient, USER);
-
-        Stream<Arguments> filterValueIsDecodedOnce() {
-            return Stream.of("a+b", "a b", "50%25", "50%", "100%")
-                    .flatMap(value -> Stream.of(
-                            Arguments.of(value, TraceField.NAME, null),
-                            Arguments.of(value, TraceField.TAGS, null),
-                            Arguments.of(value, TraceField.METADATA, "version"),
-                            Arguments.of(value, TraceField.CUSTOM, "input.version")));
-        }
-
-        @ParameterizedTest
-        @MethodSource
-        @DisplayName("a filter value with a plus, a space or a percent only matches the traces that have this value")
-        void filterValueIsDecodedOnce(String value, TraceField field, String key) {
-            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var apiKey = UUID.randomUUID().toString();
-            mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
-
-            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var tracesByValue = Stream.of("a+b", "a b", "50%25", "50%", "100%")
-                    .collect(Collectors.toMap(Function.identity(), text -> createTrace().toBuilder()
-                            .projectName(projectName)
-                            .name(text)
-                            .tags(Set.of(text))
-                            .input(JsonUtils.valueToTree(Map.of("version", text)))
-                            .metadata(JsonUtils.valueToTree(Map.of("version", text)))
-                            .build()));
-            traceResourceClient.batchCreateTraces(List.copyOf(tracesByValue.values()), apiKey, workspaceName);
-
-            var filter = TraceFilter.builder().field(field).operator(Operator.EQUAL).key(key).value(value).build();
-
-            // The URI is built by hand to send a space as a plus, as the frontend does: queryParam would turn it into %2B
-            var filters = URLEncoder.encode(JsonUtils.writeValueAsString(List.of(filter)), StandardCharsets.UTF_8);
-            var uri = URI.create("%s?project_name=%s&filters=%s".formatted(URL_TEMPLATE.formatted(baseURI), projectName,
-                    filters));
-            try (var response = client.getClient().target(uri)
-                    .request()
-                    .header(HttpHeaders.AUTHORIZATION, apiKey)
-                    .header(WORKSPACE_HEADER, workspaceName)
-                    .get()) {
-                assertThat(response.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
-                var actualTraces = response.readEntity(Trace.TracePage.class).content();
-                TraceAssertions.assertTraces(actualTraces, List.of(tracesByValue.get(value)), USER);
-            }
-        }
 
         private Stream<Arguments> getFilterTestArguments() {
             return Stream.of(
@@ -6029,9 +5981,17 @@ class GetTracesByProjectResourceTest {
                     unexpectedTraces, apiKey, List.of(), Set.of(Trace.TraceField.FEEDBACK_SCORES));
         }
 
-        @Test
-        @DisplayName("should handle filter with percent characters in value correctly")
-        void shouldHandleTracesWithPercentCharactersInName() {
+        private enum SpecialCharTraceField {
+            NAME,
+            TAGS,
+            METADATA,
+            CUSTOM
+        }
+
+        @ParameterizedTest
+        @MethodSource("specialCharacterFilterCases")
+        @DisplayName("should not URL-decode filter values a second time")
+        void shouldNotUrlDecodeFilterValues(SpecialCharTraceField field, String targetValue, String decoyValue) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -6039,25 +5999,106 @@ class GetTracesByProjectResourceTest {
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
             var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var traceName = "test%";
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
 
-            // Create a trace with % characters in the name
-            var traces = List.of(setCommonTraceDefaults(createTrace().toBuilder())
-                    .projectName(projectName)
-                    .name(traceName)
-                    .build());
+            var targetTrace = buildTraceForSpecialCharFilter(projectName, field, key, targetValue);
+            var decoyTrace = buildTraceForSpecialCharFilter(projectName, field, key, decoyValue);
+            var traces = List.of(targetTrace, decoyTrace);
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Create a filter to search for the trace by name
+            var filter = switch (field) {
+                case NAME -> TraceFilter.builder()
+                        .field(TraceField.NAME)
+                        .operator(Operator.EQUAL)
+                        .value(targetValue)
+                        .build();
+                case TAGS -> TraceFilter.builder()
+                        .field(TraceField.TAGS)
+                        .operator(Operator.CONTAINS)
+                        .value(targetValue)
+                        .build();
+                case METADATA -> TraceFilter.builder()
+                        .field(TraceField.METADATA)
+                        .operator(Operator.EQUAL)
+                        .key(key)
+                        .value(targetValue)
+                        .build();
+                case CUSTOM -> TraceFilter.builder()
+                        .field(CUSTOM)
+                        .operator(Operator.EQUAL)
+                        .key("input.%s".formatted(key))
+                        .value(targetValue)
+                        .build();
+            };
+
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        @Test
+        @DisplayName("should preserve + timezone offset in DATE_TIME filter")
+        void shouldPreservePlusOffsetInDateTimeFilter() {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var targetStartTime = Instant.parse("2026-12-19T02:00:00Z");
+            var decoyStartTime = Instant.parse("2026-12-19T10:00:00Z");
+
+            var targetTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(targetStartTime)
+                    .endTime(targetStartTime.plusSeconds(10))
+                    .build();
+            var decoyTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(decoyStartTime)
+                    .endTime(decoyStartTime.plusSeconds(10))
+                    .build();
+            var traces = List.of(targetTrace, decoyTrace);
+
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+
             var filter = TraceFilter.builder()
-                    .field(TraceField.NAME)
+                    .field(TraceField.START_TIME)
                     .operator(Operator.EQUAL)
-                    .value(traceName)
+                    .value("2026-12-19T10:00:00+08:00")
                     .build();
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces, traces, List.of(),
-                    apiKey, null, Set.of());
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        private Trace buildTraceForSpecialCharFilter(String projectName, SpecialCharTraceField field, String key,
+                String value) {
+            var builder = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName);
+            return switch (field) {
+                case NAME -> builder.name(value).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+                case METADATA -> builder
+                        .metadata(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+                case CUSTOM -> builder
+                        .input(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterFilterCases() {
+            return Stream.of(SpecialCharTraceField.values())
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), unrelatedDecoy));
+                    });
         }
     }
 

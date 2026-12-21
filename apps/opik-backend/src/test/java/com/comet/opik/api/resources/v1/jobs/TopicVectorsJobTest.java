@@ -264,7 +264,7 @@ class TopicVectorsJobTest {
         var baseUrl = TestUtils.getBaseUrl(client);
         this.projectClient = new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory());
         this.traceClient = new TraceResourceClient(client, baseUrl);
-        this.readUtils = new TopicsReadTestUtils(wireMock, client, baseUrl, projectClient, template, opikConfig);
+        this.readUtils = new TopicsReadTestUtils(wireMock, client, baseUrl, projectClient, opikConfig);
         this.support = new TopicVectorsTestSupport(opikConfig, template, templateAsync, readUtils, labelsDAO,
                 statusDAO, backfillService, workspaceService);
         // The mocked-job tests' config, loaded once: a test that changes it restores it through overrides.
@@ -366,8 +366,7 @@ class TopicVectorsJobTest {
         var other = support.enabledWorkspace();
         var aiLabelsOnly = support.workspaceWith(true, false);
         var listedOnly = support.workspaceWith(false, true);
-        var listedWithoutAiLabelsRow = support.listedWithoutAiLabelsRow();
-        var callers = List.of(both, other, aiLabelsOnly, listedOnly, listedWithoutAiLabelsRow);
+        var callers = List.of(both, other, aiLabelsOnly, listedOnly);
         var projects = support.projects(callers);
         var labeled = new LinkedHashMap<String, List<UUID>>();
         for (var caller : callers) {
@@ -382,7 +381,7 @@ class TopicVectorsJobTest {
             assertVectors(support.vectors(workspaceId, labeled.get(workspaceId)),
                     expectedVectors(workspaceId, projects.get(workspaceId), labeled.get(workspaceId), 1));
         }
-        for (var caller : List.of(aiLabelsOnly, listedOnly, listedWithoutAiLabelsRow)) {
+        for (var caller : List.of(aiLabelsOnly, listedOnly)) {
             assertThat(support.vectors(caller.workspaceId(), labeled.get(caller.workspaceId()))).isEmpty();
         }
         var enabled = Set.of(both.workspaceId(), other.workspaceId());
@@ -391,7 +390,7 @@ class TopicVectorsJobTest {
             assertThat(request.path("cache").asBoolean(true)).isFalse();
         });
 
-        // Taken off the list (a deploy) or off ai-labels (no deploy): the next tick drops it; its vectors stay.
+        // Taken off either list: the next tick drops it; its vectors stay.
         support.setListed(both.workspaceId(), false);
         support.workspaceOptOut(other.workspaceId());
         var later = Map.of(

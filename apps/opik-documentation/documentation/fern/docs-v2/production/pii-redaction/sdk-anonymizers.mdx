@@ -437,6 +437,24 @@ anonymizer = create_anonymizer(rules, max_depth=5)
 
 The SDK replaces the data that is nested `max_depth` levels deep, or deeper, with `[max depth reached]` and logs a warning. It never sends this data to Opik as it is.
 
+### Dictionary keys
+
+By default, rules are applied to values only. If personal data can appear in dictionary keys, for example a mapping from user e-mail to score, set `anonymize_dict_keys=True`:
+
+```python wordWrap
+from opik.anonymizer import create_anonymizer
+
+rules = [{"regex": r"[\w.+-]+@[\w-]+\.[\w.]+", "replace": "[EMAIL]"}]
+anonymizer = create_anonymizer(rules, anonymize_dict_keys=True)
+
+anonymizer.anonymize({"jane@example.com": 0.9, "bob@example.com": 0.4})
+# {"[EMAIL]": 0.9, "[EMAIL] (2)": 0.4}
+```
+
+Keys that redact to the same text are kept apart with a numeric suffix, so no values are lost. Broad rules also apply to ordinary key names when this is on (a rule like `\d+` turns `"level1"` into `"level***"`), so prefer specific patterns.
+
+Keys follow the same `max_depth` limit as their values, but a key is never left readable next to a value that was replaced with `[max depth reached]`.
+
 ### Manage registered anonymizers
 
 ```python wordWrap

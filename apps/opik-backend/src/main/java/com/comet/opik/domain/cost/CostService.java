@@ -16,6 +16,7 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Slf4j
 public class CostService {
@@ -28,6 +29,12 @@ public class CostService {
     private static final PriceLookupMetrics PRICE_LOOKUPS = new PriceLookupMetrics(
             GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER));
     private static final ModelPrice DEFAULT_COST = ModelPrice.empty();
+
+    // The span metadata keys pricing reads. A batch update reads only these from a stored span's metadata
+    // (SpanDAO.PRICING_METADATA_COLUMNS), so a key pricing starts reading goes here too.
+    public static final String METADATA_MODEL_KEY = "model";
+    public static final String METADATA_COST_KEY = "cost";
+    public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY);
 
     @Builder(toBuilder = true)
     private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization) {
@@ -99,7 +106,7 @@ public class CostService {
 
     public static BigDecimal getCostFromMetadata(JsonNode metadata) {
         return Optional.ofNullable(metadata)
-                .map(md -> md.get("cost"))
+                .map(md -> md.get(METADATA_COST_KEY))
                 .map(cost -> Optional.ofNullable(cost.get("currency"))
                         .map(JsonNode::asText)
                         .filter("USD"::equals)

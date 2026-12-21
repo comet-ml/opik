@@ -133,6 +133,40 @@ class SpanCostCalculatorUnitRatesTest {
                 .isEqualByComparingTo("0.03");
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    void aKeyMatchesInAnyLetterCase(String description, SpanUsage usage, String expectedCost) {
+        ModelPrice price = withRates(ModelPrice.empty(), WEB_SEARCHES);
+
+        assertThat(SpanCostCalculator.unitRatesCost(price, usage)).isEqualByComparingTo(expectedCost);
+    }
+
+    static Stream<Arguments> aKeyMatchesInAnyLetterCase() {
+        return Stream.of(
+                Arguments.of("another case", spanUsage("openai", "Web_Search_Requests", 3), "0.03"),
+                Arguments.of("another case under original_usage", spanUsage("openai", "prompt_tokens", 10,
+                        "original_usage.prompt_tokens", 10, "original_usage.WEB_SEARCH_REQUESTS", 4), "0.04"),
+                Arguments.of("the exact key wins", spanUsage("openai", "WEB_SEARCH_REQUESTS", 5,
+                        "web_search_requests", 3), "0.03"),
+                Arguments.of("the exact key next to original_usage wins", spanUsage("openai", "prompt_tokens", 10,
+                        "web_search_requests", 3, "original_usage.prompt_tokens", 10,
+                        "original_usage.Web_Search_Requests", 4), "0.03"),
+                Arguments.of("several variants: the first in sorted order, not their sum", spanUsage("openai",
+                        "Web_Search_Requests", 7, "WEB_SEARCH_REQUESTS", 5), "0.05"),
+                Arguments.of("only the case: camelCase is another key", spanUsage("openai", "webSearchRequests", 3),
+                        "0"));
+    }
+
+    @Test
+    void aBuiltInPerUnitKeyMatchesInAnyLetterCase() {
+        ModelPrice video = ModelPrice.defaultBuilder()
+                .videoOutputPrice(new BigDecimal("0.10"))
+                .calculator(SpanCostCalculator.VIDEO_GENERATION_CALCULATOR)
+                .build();
+
+        assertThat(total(video, spanUsage("openai", "Video_Duration_Seconds", 8))).isEqualByComparingTo("0.8");
+    }
+
     @Test
     void aKeyTheSpanDoesNotCarryAddsNoCharge() {
         ModelPrice price = withRates(GPT_4O_LIKE, WEB_SEARCHES, IMAGE_TOKENS);

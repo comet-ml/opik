@@ -11,7 +11,6 @@ import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.SpansCountResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUserCount;
-import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.IdentifierMismatchException;
 import com.comet.opik.api.events.SpansCreated;
@@ -20,7 +19,6 @@ import com.comet.opik.api.events.SpansUpdated;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
@@ -278,7 +276,9 @@ public class SpanService {
 
             return validateSpanReferencesAsync(batchUpdate.update().traceId(),
                     batchUpdate.update().parentSpanId())
-                    .then(spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags))
+                    .then(priceLayersFor(batchUpdate.update()))
+                    .flatMap(priceLayers -> spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags,
+                            priceLayers))
                     .onErrorResume(TagOperations::mapTagLimitError)
                     .doOnSuccess(__ -> {
                         log.info("Completed batch update for '{}' spans", batchUpdate.ids().size());
@@ -372,17 +372,12 @@ public class SpanService {
             priceLayersFor(processedUpdate)
                     .flatMap(priceLayers -> spanDAO.update(id, processedUpdate, existingSpan, priceLayers))
                     .flatMap(updateResult -> {
-                        // Step 4: Delete only auto-stripped attachments from the old data
+                        // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
-                                .filterAutoStrippedAttachments(existingAttachments);
-
-                        if (!autoStrippedAttachments.isEmpty()) {
-                            return attachmentService.deleteSpecificAttachments(autoStrippedAttachments,
-                                    id, SPAN, existingSpan.projectId())
-                                    .thenReturn(updateResult);
-                        }
-                        return Mono.just(updateResult);
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, SPAN, existingSpan.projectId())
+                                .thenReturn(updateResult);
                     })));
         });
     }
@@ -479,9 +474,7 @@ public class SpanService {
     }
 
     private Mono<PriceLayers> priceLayersFor(SpanUpdate spanUpdate) {
-        boolean toPrice = spanUpdate.totalEstimatedCost() == null
-                && (spanUpdate.usage() != null || spanUpdate.model() != null || spanUpdate.provider() != null);
-        return toPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
+        return SpanDAO.repricesSpan(spanUpdate) ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<List<Span>> stripAttachmentsFromSpanBatch(List<Span> spans) {

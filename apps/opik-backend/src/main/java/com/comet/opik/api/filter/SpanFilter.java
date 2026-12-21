@@ -39,11 +39,6 @@ public class SpanFilter extends FilterImpl {
     }
 
     @Override
-    public Filter build(String decodedValue) {
-        return toBuilder().value(decodedValue).build();
-    }
-
-    @Override
     public Filter buildFromCustom(String customField, FieldType type, Operator operator, String key, String value) {
         return Optional.ofNullable(CUSTOM_FIELDS_MAP.get(type))
                 .map(map -> map.get(customField))

@@ -8,7 +8,7 @@ from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 
 class CustomModelPriceUnitLine(UniversalBaseModel):
     """
-    What one of the organization's custom rates added on top of the token cost
+    What one of the organization's custom rates billed. A rate on a built-in token slice (audio_input_tokens, audio_output_tokens, reasoning_tokens) bills tokens the input or output already count, so its cost is part of the token cost; every other rate bills on top of it
     """
 
     field_key: typing.Optional[str] = None
@@ -22,7 +22,7 @@ class CustomModelPriceUnitLine(UniversalBaseModel):
     rate_per: typing.Optional[int] = None
     amount: typing.Optional[int] = pydantic.Field(default=None)
     """
-    The amount the usage carries under the key
+    The amount billed at the rate: the usage's count under the key, or for a built-in token slice the tokens split out of the input or output
     """
 
     cost: typing.Optional[str] = pydantic.Field(default=None)
