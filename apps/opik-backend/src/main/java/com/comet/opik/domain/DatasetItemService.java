@@ -1870,17 +1870,34 @@ class DatasetItemServiceImpl implements DatasetItemService {
                                 .map(DatasetItem::datasetItemId)
                                 .collect(Collectors.toSet());
 
-                        return versionDao.countExistingItemIds(datasetId, versionId, incomingItemIds)
-                                .flatMap(existingCount -> {
-                                    int finalUpdatedItemsCount = existingCount.intValue();
+                        return versionDao.findExistingRowIds(datasetId, versionId, incomingItemIds)
+                                .collectMap(DatasetItemRowId::datasetItemId, DatasetItemRowId::rowId)
+                                .flatMap(existingRowIds -> {
+                                    int finalUpdatedItemsCount = existingRowIds.size();
                                     int finalNewItemsCount = incomingItemIds.size() - finalUpdatedItemsCount;
+                                    long onCopiedRowCount = existingRowIds.entrySet().stream()
+                                            .filter(entry -> !entry.getKey().equals(entry.getValue()))
+                                            .count();
 
+                                    log.debug(
+                                            "Classified items for existing version, versionId '{}', incoming '{}', existing '{}', onCopiedRow '{}'",
+                                            versionId, incomingItemIds.size(), existingRowIds.size(),
+                                            onCopiedRowCount);
                                     log.info("Inserting into version '{}': new='{}', updated='{}'",
                                             versionId, finalNewItemsCount, finalUpdatedItemsCount);
 
+                                    // Write each updated item on its existing row, so the version keeps one row per
+                                    // item: the copy into the next version keeps the highest row id, and a second
+                                    // row would carry the old values forward.
+                                    List<DatasetItem> rowItems = normalizedItems.stream()
+                                            .map(item -> Optional.ofNullable(existingRowIds.get(item.datasetItemId()))
+                                                    .map(rowId -> item.toBuilder().id(rowId).build())
+                                                    .orElse(item))
+                                            .toList();
+
                                     // Insert items directly into the existing version
                                     return versionDao
-                                            .insertItems(datasetId, versionId, normalizedItems, workspaceId, userName)
+                                            .insertItems(datasetId, versionId, rowItems, workspaceId, userName)
                                             .then(Mono.fromRunnable(() -> updateVersionCountsForInsert(versionId,
                                                     workspaceId, finalNewItemsCount, finalUpdatedItemsCount, userName))
                                                     .subscribeOn(Schedulers.boundedElastic()))

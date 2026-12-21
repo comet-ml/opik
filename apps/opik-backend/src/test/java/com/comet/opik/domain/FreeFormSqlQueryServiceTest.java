@@ -42,6 +42,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -112,10 +115,29 @@ class FreeFormSqlQueryServiceTest {
 
     private void givenQueryLog(String user, List<String> tables, List<String> policies) {
         // Stubbed for the account the query runs as only; checksTheExecutedQuery pins the query id.
-        when(queryLogReader.entries(anyString(), eq(user)))
-                .thenReturn(CompletableFuture.completedFuture(List.of(
-                        FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
-                                .policyCoveredTables(policies).build())));
+        doAnswer(invocation -> CompletableFuture.completedFuture(List.of(
+                logEntry(user, tables, policies, executedWith(1), executedWith(2)))))
+                .when(queryLogReader).entries(anyString(), eq(user));
+    }
+
+    private static FreeFormSqlQueryLogEntry logEntry(String user, List<String> tables, List<String> policies,
+            String workspaceId, String projectId) {
+        return FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
+                .policyCoveredTables(policies).workspaceId(workspaceId).projectId(projectId).build();
+    }
+
+    /** An argument of the query's execution: its log entry reports the scope it was executed with. */
+    private String executedWith(int argument) {
+        return mockingDetails(dao).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("execute"))
+                .reduce((first, last) -> last).orElseThrow().getArgument(argument);
+    }
+
+    /** The query's log entry, under its policy, reports that it ran with the given scope. */
+    private void givenQueryRanWith(String workspaceId, String projectId) {
+        doReturn(CompletableFuture.completedFuture(List.of(logEntry(STANDARD_USER, List.of("opik.traces"),
+                List.of("opik.traces"), workspaceId, projectId))))
+                .when(queryLogReader).entries(anyString(), eq(STANDARD_USER));
     }
 
     private static DatabaseAnalyticsReadOnlyFreeFormSqlConfig account(String user) {
@@ -207,6 +229,25 @@ class FreeFormSqlQueryServiceTest {
                             .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
                 });
         verify(dao, never()).explainQueryTree(any(), anyString(), anyString(), anyString());
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a setting the resolved tree shows on the query or a subquery is rejected before execution")
+    void scopedSettingsInResolvedTreeAreRejected() {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(List.of("QUERY id: 0", "  JOIN TREE",
+                        "    QUERY id: 3, alias: __table1, is_subquery: 1", "      JOIN TREE",
+                        "        TABLE id: 5, table_name: opik.traces",
+                        "      SETTINGS SQL_workspace_id=%s".formatted(UUID.randomUUID()))));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE)));
+                });
         verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
     }
 
@@ -338,6 +379,40 @@ class FreeFormSqlQueryServiceTest {
         assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY)
                 .join()).cause().satisfies(withheld(500));
         verify(enricher, never()).enrich(any(), anyString());
+    }
+
+    static Stream<Arguments> otherScopes() {
+        String project = UUID.randomUUID().toString();
+        return Stream.of(
+                arguments("another workspace", project, UUID.randomUUID().toString(), project),
+                arguments("another project", project, WORKSPACE, UUID.randomUUID().toString()),
+                arguments("every project", project, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL),
+                arguments("no scope", project, "", ""));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("otherScopes")
+    @DisplayName("results are withheld when the query ran with another scope than the requested one")
+    void resultsWithheldWhenScopeDiffers(String name, String project, String ranWorkspace, String ranProject) {
+        givenClickHouseReturnsOneRow();
+        givenQueryRanWith(ranWorkspace, ranProject);
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE,
+                UUID.fromString(project), QUERY).join()).cause().satisfies(withheld(500));
+        verify(enricher, never()).enrich(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("audit: a scope mismatch is reported but the results are returned")
+    void auditReturnsResultsDespiteScopeMismatch() {
+        givenClickHouseReturnsOneRow();
+        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
+        givenQueryRanWith(UUID.randomUUID().toString(), FreeFormSqlQueryDAO.PROJECT_ID_ALL);
+
+        var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
+
+        assertThat(response.results()).isEqualTo(chRows);
+        verify(queryLogReader).entries(anyString(), eq(STANDARD_USER));
     }
 
     @Test

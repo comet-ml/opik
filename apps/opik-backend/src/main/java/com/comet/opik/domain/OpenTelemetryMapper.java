@@ -9,6 +9,7 @@ import com.comet.opik.domain.mapping.OpenTelemetryLinksMapper;
 import com.comet.opik.domain.mapping.OpenTelemetryMappingRuleFactory;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.ProviderResolvers;
 import com.comet.opik.domain.retention.RetentionUtils;
 import com.comet.opik.utils.JsonUtils;
@@ -21,6 +22,7 @@ import io.opentelemetry.proto.trace.v1.Status;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -31,11 +33,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.comet.opik.domain.mapping.OpenTelemetryEventsMapper.processEvents;
@@ -67,6 +71,19 @@ public class OpenTelemetryMapper {
      */
     public static com.comet.opik.api.Span toOpikSpan(@NonNull Span otelSpan, @NonNull OpikIdAttributes opikIds,
             UUID opikTraceId, String integrationName) {
+        return toOpikSpan(otelSpan, opikIds, opikTraceId, integrationName,
+                explicitMetadataKeys(otelSpan.getAttributesList()));
+    }
+
+    /**
+     * As {@link #toOpikSpan(Span, OpikIdAttributes, UUID, String)}, for a span with resource and scope attributes
+     * placed before its own (see {@link #withLeadingAttributes}).
+     *
+     * @param explicitMetadataKeys the {@code opik.metadata.*} keys the received span sets itself, see
+     *                             {@link #explicitMetadataKeys}
+     */
+    public static com.comet.opik.api.Span toOpikSpan(@NonNull Span otelSpan, @NonNull OpikIdAttributes opikIds,
+            UUID opikTraceId, String integrationName, @NonNull Set<String> explicitMetadataKeys) {
         var traceTimestamp = extractTimestampFromUUIDv7(opikTraceId);
 
         var startTimeMs = Duration.ofNanos(otelSpan.getStartTimeUnixNano()).toMillis();
@@ -127,7 +144,9 @@ public class OpenTelemetryMapper {
 
         List<Span.Event> events = otelSpan.getEventsList();
         enrichSpanWithAttributes(spanBuilder, otelSpan.getAttributesList(), integrationName, events,
-                otelSpan.getName(), otelSpan.getLinksList());
+                otelSpan.getName(), otelSpan.getLinksList(), explicitMetadataKeys,
+                Hex.encodeHexString(otelSpan.getTraceId().toByteArray()),
+                Hex.encodeHexString(otelSpanId.toByteArray()));
 
         extractErrorInfo(otelSpan).ifPresent(spanBuilder::errorInfo);
 
@@ -162,6 +181,10 @@ public class OpenTelemetryMapper {
     private static final String OTEL_SCOPE_NAME_ATTR = "otel.scope.name";
     private static final String OTEL_SCOPE_VERSION_ATTR = "otel.scope.version";
 
+    // Opik ids derive from the OTel ids one way, so search finds a trace or span by its OTel id through these keys
+    static final String OTEL_TRACE_ID_METADATA_KEY = "otel.trace_id";
+    static final String OTEL_SPAN_ID_METADATA_KEY = "otel.span_id";
+
     // Reserved metadata keys that must not be overwritten by user-supplied JSON merged from opik.metadata.
     private static final Set<String> RESERVED_METADATA_KEYS = Set.of("thread_id", "integration", "server.address");
 
@@ -169,13 +192,16 @@ public class OpenTelemetryMapper {
      * Namespaced metadata keys Opik acts on. Resource attributes, which apply to every span of the service, are
      * copied only when namespaced and not one of these, so that they can't change how a span is processed: the
      * Google pricing variant, the agent-run marker that retypes a span, and the stored span events and links. Plain keys
-     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule.
+     * Opik acts on (thread_id, integration, cipx, ...) are excluded by the namespace rule. The OTel id keys are skipped
+     * too: a resource value would replace the real ids on every span of the service.
      */
     private static final Set<String> RESOURCE_SKIPPED_METADATA_KEYS = Set.of(
             GeneralMappingRules.SERVER_ADDRESS_ATTR,
             GenAIMappingRules.OPERATION_NAME_ATTR,
             OpenTelemetryEventsMapper.METADATA_EVENTS_KEY,
-            OpenTelemetryLinksMapper.METADATA_LINKS_KEY);
+            OpenTelemetryLinksMapper.METADATA_LINKS_KEY,
+            OTEL_TRACE_ID_METADATA_KEY,
+            OTEL_SPAN_ID_METADATA_KEY);
 
     /**
      * Same as {@link #enrichSpanWithAttributes(SpanBuilder, List, String, List)} but with the OTEL
@@ -186,11 +212,13 @@ public class OpenTelemetryMapper {
      */
     public static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
             String integrationName, List<Span.Event> events, String spanName) {
-        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of());
+        enrichSpanWithAttributes(spanBuilder, attributes, integrationName, events, spanName, List.of(),
+                explicitMetadataKeys(attributes), null, null);
     }
 
     private static void enrichSpanWithAttributes(SpanBuilder spanBuilder, List<KeyValue> attributes,
-            String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links) {
+            String integrationName, List<Span.Event> events, String spanName, List<Span.Link> links,
+            Set<String> explicitMetadataKeys, String otelTraceId, String otelSpanId) {
         Map<String, Integer> usage = new HashMap<>();
         ObjectNode input = JsonUtils.createObjectNode();
         ObjectNode output = JsonUtils.createObjectNode();
@@ -224,8 +252,21 @@ public class OpenTelemetryMapper {
             metadata.put("integration", integrationName);
         }
 
+        // The operation details events carry the content when it is captured on events
+        var detailsAttributes = OpenTelemetryEventsMapper.operationDetailsAttributes(events, attributes);
+        var spanAndEventAttributes = detailsAttributes.isEmpty()
+                ? attributes
+                : Stream.concat(detailsAttributes.stream(), attributes.stream()).toList();
+
+        // An explicit opik.metadata.<key> of the span wins over another attribute stored under the same metadata key,
+        // such as rpc.method, whichever comes first. Reserved keys keep their own precedence.
+        Set<String> explicitKeys = detailsAttributes.isEmpty()
+                ? explicitMetadataKeys
+                : Stream.concat(explicitMetadataKeys.stream(), explicitMetadataKeys(detailsAttributes).stream())
+                        .collect(Collectors.toUnmodifiableSet());
+
         // Iterate over each attribute key-value pair
-        for (KeyValue attribute : attributes) {
+        for (KeyValue attribute : spanAndEventAttributes) {
             var key = attribute.getKey();
             var value = attribute.getValue();
 
@@ -285,6 +326,10 @@ public class OpenTelemetryMapper {
                     };
 
                     String jsonKey = storageKey(rule, key);
+                    if (node == metadata && !key.startsWith(OPIK_METADATA_PREFIX)
+                            && explicitKeys.contains(jsonKey)) {
+                        break;
+                    }
                     // If the suffix is empty then try merging as a JSON object,
                     // otherwise nest under the stripped key or the rule key.
                     if (jsonKey.isEmpty() && value.getValueCase() == AnyValue.ValueCase.STRING_VALUE) {
@@ -324,6 +369,10 @@ public class OpenTelemetryMapper {
         // Process events and add them to metadata
         processEvents(events, metadata);
         processLinks(links, metadata);
+        // A key the span already sets in metadata keeps its value, as a span attribute wins over the scope and
+        // resource values stored under the same key.
+        putIfAbsent(metadata, OTEL_TRACE_ID_METADATA_KEY, otelTraceId);
+        putIfAbsent(metadata, OTEL_SPAN_ID_METADATA_KEY, otelSpanId);
 
         // Claude Code emits the tool result as a `tool.output` span event (Bash carries it on
         // `output`, file tools on `content`). Surface it as the tool span's output instead of
@@ -349,9 +398,12 @@ public class OpenTelemetryMapper {
         model = resolved.model();
         provider = resolved.provider();
 
-        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes
-        extractStringAttribute(attributes, GenAIMappingRules.OPERATION_NAME_ATTR)
+        // A well-known gen_ai.operation.name wins over the type inferred from the other attributes, then an MCP
+        // tools/call, which instrumentations aren't required to mark as execute_tool
+        extractStringAttribute(spanAndEventAttributes, GenAIMappingRules.OPERATION_NAME_ATTR)
                 .flatMap(GenAIMappingRules::spanTypeOf)
+                .or(() -> extractStringAttribute(attributes, McpMappingRules.METHOD_NAME_ATTR)
+                        .flatMap(McpMappingRules::spanTypeOf))
                 .ifPresent(spanBuilder::type);
 
         // An explicit opik.span_type wins over the type inferred from the other attributes
@@ -389,6 +441,12 @@ public class OpenTelemetryMapper {
         }
         if (!tags.isEmpty()) {
             spanBuilder.tags(tags);
+        }
+    }
+
+    private static void putIfAbsent(ObjectNode node, String key, String value) {
+        if (StringUtils.isNotEmpty(value) && !node.has(key)) {
+            node.put(key, value);
         }
     }
 
@@ -438,25 +496,36 @@ public class OpenTelemetryMapper {
      * @param output the output node to populate
      */
     private static void extractToolOutputEvent(List<Span.Event> events, ObjectNode output) {
-        findLastEvent(events, TOOL_OUTPUT_EVENT_NAME)
+        findLastEvent(events, Set.of(TOOL_OUTPUT_EVENT_NAME))
                 .ifPresent(event -> event.getAttributesList().stream()
                         .filter(attribute -> TOOL_OUTPUT_CONTENT_KEYS.contains(attribute.getKey()))
                         .forEach(attribute -> extractToJsonColumn(output, attribute.getKey(), attribute.getValue())));
     }
 
     /**
-     * Finds the last span event with the given name; the last one wins when several exist.
+     * Finds the last span event with one of the given names; the last one wins when several exist.
      */
-    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, String name) {
+    private static Optional<Span.Event> findLastEvent(List<Span.Event> events, Set<String> names) {
         if (CollectionUtils.isEmpty(events)) {
             return Optional.empty();
         }
         return events.stream()
-                .filter(event -> name.equals(event.getName()))
+                .filter(event -> names.contains(event.getName()))
                 .reduce((first, second) -> second);
     }
 
     private static final String EXCEPTION_EVENT_NAME = "exception";
+    /** The GenAI exception events, which carry the same attributes as the core {@code exception} event. */
+    private static final Set<String> EXCEPTION_EVENT_NAMES = Set.of(
+            EXCEPTION_EVENT_NAME,
+            "gen_ai.client.inference.exception",
+            "gen_ai.client.operation.exception",
+            "gen_ai.client.embeddings.exception",
+            "gen_ai.client.invoke_agent.exception",
+            "gen_ai.execute_tool.exception",
+            "gen_ai.client.fetch_response.exception",
+            "gen_ai.invoke_agent.exception");
+    private static final String ERROR_TYPE_ATTR = "error.type";
     private static final String EXCEPTION_TYPE_ATTR = "exception.type";
     private static final String EXCEPTION_MESSAGE_ATTR = "exception.message";
     private static final String EXCEPTION_STACKTRACE_ATTR = "exception.stacktrace";
@@ -467,24 +536,32 @@ public class OpenTelemetryMapper {
      * surface as errors instead of hiding the failure inside raw event metadata. Both signals are
      * OTel core conventions emitted by every instrumentation, not PydanticAI-specific:
      * <ul>
-     *     <li>An {@code exception} span event (from {@code Span.record_exception}) carrying
-     *     {@code exception.type} / {@code exception.message} / {@code exception.stacktrace}.</li>
+     *     <li>An {@code exception} span event (from {@code Span.record_exception}), or one of the GenAI exception
+     *     events such as {@code gen_ai.client.inference.exception}, carrying {@code exception.type} (or
+     *     {@code error.type}) / {@code exception.message} / {@code exception.stacktrace}.</li>
      *     <li>A span {@code STATUS_CODE_ERROR} status with an optional message.</li>
      * </ul>
-     * The exception event is richer, so it takes precedence; the last one wins when several exist.
+     * The exception event is richer, so it takes precedence. When several exist, the last one with a stacktrace
+     * wins, else the last one.
      *
      * @param otelSpan the OpenTelemetry span to inspect
      * @return the extracted error info, or empty when the span did not fail
      */
     static Optional<ErrorInfo> extractErrorInfo(Span otelSpan) {
-        var exceptionEvent = findLastEvent(otelSpan.getEventsList(), EXCEPTION_EVENT_NAME);
+        // A GenAI exception event often repeats the core one without its stacktrace, so the richer event wins
+        var withStacktrace = otelSpan.getEventsList().stream()
+                .filter(event -> StringUtils.isNotBlank(
+                        eventAttribute(event.getAttributesList(), EXCEPTION_STACKTRACE_ATTR)))
+                .toList();
+        var exceptionEvent = findLastEvent(withStacktrace, EXCEPTION_EVENT_NAMES)
+                .or(() -> findLastEvent(otelSpan.getEventsList(), EXCEPTION_EVENT_NAMES));
 
         if (exceptionEvent.isPresent()) {
             var attributes = exceptionEvent.get().getAttributesList();
             var message = eventAttribute(attributes, EXCEPTION_MESSAGE_ATTR);
             return Optional.of(ErrorInfo.builder()
-                    .exceptionType(StringUtils.firstNonBlank(
-                            eventAttribute(attributes, EXCEPTION_TYPE_ATTR), DEFAULT_EXCEPTION_TYPE))
+                    .exceptionType(StringUtils.firstNonBlank(eventAttribute(attributes, EXCEPTION_TYPE_ATTR),
+                            eventAttribute(attributes, ERROR_TYPE_ATTR), DEFAULT_EXCEPTION_TYPE))
                     .message(message)
                     .traceback(StringUtils.firstNonBlank(
                             eventAttribute(attributes, EXCEPTION_STACKTRACE_ATTR), message, DEFAULT_EXCEPTION_TYPE))
@@ -609,6 +686,19 @@ public class OpenTelemetryMapper {
         return Stream.concat(resource, scopeAttributes).toList();
     }
 
+    /**
+     * The metadata keys the attributes set explicitly with {@code opik.metadata.<key>}, other than the reserved ones.
+     * Read from the received span, as the resource attributes copied before it carry the same prefix.
+     */
+    public static Set<String> explicitMetadataKeys(@NonNull List<KeyValue> attributes) {
+        return attributes.stream()
+                .map(KeyValue::getKey)
+                .filter(key -> key.startsWith(OPIK_METADATA_PREFIX))
+                .map(key -> key.substring(OPIK_METADATA_PREFIX.length()))
+                .filter(key -> !key.isEmpty() && !RESERVED_METADATA_KEYS.contains(key))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
     private static boolean isCopiedResourceAttribute(String key) {
         return key.contains(".") && !key.startsWith(OPIK_PREFIX) && !RESOURCE_SKIPPED_METADATA_KEYS.contains(key);
     }
@@ -662,6 +752,26 @@ public class OpenTelemetryMapper {
     public static boolean isValidProjectName(String projectName) {
         var stripped = projectName.strip();
         return stripped.codePointCount(0, stripped.length()) <= Project.NAME_MAX_LENGTH;
+    }
+
+    /** The API limit on the length of a thread tag. */
+    public static final int THREAD_TAG_MAX_LENGTH = 100;
+
+    /**
+     * The thread tags the span sets with {@code opik.thread_tags}: a JSON array string, an OTel string array or a
+     * comma-separated string, parsed like {@code opik.tags}. Blank tags and tags longer than the API limit are
+     * skipped, and at most {@link TagOperations#OVER_LIMIT_TAG_COUNT} are kept. Empty when the span sets none.
+     */
+    public static Set<String> extractThreadTags(@NonNull Span otelSpan) {
+        var threadTags = new LinkedHashSet<String>();
+        for (var attribute : otelSpan.getAttributesList()) {
+            if (GeneralMappingRules.OPIK_THREAD_TAGS_ATTR.equals(attribute.getKey())) {
+                TagOperations.addTagsUpToOverLimit(threadTags, extractTags(attribute.getValue()).stream()
+                        .filter(tag -> tag.length() <= THREAD_TAG_MAX_LENGTH)
+                        .toList());
+            }
+        }
+        return threadTags;
     }
 
     private static Optional<String> extractStringAttribute(Span otelSpan, String key) {

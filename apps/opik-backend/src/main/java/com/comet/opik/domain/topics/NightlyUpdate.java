@@ -36,7 +36,8 @@ import java.util.stream.IntStream;
  * gate);</li>
  * <li>the lifecycle ({@link NightState#retireLowShare}): retirements on the share of the whole window, then a
  * reassignment when one happened; then {@link NightState#mergeOverlapping} folds a topic covering the same traces as a
- * larger one into it, with a reassignment when one merged; then the sizes;</li>
+ * larger one into it, with a reassignment when one merged (off by default, see {@link TopicMerger}); then the
+ * sizes;</li>
  * <li>{@link #dropIdle}: a prototype that won no trace leaves, a live topic keeping at least one. The window is a
  * prototype's lifetime. A retired topic keeps no prototypes: a theme that comes back later is born as a new topic.</li>
  * </ol>

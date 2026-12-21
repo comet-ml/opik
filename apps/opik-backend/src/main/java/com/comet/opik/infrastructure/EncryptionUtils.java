@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.google.common.primitives.Bytes;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.lang3.StringUtils;
@@ -8,6 +9,7 @@ import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.NoSuchPaddingException;
+import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -28,6 +30,7 @@ public class EncryptionUtils {
     private static final String GCM_ALGO = "AES/GCM/NoPadding";
     private static final int GCM_IV_LENGTH = 12;
     private static final int GCM_TAG_BITS = 128;
+    private static final byte[] NO_ASSOCIATED_DATA = new byte[0];
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Base64.Encoder mimeEncoder = Base64.getMimeEncoder();
     private static final Base64.Decoder mimeDecoder = Base64.getMimeDecoder();
@@ -35,7 +38,7 @@ public class EncryptionUtils {
 
     public static void setConfig(@NonNull OpikConfiguration config) {
         byte[] keyBytes = config.getEncryption().getKey().getBytes(StandardCharsets.UTF_8);
-        key = new SecretKeySpec(keyBytes, ALGO);
+        key = aesKey(keyBytes);
     }
 
     public static String encrypt(@NonNull String data) {
@@ -65,15 +68,8 @@ public class EncryptionUtils {
 
     public static String encryptGcm(@NonNull String data) {
         try {
-            byte[] iv = new byte[GCM_IV_LENGTH];
-            SECURE_RANDOM.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance(GCM_ALGO);
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(data.getBytes(StandardCharsets.UTF_8));
-            byte[] payload = new byte[iv.length + encrypted.length];
-            System.arraycopy(iv, 0, payload, 0, iv.length);
-            System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
-            return Base64.getEncoder().encodeToString(payload);
+            return Base64.getEncoder().encodeToString(
+                    sealGcm(key, data.getBytes(StandardCharsets.UTF_8), NO_ASSOCIATED_DATA, SECURE_RANDOM));
         } catch (GeneralSecurityException ex) {
             throw new SecurityException("Failed to encrypt. " + ex.getMessage(), ex);
         }
@@ -81,14 +77,37 @@ public class EncryptionUtils {
 
     public static String decryptGcm(@NonNull String encryptedData) {
         try {
-            byte[] payload = Base64.getDecoder().decode(encryptedData);
-            Cipher cipher = Cipher.getInstance(GCM_ALGO);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, payload, 0, GCM_IV_LENGTH));
-            byte[] decrypted = cipher.doFinal(payload, GCM_IV_LENGTH, payload.length - GCM_IV_LENGTH);
+            byte[] decrypted = openGcm(key, Base64.getDecoder().decode(encryptedData), NO_ASSOCIATED_DATA);
             return new String(decrypted, StandardCharsets.UTF_8);
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
             throw new SecurityException("Failed to decrypt. " + ex.getMessage(), ex);
         }
+    }
+
+    public static SecretKey aesKey(@NonNull byte[] keyBytes) {
+        return new SecretKeySpec(keyBytes, ALGO);
+    }
+
+    /**
+     * AES-GCM with a fresh random IV, returning IV || ciphertext || tag. The associated data is authenticated, not
+     * encrypted, so the value only opens with the same associated data.
+     */
+    public static byte[] sealGcm(@NonNull Key gcmKey, @NonNull byte[] plaintext, @NonNull byte[] associatedData,
+            @NonNull SecureRandom random) throws GeneralSecurityException {
+        byte[] iv = new byte[GCM_IV_LENGTH];
+        random.nextBytes(iv);
+        Cipher cipher = Cipher.getInstance(GCM_ALGO);
+        cipher.init(Cipher.ENCRYPT_MODE, gcmKey, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        cipher.updateAAD(associatedData);
+        return Bytes.concat(iv, cipher.doFinal(plaintext));
+    }
+
+    public static byte[] openGcm(@NonNull Key gcmKey, @NonNull byte[] payload, @NonNull byte[] associatedData)
+            throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance(GCM_ALGO);
+        cipher.init(Cipher.DECRYPT_MODE, gcmKey, new GCMParameterSpec(GCM_TAG_BITS, payload, 0, GCM_IV_LENGTH));
+        cipher.updateAAD(associatedData);
+        return cipher.doFinal(payload, GCM_IV_LENGTH, payload.length - GCM_IV_LENGTH);
     }
 
     public static String maskApiKey(@NonNull String apiKey) {

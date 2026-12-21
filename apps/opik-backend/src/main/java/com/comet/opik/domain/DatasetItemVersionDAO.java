@@ -71,7 +71,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToFlux;
-import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToMono;
 import static com.comet.opik.domain.DatasetItemResultMapper.serializeEvaluators;
 import static com.comet.opik.domain.DatasetItemResultMapper.serializeExecutionPolicy;
 import static com.comet.opik.infrastructure.FilterUtils.getLogComment;
@@ -118,17 +117,17 @@ public interface DatasetItemVersionDAO {
     Flux<DatasetItemIdAndHash> getItemIdsAndHashes(UUID datasetId, UUID versionId);
 
     /**
-     * Counts how many of {@code itemIds} already exist in the given version.
+     * Finds the row id that each of {@code itemIds} already has in the given version.
      * <p>
-     * Bounded alternative to {@link #getItemIdsAndHashes(UUID, UUID)} for the insert path, which only needs
-     * to classify an incoming batch as new vs. updated and does not need the hashes. Rows read scale with
-     * the batch size instead of the version size.
+     * Bounded alternative to {@link #getItemIdsAndHashes(UUID, UUID)} for the insert path, which classifies an
+     * incoming batch as new vs. updated and rewrites an updated item on its existing row, so the version keeps
+     * one row per item. Rows read scale with the batch size instead of the version size.
      *
-     * @param itemIds the stable ids to look up; should be deduplicated by the caller. Null or empty
-     *                yields {@code 0} without querying.
-     * @return the number of distinct {@code itemIds} present in the version
+     * @param itemIds the stable ids to look up. Null or empty yields an empty result without querying.
+     * @return one entry per {@code itemIds} present in the version; when an item has several rows, the highest
+     *         row id, the one the copy into the next version, the batch update and the item edit keep
      */
-    Mono<Long> countExistingItemIds(UUID datasetId, UUID versionId, Set<UUID> itemIds);
+    Flux<DatasetItemRowId> findExistingRowIds(UUID datasetId, UUID versionId, Set<UUID> itemIds);
 
     /**
      * Copies items from a source version to a new target version directly within dataset_item_versions.
@@ -430,7 +429,9 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
             """;
 
     /**
-     * Counts how many of the given stable ids already exist in a version.
+     * Returns the highest row id of each of the given stable ids in a version. The highest one, because it is the
+     * row that the copy into the next version ({@code COPY_VERSION_ITEMS}), the batch update
+     * ({@code BATCH_UPDATE_ITEMS}) and the item edit ({@code EDIT_ITEM_VIA_SELECT_INSERT}) keep.
      * <p>
      * The first three predicates are a prefix of the table's ordering key
      * {@code (workspace_id, dataset_id, dataset_version_id, id)}, narrowing to the version's granules;
@@ -438,13 +439,14 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
      * minmax skip indexes added in migration {@code 000074}. This keeps rows read bounded by the
      * incoming batch rather than by the size of the version being written to.
      */
-    private static final String COUNT_EXISTING_ITEM_IDS = """
-            SELECT count(DISTINCT dataset_item_id) AS count
+    private static final String FIND_EXISTING_ROW_IDS = """
+            SELECT dataset_item_id, max(id) AS id
             FROM dataset_item_versions
             WHERE workspace_id = :workspace_id
-            AND dataset_id = :datasetId
-            AND dataset_version_id = :versionId
-            AND dataset_item_id IN :itemIds
+            AND dataset_id = :dataset_id
+            AND dataset_version_id = :version_id
+            AND dataset_item_id IN :item_ids
+            GROUP BY dataset_item_id
             """;
 
     /**
@@ -4210,31 +4212,26 @@ class DatasetItemVersionDAOImpl implements DatasetItemVersionDAO {
 
     @Override
     @WithSpan
-    public Mono<Long> countExistingItemIds(@NonNull UUID datasetId, @NonNull UUID versionId,
+    public Flux<DatasetItemRowId> findExistingRowIds(@NonNull UUID datasetId, @NonNull UUID versionId,
             Set<UUID> itemIds) {
         if (CollectionUtils.isEmpty(itemIds)) {
-            return Mono.just(0L);
+            return Flux.empty();
         }
 
-        log.debug("Counting existing item IDs among '{}' for dataset '{}', version '{}'", itemIds.size(), datasetId,
-                versionId);
+        return asyncTemplate.stream(connection -> {
+            var statement = connection.createStatement(FIND_EXISTING_ROW_IDS)
+                    .bind("dataset_id", datasetId)
+                    .bind("version_id", versionId)
+                    .bind("item_ids", itemIds.stream().map(UUID::toString).toArray(String[]::new));
 
-        return asyncTemplate.nonTransaction(connection -> {
-            var statement = connection.createStatement(COUNT_EXISTING_ITEM_IDS)
-                    .bind("datasetId", datasetId)
-                    .bind("versionId", versionId)
-                    .bind("itemIds", itemIds.stream().map(UUID::toString).toArray(String[]::new));
+            Segment segment = startSegment(DATASET_ITEM_VERSIONS, CLICKHOUSE, "find_existing_row_ids");
 
-            Segment segment = startSegment(DATASET_ITEM_VERSIONS, CLICKHOUSE, "count_existing_item_ids");
-
-            return makeMonoContextAware(bindWorkspaceIdToMono(statement))
-                    .flatMapMany(result -> result.map((row, metadata) -> row.get("count", Long.class)))
-                    .next()
-                    .defaultIfEmpty(0L)
-                    .doOnSuccess(count -> log.debug(
-                            "Found existing items for version '{}' among '{}' incoming ids: '{}'", versionId,
-                            itemIds.size(), count))
-                    .doFinally(signalType -> endSegment(segment));
+            return makeFluxContextAware(bindWorkspaceIdToFlux(statement))
+                    .doFinally(signalType -> endSegment(segment))
+                    .flatMap(result -> result.map((row, metadata) -> DatasetItemRowId.builder()
+                            .datasetItemId(UUID.fromString(row.get("dataset_item_id", String.class)))
+                            .rowId(UUID.fromString(row.get("id", String.class)))
+                            .build()));
         });
     }
 

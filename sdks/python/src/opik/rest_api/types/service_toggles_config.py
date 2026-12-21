@@ -50,6 +50,7 @@ class ServiceTogglesConfig(UniversalBaseModel):
     agent_insights_guidance_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="agentInsightsGuidanceEnabled")
     ]
+    evaluation_starters_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="evaluationStartersEnabled")]
     project_homepage_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="projectHomepageEnabled")]
     annotation_queue_automation_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="annotationQueueAutomationEnabled")

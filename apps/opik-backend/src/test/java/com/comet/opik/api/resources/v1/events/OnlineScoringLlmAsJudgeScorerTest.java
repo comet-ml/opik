@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
@@ -215,6 +216,7 @@ class OnlineScoringLlmAsJudgeScorerTest {
         scorer = new OnlineScoringLlmAsJudgeScorer(
                 onlineScoringConfig,
                 serviceTogglesConfig,
+                TestConfigUtils.loadConfigTest().getTemplates(),
                 redissonClient,
                 feedbackScoreService,
                 aiProxyService,

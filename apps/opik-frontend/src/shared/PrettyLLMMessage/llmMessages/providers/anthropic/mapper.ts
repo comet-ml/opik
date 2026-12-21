@@ -17,6 +17,7 @@ import {
   systemAndMessagesInput,
   textBlock,
   thinkingBlock,
+  redactedThinkingBlock,
   tokenUsage,
   toMessages,
   withFinishReason,
@@ -53,6 +54,7 @@ const mapBlock = (
   if (block.type === "thinking" && isString(block.thinking)) {
     return thinkingBlock(block.thinking);
   }
+  if (block.type === "redacted_thinking") return redactedThinkingBlock();
   const imageUrl =
     block.type === "image" ? imageUrlOf(block.source) : undefined;
   if (imageUrl) return mediaBlock("image", imageUrl, `Image ${index + 1}`);

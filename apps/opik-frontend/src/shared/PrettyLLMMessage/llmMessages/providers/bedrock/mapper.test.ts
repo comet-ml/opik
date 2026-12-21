@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { mapBedrockMessages } from "./mapper";
-import { thinkingBlock } from "../blocks";
+import { redactedThinkingBlock, thinkingBlock } from "../blocks";
 
 describe("mapBedrockMessages", () => {
   describe("Input formats", () => {
@@ -121,6 +121,26 @@ describe("mapBedrockMessages", () => {
       expect(result.messages[1].blocks[0]).toEqual(
         thinkingBlock("The user sent a report."),
       );
+    });
+  });
+
+  describe("Redacted reasoning", () => {
+    it("should map redacted reasoning to a redacted thinking block", () => {
+      const data = {
+        messages: [
+          { role: "user", content: [{ text: "Hi" }] },
+          {
+            role: "assistant",
+            content: [
+              { reasoningContent: { redactedContent: "ZW5jcnlwdGVk" } },
+              { text: "Hello" },
+            ],
+          },
+        ],
+      };
+      const result = mapBedrockMessages(data, { fieldType: "input" });
+
+      expect(result.messages[1].blocks[0]).toEqual(redactedThinkingBlock());
     });
   });
 
