@@ -142,7 +142,8 @@ class OnlineScorePublisherTest {
         @ParameterizedTest(name = "python: {0} thread ids -> {0} entries, one id each")
         @ValueSource(ints = {1, 2, 5})
         void shouldPublishOnePythonEntryPerThreadId(int threadCount) {
-            serviceTogglesConfig.setTraceThreadPythonEvaluatorEnabled(true);
+            serviceTogglesConfig.setPythonEvaluatorEnabled(true);
+            serviceTogglesConfig.setPythonEvaluatorUsers(Set.of("*"));
             var config = createConfig(AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON);
             var publisher = createPublisher(config);
             var threadIds = threadIds(threadCount);

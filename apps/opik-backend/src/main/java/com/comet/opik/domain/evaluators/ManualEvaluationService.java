@@ -260,8 +260,9 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     // Enqueue Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(pythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                                    log.warn("Span-level Python evaluator is disabled, skipping rule '{}'",
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    log.warn(
+                                            "Python evaluator is not allowed for the rule's author, skipping rule '{}'",
                                             rule.getId());
                                     return Mono.<Void>empty();
                                 }
@@ -273,6 +274,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span-level Python messages for rule '{}'", messages.size(),
@@ -350,8 +352,10 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     // Enqueue Span Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(spanPythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                                    log.warn("Span Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    log.warn(
+                                            "Python evaluator is not allowed for the rule's author, skipping rule '{}'",
+                                            rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()
@@ -362,6 +366,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span Python messages for rule '{}'", messages.size(),

@@ -90,6 +90,7 @@ public class OnlineScoringEngine {
     private static final String UNRESOLVED_ARGUMENTS_LOG = "None of the metric's declared arguments resolved,"
             + " so there is no data to evaluate. Check the declared paths against the input, output and"
             + " metadata present on the entity. {} '{}', rule '{}', unresolved arguments: {}";
+    private static final String PYTHON_EVALUATOR_NOT_ALLOWED_LOG = "Rule not run: Python evaluators are not enabled for the user who last edited it";
 
     private static final Map<String, Boolean> PASS_FAIL_SCORES = Map.of(
             "pass", true, "passed", true, "fail", false, "failed", false);
@@ -1538,6 +1539,21 @@ public class OnlineScoringEngine {
 
     // Paths and names are rule configuration the user controls, so they are sanitized like judge-supplied
     // text: a newline must not forge an entry in the persisted log, nor one rule decide how much it carries.
+    /**
+     * A Python rule runs only while the user who last edited its code is allowed Python evaluators. The message is
+     * acked and dropped, since running it later would need that user allowed again, and the rule's logs say why.
+     */
+    public static void logPythonEvaluatorNotAllowed(
+            @NonNull Logger userFacingLogger,
+            @NonNull Logger internalLogger,
+            @NonNull Map<String, String> mdc,
+            @NonNull UUID ruleId) {
+        internalLogger.warn("Python evaluator is not allowed for the rule's author, skipping ruleId '{}'", ruleId);
+        try (var logContext = LogContextAware.wrapWithMdc(mdc)) {
+            userFacingLogger.warn(PYTHON_EVALUATOR_NOT_ALLOWED_LOG);
+        }
+    }
+
     public static void logUnresolvedEvaluatorArguments(
             @NonNull Logger userFacingLogger,
             @NonNull Logger internalLogger,

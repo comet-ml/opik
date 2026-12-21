@@ -108,7 +108,7 @@ public class OnlineScoringSpanSampler {
                 evaluators.addAll(ruleEvaluatorService.findAll(
                         projectId, spansBatch.workspaceId(), AutomationRuleEvaluatorType.SPAN_LLM_AS_JUDGE));
             }
-            if (serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
+            if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
                 evaluators.addAll(ruleEvaluatorService.findAll(
                         projectId, spansBatch.workspaceId(),
                         AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON));
@@ -152,11 +152,9 @@ public class OnlineScoringSpanSampler {
                     case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython rule ->
                         logUnsupportedEvaluatorType(rule);
                     case AutomationRuleEvaluatorSpanUserDefinedMetricPython rule -> {
-                        // Toggle is already checked before fetching evaluators, so this should not happen
-                        // but keeping as a safety check
-                        if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                            log.warn(
-                                    "Span Python evaluator is disabled. This should not happen as evaluators are filtered before fetching.");
+                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                            log.warn("Python evaluator is not allowed for the rule's author, skipping rule '{}'",
+                                    rule.getId());
                             return;
                         }
                         var samples = scorableSpans.stream()
@@ -244,6 +242,7 @@ public class OnlineScoringSpanSampler {
                 .workspaceId(spansBatch.workspaceId())
                 .userName(spansBatch.userName())
                 .workspaceName(spansBatch.workspaceName())
+                .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
 

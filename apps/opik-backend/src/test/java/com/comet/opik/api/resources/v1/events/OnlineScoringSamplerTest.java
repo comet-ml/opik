@@ -131,9 +131,9 @@ class OnlineScoringSamplerTest {
 
         @Test
         void processesPythonEvaluatorWhenToggleEnabled() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var trace = createTrace(Source.SDK);
             var evaluator = createPythonEvaluator(1.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             whenFindAllPythonEvaluators(evaluator);
 
             onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
@@ -144,9 +144,9 @@ class OnlineScoringSamplerTest {
 
         @Test
         void skipsPythonEvaluatorWhenToggleDisabled() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             var trace = createTrace(Source.SDK);
             var evaluator = createPythonEvaluator(1.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
             whenFindAllPythonEvaluators(evaluator);
 
             onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
@@ -284,8 +284,8 @@ class OnlineScoringSamplerTest {
 
         @Test
         void scoresPickedPythonRuleOnExperimentTracesWhenToggleIsEnabled() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var evaluator = createPythonEvaluator(0.0f, EvalTriggerScope.PRODUCTION);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             var trace = createTrace(Source.EXPERIMENT).toBuilder()
                     .metadata(metadataWithRuleIds(evaluator.getId()))
                     .build();
@@ -299,8 +299,8 @@ class OnlineScoringSamplerTest {
 
         @Test
         void skipsPickedPythonRuleOnExperimentTracesWhenToggleIsDisabled() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             var evaluator = createPythonEvaluator(0.0f, EvalTriggerScope.PRODUCTION);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
             var trace = createTrace(Source.EXPERIMENT).toBuilder()
                     .metadata(metadataWithRuleIds(evaluator.getId()))
                     .build();
@@ -531,9 +531,9 @@ class OnlineScoringSamplerTest {
 
         @Test
         void doesNotEnqueuePythonEvaluatorWhenSamplingRateIsZero() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var trace = createTrace(Source.SDK);
             var evaluator = createPythonEvaluator(0.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             whenFindAllPythonEvaluators(evaluator);
 
             onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
@@ -597,9 +597,9 @@ class OnlineScoringSamplerTest {
 
         @Test
         void scoresExperimentTracesWhenSamplingRateIsZeroForPythonEvaluator() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var trace = createTrace(Source.EXPERIMENT);
             var evaluator = createPythonEvaluator(0.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             whenFindAllPythonEvaluators(evaluator);
 
             onlineScoringSampler.onTracesCreated(new TracesCreated(List.of(trace), workspaceId, userName));
@@ -764,9 +764,9 @@ class OnlineScoringSamplerTest {
 
         @Test
         void noLookupForPythonMetricMessages() {
-            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var trace = createTrace(Source.SDK);
             var evaluator = createPythonEvaluator(1.0f);
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             whenFindAllPythonEvaluators(evaluator);
 
             onlineScoringSampler.onTracesCreated(tracesCreated(trace));
@@ -1085,6 +1085,7 @@ class OnlineScoringSamplerTest {
                 .code(evaluator.getCode())
                 .workspaceId(workspaceId)
                 .userName(userName)
+                .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
 

@@ -18,7 +18,10 @@ public record TraceToScoreUserDefinedMetricPython(
         @NotNull AutomationRuleEvaluatorUserDefinedMetricPython.UserDefinedMetricPythonCode code,
         @NotNull String workspaceId,
         @NotNull String userName,
-        @Nullable String workspaceName) implements RedisSubscriberMessage {
+        @Nullable String workspaceName,
+        // The user who last edited the rule's code, checked before the code runs. Null in a message queued by an
+        // earlier build.
+        @Nullable String ruleLastUpdatedBy) implements RedisSubscriberMessage {
 
     @Override
     public RedisSubscriberMessage withWorkspaceName(String workspaceName) {

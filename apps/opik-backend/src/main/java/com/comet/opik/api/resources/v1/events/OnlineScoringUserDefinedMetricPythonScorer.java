@@ -85,6 +85,11 @@ public class OnlineScoringUserDefinedMetricPythonScorer
                 UserLog.TRACE_ID, trace.id().toString(),
                 UserLog.RULE_ID, message.ruleId().toString());
 
+        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
+            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
+            return Mono.empty();
+        }
+
         // Opt-in fetch: only call out to the span service when the user's metric actually
         // declared a `spans` argument. Most trace-level Python metrics use just
         // input/output/metadata and don't need spans — skipping the fetch for them avoids a

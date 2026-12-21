@@ -121,7 +121,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldSkipSamplingWhenToggleDisabled() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(false);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan();
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -141,7 +141,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldSkipPythonEvaluatorsWhenToggleDisabled() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan();
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -174,7 +174,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldProcessSamplingWhenToggleEnabled(Source source) {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             Span span = createTestSpan(projectId, source);
             SpansCreated event = new SpansCreated(List.of(span), workspaceId, userName);
 
@@ -404,11 +404,12 @@ class OnlineScoringSpanSamplerTest {
         @Test
         @DisplayName("Should respect sampling rate for python evaluators")
         void shouldRespectSamplingRateForPythonEvaluators() {
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(true);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             var span = createTestSpan();
             var event = new SpansCreated(List.of(span), workspaceId, userName);
 
             var evaluator = newPythonEvaluator();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(true);
             when(ruleEvaluatorService
                     .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
                             projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
@@ -417,6 +418,25 @@ class OnlineScoringSpanSamplerTest {
             sampler.onSpansCreated(event);
 
             // With rate 0.0, messages list is empty -> enqueueMessage must NOT be called
+            verifyNoInteractions(onlineScorePublisher);
+        }
+
+        @Test
+        @DisplayName("Should skip a python evaluator whose author is not allowed python evaluators")
+        void shouldSkipPythonEvaluatorWhenAuthorNotAllowed() {
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
+            var span = createTestSpan();
+            var event = new SpansCreated(List.of(span), workspaceId, userName);
+
+            var evaluator = newPythonEvaluator().toBuilder().samplingRate(1.0f).build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())).thenReturn(false);
+            when(ruleEvaluatorService
+                    .<SpanUserDefinedMetricPythonCode, SpanFilter, AutomationRuleEvaluatorSpanUserDefinedMetricPython>findAll(
+                            projectId, workspaceId, AutomationRuleEvaluatorType.SPAN_USER_DEFINED_METRIC_PYTHON))
+                    .thenReturn(List.of(evaluator));
+
+            sampler.onSpansCreated(event);
+
             verifyNoInteractions(onlineScorePublisher);
         }
     }
@@ -430,7 +450,7 @@ class OnlineScoringSpanSamplerTest {
         void shouldProcessSpansFromMultipleProjectsSeparately() {
             // Given
             when(serviceTogglesConfig.isSpanLlmAsJudgeEnabled()).thenReturn(true);
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
             UUID projectId2 = UUID.randomUUID();
 
             Span span1 = createTestSpan(projectId, null);

@@ -103,6 +103,7 @@ class OnlineScoringUserDefinedMetricPythonScorerTest {
     private UUID ruleId;
     private String workspaceId;
     private String userName;
+    private String ruleAuthor;
     private String ruleName;
 
     @BeforeEach
@@ -151,6 +152,8 @@ class OnlineScoringUserDefinedMetricPythonScorerTest {
         ruleId = UUID.randomUUID();
         workspaceId = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
         userName = "user-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        ruleAuthor = "author-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        lenient().when(serviceTogglesConfig.isPythonEvaluatorAllowed(ruleAuthor)).thenReturn(true);
         ruleName = "rule-" + RandomStringUtils.secure().nextAlphanumeric(32);
     }
 
@@ -186,6 +189,18 @@ class OnlineScoringUserDefinedMetricPythonScorerTest {
 
     @Nested
     class ScoringTests {
+
+        @Test
+        void skipsScoringWhenRuleAuthorIsNotAllowed() {
+            var message = sampleMessage().toBuilder()
+                    .ruleLastUpdatedBy("author-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())).thenReturn(false);
+
+            scorer.score(message).block();
+
+            verifyNoInteractions(pythonEvaluatorService, feedbackScoreService);
+        }
 
         @Test
         void scoresTraceAndPersistsScores() {
@@ -559,6 +574,7 @@ class OnlineScoringUserDefinedMetricPythonScorerTest {
                         arguments))
                 .workspaceId(workspaceId)
                 .userName(userName)
+                .ruleLastUpdatedBy(ruleAuthor)
                 .build();
     }
 

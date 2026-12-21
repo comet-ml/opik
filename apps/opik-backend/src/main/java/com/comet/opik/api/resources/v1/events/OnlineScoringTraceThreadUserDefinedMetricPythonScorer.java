@@ -91,7 +91,7 @@ public class OnlineScoringTraceThreadUserDefinedMetricPythonScorer
 
     @Override
     public void start() {
-        if (serviceTogglesConfig.isTraceThreadPythonEvaluatorEnabled()) {
+        if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
             super.start();
         } else {
             log.warn("Online Scoring Python evaluator consumer won't start as it is disabled.");
@@ -103,6 +103,15 @@ public class OnlineScoringTraceThreadUserDefinedMetricPythonScorer
 
         log.info("Message received with projectId '{}', ruleId '{}' for workspace '{}'",
                 message.projectId(), message.ruleId(), message.workspaceId());
+
+        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
+            var mdc = Map.of(
+                    UserLog.MARKER, UserLog.AUTOMATION_RULE_EVALUATOR.name(),
+                    UserLog.WORKSPACE_ID, message.workspaceId(),
+                    UserLog.RULE_ID, message.ruleId().toString());
+            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
+            return Mono.empty();
+        }
 
         return Flux.fromIterable(message.threadIds())
                 // Score each thread id independently: a single thread's failure must not stop scoring the

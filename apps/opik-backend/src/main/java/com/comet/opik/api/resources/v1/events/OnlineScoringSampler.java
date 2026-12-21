@@ -272,7 +272,7 @@ public class OnlineScoringSampler {
                         }
                     }
                     case USER_DEFINED_METRIC_PYTHON -> {
-                        if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                        if (serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())) {
                             var messages = samples
                                     .map(trace -> toScoreUserDefinedMetricPython(workspaceId, userName, workspaceName,
                                             (AutomationRuleEvaluatorUserDefinedMetricPython) evaluator, trace))
@@ -286,8 +286,8 @@ public class OnlineScoringSampler {
                                         workspaceName);
                             }
                         } else {
-                            log.warn("Python evaluator is disabled. Skipping sampling for evaluator type '{}'",
-                                    evaluator.getType());
+                            log.warn("Python evaluator is not allowed for the rule's author, skipping rule '{}'",
+                                    evaluator.getId());
                         }
                     }
                     default -> log.warn("No process defined for evaluator type '{}'", evaluator.getType());
@@ -442,6 +442,7 @@ public class OnlineScoringSampler {
                 .workspaceId(workspaceId)
                 .userName(userName)
                 .workspaceName(workspaceName)
+                .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
 

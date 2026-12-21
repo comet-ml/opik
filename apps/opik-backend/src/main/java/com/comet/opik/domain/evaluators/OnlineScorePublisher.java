@@ -208,16 +208,17 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                             .toList(),
                     rule.getType(), organizationId);
             case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython definedMetricPython -> {
-                if (serviceTogglesConfig.isTraceThreadPythonEvaluatorEnabled()) {
+                if (serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
                     yield enqueueMessage(
                             threadIds.stream()
                                     .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
-                                            workspaceId, userName, definedMetricPython.getCode()))
+                                            workspaceId, userName, rule.getLastUpdatedBy(),
+                                            definedMetricPython.getCode()))
                                     .toList(),
                             rule.getType(), organizationId);
                 }
-                log.warn("Trace Thread online scoring python evaluator is disabled, skipping enqueueing "
-                        + "for ruleId: '{}'", rule.getId());
+                log.warn("Python evaluator is not allowed for the rule's author, skipping enqueueing for ruleId '{}'",
+                        rule.getId());
                 yield Mono.<Void>empty();
             }
             default -> Mono.<Void>error(new IllegalStateException("Unknown rule evaluator type: " + rule));
@@ -242,13 +243,15 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
 
     /** @see #toLlmAsJudgeMessage on why {@code threadIds} stays a list. */
     private TraceThreadToScoreUserDefinedMetricPython toDefinedMetricPython(String threadId, UUID ruleId,
-            UUID projectId, String workspaceId, String userName, TraceThreadUserDefinedMetricPythonCode code) {
+            UUID projectId, String workspaceId, String userName, String ruleLastUpdatedBy,
+            TraceThreadUserDefinedMetricPythonCode code) {
         return TraceThreadToScoreUserDefinedMetricPython.builder()
                 .threadIds(List.of(threadId))
                 .ruleId(ruleId)
                 .projectId(projectId)
                 .workspaceId(workspaceId)
                 .userName(userName)
+                .ruleLastUpdatedBy(ruleLastUpdatedBy)
                 .code(code)
                 .build();
     }
