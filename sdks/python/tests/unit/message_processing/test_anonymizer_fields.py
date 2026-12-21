@@ -15,7 +15,9 @@ from opik.message_processing import (
     streamer_constructors,
 )
 from opik.message_processing.replay import message_serialization
+from opik.message_processing.preprocessing import constants
 from opik.message_processing.processors import (
+    attachments_extraction_processor,
     message_processors,
     online_message_processor,
 )
@@ -129,14 +131,14 @@ def test_track__whole_field_anonymizer_and_function_raises__span_and_trace_kept(
         }
 
 
-def _update_span_message(error_info):
+def _update_span_message(error_info, input=None):
     return messages.UpdateSpanMessage(
         span_id="span-id",
         parent_span_id=None,
         trace_id="trace-id",
         project_name="project",
         end_time=datetime.datetime.now(),
-        input=None,
+        input=input,
         output=None,
         metadata=None,
         tags=None,
@@ -149,12 +151,12 @@ def _update_span_message(error_info):
     )
 
 
-def _update_trace_message(error_info):
+def _update_trace_message(error_info, input=None):
     return messages.UpdateTraceMessage(
         trace_id="trace-id",
         project_name="project",
         end_time=datetime.datetime.now(),
-        input=None,
+        input=input,
         output=None,
         metadata=None,
         tags=None,
@@ -296,14 +298,97 @@ def test_track__input_with_large_base64__anonymizers_applied_once_and_attachment
     assert len(_uploaded_attachments(emulator)) == 2
 
 
-def test_message_serialization__data_anonymized_survives_replay_round_trip():
+def test_message_serialization__anonymized_survives_replay_round_trip():
     message = _update_span_message(error_info=None)
-    message.data_anonymized = True
+    message.anonymized = True
 
     restored = message_serialization.deserialize_message(
         messages.UpdateSpanMessage,
         message_serialization.serialize_message(message),
     )
 
-    assert restored.data_anonymized is True
-    assert "data_anonymized" not in restored.as_payload_dict()
+    assert restored.anonymized is True
+    assert "anonymized" not in restored.as_payload_dict()
+
+
+def _extract_attachments(message: messages.BaseMessage) -> messages.BaseMessage:
+    processor = attachments_extraction_processor.AttachmentsExtractionProcessor(
+        min_attachment_size=_ATTACHMENT_MIN_SIZE,
+        messages_streamer=mock.Mock(),
+        url_override="http://localhost",
+    )
+    processor.process(messages.AttachmentSupportingMessage(message))
+    return message
+
+
+def test_attachment_extraction__message_replayed__anonymizers_applied_once():
+    message = _update_span_message(
+        error_info={"exception_type": "E", "message": "note", "traceback": "t"},
+        input={"note": "note", "document": _large_base64_pdf()},
+    )
+
+    opik.hooks.add_anonymizer(_SuffixAnonymizer())
+    try:
+        _extract_attachments(message)
+        replayed = message_serialization.deserialize_message(
+            messages.UpdateSpanMessage,
+            message_serialization.serialize_message(message),
+        )
+        assert not hasattr(replayed, constants.MARKER_ATTRIBUTE_NAME)
+        _extract_attachments(replayed)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert replayed.input["note"] == "note*"
+    assert replayed.error_info["message"] == "note*"
+
+
+@pytest.mark.parametrize("make_message", [_update_span_message, _update_trace_message])
+def test_message_processor__no_server_connection__message_stored_anonymized(
+    make_message, email_anonymizer
+):
+    replay_manager = mock.Mock()
+    replay_manager.has_server_connection = False
+    processor = online_message_processor.OpikMessageProcessor(
+        rest_client=mock.Mock(),
+        file_upload_manager=mock.Mock(),
+        fallback_replay_manager=replay_manager,
+        unauthorized_message_types_registry=mock.Mock(),
+        data_loss_tracker=mock.Mock(),
+    )
+    message = make_message(
+        error_info={"exception_type": "E", "message": EMAIL, "traceback": EMAIL},
+        input={"question": EMAIL},
+    )
+
+    processor.process(message)
+
+    stored = replay_manager.register_message.call_args.args[0]
+    stored_json = message_serialization.serialize_message(stored)
+    assert EMAIL not in stored_json
+    assert stored.input == {"question": "[EMAIL]"}
+
+
+def test_message_processor__update_span__anonymizers_applied_once():
+    rest_client = mock.Mock()
+    processor = online_message_processor.OpikMessageProcessor(
+        rest_client=rest_client,
+        file_upload_manager=mock.Mock(),
+        fallback_replay_manager=mock.Mock(),
+        unauthorized_message_types_registry=mock.Mock(),
+        data_loss_tracker=mock.Mock(),
+    )
+    message = _update_span_message(
+        error_info={"exception_type": "E", "message": "note", "traceback": "t"},
+        input={"note": "note"},
+    )
+
+    opik.hooks.add_anonymizer(_SuffixAnonymizer())
+    try:
+        processor.process(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    sent = rest_client.spans.update_span.call_args.kwargs
+    assert sent["input"] == {"note": "note*"}
+    assert sent["error_info"]["message"] == "note*"

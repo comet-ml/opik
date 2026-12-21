@@ -1,7 +1,6 @@
 import logging
-from typing import Optional, NamedTuple, List, Literal, Union, cast
+from typing import Optional, NamedTuple, List, Literal, cast
 
-import opik.hooks
 from opik.api_objects.attachment import (
     attachments_extractor,
     attachment_context,
@@ -89,14 +88,11 @@ class AttachmentsExtractionProcessor(message_processors.BaseMessageProcessor):
             )
             return
 
-        if opik.hooks.has_anonymizers():
-            # Anonymize before extracting, so that what anonymizers remove or
-            # replace is never uploaded as an attachment.
-            _anonymize_data_fields(
-                cast(_DataMessage, original),
-                self.attachment_attributes,
-                entity_details.entity_type,
-            )
+        # Anonymize before extracting, so that what anonymizers remove or
+        # replace is never uploaded as an attachment.
+        encoder_helpers.anonymize_message_in_place(
+            cast(messages.AnonymizableMessage, original)
+        )
 
         attachments = []
 
@@ -154,29 +150,3 @@ def entity_type_from_attachment_message(
         )
     else:
         return None
-
-
-_DataMessage = Union[
-    messages.CreateSpanMessage,
-    messages.UpdateSpanMessage,
-    messages.CreateTraceMessage,
-    messages.UpdateTraceMessage,
-]
-
-
-def _anonymize_data_fields(
-    message: _DataMessage,
-    field_names: List[str],
-    entity_type: Literal["span", "trace"],
-) -> None:
-    data = {
-        name: getattr(message, name)
-        for name in field_names
-        if getattr(message, name) is not None
-    }
-    anonymized = encoder_helpers.encode_and_anonymize(
-        data, fields_to_anonymize=set(data), object_type=entity_type
-    )
-    for name, value in anonymized.items():
-        setattr(message, name, value)
-    message.data_anonymized = True

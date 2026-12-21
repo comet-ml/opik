@@ -136,6 +136,10 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
             should_unregister_message = False
 
         try:
+            if isinstance(message, _ANONYMIZABLE_MESSAGE_TYPES):
+                # before the message is stored for replay, which keeps it on disk
+                encoder_helpers.anonymize_message_in_place(message)
+
             if should_register_message:
                 # handle replayable messages
                 if self._replay_manager.has_server_connection:
@@ -609,6 +613,14 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
             )
             return True
         return False
+
+
+_ANONYMIZABLE_MESSAGE_TYPES = (
+    messages.CreateSpanMessage,
+    messages.UpdateSpanMessage,
+    messages.CreateTraceMessage,
+    messages.UpdateTraceMessage,
+)
 
 
 def _generate_error_tracking_extra(

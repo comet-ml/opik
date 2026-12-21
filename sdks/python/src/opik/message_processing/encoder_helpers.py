@@ -2,6 +2,7 @@ from typing import Dict, Any, Set, List, Literal
 
 import opik.hooks
 
+from . import messages
 from .. import jsonable_encoder
 from ..anonymizer import anonymizer
 
@@ -106,3 +107,27 @@ def _anonymize_error_info(
                 value, field_name=f"error_info.{key}", object_type=object_type
             )
         error_info[key] = value if isinstance(value, str) else str(value)
+
+
+def anonymize_message_in_place(message: messages.AnonymizableMessage) -> None:
+    """Run the registered anonymizers over the message's fields once, so that
+    what is extracted as attachments or stored for replay is already anonymized."""
+    if message.anonymized or not opik.hooks.has_anonymizers():
+        return
+
+    object_type: Literal["span", "trace"] = (
+        "span"
+        if isinstance(message, (messages.CreateSpanMessage, messages.UpdateSpanMessage))
+        else "trace"
+    )
+    fields = {
+        name: getattr(message, name)
+        for name in message.fields_to_anonymize()
+        if getattr(message, name) is not None
+    }
+    anonymized_fields = encode_and_anonymize(
+        fields, fields_to_anonymize=set(fields), object_type=object_type
+    )
+    for name, value in anonymized_fields.items():
+        setattr(message, name, value)
+    message.anonymized = True
