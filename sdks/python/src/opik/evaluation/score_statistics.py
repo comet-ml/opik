@@ -56,7 +56,14 @@ def t_quantile_975(degrees_of_freedom: int) -> float:
 
     Exact to 4 decimals up to 30 degrees of freedom; beyond that the
     Cornish-Fisher expansion, within 0.005% of the exact value.
+
+    Raises:
+        ValueError: if ``degrees_of_freedom`` is less than 1.
     """
+    if degrees_of_freedom < 1:
+        raise ValueError(
+            f"degrees_of_freedom must be at least 1, got {degrees_of_freedom}"
+        )
     if degrees_of_freedom <= len(_T_975):
         return _T_975[degrees_of_freedom - 1]
     z, df = _Z_975, degrees_of_freedom

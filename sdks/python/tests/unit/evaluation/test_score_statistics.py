@@ -480,6 +480,14 @@ def test_t_quantile_975__known_degrees_of_freedom__matches_scipy(
     )
 
 
+@pytest.mark.parametrize("degrees_of_freedom", [0, -1])
+def test_t_quantile_975__degrees_of_freedom_below_one__raises_value_error(
+    degrees_of_freedom,
+):
+    with pytest.raises(ValueError, match="at least 1"):
+        score_statistics.t_quantile_975(degrees_of_freedom)
+
+
 def test_display_evaluation_scores_statistics__ci_present__table_shows_ci(
     monkeypatch: pytest.MonkeyPatch,
 ):

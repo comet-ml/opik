@@ -616,7 +616,7 @@ You can create aggregated statistics for each metric by calling its `aggregate_e
 Aggregated statistics can help analyze evaluation results and are useful for comparing the
 performance of different models or different versions of the same model, for example.
 
-Each statistic also has `ci_low` and `ci_high`, a 95% confidence interval for the mean (`None` with fewer than 2 dataset items). It treats each dataset item, not each trial, as one observation: with `trial_count` above 1, the trials of one item share its difficulty, so counting them as independent scores would give an interval that is too narrow.
+Each statistic also has `ci_low` and `ci_high`, a 95% confidence interval for the mean (`None` with fewer than 2 dataset items). It treats each dataset item, not each trial, as one observation: with `trial_count` above 1, the trials of one item share its difficulty, so counting them as independent scores would give an interval that is too narrow. The interval is centered on the reported mean, which counts every trial equally: if some trials fail and items keep different numbers of scores, items with more scores weigh more, so a shift between runs with different failure rates can come from that reweighting rather than from the scores.
 
 ### Computing experiment-level metrics
 
