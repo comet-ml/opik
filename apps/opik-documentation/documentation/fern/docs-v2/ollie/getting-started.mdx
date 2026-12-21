@@ -1,0 +1,147 @@
+---
+headline: Get started with Ollie
+og:description: Turn Ollie on, ask your first question, connect your code, and
+  build your first custom widget, annotation view, and diagnostic.
+og:site_name: Opik Documentation
+og:title: Get started with Ollie - Opik
+title: Get started with Ollie
+---
+
+{/* The "Use your own model" section assumes Ollie supports bring-your-own-key (Anthropic and OpenAI-compatible) and gateways such as LiteLLM. Confirm the setting names and where they live before publishing. */}
+
+This page takes you from a workspace with traces to using each part of [Ollie](/ollie). You need a project with some traces logged. If you don't have one yet, start with the [quickstart](/quickstart).
+
+## Before you start
+
+| Deployment | What you need |
+| --- | --- |
+| **Opik Cloud** | Nothing. Ollie is on for every workspace, and each organization starts with free Ollie credits. |
+| **Self-hosted Opik** | An administrator enables Ollie for the installation and points it at a model endpoint. See [Use your own model](#use-your-own-model). |
+
+On Opik Cloud, Ollie's chat, the widgets and views it builds, and Diagnostics scans all draw on the same pool of Ollie credits, shared by your organization. If you connect your own model, Ollie stops using credits and the usage is billed by your provider instead.
+
+## Ask your first question
+
+<Steps>
+  <Step title="Open a trace">
+    Go to your project and open a trace, ideally one that failed or returned a poor answer.
+  </Step>
+  <Step title="Open Ollie">
+    Open the Ollie sidebar. Ollie sees the page you are on, so you don't need to paste IDs or content.
+  </Step>
+  <Step title="Ask">
+    Describe what looks wrong in plain language:
+
+    - *"Why did the final answer ignore the retrieved context?"*
+    - *"Which span caused the latency spike in this trace?"*
+    - *"Compare this to a recent successful trace for the same question."*
+
+    Ollie reads the span tree and answers with links to the spans and traces it used.
+
+    <Frame>
+      <img src="/img/v2/ollie/step-2-ask-ollie.png" alt="Ollie analyzing a trace and identifying the root cause" />
+    </Frame>
+  </Step>
+</Steps>
+
+Then try a question about the whole project, such as *"What are the most common errors this week?"* or *"What's the average cost per trace by model?"*.
+
+## Connect your code
+
+Without a connection, Ollie works on the data in Opik. To let it read your code, propose fixes, and rerun your agent, run this from the root of your agent project:
+
+```bash wordWrap
+opik connect --project <project-name>
+```
+
+Now ask Ollie to fix what it found. It reads the relevant files, shows you a diff to approve, reruns your agent on the failing input, and can add the trace to a test suite as a regression case. [Debugging agents with Ollie](/tracing/debug-agents) walks through the whole loop.
+
+<Tip>
+  `opik connect` is opt-in and lasts for the session it is launched in. Ollie can only reach the project folder you
+  connect, and it asks before it writes a file or runs a command.
+</Tip>
+
+## Build a custom widget
+
+<Steps>
+  <Step title="Start from a dashboard">
+    Open a [dashboard](/tracing/dashboards/dashboards), click **Add widget**, then **Ask Ollie**.
+  </Step>
+  <Step title="Describe it">
+    Say what to measure and how to break it down: *"Average trace duration per day, one line per tag"* or
+    *"A table of the 10 slowest tool spans"*. Ollie draws it in the chat. Reply to refine it.
+  </Step>
+  <Step title="Add it">
+    Click **Add to "Dashboard name"**. The widget stays live and follows the dashboard's date range.
+  </Step>
+</Steps>
+
+See [Custom widgets](/tracing/dashboards/custom_widgets) for what you can ask for, editing, and version history.
+
+## Customize an annotation view
+
+<Steps>
+  <Step title="Open the queue">
+    Open an [annotation queue](/evaluation/annotation_queues), click **Edit**, and open the preview in the
+    **Annotator view** section.
+  </Step>
+  <Step title="Tell Ollie what reviewers need">
+    For example: *"Show the customer email next to the agent reply, the refund amount at the top, and hide the judge
+    score until the annotator reveals it."* Each version appears in the preview on real items from the queue.
+  </Step>
+  <Step title="Save the queue">
+    Nothing changes for your annotators until you save.
+  </Step>
+</Steps>
+
+See [Customize the annotator view](/evaluation/annotation_queues#customize-the-annotator-view).
+
+## Run a diagnostic
+
+<Steps>
+  <Step title="Open Diagnostics">
+    Open the **Diagnostics** page of your project and click **Run your first diagnostic**. Ollie scans the last 24
+    hours of traces.
+  </Step>
+  <Step title="Review the issues">
+    Each issue has a severity, a root cause, a suggested fix, and sample traces. Click **Continue with Ollie** to
+    investigate or fix it in chat.
+  </Step>
+  <Step title="Turn on daily scans">
+    Open **Settings** and switch on **Automatic daily diagnostics** for the projects you want watched.
+  </Step>
+</Steps>
+
+See [Diagnostics](/tracing/diagnostics) for project guidance, closing issues, and cost.
+
+## Use your own model
+
+By default, Opik Cloud runs Ollie on Claude models that Comet provides. An organization admin can point Ollie at a model connection your company controls instead. Self-hosted Opik always uses your own connection.
+
+| Option | Use it when | You provide |
+| --- | --- | --- |
+| **Your own key** | You have an agreement with a model provider and want Ollie covered by it | An API key for Anthropic, or for a provider with an OpenAI-compatible API |
+| **Your gateway** | All model traffic must go through a gateway your company runs, such as LiteLLM | The gateway's base URL, a credential, and the model names it exposes |
+
+A few things to check before you switch:
+
+- **Model quality matters.** Ollie plans multi-step work and calls tools. Use a current, capable model with tool calling and streaming. Small models give noticeably worse results.
+- **Gateways must pass requests through unchanged.** Streaming and tool calls need to reach the model and come back intact.
+- **Everything follows the same connection.** Chat, custom widgets, annotation views, and Diagnostics all use the model you configure.
+- **Self-hosted installations** set the connection when Ollie is enabled. Your Comet contact can supply the configuration values for your version.
+
+The [data processing FAQ](/ollie/data-processing) explains what each option changes about where your data goes.
+
+## Tips for working with Ollie
+
+- **Start from the right page.** Ollie reads the trace, experiment, or dashboard you have open.
+- **Say what "wrong" means.** *"The answer cites a document that wasn't retrieved"* gets a better answer than *"this is bad"*.
+- **Ask for evidence.** Ollie links the traces and spans behind its answer. Open them.
+- **Use commands for common jobs.** Type `/` in the chat to see them, for example `/connect` to pair your code, `/clear` to start a new conversation, and `/resume` to return to an earlier one.
+- **Review before you approve.** Ollie asks before it changes Opik data, edits a file, or runs a command. Read the summary first.
+
+## Next steps
+
+- [Debugging agents with Ollie](/tracing/debug-agents): the debug, fix, and verify loop with example prompts
+- [Custom widgets](/tracing/dashboards/custom_widgets): everything about widgets built by Ollie
+- [Data processing FAQ](/ollie/data-processing): what Ollie sends, stores, and tracks

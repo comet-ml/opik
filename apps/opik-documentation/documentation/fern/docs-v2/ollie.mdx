@@ -1,138 +1,100 @@
 ---
 headline: Ollie
-og:description: Meet Ollie — the AI assistant built into Opik that doesn't just
-  analyze your traces, it helps you improve your agent's code directly from the
-  Opik platform.
+og:description: Ollie is the AI agent built into Opik. It debugs traces and fixes
+  code in chat, builds custom dashboards and annotation views from a description,
+  and scans your projects for recurring issues.
 og:site_name: Opik Documentation
-og:title: Ollie — Your AI co-pilot for shipping better agents
-title: Ollie
+og:title: Ollie - the AI agent built into Opik
+title: What is Ollie
 ---
 
-With **Ollie** and `opik connect`, Opik becomes the place you actually fix it. Opik is no longer just a place to watch what your agent did. Ask a question about any trace, let Ollie read your code, have it edit the file, rerun your agent, and verify the fix with a test suite — all without leaving the browser.
+Ollie is the AI agent built into Opik. It works on the data you already log (traces, threads, datasets, experiments, and prompts) and, when you connect your project, on your code. You describe what you need in plain language, and Ollie does the work inside Opik: it finds why a trace failed, draws the chart you asked for, lays out a review screen for your annotators, or scans a day of traffic for recurring problems.
 
 <Frame>
-  <img src="/img/v2/ollie/hero.png" />
+  <img src="/img/v2/ollie/hero.png" alt="Ollie open in the Opik sidebar next to a trace" />
 </Frame>
 
-## Meet Ollie
+## Four ways to use Ollie
 
-Ollie is a conversational AI assistant built into Opik. It lives next to every trace, dataset, experiment, and prompt you've logged — and when you pair your local project with `opik connect`, Ollie can also read your source files, run your agent, and propose code changes. One assistant, full context: your data on one side, your code on the other.
-
-## What Ollie can do
+Ollie is more than a chat window. The same agent shows up in four places in Opik.
 
 <CardGroup cols={2}>
-  <Card title="Investigate any trace" icon="fa-regular fa-magnifying-glass-chart">
-    Ollie reads full span trees, identifies root causes, and compares failing
-    runs to successful ones. Ask *"why did the final answer ignore the context?"*
-    and get a grounded answer, not a guess.
+  <Card title="Chat agent" icon="fa-regular fa-comments" href="#chat-agent">
+    Ask about any trace, compare runs, query your whole workspace, and take a
+    failure from root cause to a verified code fix.
   </Card>
-  <Card title="Connect to your code" icon="fa-regular fa-link">
-    Pair your local project with `opik connect` and Ollie gains the ability to
-    read your source files, propose edits (with your approval), and rerun your
-    agent with the changes in place.
+  <Card title="Custom dashboards" icon="fa-regular fa-chart-line" href="#custom-dashboards">
+    Describe a chart, table, or KPI. Ollie builds it from your data and adds it
+    to a dashboard as a live widget.
   </Card>
-  <Card title="Close the loop" icon="fa-regular fa-arrows-rotate">
-    Every fix becomes a test. Ollie can add a failing trace to a test suite,
-    then trigger the suite against your updated agent to confirm the regression
-    is gone.
+  <Card title="Custom annotation views" icon="fa-regular fa-table-layout" href="#custom-annotation-views">
+    Describe what your reviewers need to see. Ollie builds the screen they
+    annotate on, next to a live preview.
   </Card>
-  <Card title="Works across your workspace" icon="fa-regular fa-layer-group">
-    Traces, threads, datasets, experiments, prompts — Ollie queries across all
-    of them in a single conversation. No tab-switching, no manual stitching.
-  </Card>
-  <Card title="Build dashboard widgets" icon="fa-regular fa-chart-line" href="/tracing/dashboards/custom_widgets">
-    Describe a chart, table, or KPI and Ollie draws it from your workspace
-    data. Add it to a dashboard as a live widget, and edit it later in the
-    chat.
+  <Card title="Diagnostics" icon="fa-regular fa-stethoscope" href="#diagnostics">
+    Ollie scans a project's traces every day or on demand and reports recurring
+    issues with a root cause and a suggested fix.
   </Card>
 </CardGroup>
 
-## From debugging to improvement
+### Chat agent
 
-The real workflow — and the reason Ollie exists — is the full loop from *"something looks wrong"* to *"it's fixed and it won't regress."* Here's what that looks like in Opik:
+Open Ollie from any page and ask a question. Ollie sees the page you are on, so *"why did this fail?"* on a trace is enough.
 
-<Steps>
+- **Investigate a trace.** Ollie reads the full span tree, with inputs, outputs, timings, token usage, and scores, and points to the step that went wrong.
+- **Ask across the workspace.** *"Which tool calls timed out this week?"* or *"What's the average latency by model?"* Ollie queries your traces, threads, datasets, experiments, and prompts in one conversation.
+- **Fix the code.** Run [`opik connect`](/development/agent-playground) in your project and Ollie can read your source files, propose an edit, and rerun your agent on the input that failed. You approve every change.
+- **Keep it fixed.** Ollie adds the failing trace to a [test suite](/evaluation/overview) and runs the suite against your updated agent, so the bug is caught if it comes back.
 
-### Spot a failing trace
+See [Debugging agents with Ollie](/tracing/debug-agents) for the full loop and example prompts.
 
-Start where every debugging session starts: a trace that looks wrong. Filter by error status, low feedback score, or latency spike.
+### Custom dashboards
 
-### Ask Ollie what went wrong
-
-Open Ollie from the trace view. Describe what looks off — *"the model ignored the retrieved context"*, *"the tool call returned empty"* — and Ollie walks the span tree to find the cause.
-
-<Frame>
-  <img src="/img/v2/ollie/step-2-ask-ollie.png" />
-</Frame>
-
-### Let Ollie read your code
-
-Once Ollie identifies *where* the bug lives, it asks to read the relevant source file. With `opik connect` running on your machine, it has secure access to the files in your project — and shows you exactly what it's looking at.
-
-### Approve the fix
-
-Ollie proposes a change. You see the diff, approve it, and the file is updated on your machine. Nothing happens without your click.
+Built-in widgets cover the common metrics. For everything else, describe the widget and Ollie generates it: *"total tokens by model as a bar chart"*, *"a table of the 10 slowest tool spans"*, *"cost by provider next to error rate by provider"*. Ollie writes a read-only query over your workspace, draws the result in the chat, and adds it to a dashboard when you are happy with it.
 
 <Frame>
-  <img src="/img/v2/ollie/step-4-suggested-fix.png" />
+  <img src="/img/production/dashboard_custom_widgets.png" alt="A project dashboard with two custom widgets built by Ollie" />
 </Frame>
 
-### Rerun the agent from Opik
+The widget is live: it runs its query again when the dashboard loads and follows the dashboard's date range. You can restyle it, change what it measures, or go back to an earlier version, all by asking. See [Custom widgets](/tracing/dashboards/custom_widgets).
 
-With the fix applied locally, Ollie reruns your agent through `opik connect` using the same inputs from the original failing trace. The new trace streams back into Opik in real time.
+### Custom annotation views
 
-### Verify with a test suite
-
-Ask Ollie to add the original trace to a test suite as a regression case, then run the suite against the updated agent. You get a pass/fail summary — and a test that will catch the bug if it ever comes back.
+Reviewers are slow on raw JSON. Tell Ollie what an annotator needs to decide, and it builds a view for the [annotation queue](/evaluation/annotation_queues#customize-the-annotator-view) around that decision: the customer email next to the agent's reply, the order next to the return policy, the judge's score hidden until the annotator has given their own.
 
 <Frame>
-  <img src="/img/v2/ollie/step-6-eval-verification.png" />
+  <img src="/img/evaluation/annotation_queue_warranty_view.png" alt="A custom annotator view that lays out a warranty claim for review" />
 </Frame>
 
-</Steps>
+You refine the view in chat while a preview shows it on real items from the queue. Scoring, comments, and navigation stay in Opik's own panel, so the view only changes how each item reads.
 
-## Get started with Ollie
+### Diagnostics
 
-<Steps>
+[Diagnostics](/tracing/diagnostics) is Ollie working without you. It reads a project's traces on a schedule or when you click **Run diagnostic**, groups repeated failures into one issue, and gives each issue a severity, a likely root cause, a suggested fix, and sample traces. **Continue with Ollie** on an issue opens the chat with that issue loaded, so you can dig further or apply the fix.
 
-### Run `opik connect` in your agent folder
+<Frame>
+  <img src="/img/v2/observability/diagnostics-overview.png" alt="The Diagnostics page with a detected issue, its summary, and Ollie's suggested fix" />
+</Frame>
 
-From the root of your agent project, run:
+## Why use Ollie
 
-```bash wordWrap
-opik connect --project <project-name>
-```
-
-That's it. `opik connect` pairs your local project with Opik, and Ollie takes care of the rest — discovering your entrypoints, running your agent, and proposing code changes.
-
-### Chat with Ollie
-
-Open Ollie from anywhere in the Opik UI and start asking. Traces, code, reruns, evaluations — it's all one conversation from here.
-
-</Steps>
-
-<Tip>
-  `opik connect` is opt-in and scoped to the session it's launched in. Ollie
-  can only read and edit files in the project you connect, and every write
-  operation requires your explicit approval.
-</Tip>
+- **It starts from your data.** Ollie answers from the traces, scores, and experiments in your workspace, with links to the evidence, so you can check every claim.
+- **It goes past the answer.** A finding turns into a code fix, a regression test, a dashboard widget, or a review screen without leaving Opik.
+- **Opik fits your agent, not the other way around.** Dashboards and annotation views are generated for your data and your review process, so you are not limited to the layouts Opik ships with.
+- **You don't have to learn the query language.** Anyone on the team can ask for a number, a chart, or a comparison in plain words.
+- **It finds problems before you look for them.** Diagnostics reads the traffic nobody has time to read and tells you what keeps going wrong.
+- **You stay in control.** Ollie only reaches data you can already see, asks for approval before it changes anything, and has no way to delete your Opik data. The [data processing FAQ](/ollie/data-processing) has the details.
 
 ## Next steps
 
 <CardGroup cols={3}>
-  <Card title="Debugging agents with Ollie" href="/tracing/debug-agents" icon="fa-regular fa-bug">
-    The tactical guide to the debug-fix-verify loop, with example prompts.
+  <Card title="Get started" href="/ollie/getting-started" icon="fa-regular fa-rocket">
+    Open Ollie, ask your first question, and try each of the four surfaces.
   </Card>
-  <Card title="Agent playground" href="/development/agent-playground" icon="fa-regular fa-flask">
-    Everything about `opik connect` — how it discovers and runs your agent.
-  </Card>
-  <Card title="Test suites" href="/evaluation/overview" icon="fa-regular fa-check-double">
-    Build the regression net Ollie will populate for you.
-  </Card>
-  <Card title="Custom widgets" href="/tracing/dashboards/custom_widgets" icon="fa-regular fa-chart-line">
-    Ask for a chart, table, or KPI and add it to a dashboard.
+  <Card title="Data processing FAQ" href="/ollie/data-processing" icon="fa-regular fa-shield-check">
+    What Ollie sends to the model, what it stores, and what you control.
   </Card>
   <Card title="MCP server" href="/mcp-server" icon="fa-regular fa-network-wired">
-    The same loop from your own editor: connect your AI coding assistant to Opik.
+    Prefer your own editor? Connect your AI coding assistant to Opik.
   </Card>
 </CardGroup>

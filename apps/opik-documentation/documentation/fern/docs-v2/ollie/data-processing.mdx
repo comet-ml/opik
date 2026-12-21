@@ -1,0 +1,170 @@
+---
+headline: Ollie data processing FAQ
+og:description: What Ollie sends to the model, what it stores, and what it
+  tracks, on Opik Cloud and self-hosted Opik, with a Comet-provided model, your
+  own key, or your own gateway.
+og:site_name: Opik Documentation
+og:title: Ollie data processing FAQ - Opik
+title: Data processing FAQ
+---
+
+{/* Written on the assumption that Ollie supports bring-your-own-key (Anthropic and OpenAI-compatible) and gateways such as LiteLLM on both Opik Cloud and self-hosted Opik. The Opik Cloud rows (model provider, conversation records, usage events, retention) need sign-off from security and legal before publishing. */}
+
+[Ollie](/ollie) reads your Opik data and sends parts of it to a large language model. This page says what is sent, what is stored, and what is tracked. The answers depend on two things:
+
+- **Where Opik runs:** Opik Cloud, or self-hosted in your own environment.
+- **Which model Ollie uses:** the model Comet provides, your own provider key, or your own gateway.
+
+## The short version
+
+| | Opik Cloud, Comet-provided model | Opik Cloud, your key or gateway | Self-hosted Opik |
+| --- | --- | --- | --- |
+| **Model requests go to** | Comet's model provider | Your provider or your gateway | Your provider or your gateway |
+| **Governed by** | Comet's terms with its providers | Your agreement with your provider | Your agreement with your provider |
+| **Conversations and memory stored in** | Opik Cloud | Opik Cloud | Your deployment |
+| **Widgets, views, and Diagnostics results stored in** | Opik Cloud | Opik Cloud | Your deployment |
+| **Conversation records kept by Comet for monitoring** | Yes | Yes | No, unless you turn it on |
+| **Usage events sent to Comet** | Yes, no content | Yes, no content | No, unless you turn it on |
+| **Billed as** | Ollie credits | Your provider's bill | Your provider's bill |
+
+The same applies to every part of Ollie: chat, custom widgets, annotation views, and Diagnostics all use the same model connection and the same storage.
+
+## What Ollie sends to the model
+
+### What is in a model request?
+
+Every request has three parts:
+
+- **Comet's instructions.** Fixed text that tells the model how to behave and which tools it has. It contains none of your data.
+- **Session context.** Your username and workspace name, your Opik API key, a text snapshot of the Opik page you have open, a short memory of your preferences and past findings, and the current time.
+- **The conversation.** Your messages, Ollie's replies, and the results of the tools Ollie called.
+
+<Note>
+  Your Opik API key is part of the session context, so it is visible to the model provider and to any gateway in the
+  path. It only works against your own Opik workspaces.
+</Note>
+
+### Which of my Opik data can end up in a request?
+
+Anything you can open in Opik and that Ollie needs to answer you:
+
+| Source | What the model receives |
+| --- | --- |
+| The page you are on | A text version of what is on screen, which can include trace inputs and outputs |
+| Opik objects Ollie reads | Traces with their spans, threads, datasets, experiments, prompts, evaluators, annotation queues, dashboards |
+| Analytics queries | Rows returned by read-only queries over your workspace's traces, spans, and scores |
+| Your code, with `opik connect` | Files, directory listings, and command output from the folder you connected, for that session only |
+
+Ollie fetches data on demand, based on your question. It does not send your whole workspace.
+
+### Can Ollie see more than I can?
+
+No. Ollie reads Opik with your identity, so it reaches only the workspaces and projects you can open. Its analytics queries are read-only and limited to the workspace you are in.
+
+### Does Ollie mask or redact data before sending it?
+
+No. Ollie sends content as it is stored in Opik. To keep sensitive values away from the model, remove them before they are stored, with [PII data redaction](/production/pii-redaction/overview) or your own anonymization in the SDK.
+
+If your workspace masks sensitive data for some users, Ollie sees the masked version for those users. Features that run custom queries, such as custom widgets and Diagnostics, are refused for them instead of returning unmasked results.
+
+### What is never sent?
+
+- Data from workspaces or projects you cannot access
+- Database passwords and other system credentials
+- Your source code, unless you start `opik connect`
+
+### What does Diagnostics send?
+
+A Diagnostics scan reads the project's traces for its window (the last 24 hours on demand, the previous day for a daily scan) and sends what it reads to the model, together with your project guidance if you wrote any. Daily scans run on a schedule with no one in the loop, so trace content goes to the model every day the project logs traces. You turn daily scans on and off per project.
+
+### What do custom widgets and annotation views send?
+
+Building one is a chat with Ollie, so the same rules apply: Ollie reads sample data to learn its shape and sends it to the model. Once saved, a widget or view does not call the model again. A widget re-runs its saved read-only query when the dashboard loads, and an annotation view renders each item in a sandbox with no network access.
+
+## Where model requests go
+
+### Opik Cloud with the Comet-provided model
+
+Requests go from Opik Cloud to Anthropic's Claude models through OpenRouter, a model routing service, using a key that belongs to your organization's Ollie credit balance. Retention and use of that content by the providers is governed by Comet's terms with them. Contact your Comet representative for the current list of subprocessors and their terms.
+
+### Your own key
+
+Requests go from Opik to your provider, authenticated with your key. Ollie supports Anthropic keys and keys for providers with an OpenAI-compatible API. Retention, training exclusions, and data residency are governed by your agreement with that provider, and usage appears on your provider bill.
+
+### Your own gateway
+
+Requests go to the base URL of your gateway, such as LiteLLM, with the credential you supply. Your gateway decides which model serves the request, and can log, filter, or block it. Whatever your gateway and the providers behind it retain is under your control and your agreements.
+
+On self-hosted Opik with a gateway inside your network, the model request is the only Ollie data that leaves your deployment, and it goes only where your gateway sends it.
+
+### Does Comet see requests when I use my own key or gateway?
+
+- **Self-hosted Opik:** no. Comet is not in the request path and has no access to your deployment.
+- **Opik Cloud:** the request goes straight from Opik Cloud to your provider or gateway, but Ollie itself runs in Opik Cloud, so Comet processes the conversation and keeps the records described under [What Ollie tracks](#what-ollie-tracks). If no Ollie data may reach Comet, use self-hosted Opik.
+
+### Is my data used to train models?
+
+That depends on the terms that govern the model connection. With your own key or gateway, it is your agreement with your provider. With the Comet-provided model, it is Comet's terms with its providers; ask your Comet representative for the current terms.
+
+## What Ollie stores
+
+Everything in this table is stored in Opik Cloud for cloud workspaces, and inside your own deployment for self-hosted Opik. The model connection does not change it.
+
+| Data | What it contains | How long | How to remove it |
+| --- | --- | --- | --- |
+| **Conversations** | Your messages, Ollie's replies, and tool results, which can include trace content | Until deleted. When a user's history passes 50 MB, the oldest conversations are removed first | Delete a conversation from the Ollie panel |
+| **Memory** | Ollie's notes on your preferences and past findings. Private to you, and may quote trace content | Until Ollie replaces it | Ask your Comet contact or your administrator |
+| **Custom widgets** | The widget's layout and its read-only query, with version history and author | Until removed | Remove the widget from the dashboard |
+| **Annotation views** | The view's layout, saved on the annotation queue | Until changed or the queue is deleted | Edit or delete the queue |
+| **Diagnostics issues** | Summaries, root causes, suggested fixes, and links to affected traces | Kept with the project | Ask your administrator or your Comet contact |
+
+### Can Ollie change or delete my data?
+
+Ollie has no tool that deletes Opik data, and code it runs is blocked from sending delete requests to Opik. It can create and update objects such as datasets, test suite items, dashboards, and scores, and with `opik connect` it can edit files and run commands in the connected folder. It asks for your approval first. You can switch approvals off for a session with the `/yolo` command, so decide as a team whether that is acceptable.
+
+## What Ollie tracks
+
+### Conversation records for monitoring
+
+On **Opik Cloud**, Comet keeps a record of Ollie's activity to monitor quality and debug problems: the model requests and responses, tool inputs and results, and the username, workspace, and project they belong to. These records can include trace content that Ollie read. Your Opik API key is removed from them.
+
+On **self-hosted Opik**, this is off by default. You can turn it on to send the records to a project in your own Opik.
+
+### Usage events
+
+On **Opik Cloud**, Ollie sends product usage events to Comet, for example that a conversation started, a message was sent, a chart was drawn, or a Diagnostics scan finished. Each event carries your username, workspace, and Ollie version, plus details such as message length, token counts, or error codes. Events never contain message text, trace content, or code.
+
+On **self-hosted Opik**, usage events are off by default.
+
+### Credits and token usage
+
+On Opik Cloud with the Comet-provided model, token usage is recorded per organization to calculate Ollie credits. With your own key or gateway, usage is recorded by your provider or gateway.
+
+## Self-hosted Opik
+
+### What leaves my deployment?
+
+With Ollie enabled and nothing else changed, only the model requests to the endpoint you configure. Conversations, memory, widgets, views, and Diagnostics results stay in the databases and object storage your Opik installation already uses, under your backup, encryption, and retention policies.
+
+### How do I make sure nothing else leaves?
+
+- Leave Ollie's monitoring records and usage events off, which is the default.
+- Restrict outbound network access for Ollie so it can reach only Opik and your model endpoint. Your Comet contact can supply a network policy for your version.
+- Use a gateway inside your network if model traffic must not go directly to a provider.
+
+### Is Ollie on by default?
+
+No. Ollie, and with it custom widgets, annotation views built by Ollie, and Diagnostics, is off until an administrator enables it. Diagnostics can be turned off separately while keeping the chat. See [Diagnostics on self-hosted deployments](/tracing/diagnostics#self-hosted-deployments).
+
+## Controls
+
+| To | Do this |
+| --- | --- |
+| Keep sensitive values away from the model | Redact them before they are logged |
+| Stop daily trace scans | Turn off **Automatic daily diagnostics** in the project's Diagnostics settings |
+| Keep model traffic under your own provider agreement | Use your own key |
+| Route and log all model traffic yourself | Use your own gateway |
+| Keep all Ollie data inside your network | Use self-hosted Opik with your own key or gateway |
+| Keep Ollie away from your code | Don't run `opik connect`, or stop it when you are done |
+
+If you have a question this page doesn't answer, or need this information for a security review, contact your Comet representative.
