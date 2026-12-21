@@ -60,7 +60,7 @@ setup(
         "httpx",  # some older version of openai/litellm are broken with httpx>=0.28.0
         "httpx<=0.29.0",
         "rapidfuzz>=3.0.0,<4.0.0",
-        "rapidfuzz<=4.0.0",
+        "rapidfuzz<=4.0.1",
         "openai",
         "openai<=3.73.0",
         "pydantic-settings>=2.0.0,<3.0.0,!=2.9.0",
@@ -168,7 +168,7 @@ setup(
             #   upstream actually tests 3.10 (or once we drop 3.10 -- see OPIK_7955).
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.97; python_version < '3.11'",
             "litellm>=1.79.2,!=1.81.*,!=1.82.*,!=1.83.0,!=1.83.1,!=1.83.2,!=1.83.3,!=1.83.4,!=1.83.5,!=1.83.6,!=1.92.*,<1.106; python_version >= '3.11'",
-            "litellm<=1.114.0",
+            "litellm<=1.114.1",
         ],
     },
     entry_points={
