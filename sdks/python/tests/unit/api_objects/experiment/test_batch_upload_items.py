@@ -1681,22 +1681,28 @@ def test_batch_upload_items__anonymizer_registered__trace_span_and_task_result_a
     assert sent["with-task-result"].evaluate_task_result == {"output": "[EMAIL]"}
 
 
-def test_batch_upload_items__anonymizer_grows_record_after_check__raises_before_sending():
-    class _GrowsOnSecondCall(anonymizer.Anonymizer):
-        calls = 0
+@pytest.mark.parametrize("as_iterator", [False, True])
+def test_batch_upload_items__anonymizer_registered__runs_once_per_field(as_iterator):
+    class _Counting(anonymizer.Anonymizer):
+        def __init__(self) -> None:
+            self.calls: List[str] = []
 
         def anonymize(self, data: Any, **kwargs: Any) -> Any:
-            self.calls += 1
-            return data if self.calls == 1 else "y" * 2_000_000
+            self.calls.append(kwargs["field_name"])
+            return data
 
-    opik.hooks.add_anonymizer(_GrowsOnSecondCall())
+    counting = _Counting()
+    record = _record(
+        trace=bulk_item.ExperimentItemBulkTrace(
+            start_time=START_TIME, input={"q": "x"}, output={"a": "y"}
+        )
+    )
+    opik.hooks.add_anonymizer(counting)
     try:
         experiment, mock_rest_client = _create_experiment()
-        with patch.object(constants, "EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB", 1.0):
-            with pytest.raises(exceptions.ValidationError) as exc_info:
-                experiment.batch_upload_items([_record()])
+        experiment.batch_upload_items(iter([record]) if as_iterator else [record])
     finally:
         opik.hooks.clear_anonymizers()
 
-    assert "at or above the" in str(exc_info.value)
-    assert mock_rest_client.experiments.experiment_items_bulk.call_count == 0
+    assert sorted(counting.calls) == ["input", "output"]
+    assert _sent_dataset_item_ids(mock_rest_client) == ["dataset-item-id"]

@@ -18,6 +18,8 @@ from typing import (
 
 import httpx
 
+import opik.hooks
+
 from opik.message_processing.batching import sequence_splitter
 from opik.message_processing import messages, streamer
 from opik.rest_api import client as rest_api_client
@@ -345,6 +347,7 @@ class Experiment:
         items: Iterable[bulk_item.ExperimentItemBulkRecord],
         project_name: Optional[str],
         sizes_MB: Optional[List[float]],
+        payloads: Optional[List[bytes]],
         worker_count: int,
     ) -> None:
         """Stream the batches into the bounded send pool shared with the dataset upload.
@@ -362,7 +365,9 @@ class Experiment:
             stop_event=upload.stop_event,
         )
         try:
-            for batch in self._stream_rest_batches(items, project_name, sizes_MB):
+            for batch in self._stream_rest_batches(
+                items, project_name, sizes_MB, payloads
+            ):
                 chunks, body_bytes = _batch_chunks(upload, batch)
                 pool.submit(chunks, len(batch), body_bytes, payload=batch)
         except BaseException:
@@ -446,9 +451,13 @@ class Experiment:
                 so a bad item -- failing validation, or too large to fit a
                 request on its own -- raises before any request is sent and all
                 failures are reported together, at the cost of converting each
-                item twice, registered anonymizers included. ``False`` uploads in a single pass and checks each
-                item as it is sent, so a bad one raises when it is reached, with
-                the batches before it already delivered and no rollback.
+                item twice. When anonymizers are registered, the records
+                serialized in that first pass are kept and sent, so each
+                anonymizer runs once per item and what is sent is what was
+                checked, at the cost of holding them in memory. ``False``
+                uploads in a single pass and checks each item as it is sent,
+                so a bad one raises when it is reached, with the batches before
+                it already delivered and no rollback.
 
         Returns:
             None
@@ -496,10 +505,10 @@ class Experiment:
         if resolved_project_name is not None and not resolved_project_name.strip():
             resolved_project_name = None
 
-        sizes_MB = (
+        sizes_MB, payloads = (
             self._validate_and_size(reiterable_items, resolved_project_name)
             if validate_before_upload and reiterable_items is not None
-            else None
+            else (None, None)
         )
 
         upload = self._open_bulk_upload(resolved_project_name)
@@ -507,7 +516,9 @@ class Experiment:
         if num_threads == 1:
             # One worker is no pool at all: each body is compressed and sent inline, in
             # order, on this thread.
-            self._upload_batches(upload, items, resolved_project_name, sizes_MB, 1)
+            self._upload_batches(
+                upload, items, resolved_project_name, sizes_MB, payloads, 1
+            )
             return
 
         # More workers than batches is pure waste, and an unbounded caller-supplied value
@@ -544,14 +555,14 @@ class Experiment:
             worker_count,
         )
         self._upload_batches(
-            upload, items, resolved_project_name, sizes_MB, worker_count
+            upload, items, resolved_project_name, sizes_MB, payloads, worker_count
         )
 
     def _validate_and_size(
         self,
         items: Sequence[bulk_item.ExperimentItemBulkRecord],
         project_name: Optional[str],
-    ) -> List[float]:
+    ) -> Tuple[List[float], Optional[List[bytes]]]:
         """Check every item before anything is sent, and keep the sizes for batching.
 
         The order matches the eager path: validate the whole list first, then convert and
@@ -562,17 +573,21 @@ class Experiment:
         Converted records are measured and dropped rather than kept. Retaining them is
         the second full list this streaming path exists to avoid, and it grows with the
         upload, so the conversion is paid again while sending, where it overlaps the
-        requests instead of delaying the first one.
+        requests instead of delaying the first one. The exception is a registered
+        anonymizer: converting again would run it twice, and it may return a different
+        or larger record the second time, so the serialized records are kept and sent.
         """
         bulk_converters.validate_records(items, project_name=project_name)
 
         max_size_MB = constants.EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB
         sizes_MB: List[float] = []
         failure_reasons: List[str] = []
+        keep_payloads = opik.hooks.has_anonymizers()
+        payloads: List[bytes] = []
 
         for index, item in enumerate(items):
             try:
-                size_MB = bulk_converters.payload_size_MB(
+                payload = bulk_converters.serialize_record(
                     bulk_converters.to_rest_record(item)
                 )
             except bulk_converters.UnmeasurableRecordError as error:
@@ -586,6 +601,9 @@ class Experiment:
                     )
                 )
                 continue
+            size_MB = bulk_converters.size_MB(payload)
+            if keep_payloads:
+                payloads.append(payload)
             sizes_MB.append(size_MB)
             if size_MB >= max_size_MB:
                 failure_reasons.append(
@@ -598,13 +616,14 @@ class Experiment:
                 prefix="batch_upload_items", failure_reasons=failure_reasons
             )
 
-        return sizes_MB
+        return sizes_MB, payloads if keep_payloads else None
 
     def _stream_rest_batches(
         self,
         items: Iterable[bulk_item.ExperimentItemBulkRecord],
         project_name: Optional[str],
         sizes_MB: Optional[List[float]] = None,
+        payloads: Optional[List[bytes]] = None,
     ) -> Iterator[List[bytes]]:
         """Convert, serialise and batch in one pass, yielding each batch as it fills.
 
@@ -644,28 +663,16 @@ class Experiment:
         batch_size_MB = 0.0
 
         for index, item in enumerate(items):
-            if sizes_MB is None:
-                bulk_converters.validate_record(item, index, project_name)
-            rest_item = bulk_converters.to_rest_record(item)
-            try:
-                payload = bulk_converters.serialize_record(rest_item)
-            except bulk_converters.UnmeasurableRecordError as error:
-                # Refused rather than degraded, and refused here because this is where
-                # the item's index is still known. The eager pass reaches the same
-                # verdict for a re-iterable source, before anything is sent.
-                raise exceptions.ValidationError(
-                    prefix="batch_upload_items",
-                    failure_reasons=[
-                        bulk_converters.unmeasurable_failure_reason(
-                            index, error, max_size_MB
-                        )
-                    ],
-                ) from error
+            if payloads is not None:
+                # serialized and checked in the eager pass
+                payload = payloads[index]
+            else:
+                payload = self._serialize_for_upload(
+                    item, index, project_name, validate=sizes_MB is None
+                )
             size_MB = bulk_converters.size_MB(payload)
 
-            # Checked even after the eager pass: a stateful anonymizer can return a
-            # larger record here than the one that was measured.
-            if size_MB >= max_size_MB:
+            if sizes_MB is None and size_MB >= max_size_MB:
                 raise exceptions.ValidationError(
                     prefix="batch_upload_items",
                     failure_reasons=[
@@ -683,6 +690,31 @@ class Experiment:
 
         if batch:
             yield batch
+
+    @staticmethod
+    def _serialize_for_upload(
+        item: bulk_item.ExperimentItemBulkRecord,
+        index: int,
+        project_name: Optional[str],
+        validate: bool,
+    ) -> bytes:
+        if validate:
+            bulk_converters.validate_record(item, index, project_name)
+        rest_item = bulk_converters.to_rest_record(item)
+        try:
+            return bulk_converters.serialize_record(rest_item)
+        except bulk_converters.UnmeasurableRecordError as error:
+            # Refused rather than degraded, and refused here because this is where
+            # the item's index is still known. The eager pass reaches the same
+            # verdict for a re-iterable source, before anything is sent.
+            raise exceptions.ValidationError(
+                prefix="batch_upload_items",
+                failure_reasons=[
+                    bulk_converters.unmeasurable_failure_reason(
+                        index, error, constants.EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB
+                    )
+                ],
+            ) from error
 
     def get_items(
         self,
