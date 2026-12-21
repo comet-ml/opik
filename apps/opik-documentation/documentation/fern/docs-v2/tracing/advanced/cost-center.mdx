@@ -7,13 +7,15 @@ og:title: Cost center - Your own model prices in Opik
 title: Cost center
 ---
 
-The Cost center holds the prices Opik uses to estimate what each LLM call costs. Opik already knows the public prices
-of thousands of models. In the Cost center you can:
+The Cost center lets you view, add and change the prices Opik uses to estimate what your LLM calls cost.
 
-- use the prices your organization really pays,
-- add prices for models Opik doesn't know,
-- charge per unit for any other usage, like web searches, images, GPU time on your own servers or audio tokens
-  ([custom rates](#custom-rates)).
+Opik comes with public list prices for thousands of models. In the Cost center you can:
+
+- Enter the rates you actually pay. If your organization has negotiated discounts or committed-use pricing, your
+  estimates will match your bill instead of the public price list.
+- Cover models Opik doesn't recognize, like a new release or an internal model.
+- Price usage that input and output prices don't cover. You can charge per unit for web searches, generated images,
+  audio tokens or GPU time on your own servers with [custom rates](#custom-rates).
 
 Where to find it:
 
@@ -41,6 +43,8 @@ There is one price list per organization, shared by every workspace in it.
 - **On Comet**, only organization admins can open the Cost center, in the organization's admin settings. Members don't
   see it, but the costs on their traces and spans use its prices.
 - **In self-hosted Opik**, anyone who can open **Configuration** can change it.
+
+Every save is kept in [History](#history-and-export), so you can see who made each change and what it was.
 
 ## Where a price comes from
 
