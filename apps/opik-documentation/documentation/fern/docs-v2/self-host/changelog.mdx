@@ -28,14 +28,14 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
 ### Backward Incompatible Change
 
 Python online evaluation rules are now off unless the user is listed in the new backend setting
-`TOGGLE_PYTHON_EVALUATOR_USERS` (comma-separated Comet user names, or `*` for every user). It is empty by default, so
+`TOGGLE_PYTHON_EVALUATOR_USERS` (comma-separated Comet user names). It is empty by default, so
 after the upgrade nobody can create or edit a Python rule, the UI hides the option, and existing Python rules stop
 running: a rule runs only while the user who last saved it is listed, so a listed user saving it again lets it run.
-LLM-as-judge rules are unaffected. Without authentication, which open-source Opik runs by default, every request is
-the user `admin`, so `admin` and `*` are equivalent there.
+LLM-as-judge rules are unaffected.
 
-To keep the previous behaviour, set `TOGGLE_PYTHON_EVALUATOR_USERS: "*"` under `component.backend.env` in the Helm
-chart, or export it before starting Docker Compose, for example `TOGGLE_PYTHON_EVALUATOR_USERS='*' ./opik.sh`.
+To keep Python rules, list the users who need them under `component.backend.env` in the Helm chart, or export the
+variable before starting Docker Compose. Without authentication, which open-source Opik runs by default, every request
+is the user `admin`, so list `admin`: for example `TOGGLE_PYTHON_EVALUATOR_USERS=admin ./opik.sh`.
 
 `TOGGLE_PYTHON_EVALUATOR_ENABLED` now covers trace, thread and span rules alike, and
 `TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED` and `TOGGLE_SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED` are no longer read:

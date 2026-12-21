@@ -27,7 +27,6 @@ import org.redisson.config.Config;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import static com.comet.opik.api.evaluators.AutomationRuleEvaluatorTraceThreadLlmAsJudge.TraceThreadLlmAsJudgeCode;
@@ -78,7 +77,6 @@ class OnlineScorePublisherIntegrationTest {
         pythonStreamName = randomStreamName();
         // The Python evaluator is behind a toggle; without it the publisher skips the enqueue entirely.
         serviceTogglesConfig.setPythonEvaluatorEnabled(true);
-        serviceTogglesConfig.setPythonEvaluatorUsers(Set.of("*"));
         config = OnlineScoringConfig.builder()
                 .streamMaxLen(10_000)
                 .streamTrimLimit(100)

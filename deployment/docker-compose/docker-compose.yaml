@@ -195,7 +195,7 @@ services:
       ANALYTICS_DB_DATABASE_NAME: opik
       ANALYTICS_DB_USERNAME: opik
       ANALYTICS_DB_PASS: opik
-      # Users allowed Python online evaluation rules: comma-separated user names, or * for every user. Empty is nobody.
+      # Users allowed Python online evaluation rules: comma-separated user names. Empty is nobody.
       TOGGLE_PYTHON_EVALUATOR_USERS: ${TOGGLE_PYTHON_EVALUATOR_USERS:-}
       # Ollie / Agent Insights read-only freeform SQL (default off). When true, the backend provisions the restricted
       # read-only user (provision_agent_insights_readonly_user.sh, after migrations) and connects as it.

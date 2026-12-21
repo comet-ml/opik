@@ -144,7 +144,6 @@ class OnlineScorePublisherTest {
         void shouldPublishOnePythonEntryPerThreadId(int threadCount) {
             var ruleAuthor = podamFactory.manufacturePojo(String.class);
             serviceTogglesConfig.setPythonEvaluatorEnabled(true);
-            serviceTogglesConfig.setPythonEvaluatorUsers(Set.of(ruleAuthor));
             var config = createConfig(AutomationRuleEvaluatorType.TRACE_THREAD_USER_DEFINED_METRIC_PYTHON);
             var publisher = createPublisher(config);
             var threadIds = threadIds(threadCount);

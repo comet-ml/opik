@@ -22,8 +22,7 @@ class ServiceTogglesConfigTest {
         return Stream.of(
                 arguments(Map.of(), Set.of()),
                 arguments(Map.of("TOGGLE_PYTHON_EVALUATOR_USERS", ""), Set.of()),
-                arguments(Map.of("TOGGLE_PYTHON_EVALUATOR_USERS", "*"), Set.of("*")),
-                arguments(Map.of("TOGGLE_PYTHON_EVALUATOR_USERS", "*,%s".formatted(USER)), Set.of("*", USER)),
+                arguments(Map.of("TOGGLE_PYTHON_EVALUATOR_USERS", USER), Set.of(USER)),
                 arguments(Map.of("TOGGLE_PYTHON_EVALUATOR_USERS", " %s , %s ".formatted(USER, OTHER_USER)),
                         Set.of(USER, OTHER_USER)));
     }
@@ -40,11 +39,9 @@ class ServiceTogglesConfigTest {
                 arguments(true, Set.of(USER), USER, true),
                 arguments(true, Set.of(USER), OTHER_USER, false),
                 arguments(true, Set.of(USER), null, false),
-                arguments(true, Set.of("*"), USER, true),
-                arguments(true, Set.of("*"), null, true),
+                arguments(true, Set.of("*"), USER, false),
                 arguments(true, Set.of(), USER, false),
-                arguments(false, Set.of(USER), USER, false),
-                arguments(false, Set.of("*"), USER, false));
+                arguments(false, Set.of(USER), USER, false));
     }
 
     @ParameterizedTest(name = "enabled {0}, users {1}, user {2} -> {3}")

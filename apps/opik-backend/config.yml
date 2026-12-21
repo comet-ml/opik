@@ -2187,10 +2187,10 @@ serviceToggles:
   pythonEvaluatorEnabled: ${TOGGLE_PYTHON_EVALUATOR_ENABLED:-"true"}
   # Default: empty
   # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
-  #   around names ignored), or * for every user. Only those users can create or edit a Python rule or see the option
+  #   around names ignored). Only those users can create or edit a Python rule or see the option
   #   in the UI, and a rule runs only while the user who last saved it is allowed. Empty means nobody, so
   #   Python evaluators stay off until users are listed. Needs pythonEvaluatorEnabled
-  # Quoted, unlike its neighbours: a bare * is a YAML alias, so the value * would fail to parse.
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
   pythonEvaluatorUsers: "${TOGGLE_PYTHON_EVALUATOR_USERS:-}"
   # Default: false
   # Description: Whether or not Guardrails feature is enabled

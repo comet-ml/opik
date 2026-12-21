@@ -25,13 +25,11 @@ import java.util.Set;
 @AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonCreator(mode = JsonCreator.Mode.DISABLED))
 public class ServiceTogglesConfig {
 
-    public static final String ALL_USERS = "*";
-
     // The toggles endpoint returns isPythonEvaluatorAllowed for the caller here, so check that method, not this field.
     @Valid @JsonProperty
     @With
     @NotNull boolean pythonEvaluatorEnabled;
-    // Comet user names allowed Python evaluators, or * for every user. Not sent to the frontend, which reads
+    // Comet user names allowed Python evaluators; empty means nobody. Not sent to the frontend, which reads
     // pythonEvaluatorEnabled for its own user. Check isPythonEvaluatorAllowed instead.
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
@@ -137,15 +135,12 @@ public class ServiceTogglesConfig {
 
     /**
      * The one check for every Python evaluator, trace, thread and span alike: they are on, and the user is in
-     * {@link #pythonEvaluatorUsers} or it holds {@value #ALL_USERS}. Creating or editing a rule checks the caller; running
-     * one checks the user who last saved it. A null user, such as a message queued before the author was
-     * recorded, is allowed only when every user is.
+     * {@link #pythonEvaluatorUsers}. Creating or editing a rule checks the caller; running one checks the user who
+     * last saved it. A null user, such as a message queued before that user was recorded, is never allowed.
      */
     @JsonIgnore
     public boolean isPythonEvaluatorAllowed(String userName) {
-        return pythonEvaluatorEnabled
-                && (pythonEvaluatorUsers.contains(ALL_USERS)
-                        || (userName != null && pythonEvaluatorUsers.contains(userName)));
+        return pythonEvaluatorEnabled && userName != null && pythonEvaluatorUsers.contains(userName);
     }
 
     @JsonIgnore
