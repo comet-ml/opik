@@ -385,7 +385,7 @@ public class OnlineScoringSampler {
             return;
         }
         recordDecision(workspaceId, workspaceName, evaluator, DECISION_SKIPPED_NOT_ALLOWED, sampled.size());
-        OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId, evaluator.getId());
+        UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId, evaluator.getId());
         Flux.fromIterable(sampled)
                 .flatMap(trace -> scoringStatusService.recordSkipped(trace, workspaceId, evaluator.getId(), false,
                         Reason.REFUSED), REFUSED_STATUS_CONCURRENCY)

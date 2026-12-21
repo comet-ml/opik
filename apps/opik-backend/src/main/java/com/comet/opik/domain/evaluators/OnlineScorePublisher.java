@@ -7,7 +7,6 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.events.RedisSubscriberMessage;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceThreadToScoreUserDefinedMetricPython;
-import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
@@ -215,7 +214,7 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                     yield Mono.<Void>empty();
                 }
                 if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                    OnlineScoringEngine.logPythonEvaluatorNotAllowed(
+                    UserLog.logPythonEvaluatorNotAllowed(
                             UserFacingLoggingFactory.getLogger(OnlineScorePublisherImpl.class), log, workspaceId,
                             rule.getId());
                     yield Mono.<Void>empty();

@@ -82,7 +82,7 @@ public class OnlineScoringSpanUserDefinedMetricPythonScorer
                 UserLog.RULE_ID, message.ruleId().toString());
 
         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
-            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
+            UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
             return Mono.empty();
         }
 

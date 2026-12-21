@@ -15,7 +15,6 @@ import com.comet.opik.api.events.SpanToScoreLlmAsJudge;
 import com.comet.opik.api.events.SpanToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceToScoreUserDefinedMetricPython;
-import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceService;
@@ -267,7 +266,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                     return Mono.<Void>empty();
                                 }
                                 if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                                    OnlineScoringEngine.logPythonEvaluatorNotAllowed(
+                                    UserLog.logPythonEvaluatorNotAllowed(
                                             UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
                                             workspaceId, rule.getId());
                                     return Mono.<Void>empty();
@@ -363,7 +362,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                     return Mono.<Void>empty();
                                 }
                                 if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
-                                    OnlineScoringEngine.logPythonEvaluatorNotAllowed(
+                                    UserLog.logPythonEvaluatorNotAllowed(
                                             UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
                                             workspaceId, rule.getId());
                                     return Mono.<Void>empty();

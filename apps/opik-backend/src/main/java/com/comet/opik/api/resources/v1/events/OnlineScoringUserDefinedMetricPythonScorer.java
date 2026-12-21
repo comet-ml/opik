@@ -86,7 +86,7 @@ public class OnlineScoringUserDefinedMetricPythonScorer
                 UserLog.RULE_ID, message.ruleId().toString());
 
         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
-            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
+            UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
             return scoringStatusService.recordSkipped(trace, message.workspaceId(), message.ruleId(), false,
                     Reason.REFUSED);
         }

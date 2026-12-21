@@ -158,7 +158,7 @@ public class OnlineScoringSpanSampler {
                         // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
                         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
                             if (!samples.isEmpty()) {
-                                OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log,
+                                UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log,
                                         spansBatch.workspaceId(), rule.getId());
                             }
                             return;

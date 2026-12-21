@@ -105,7 +105,7 @@ public class OnlineScoringTraceThreadUserDefinedMetricPythonScorer
                 message.projectId(), message.ruleId(), message.workspaceId());
 
         if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
-            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, message.workspaceId(),
+            UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, message.workspaceId(),
                     message.ruleId());
             return Mono.empty();
         }
