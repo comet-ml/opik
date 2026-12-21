@@ -165,6 +165,18 @@ class TestReplayBeforeShutdownTeardown:
         assert flushed is True
         assert _delivered(processor) == PARKED_TRACE_IDS
 
+    def test_flush__messages_parked_during_uploads__returns_false(
+        self, streamer_stack, fake_file_upload_manager
+    ):
+        st, rm, _ = streamer_stack
+
+        def flush_uploads(timeout, sleep_time):
+            _park_failed(rm)
+            return True
+
+        with mock.patch.object(fake_file_upload_manager, "flush", flush_uploads):
+            assert st.flush(timeout=5) is False
+
     def test_close_flush__replays_parked_messages_before_teardown(self, streamer_stack):
         """`close(flush=True)` must replay, not destroy.
 
@@ -216,6 +228,16 @@ class TestShutdownWhileServerLooksUnreachable:
         yield build
         for st in built:
             st.close(flush=False)
+
+    def test_flush__server_still_unreachable__reports_parked_messages(
+        self, build_stack
+    ):
+        st, rm, processor, _ = build_stack(server_is_back=False)
+        _park_failed(rm)
+
+        assert st.flush(timeout=5) is False
+        assert rm.database_manager.failed_messages_count() == 3
+        assert _delivered(processor) == []
 
     def test_close_flush__server_still_unreachable__parked_messages_reported_as_dropped(
         self, build_stack
