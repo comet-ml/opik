@@ -1,5 +1,6 @@
 package com.comet.opik.domain.retention;
 
+import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
@@ -11,6 +12,7 @@ import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.api.resources.utils.resources.ExperimentResourceClient;
 import com.comet.opik.api.resources.utils.resources.RetentionRuleResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
@@ -25,11 +27,13 @@ import com.comet.opik.domain.ailabels.AiLabelsDAO;
 import com.comet.opik.domain.topics.TopicEmbedding;
 import com.comet.opik.domain.topics.TopicVector;
 import com.comet.opik.domain.topics.TopicVectorsDAO;
+import com.comet.opik.domain.topics.TopicsTestContainers;
 import com.comet.opik.domain.topics.TraceTopic;
 import com.comet.opik.domain.topics.TraceTopicsDAO;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
+import com.comet.opik.podam.PodamFactoryUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
@@ -43,7 +47,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
@@ -58,8 +61,10 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -88,15 +93,13 @@ class RetentionPolicyServiceTest {
     private final TestDropwizardAppExtension app;
 
     {
-        Startables.deepStart(REDIS, MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER, ZOOKEEPER_CONTAINER).join();
+        TopicsTestContainers.startAndMigrate(REDIS, MYSQL_CONTAINER, CLICK_HOUSE_CONTAINER,
+                MigrationUtils::runClickhouseDbMigration);
 
         wireMock = WireMockUtils.startWireMock();
 
         var databaseAnalyticsFactory = ClickHouseContainerUtils.newDatabaseAnalyticsFactory(
                 CLICK_HOUSE_CONTAINER, DATABASE_NAME);
-
-        MigrationUtils.runMysqlDbMigration(MYSQL_CONTAINER);
-        MigrationUtils.runClickhouseDbMigration(CLICK_HOUSE_CONTAINER);
 
         var contextConfig = TestDropwizardAppExtensionUtils.AppContextConfig.builder()
                 .jdbcUrl(MYSQL_CONTAINER.getJdbcUrl())
@@ -124,6 +127,7 @@ class RetentionPolicyServiceTest {
     private RetentionRuleResourceClient retentionClient;
     private TraceResourceClient traceClient;
     private SpanResourceClient spanClient;
+    private ExperimentResourceClient experimentClient;
     private RetentionPolicyService retentionPolicyService;
     private RetentionCatchUpService catchUpService;
     private RetentionEstimationService estimationService;
@@ -155,6 +159,7 @@ class RetentionPolicyServiceTest {
         this.retentionClient = new RetentionRuleResourceClient(client, baseURI);
         this.traceClient = new TraceResourceClient(client, baseURI);
         this.spanClient = new SpanResourceClient(client, baseURI);
+        this.experimentClient = new ExperimentResourceClient(client, baseURI, PodamFactoryUtils.newPodamFactory());
     }
 
     @Nested
@@ -230,6 +235,28 @@ class RetentionPolicyServiceTest {
             retentionPolicyService.executeRetentionCycle(47, Instant.now()).block();
 
             assertThat(countRows("traces", farWsId)).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("The last fraction is open-ended: a workspace whose id is at the top of the id space gets its "
+                + "cycle")
+        void lastFractionCoversTheTopOfTheIdSpace() {
+            var wsId = "ff%s".formatted(idGenerator.generateId().toString().substring(2));
+            var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
+            retentionClient.createAndGet(retentionClient.buildWorkspaceRule(RetentionPeriod.BASE_60D).build(),
+                    API_KEY, wsName);
+
+            Instant now = Instant.now();
+            var oldTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            var recentTraceId = idGenerator.generateId(now.minus(30, ChronoUnit.DAYS));
+            createTestTraces(List.of(oldTraceId, recentTraceId), API_KEY, wsName);
+            waitForRows("traces", wsId, 2);
+
+            retentionPolicyService.executeRetentionCycle(47, now).block();
+
+            assertThat(countRowsById("traces", oldTraceId)).isZero();
+            assertThat(countRowsById("traces", recentTraceId)).isOne();
         }
 
         @Test
@@ -368,11 +395,8 @@ class RetentionPolicyServiceTest {
             createTestTrace(sameWeekOldTraceId, API_KEY, wsName);
             waitForRows("traces", wsId, 1);
 
-            // The cycle processes one workspace-id fraction at a time; derive the one this random workspace
-            // falls into (48 = the configured retention.executionsPerDay) so the cycle includes it. The last
-            // fraction absorbs the top of the id space, so clamp to its index.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            // The cycle processes one workspace-id fraction at a time: run the one this random workspace falls into.
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRows("traces", wsId)).isZero();
             assertThat(countRowsById("traces", sameWeekOldTraceId)).isZero();
@@ -419,9 +443,7 @@ class RetentionPolicyServiceTest {
 
             waitForRows("spans", wsId, 2);
 
-            // Derive the fraction this random workspace falls into (48 = retention.executionsPerDay), as WeekBoundary.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRowsById("spans", lateSpanId)).isZero();
             assertThat(countRowsById("spans", recentSpanId)).isEqualTo(1);
@@ -581,12 +603,6 @@ class RetentionPolicyServiceTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class CatchUpJob {
 
-        // Small workspace for catch-up integration test
-        private static final String WS_SMALL = "0000000a-0000-0000-0000-000000000000";
-        private static final String WS_SMALL_API_KEY = UUID.randomUUID().toString();
-        private static final String WS_SMALL_NAME = "workspace" + RandomStringUtils.secure().nextAlphanumeric(36);
-        private static final String WS_SMALL_USER = "user-" + RandomStringUtils.secure().nextAlphanumeric(36);
-
         // No-apply workspace: applyToPast=false, catch-up should be marked done immediately
         private static final String WS_NOAPPLY = "0000000c-0000-0000-0000-000000000000";
         private static final String WS_NOAPPLY_API_KEY = UUID.randomUUID().toString();
@@ -599,8 +615,6 @@ class RetentionPolicyServiceTest {
 
         @BeforeAll
         void setUp() {
-            AuthTestUtils.mockTargetWorkspace(wireMock.server(), WS_SMALL_API_KEY, WS_SMALL_NAME,
-                    WS_SMALL, WS_SMALL_USER);
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), WS_NOAPPLY_API_KEY, WS_NOAPPLY_NAME,
                     WS_NOAPPLY, WS_NOAPPLY_USER);
         }
@@ -619,6 +633,11 @@ class RetentionPolicyServiceTest {
         @Test
         @DisplayName("Small workspace: velocity estimated, catch-up deletes old data in one shot")
         void smallWorkspace_oneShotCatchUp() {
+            // A fresh workspace: the catch-up is not bound to a workspace-id fraction, and the database may hold
+            // other runs' rows.
+            var wsId = idGenerator.generateId().toString();
+            var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
             Instant now = Instant.now();
 
             // Insert old data (18 days ago — beyond 14d retention + 3d sliding window)
@@ -627,57 +646,60 @@ class RetentionPolicyServiceTest {
             UUID oldTraceId1 = idGenerator.generateId(oldTime);
             UUID oldTraceId2 = idGenerator.generateId(oldTime.plusSeconds(1));
 
-            createTestTrace(oldTraceId1, WS_SMALL_API_KEY, WS_SMALL_NAME);
-            createTestTrace(oldTraceId2, WS_SMALL_API_KEY, WS_SMALL_NAME);
-            for (int i = 0; i < 5; i++) {
-                createTestSpan(idGenerator.generateId(oldTime.plusMillis(i)), oldTraceId1,
-                        WS_SMALL_API_KEY, WS_SMALL_NAME);
-            }
-            for (int i = 0; i < 5; i++) {
-                createTestSpan(idGenerator.generateId(oldTime.plusSeconds(1).plusMillis(i)), oldTraceId2,
-                        WS_SMALL_API_KEY, WS_SMALL_NAME);
-            }
-
-            // Insert recent data (5 days ago — within retention period, should survive)
+            // Recent data (5 days ago — within retention period, should survive)
             Instant recentTime = now.minus(5, ChronoUnit.DAYS);
             UUID recentTraceId = idGenerator.generateId(recentTime);
             UUID recentSpanId = idGenerator.generateId(recentTime);
 
-            createTestTrace(recentTraceId, WS_SMALL_API_KEY, WS_SMALL_NAME);
-            createTestSpan(recentSpanId, recentTraceId, WS_SMALL_API_KEY, WS_SMALL_NAME);
+            createTestTraces(List.of(oldTraceId1, oldTraceId2, recentTraceId), API_KEY, wsName);
+            var spans = new ArrayList<Span>();
+            for (int i = 0; i < 5; i++) {
+                spans.add(testSpan(idGenerator.generateId(oldTime.plusMillis(i)), oldTraceId1));
+                spans.add(testSpan(idGenerator.generateId(oldTime.plusSeconds(1).plusMillis(i)), oldTraceId2));
+            }
+            spans.add(testSpan(recentSpanId, recentTraceId));
+            spanClient.batchCreateSpans(spans, API_KEY, wsName);
 
-            waitForRows("traces", WS_SMALL, 3);
-            waitForRows("spans", WS_SMALL, 11);
-            insertAiLabels(WS_SMALL, oldTraceId1);
-            insertAiLabels(WS_SMALL, recentTraceId);
+            waitForRows("traces", wsId, 3);
+            waitForRows("spans", wsId, 11);
+            insertAiLabels(wsId, oldTraceId1);
+            insertAiLabels(wsId, recentTraceId);
 
             // Create rule with applyToPast=true — saved as pending estimation (no velocity/cursor yet)
             var rule = retentionClient.buildWorkspaceRule(RetentionPeriod.SHORT_14D)
                     .applyToPast(true).build();
-            var created = retentionClient.createAndGet(rule, WS_SMALL_API_KEY, WS_SMALL_NAME);
+            var created = retentionClient.createAndGet(rule, API_KEY, wsName);
 
             // Rule pending estimation: no velocity, no cursor, not done
             assertThat(created.catchUpDone()).isFalse();
             assertThat(created.catchUpVelocity()).isNull();
             assertThat(created.catchUpCursor()).isNull();
 
-            // Run estimation job — populates velocity + cursor
-            estimationService.estimatePendingRules();
+            // Run the estimation job's pass until it reaches this rule — populates velocity + cursor. A pass takes
+            // the 10 oldest pending rules, and other tests and runs leave theirs pending, so one pass may not reach it.
+            Awaitility.await()
+                    .atMost(30, TimeUnit.SECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(Duration.ofMillis(100))
+                    .until(() -> {
+                        estimationService.estimatePendingRules();
+                        return retentionClient.get(created.id(), API_KEY, wsName, 200).catchUpVelocity() != null;
+                    });
 
             // Run catch-up — small workspace should be processed in one shot
             catchUpService.executeCatchUpCycle(now).block();
 
             // Old data should be deleted, recent data kept
-            assertThat(countRows("traces", WS_SMALL)).isEqualTo(1);
-            assertThat(countRows("spans", WS_SMALL)).isEqualTo(1);
+            assertThat(countRows("traces", wsId)).isEqualTo(1);
+            assertThat(countRows("spans", wsId)).isEqualTo(1);
             assertThat(countRowsById("traces", recentTraceId)).isEqualTo(1);
             assertThat(countRowsById("traces", oldTraceId1)).isZero();
             assertThat(countRowsById("traces", oldTraceId2)).isZero();
-            assertAiLabelRows(WS_SMALL, oldTraceId1, 0);
-            assertAiLabelRows(WS_SMALL, recentTraceId, 1);
+            assertAiLabelRows(wsId, oldTraceId1, 0);
+            assertAiLabelRows(wsId, recentTraceId, 1);
 
             // Catch-up should be marked done
-            var updated = retentionClient.get(created.id(), WS_SMALL_API_KEY, WS_SMALL_NAME, 200);
+            var updated = retentionClient.get(created.id(), API_KEY, wsName, 200);
             assertThat(updated.catchUpDone()).isTrue();
             assertThat(updated.catchUpCursor()).isNull();
         }
@@ -710,14 +732,43 @@ class RetentionPolicyServiceTest {
             var otherWsId = UUID.randomUUID().toString();
             insertAiLabels(otherWsId, oldTraceId);
 
-            // Derive the fraction this random workspace falls into (48 = retention.executionsPerDay), as WeekBoundary.
-            var fraction = Math.min((int) (Long.parseLong(wsId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
 
             assertThat(countRowsById("traces", oldTraceId)).isZero();
             assertAiLabelRows(wsId, oldTraceId, 0);
             assertAiLabelRows(wsId, recentTraceId, 1);
             assertAiLabelRows(otherWsId, oldTraceId, 1);
+        }
+
+        @Test
+        @DisplayName("A retention cycle keeps an expired trace that an experiment links to, with its ai-labels and "
+                + "topic vectors")
+        void retentionCycleKeepsAiLabelsOfExperimentTraces() {
+            var wsName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var wsId = idGenerator.generateId().toString();
+            AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, wsName, wsId, USER);
+            retentionClient.createAndGet(retentionClient.buildWorkspaceRule(RetentionPeriod.BASE_60D).build(),
+                    API_KEY, wsName);
+
+            Instant now = Instant.now();
+            var linkedTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            var oldTraceId = idGenerator.generateId(now.minus(61, ChronoUnit.DAYS));
+            createTestTraces(List.of(linkedTraceId, oldTraceId), API_KEY, wsName);
+            waitForRows("traces", wsId, 2);
+            experimentClient.createExperimentItem(Set.of(ExperimentItem.builder()
+                    .id(idGenerator.generateId())
+                    .experimentId(experimentClient.create(API_KEY, wsName))
+                    .datasetItemId(idGenerator.generateId())
+                    .traceId(linkedTraceId)
+                    .build()), API_KEY, wsName);
+            insertAiLabels(wsId, linkedTraceId);
+            insertAiLabels(wsId, oldTraceId);
+
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsId), now).block();
+
+            assertThat(countRowsById("traces", linkedTraceId)).isOne();
+            assertAiLabelRows(wsId, linkedTraceId, 1);
+            assertAiLabelRows(wsId, oldTraceId, 0);
         }
 
         /**
@@ -749,9 +800,7 @@ class RetentionPolicyServiceTest {
             insertAiLabels(wsHighFloor, deletedAboveHighFloor);
             insertAiLabels(wsWithoutRule, keptWithoutRule);
 
-            var fraction = Math.min(
-                    (int) (Long.parseLong(wsLowFloor.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
-            retentionPolicyService.executeRetentionCycle(fraction, now).block();
+            retentionPolicyService.executeRetentionCycle(fractionOf(wsLowFloor), now).block();
 
             assertAiLabelRows(wsLowFloor, deletedAboveLowFloor, 0);
             assertAiLabelRows(wsLowFloor, keptAfterCutoff, 1);
@@ -854,15 +903,30 @@ class RetentionPolicyServiceTest {
                 .build(), apiKey, wsName);
     }
 
+    private void createTestTraces(List<UUID> ids, String apiKey, String wsName) {
+        traceClient.batchCreateTraces(ids.stream()
+                .map(id -> Trace.builder()
+                        .id(id)
+                        .name("test-trace")
+                        .projectName(PROJECT_NAME)
+                        .startTime(Instant.now())
+                        .build())
+                .toList(), apiKey, wsName);
+    }
+
     private void createTestSpan(UUID id, UUID traceId, String apiKey, String wsName) {
-        spanClient.createSpan(Span.builder()
+        spanClient.createSpan(testSpan(id, traceId), apiKey, wsName);
+    }
+
+    private Span testSpan(UUID id, UUID traceId) {
+        return Span.builder()
                 .id(id)
                 .traceId(traceId)
                 .name("test-span")
                 .type(SpanType.general)
                 .projectName(PROJECT_NAME)
                 .startTime(Instant.now())
-                .build(), apiKey, wsName);
+                .build();
     }
 
     private void insertAiLabels(String workspaceId, UUID traceId) {
@@ -946,6 +1010,14 @@ class RetentionPolicyServiceTest {
         }
     }
 
+    /**
+     * The workspace-id fraction a retention cycle processes the workspace in, of the 48 the test config sets as
+     * retention.executionsPerDay. The last fraction also takes the top of the id space, so the index is clamped to it.
+     */
+    private static int fractionOf(String workspaceId) {
+        return Math.min((int) (Long.parseLong(workspaceId.substring(0, 8), 16) / ((0xFFFFFFFFL + 1) / 48)), 47);
+    }
+
     // -- ClickHouse read helpers for verification --
 
     private long countRows(String table, String wsId) {
@@ -972,7 +1044,8 @@ class RetentionPolicyServiceTest {
     private void waitForRows(String table, String wsId, long expected) {
         Awaitility.await()
                 .atMost(10, TimeUnit.SECONDS)
-                .pollInterval(Duration.ofMillis(300))
+                .pollDelay(Duration.ZERO)
+                .pollInterval(Duration.ofMillis(100))
                 .untilAsserted(() -> assertThat(countRows(table, wsId))
                         .as("Expected %d rows in %s for workspace %s", expected, table, wsId)
                         .isEqualTo(expected));

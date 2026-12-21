@@ -25,6 +25,8 @@ export interface Permissions {
   canCreateProjects: boolean;
   canViewOnlineEvaluationRules: boolean;
   canUpdateOnlineEvaluationRules: boolean;
+  canViewGuardrailPolicies: boolean;
+  canUpdateGuardrailPolicies: boolean;
   canViewAlerts: boolean;
   canUpdateAlerts: boolean;
   canAnnotateTraceSpanThread: boolean;
@@ -68,6 +70,8 @@ export const DEFAULT_PERMISSIONS: PermissionsContextValue = {
     canCreateProjects: true,
     canViewOnlineEvaluationRules: true,
     canUpdateOnlineEvaluationRules: true,
+    canViewGuardrailPolicies: true,
+    canUpdateGuardrailPolicies: true,
     canViewAlerts: true,
     canUpdateAlerts: true,
     canAnnotateTraceSpanThread: true,

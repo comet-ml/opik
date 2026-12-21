@@ -16,6 +16,8 @@ public class OpenTelemetryMappingRule {
     @NonNull String rule;
     /** true if the rule matches by prefix, false for exact match */
     boolean isPrefix;
+    /** true to store the attribute under its full key; by default a prefix rule strips the prefix */
+    boolean keepKey;
     /** integration name (e.g., "LiveKit", "GenAI", "Logfire") */
     @NonNull String source;
     /** how the attribute should be categorized */
@@ -47,6 +49,7 @@ public class OpenTelemetryMappingRule {
         COST, // Attribute sets the span's total estimated cost directly (authoritative, bypasses cost calculation)
         TAGS, // Attribute contributes to tag set
         THREAD_ID, // Attribute sets the threadId for trace grouping (e.g., gen_ai.conversation.id)
+        TTFT, // Attribute sets the span's time to first token, reported in seconds
         DROP // Attribute should be ignored
     }
 }

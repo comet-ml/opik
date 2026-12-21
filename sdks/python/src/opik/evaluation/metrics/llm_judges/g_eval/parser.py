@@ -12,6 +12,8 @@ if TYPE_CHECKING:  # TODO: Daniel check if this is needed
 
 LOGGER = logging.getLogger(__name__)
 
+_ROUNDING_TOLERANCE = 1e-9
+
 
 def parse_model_output_string(
     content: str, metric_name: str
@@ -19,7 +21,7 @@ def parse_model_output_string(
     try:
         dict_content = parsing_helpers.extract_json_content_or_raise(content)
 
-        score_raw = float(dict_content["score"])
+        score_raw = parsing_helpers.read_judge_score(dict_content["score"])
 
         if not 0 <= score_raw <= 10:
             raise ValueError(
@@ -59,10 +61,15 @@ def parse_litellm_model_output(
         if not log_probs_supported:
             return _extract_score_from_text_content(choice_dict, name=name)
 
+        # The text score is checked first, so a reply the text path rejects (a
+        # boolean score, or one off the 0-10 scale) is not scored from the digits
+        # in its logprobs.
+        text_result = _extract_score_from_text_content(choice_dict, name=name)
+
         log_probs = _to_dict(choice_dict.get("logprobs"))
         entries = log_probs.get("content") or []
         if len(entries) <= 3:
-            return _extract_score_from_text_content(choice_dict, name=name)
+            return text_result
 
         # Locate the score token(s) by content instead of assuming a fixed
         # offset: tokenizers differ on where the whitespace after `"score":`
@@ -99,19 +106,22 @@ def parse_litellm_model_output(
                 "'%s'; falling back to the score parsed from text content.",
                 name,
             )
-            return _extract_score_from_text_content(choice_dict, name=name)
+            return text_result
         final_score: float = weighted_score_sum / linear_probs_sum / 10
+        # Every candidate is on the 0-10 scale, so the weighted mean cannot pass
+        # 10, but with all the mass on 10 the division can round to just above
+        # 1.0. Only that rounding is let through; anything further still raises.
+        if 1.0 < final_score <= 1.0 + _ROUNDING_TOLERANCE:
+            final_score = 1.0
 
         if not (0.0 <= final_score <= 1.0):
             raise ValueError(
                 f"Failed to compute final score from log_probs, the value is out of [0, 1] range: {final_score}"
             )
 
-        reason_data = parsing_helpers.extract_json_content_or_raise(
-            _extract_message_content(choice_dict)
+        return score_result.ScoreResult(
+            name=name, value=final_score, reason=text_result.reason
         )
-        reason = reason_data["reason"]
-        return score_result.ScoreResult(name=name, value=final_score, reason=reason)
     except Exception as exception:
         LOGGER.error(f"Failed to parse model output: {exception}", exc_info=True)
         raise exceptions.MetricComputationError(GEVAL_SCORE_CALC_FAILED) from exception

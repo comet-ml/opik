@@ -1,9 +1,13 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogEntry;
+import com.comet.opik.api.modelprice.CustomModelPriceCatalogType;
 import com.comet.opik.api.modelprice.CustomModelPriceHistoryPage;
 import com.comet.opik.api.modelprice.CustomModelPriceLine;
 import com.comet.opik.api.modelprice.CustomModelPriceList;
 import com.comet.opik.api.modelprice.CustomModelPriceMatch;
+import com.comet.opik.api.modelprice.CustomModelPriceRates;
 import com.comet.opik.api.modelprice.CustomModelPriceReplaceResult;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceRow;
@@ -17,10 +21,13 @@ import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
+import com.comet.opik.domain.cost.BuiltInPricesVersion;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.bi.BiEvent;
+import com.comet.opik.infrastructure.http.CorsFactory;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
@@ -32,6 +39,7 @@ import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -47,10 +55,12 @@ import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -77,6 +87,7 @@ class ModelPricesResourceCometTest {
     private static final String USER = UUID.randomUUID().toString();
     private static final String WORKSPACE_ID = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = UUID.randomUUID().toString();
+    private static final String EVENTS_PATH = "/v1/notify/event";
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final MySQLContainer MYSQL = MySQLContainerUtils.newMySQLContainer();
@@ -97,13 +108,19 @@ class ModelPricesResourceCometTest {
         MigrationUtils.runMysqlDbMigration(MYSQL);
         MigrationUtils.runClickhouseDbMigration(CLICKHOUSE);
 
+        wireMock.server().stubFor(post(urlPathEqualTo(EVENTS_PATH))
+                .willReturn(okJson("{\"message\":\"Event added successfully\",\"success\":\"true\"}")));
+
         APP = TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension(
                 TestDropwizardAppExtensionUtils.AppContextConfig.builder()
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .runtimeInfo(wireMock.runtimeInfo())
                         .redisUrl(REDIS.getRedisURI())
-                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true")))
+                        .usageReportEnabled(true)
+                        .usageReportUrl(wireMock.runtimeInfo().getHttpBaseUrl() + EVENTS_PATH)
+                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true"),
+                                new CustomConfig("analytics.enabled", "true")))
                         .build());
     }
 
@@ -136,13 +153,14 @@ class ModelPricesResourceCometTest {
                 .header(WORKSPACE_HEADER, workspaceName);
     }
 
-    private record Workspace(String apiKey, String name) {
+    private record Workspace(String apiKey, String name, String id) {
     }
 
     private Workspace workspaceWhoseOrganizationLookupAnswers(ResponseDefinitionBuilder answer) {
-        var workspace = new Workspace(UUID.randomUUID().toString(), UUID.randomUUID().toString());
-        AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(),
-                UUID.randomUUID().toString(), USER);
+        var workspace = new Workspace(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
+                UUID.randomUUID().toString());
+        AuthTestUtils.mockTargetWorkspace(wireMock.server(), workspace.apiKey(), workspace.name(), workspace.id(),
+                USER);
         wireMock.server().stubFor(post(urlPathEqualTo("/opik/workspace-organization"))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey()))
                 .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspace.name())))
@@ -182,6 +200,41 @@ class ModelPricesResourceCometTest {
                 "provider", "openai", "usage", Map.of("prompt_tokens", 1000, "completion_tokens", 500))));
     }
 
+    private Response replace(Workspace workspace, List<ObjectNode> rows, Long expectedVersion, boolean dryRun,
+            Map<String, String> headers) {
+        var request = client.target(URL_TEMPLATE.formatted(baseURI))
+                .queryParam("dry_run", dryRun)
+                .request()
+                .header(HttpHeaders.AUTHORIZATION, workspace.apiKey())
+                .header(WORKSPACE_HEADER, workspace.name());
+        headers.forEach(request::header);
+        var body = new HashMap<String, Object>();
+        body.put("rows", rows);
+        if (expectedVersion != null) {
+            body.put("expected_version", expectedVersion);
+        }
+        return request.put(Entity.json(body));
+    }
+
+    private BiEvent sentEvent(String eventType, String organizationId) {
+        var sent = postRequestedFor(urlPathEqualTo(EVENTS_PATH))
+                .withRequestBody(matchingJsonPath("$.event_type", equalTo(eventType))
+                        .and(matchingJsonPath("$.event_properties.organization_id", equalTo(organizationId))));
+        var requests = Awaitility.await().atMost(10, TimeUnit.SECONDS)
+                .until(() -> wireMock.server().findAll(sent), found -> !found.isEmpty());
+        assertThat(requests).hasSize(1);
+        return JsonUtils.readValue(requests.getFirst().getBodyAsString(), BiEvent.class);
+    }
+
+    private CustomModelPriceResolution resolveAt(Workspace workspace, String model, long listVersion) {
+        try (var response = request("/resolve", workspace.apiKey(), workspace.name()).post(Entity.json(Map.of(
+                "model", model, "provider", "openai", "usage", Map.of("prompt_tokens", 1000),
+                "list_version", listVersion)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            return response.readEntity(CustomModelPriceResolution.class);
+        }
+    }
+
     private void assertOrganizationLookups(Workspace workspace, int count) {
         wireMock.server().verify(count, postRequestedFor(urlPathEqualTo("/opik/workspace-organization"))
                 .withHeader(HttpHeaders.AUTHORIZATION, equalTo(workspace.apiKey())));
@@ -190,6 +243,12 @@ class ModelPricesResourceCometTest {
     private static ObjectNode fixedRow(String model) {
         return JsonUtils.createObjectNode().put("model", model).put("provider", "openai").put("kind", "fixed")
                 .put("input_price", "2.00");
+    }
+
+    private static ObjectNode aliasRow(String model, String target) {
+        var row = JsonUtils.createObjectNode().put("model", model).put("provider", "openai").put("kind", "alias");
+        row.putObject("alias_of").put("model", target).put("provider", "openai");
+        return row;
     }
 
     private static String randomModel() {
@@ -204,6 +263,7 @@ class ModelPricesResourceCometTest {
                 .cost("0.00125")
                 .costSource(CostSource.BUILT_IN)
                 .listVersion(0)
+                .costVersion(BuiltInPricesVersion.VERSION)
                 .match(CustomModelPriceMatch.builder().provider("openai").nameForm("exact").build())
                 .lines(List.of(
                         line("input", "0.25", CostSource.BUILT_IN),
@@ -216,6 +276,31 @@ class ModelPricesResourceCometTest {
     @Test
     void findWithAnUnknownOrganizationReturnsAnEmptyList() {
         assertThat(find()).isEqualTo(CustomModelPriceList.EMPTY);
+    }
+
+    @Test
+    void catalogWithAnUnknownOrganizationListsOnlyTheBuiltInPricesAtVersionZero() {
+        var gpt4oRates = CustomModelPriceRates.builder()
+                .inputPrice("2.5")
+                .outputPrice("10")
+                .cacheReadPrice("1.25")
+                .build();
+
+        try (var response = request("/catalog").get()) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            var catalog = response.readEntity(CustomModelPriceCatalog.class);
+            assertThat(catalog.version()).isZero();
+            assertThat(catalog.entries())
+                    .contains(CustomModelPriceCatalogEntry.builder()
+                            .model("gpt-4o")
+                            .provider("openai")
+                            .type(CustomModelPriceCatalogType.DEFAULT)
+                            .mode("chat")
+                            .builtIn(gpt4oRates)
+                            .prices(gpt4oRates)
+                            .build())
+                    .allSatisfy(entry -> assertThat(entry.type()).isEqualTo(CustomModelPriceCatalogType.DEFAULT));
+        }
     }
 
     @Test
@@ -242,7 +327,7 @@ class ModelPricesResourceCometTest {
 
     @Test
     void resolveWithAnUnknownOrganizationUsesTheBuiltInPrice() {
-        try (var response = resolve(new Workspace(API_KEY, WORKSPACE_NAME), "gpt-5-mini")) {
+        try (var response = resolve(new Workspace(API_KEY, WORKSPACE_NAME, WORKSPACE_ID), "gpt-5-mini")) {
             assertThat(response.getStatus()).isEqualTo(200);
             assertThat(response.readEntity(CustomModelPriceResolution.class)).isEqualTo(builtInResolution());
         }
@@ -303,6 +388,18 @@ class ModelPricesResourceCometTest {
         try (var response = resolve(workspace, "gpt-5-mini")) {
             assertThat(response.getStatus()).isEqualTo(503);
             assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(expected);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cometFailures")
+    void catalogAnswers503WhenTheOrganizationLookupFails(String name, ResponseDefinitionBuilder failure) {
+        var workspace = workspaceWhoseOrganizationLookupAnswers(failure);
+
+        try (var response = request("/catalog", workspace.apiKey(), workspace.name()).get()) {
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(
+                    new ErrorMessage(503, "Could not find the organization of this workspace, please try again"));
         }
     }
 
@@ -376,7 +473,135 @@ class ModelPricesResourceCometTest {
         assertThat(find(second)).isEqualTo(before);
     }
 
+    @Test
+    void saveSendsOneSavedEventWithCountsAndCodesOnly() {
+        var organizationId = UUID.randomUUID().toString();
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        var model = randomModel();
+        long version;
+        try (var response = replace(workspace, List.of(fixedRow(model), aliasRow(randomModel(), model)), null, false,
+                Map.of(CorsFactory.OPIK_CLIENT_ID_HEADER, "a".repeat(64)))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+            version = response.readEntity(CustomModelPriceReplaceResult.class).version();
+        }
+
+        var event = sentEvent("opik_model_prices_saved", organizationId);
+
+        assertThat(event.anonymousId()).isEqualTo(USER);
+        assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
+                Map.entry("workspace_id", workspace.id()),
+                Map.entry("organization_id", organizationId),
+                Map.entry("client", "sdk"),
+                Map.entry("row_count", "2"),
+                Map.entry("list_version", String.valueOf(version)),
+                Map.entry("created_count", "2"),
+                Map.entry("updated_count", "0"),
+                Map.entry("deleted_count", "0"),
+                Map.entry("unchanged_count", "0"),
+                Map.entry("fixed_count", "1"),
+                Map.entry("alias_count", "1"),
+                Map.entry("warning_count", "1"),
+                Map.entry("warning_codes", "no_base"),
+                Map.entry("changed", "true")));
+    }
+
+    @Test
+    void dryRunSendsAPreviewedEventAndNoSavedEvent() {
+        var organizationId = UUID.randomUUID().toString();
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        try (var response = replace(workspace, List.of(fixedRow(randomModel())), 0L, true,
+                Map.of(CorsFactory.OPIK_BROWSER_ID_HEADER, UUID.randomUUID().toString()))) {
+            assertThat(response.getStatus()).isEqualTo(200);
+        }
+
+        var event = sentEvent("opik_model_prices_previewed", organizationId);
+
+        assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
+                Map.entry("workspace_id", workspace.id()),
+                Map.entry("organization_id", organizationId),
+                Map.entry("client", "opik_ui"),
+                Map.entry("row_count", "1"),
+                Map.entry("list_version", "0"),
+                Map.entry("created_count", "1"),
+                Map.entry("updated_count", "0"),
+                Map.entry("deleted_count", "0"),
+                Map.entry("unchanged_count", "0"),
+                Map.entry("fixed_count", "1"),
+                Map.entry("alias_count", "0"),
+                Map.entry("warning_count", "1"),
+                Map.entry("warning_codes", "no_base")));
+        wireMock.server().verify(0, postRequestedFor(urlPathEqualTo(EVENTS_PATH))
+                .withRequestBody(matchingJsonPath("$.event_type", equalTo("opik_model_prices_saved"))
+                        .and(matchingJsonPath("$.event_properties.organization_id", equalTo(organizationId)))));
+    }
+
+    @Test
+    void invalidRowsSendARejectedEventWithTheErrorCodes() {
+        var organizationId = UUID.randomUUID().toString();
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        var unpriced = JsonUtils.createObjectNode().put("model", randomModel()).put("provider", "openai")
+                .put("kind", "fixed");
+        try (var response = replace(workspace, List.of(unpriced), null, true, Map.of())) {
+            assertThat(response.getStatus()).isEqualTo(422);
+        }
+
+        var event = sentEvent("opik_model_prices_rejected", organizationId);
+
+        assertThat(event.eventProperties()).isEqualTo(Map.ofEntries(
+                Map.entry("workspace_id", workspace.id()),
+                Map.entry("organization_id", organizationId),
+                Map.entry("client", "api"),
+                Map.entry("row_count", "1"),
+                Map.entry("dry_run", "true"),
+                Map.entry("status", "422"),
+                Map.entry("error_count", "1"),
+                Map.entry("error_codes", "no_price"),
+                Map.entry("warning_count", "0"),
+                Map.entry("warning_codes", "")));
+    }
+
+    @Test
+    void staleVersionSendsARejectedEventWithTheConflict() {
+        var organizationId = UUID.randomUUID().toString();
+        var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        save(workspace, List.of(fixedRow(randomModel())));
+        try (var response = replace(workspace, List.of(fixedRow(randomModel())), 0L, false, Map.of())) {
+            assertThat(response.getStatus()).isEqualTo(409);
+        }
+
+        var event = sentEvent("opik_model_prices_rejected", organizationId);
+
+        assertThat(event.eventProperties()).isEqualTo(Map.of(
+                "workspace_id", workspace.id(),
+                "organization_id", organizationId,
+                "client", "api",
+                "row_count", "1",
+                "dry_run", "false",
+                "status", "409"));
+    }
+
     private static CustomModelPriceLine line(String name, String ratePerMillion, CostSource source) {
         return CustomModelPriceLine.builder().name(name).ratePerMillion(ratePerMillion).source(source).build();
+    }
+
+    @Test
+    void memberResolvesTheirOrganizationsListAtEachVersionFromTheFirst() {
+        String organizationId = UUID.randomUUID().toString();
+        var admin = workspaceWhoseOrganizationLookupAnswers(adminOf(organizationId));
+        var member = workspaceWhoseOrganizationLookupAnswers(okJson("""
+                {"organizationId": "%s", "organizationName": "%s", "isOrganizationAdmin": false}
+                """.formatted(organizationId, RandomStringUtils.secure().nextAlphanumeric(10))));
+        var otherOrganization = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
+        var model = randomModel();
+        save(admin, List.of(fixedRow(model)));
+        save(admin, List.of(fixedRow(model).put("input_price", "4.00")));
+        save(otherOrganization, List.of(fixedRow(model).put("input_price", "8.00")));
+
+        assertThat(resolveAt(member, model, 0).costSource()).isEqualTo(CostSource.NONE);
+        assertThat(resolveAt(member, model, 1)).satisfies(resolution -> {
+            assertThat(resolution.cost()).isEqualTo("0.002");
+            assertThat(resolution.listVersion()).isEqualTo(1);
+        });
+        assertThat(resolveAt(member, model, 2).cost()).isEqualTo("0.004");
     }
 }

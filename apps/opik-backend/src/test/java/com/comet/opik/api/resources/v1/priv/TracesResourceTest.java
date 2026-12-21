@@ -39,6 +39,7 @@ import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.InvalidUUIDException.Reason;
+import com.comet.opik.api.events.TracesCreated;
 import com.comet.opik.api.filter.Filter;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceField;
@@ -95,8 +96,8 @@ import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.common.collect.Lists;
+import com.google.common.eventbus.EventBus;
 import com.redis.testcontainers.RedisContainer;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -131,6 +132,8 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
@@ -152,12 +155,15 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -171,12 +177,11 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertComment;
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertComments;
 import static com.comet.opik.api.resources.utils.CommentAssertionUtils.assertUpdatedComment;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironments;
 import static com.comet.opik.api.resources.utils.FeedbackScoreAssertionUtils.assertFeedbackScoreNames;
 import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_LIMIT_EXCEEDED;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NAME_NOT_FOUND_MESSAGE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.traces.TraceAssertions.IGNORED_FIELDS_SCORES;
@@ -264,9 +269,10 @@ class TracesResourceTest {
     private GuardrailsResourceClient guardrailsResourceClient;
     private AnnotationQueuesResourceClient annotationQueuesResourceClient;
     private final GuardrailsGenerator guardrailsGenerator = new GuardrailsGenerator();
+    private EventBus eventBus;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, EventBus eventBus) {
 
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
@@ -285,6 +291,7 @@ class TracesResourceTest {
         this.environmentsResourceClient = new EnvironmentsResourceClient(this.client, baseURI);
         this.guardrailsResourceClient = new GuardrailsResourceClient(this.client, baseURI);
         this.annotationQueuesResourceClient = new AnnotationQueuesResourceClient(this.client, baseURI);
+        this.eventBus = eventBus;
     }
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
@@ -441,6 +448,22 @@ class TracesResourceTest {
     @Nested
     @DisplayName("Required permissions")
     class RequiredPermissionsTest {
+
+        @Test
+        @DisplayName("Delete trace threads returns 403 when TRACE_DELETE permission is denied")
+        void deleteTraceThreadsReturnsForbiddenWhenPermissionDenied() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+
+            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
+                    WorkspaceUserPermission.TRACE_DELETE.getValue());
+
+            try (var response = traceResourceClient.callDeleteTraceThreads(
+                    DeleteTraceThreads.builder().projectId(UUID.randomUUID()).threadIds(List.of("thread")).build(),
+                    apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
+            }
+        }
 
         @Test
         @DisplayName("Delete trace by id passes required permissions to auth endpoint")
@@ -706,14 +729,15 @@ class TracesResourceTest {
                     arguments("", false, NO_API_KEY_RESPONSE));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project once let read endpoints serve callers with invalid or missing credentials; it must not.
+        Stream<Arguments> credentialsWithVisibility() {
             return Stream.of(
-                    arguments(okApikey, PRIVATE, 200),
-                    arguments(okApikey, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200));
+                    arguments(okApikey, PRIVATE, true, null),
+                    arguments(okApikey, PUBLIC, true, null),
+                    arguments("", PRIVATE, false, NO_API_KEY_RESPONSE),
+                    arguments("", PUBLIC, false, NO_API_KEY_RESPONSE),
+                    arguments(fakeApikey, PRIVATE, false, UNAUTHORIZED_RESPONSE),
+                    arguments(fakeApikey, PUBLIC, false, UNAUTHORIZED_RESPONSE));
         }
 
         @BeforeEach
@@ -815,16 +839,15 @@ class TracesResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         @DisplayName("get traces, when api key is present, then return proper response")
         void get__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().name(DEFAULT_PROJECT)
                     .visibility(visibility).build();
@@ -835,68 +858,63 @@ class TracesResourceTest {
             try (var actualResponse = traceResourceClient.callGetTracesWithQueryParams(apiKey, workspaceName,
                     Map.of("project_name", DEFAULT_PROJECT))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                assertExpectedResponseWithoutABody(expected, actualResponse, errorMessage, HttpStatus.SC_OK);
+                if (expected) {
                     var response = actualResponse.readEntity(Trace.TracePage.class);
                     assertThat(response.content()).hasSize(tracesCount);
-                } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(DEFAULT_PROJECT));
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void getById__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/" + id, "project_id");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnTraceStats(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/stats", "project_name");
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/stats", "project_id");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnTraceFeedbackScoresNames(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/feedback-scores/names", "project_id");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnTraceThreads(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/threads", "project_name");
 
-            publicCredentialsTest(apiKey, visibility, expectedCode,
+            readEndpointCredentialsTest(apiKey, visibility, expected, errorMessage,
                     id -> "/threads", "project_id");
         }
 
-        private void publicCredentialsTest(String apiKey,
-                Visibility visibility, int expectedCode,
+        private void readEndpointCredentialsTest(String apiKey,
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage,
                 Function<UUID, String> urlSuffix, String queryParam) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().name(DEFAULT_PROJECT)
                     .visibility(visibility).build();
@@ -912,29 +930,19 @@ class TracesResourceTest {
             try (var actualResponse = traceResourceClient.callGetWithPath(urlSuffix.apply(traceId), queryParam,
                     "project_id".equals(queryParam) ? projectId.toString() : DEFAULT_PROJECT, apiKey, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    if ("project_id".equals(queryParam)) {
-                        assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                                .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                    } else {
-                        assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                                .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(DEFAULT_PROJECT));
-                    }
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, errorMessage, HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnTraceThread(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().name(DEFAULT_PROJECT)
                     .visibility(visibility).build();
@@ -953,24 +961,19 @@ class TracesResourceTest {
                     TraceThreadIdentifier.builder().projectId(projectId).threadId(threadId).build(),
                     apiKey, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, errorMessage, HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void getTraceThreadByProjectName__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().name(DEFAULT_PROJECT)
                     .visibility(visibility).build();
@@ -985,30 +988,23 @@ class TracesResourceTest {
                     .build();
             create(trace, okApikey, workspaceName);
 
-            // Resolving the thread by project name must enforce visibility just like resolving by project id,
-            // otherwise unauthenticated public requests could read threads from non-public projects.
             try (var actualResponse = traceResourceClient.callRetrieveThreadResponse(
                     TraceThreadIdentifier.builder().projectName(DEFAULT_PROJECT).threadId(threadId).build(),
                     apiKey, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(DEFAULT_PROJECT));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, errorMessage, HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnSearchTrace(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().name(DEFAULT_PROJECT)
                     .visibility(visibility).build();
@@ -1025,11 +1021,7 @@ class TracesResourceTest {
                     TraceSearchStreamRequest.builder().projectId(projectId).build(),
                     apiKey, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, errorMessage, HttpStatus.SC_OK);
             }
         }
 
@@ -1109,7 +1101,6 @@ class TracesResourceTest {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
 
             mockTargetWorkspace(okApikey, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             var id = create(trace, okApikey, workspaceName);
 
@@ -1145,12 +1136,13 @@ class TracesResourceTest {
                     arguments(fakeSessionToken, false, UUID.randomUUID().toString()));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project once let read endpoints serve callers with invalid credentials; it must not.
+        Stream<Arguments> credentialsWithVisibility() {
             return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
+                    arguments(sessionToken, PRIVATE, true, "OK_" + UUID.randomUUID()),
+                    arguments(sessionToken, PUBLIC, true, "OK_" + UUID.randomUUID()),
+                    arguments(fakeSessionToken, PRIVATE, false, UUID.randomUUID().toString()),
+                    arguments(fakeSessionToken, PUBLIC, false, UUID.randomUUID().toString()));
         }
 
         @BeforeEach
@@ -1253,13 +1245,12 @@ class TracesResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         @DisplayName("get traces, when session token is present, then return proper response")
         void get__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, API_KEY, workspaceName);
@@ -1278,70 +1269,66 @@ class TracesResourceTest {
             try (var actualResponse = traceResourceClient.callGetWithQueryParamAndCookie(
                     "project_name", project.name(), sessionToken, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                assertExpectedResponseWithoutABody(expected, actualResponse, UNAUTHORIZED_RESPONSE,
+                        HttpStatus.SC_OK);
+                if (expected) {
                     var response = actualResponse.readEntity(Trace.TracePage.class);
                     assertThat(response.content()).hasSize(traces.size());
-                } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void getById__whenApiKeyIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/" + id, "project_id");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenSessionTokenIsPresent__thenReturnTraceStats(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/stats", "project_id");
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/stats", "project_name");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenSessionTokenIsPresent__thenReturnTraceFeedbackScoresNames(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/feedback-scores/names", "project_id");
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenSessionTokenIsPresent__thenReturnTraceThreads(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/threads", "project_id");
 
-            publicCredentialsTest(sessionToken, visibility, workspaceName, expectedCode,
+            readEndpointCredentialsTest(sessionToken, visibility, expected, workspaceName,
                     id -> "/threads", "project_name");
         }
 
-        private void publicCredentialsTest(String sessionToken,
+        private void readEndpointCredentialsTest(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode,
+                boolean expected, String workspaceName,
                 Function<UUID, String> urlSuffix, String queryParam) {
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, API_KEY, workspaceName);
@@ -1357,27 +1344,18 @@ class TracesResourceTest {
                     "project_id".equals(queryParam) ? projectId.toString() : project.name(), sessionToken,
                     workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    if ("project_id".equals(queryParam)) {
-                        assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                                .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                    } else {
-                        assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                                .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
-                    }
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, UNAUTHORIZED_RESPONSE,
+                        HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenSessionTokenIsPresent__thenReturnTraceThread(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, API_KEY, workspaceName);
@@ -1395,22 +1373,18 @@ class TracesResourceTest {
                     TraceThreadIdentifier.builder().projectId(projectId).threadId(threadId).build(),
                     sessionToken, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, UNAUTHORIZED_RESPONSE,
+                        HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void getTraceThreadByProjectName__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, API_KEY, workspaceName);
@@ -1424,27 +1398,22 @@ class TracesResourceTest {
                     .build();
             create(trace, API_KEY, workspaceName);
 
-            // Resolving the thread by project name must enforce visibility just like resolving by project id.
             try (var actualResponse = traceResourceClient.callRetrieveThreadResponseWithCookie(
                     TraceThreadIdentifier.builder().projectName(project.name()).threadId(threadId).build(),
                     sessionToken, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, UNAUTHORIZED_RESPONSE,
+                        HttpStatus.SC_OK);
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithVisibility")
         void get__whenApiKeyIsPresent__thenReturnSearchTrace(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean expected, String workspaceName) {
 
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, API_KEY, workspaceName);
@@ -1462,11 +1431,8 @@ class TracesResourceTest {
                     TraceSearchStreamRequest.builder().projectId(projectId).build(),
                     sessionToken, workspaceName)) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
-                }
+                assertExpectedResponseWithoutABody(expected, actualResponse, UNAUTHORIZED_RESPONSE,
+                        HttpStatus.SC_OK);
             }
         }
 
@@ -1543,7 +1509,6 @@ class TracesResourceTest {
             var trace = createTrace();
 
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             var id = create(trace, API_KEY, workspaceName);
 
@@ -2751,6 +2716,39 @@ class TracesResourceTest {
                     .build()
                     .assertBatchAndSingleCreateStoreTheSameSlimPayload();
         }
+
+        @Test
+        @DisplayName("the deepest payload a batch create and a single create accept is stored and read back as sent")
+        void storeTheDeepestPayload() {
+            var payload = PayloadCases.deepestPayload();
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchTrace = PayloadCases.trace(factory, projectName, payload);
+            var singleTrace = PayloadCases.trace(factory, projectName, payload);
+
+            traceResourceClient.batchCreateTraces(List.of(batchTrace), API_KEY, TEST_WORKSPACE);
+            traceResourceClient.createTrace(singleTrace, API_KEY, TEST_WORKSPACE);
+
+            var expectedTraces = List.of(batchTrace, singleTrace);
+            var actualTraces = expectedTraces.stream()
+                    .map(trace -> traceResourceClient.getById(trace.id(), TEST_WORKSPACE, API_KEY))
+                    .toList();
+            var actualPayloads = actualTraces.stream()
+                    .map(trace -> List.of(trace.input().toString(), trace.output().toString()))
+                    .toList();
+            assertThat(actualPayloads).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            TraceAssertions.assertTraces(withoutPayload(actualTraces), withoutPayload(expectedTraces), USER);
+        }
+
+        /**
+         * Drops {@code input} and {@code output}, which the test compares as text: the recursive comparison in
+         * {@link TraceAssertions} overflows the stack at the deepest payload's depth.
+         */
+        private List<Trace> withoutPayload(List<Trace> traces) {
+            return traces.stream()
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.INPUT))
+                    .map(TraceAssertions.EXCLUDE_FUNCTIONS.get(Trace.TraceField.OUTPUT))
+                    .toList();
+        }
     }
 
     private Trace getAndAssert(Trace expectedTrace, UUID expectedProjectId, String apiKey, String workspaceName) {
@@ -3258,6 +3256,131 @@ class TracesResourceTest {
                                     .doesNotContain(overflowEnvName);
                         }
                     });
+        }
+
+        Stream<Arguments> batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes() {
+            var existingName = newEnvironmentName();
+            var newName = newEnvironmentName();
+            var seededNames = IntStream.range(0, ENVIRONMENT_CAP - 1)
+                    .mapToObj(i -> newEnvironmentName())
+                    .toList();
+            var overflowNames = List.of(newEnvironmentName(), newEnvironmentName());
+            return Stream.of(
+                    // An existing name and a new one: only the new one is created
+                    arguments(List.of(existingName), List.of(existingName, newName), List.of(newName)),
+                    // A different-case variant of an existing name is the same environment
+                    arguments(List.of(existingName), List.of(existingName.toUpperCase(Locale.ROOT), newName),
+                            List.of(newName)),
+                    // One free slot and two new names: either one takes the slot, depending on set order
+                    arguments(seededNames, overflowNames, overflowNames));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void batchCreateWhenEnvironmentsExistCreatesOnlyNewOnes(List<String> existingNames, List<String> batchNames,
+                List<String> createdCandidates) {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            existingNames.forEach(name -> environmentsResourceClient.createEnvironment(
+                    Environment.builder().name(name).build(), apiKey, workspaceName));
+
+            var traces = batchNames.stream().map(this::traceWithEnvironment).toList();
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+
+            var expectedOutcomes = createdCandidates.stream()
+                    .map(createdName -> Stream.concat(existingNames.stream(), Stream.of(createdName))
+                            .map(this::expectedEnvironment)
+                            .toList())
+                    .toList();
+            Awaitility.await()
+                    .pollInterval(200, TimeUnit.MILLISECONDS)
+                    .atMost(10, TimeUnit.SECONDS)
+                    .untilAsserted(() -> {
+                        var actualEnvironments = findEnvironments(apiKey, workspaceName);
+                        assertThat(expectedOutcomes).anySatisfy(
+                                expected -> assertEnvironments(expected, actualEnvironments, USER));
+                    });
+        }
+
+        /**
+         * OPIK-9508: the listener ran {@code bulkCreate} on {@code boundedElastic}, where it blocked on an insert that
+         * needs a thread of the same pool. More batches at once than the pool has threads deadlocked the pool, and
+         * with it every span and trace write.
+         */
+        @Test
+        void onTracesCreatedWhenBurstExceedsPoolKeepsPoolFree() {
+            var batches = 100;
+            var poolThreads = 8;
+
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var environmentName = newEnvironmentName();
+            var events = IntStream.range(0, batches)
+                    .mapToObj(batch -> new TracesCreated(List.of(traceWithEnvironment(environmentName)), workspaceId,
+                            USER))
+                    .toList();
+
+            // The default pool has 10 threads per core, more than a test can fill on a developer machine
+            var schedulers = Schedulers.setFactoryWithSnapshot(new Schedulers.Factory() {
+                @Override
+                public Scheduler newBoundedElastic(int threadCap, int queuedTaskCap, ThreadFactory threadFactory,
+                        int ttlSeconds) {
+                    return Schedulers.Factory.super.newBoundedElastic(poolThreads, queuedTaskCap, threadFactory,
+                            ttlSeconds);
+                }
+            });
+            try {
+                events.forEach(eventBus::post);
+
+                Awaitility.await()
+                        .pollInterval(200, TimeUnit.MILLISECONDS)
+                        .atMost(30, TimeUnit.SECONDS)
+                        .untilAsserted(() -> assertEnvironments(List.of(expectedEnvironment(environmentName)),
+                                findEnvironments(apiKey, workspaceName), USER));
+
+                // In a deadlocked pool no task ever runs, this one included
+                var actualPoolFree = Mono.fromCallable(() -> true)
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .timeout(Duration.ofSeconds(5), Mono.just(false))
+                        .block();
+                assertThat(actualPoolFree).isTrue();
+            } finally {
+                Schedulers.resetFrom(schedulers);
+            }
+        }
+
+        private String newEnvironmentName() {
+            return "env-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        }
+
+        private Trace traceWithEnvironment(String environmentName) {
+            return factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(DEFAULT_PROJECT)
+                    .environment(environmentName)
+                    .threadId(null)
+                    .usage(null)
+                    .feedbackScores(null)
+                    .build();
+        }
+
+        private Environment expectedEnvironment(String name) {
+            return Environment.builder()
+                    .name(name)
+                    .color(EnvironmentService.pickAutoColor(name))
+                    .position(0)
+                    .build();
+        }
+
+        private List<Environment> findEnvironments(String apiKey, String workspaceName) {
+            try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
+                return response.readEntity(Environment.EnvironmentPage.class).content();
+            }
         }
     }
 
@@ -4901,6 +5024,62 @@ class TracesResourceTest {
             getAndAssert(updatedTrace, projectId, API_KEY, TEST_WORKSPACE);
         }
 
+        Stream<Arguments> update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept() {
+            return Stream.of(
+                    arguments("only tags",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "output", "metadata")),
+                    arguments("only output",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .output(JsonUtils.createObjectNode().put("answer",
+                                            RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "metadata")),
+                    arguments("input sent back with its attachment reference",
+                            (Function<Trace, TraceUpdate>) trace -> TraceUpdate.builder()
+                                    .projectId(trace.projectId())
+                                    .input(trace.input())
+                                    .build(),
+                            Set.of("input", "output", "metadata")));
+        }
+
+        @ParameterizedTest(name = "when the update has {0}")
+        @MethodSource
+        @DisplayName("when updating a trace, then attachments of the fields it does not replace are kept")
+        void update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept(String description,
+                Function<Trace, TraceUpdate> update, Set<String> keptFields) {
+            var newTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .input(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .output(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargePngBase64()))
+                    .metadata(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .build();
+            var id = traceResourceClient.createTrace(newTrace, API_KEY, TEST_WORKSPACE);
+            var projectId = projectResourceClient.getByName(newTrace.projectName(), API_KEY, TEST_WORKSPACE).id();
+            var path = Base64.getUrlEncoder().encodeToString(baseURI.getBytes());
+            Supplier<List<Attachment>> listAttachments = () -> attachmentResourceClient.attachmentList(projectId,
+                    EntityType.TRACE, id, path, API_KEY, TEST_WORKSPACE, HttpStatus.SC_OK).content();
+            Awaitility.await().untilAsserted(() -> assertThat(listAttachments.get()).hasSize(3));
+            var attachments = listAttachments.get();
+
+            var storedTrace = traceResourceClient.getById(id, TEST_WORKSPACE, API_KEY, true);
+            traceResourceClient.updateTrace(id, update.apply(storedTrace), API_KEY, TEST_WORKSPACE);
+
+            var expectedAttachments = attachments.stream()
+                    .filter(attachment -> keptFields
+                            .contains(StringUtils.substringBefore(attachment.fileName(), "-attachment-")))
+                    .toList();
+            assertThat(expectedAttachments).hasSameSizeAs(keptFields);
+            assertThat(listAttachments.get()).containsExactlyInAnyOrderElementsOf(expectedAttachments);
+        }
+
         @Test
         @DisplayName("when updating trace with different attachments, then old attachments are deleted and new ones are stored")
         void update__whenUpdatingTraceWithDifferentAttachments__thenOldAttachmentsAreDeletedAndNewOnesAreStored()
@@ -5272,17 +5451,16 @@ class TracesResourceTest {
         @Test
         @DisplayName("when batch update with max size (1000), then success")
         void batchUpdate__whenMaxSize__thenSuccess() {
-            // Create 1000 traces
-            var ids = new HashSet<UUID>();
-            for (int i = 0; i < 1000; i++) {
-                var trace = factory.manufacturePojo(Trace.class).toBuilder()
-                        .projectName(DEFAULT_PROJECT)
-                        .tags(Set.of("old-tag"))
-                        .feedbackScores(null)
-                        .build();
-                var id = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
-                ids.add(id);
-            }
+            // Create 1000 traces in one batch, the most a batch accepts
+            var traces = IntStream.range(0, 1000)
+                    .mapToObj(i -> factory.manufacturePojo(Trace.class).toBuilder()
+                            .projectName(DEFAULT_PROJECT)
+                            .tags(Set.of("old-tag"))
+                            .feedbackScores(null)
+                            .build())
+                    .toList();
+            traceResourceClient.batchCreateTraces(traces, API_KEY, TEST_WORKSPACE);
+            var ids = traces.stream().map(Trace::id).collect(Collectors.toSet());
 
             var batchUpdate = TraceBatchUpdate.builder()
                     .ids(ids)
@@ -8087,10 +8265,6 @@ class TracesResourceTest {
                 .flatMap(span -> span.usage().entrySet().stream())
                 .map(entry -> Map.entry(entry.getKey(), Long.valueOf(entry.getValue())))
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Long::sum));
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     private List<List<FeedbackScoreBatchItemThread>> createMultiValueTraceThreadScores(

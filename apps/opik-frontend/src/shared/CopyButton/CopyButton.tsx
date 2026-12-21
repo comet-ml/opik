@@ -34,6 +34,7 @@ type CopyButtonProps = {
   className?: string;
   id?: string;
   "data-fs-element"?: string;
+  onCopy?: () => void;
 } & VariantProps<typeof successIconContainerVariants>;
 
 const CopyButton: React.FunctionComponent<CopyButtonProps> = ({
@@ -46,6 +47,7 @@ const CopyButton: React.FunctionComponent<CopyButtonProps> = ({
   size = "icon-sm",
   id,
   "data-fs-element": dataFsElement,
+  onCopy,
 }) => {
   const { toast } = useToast();
   const [showSuccessIcon, setShowSuccessIcon] = useState(false);
@@ -66,7 +68,8 @@ const CopyButton: React.FunctionComponent<CopyButtonProps> = ({
     });
     copy(text);
     setShowSuccessIcon(true);
-  }, [message, text, toast]);
+    onCopy?.();
+  }, [message, text, toast, onCopy]);
 
   if (showSuccessIcon) {
     return (

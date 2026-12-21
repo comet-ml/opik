@@ -74,6 +74,10 @@ jobs:
           contents: read
           packages: write
         uses: ./.github/workflows/build_e2e_docker.yaml
+        with:
+          # This workflow runs on every backend change on main, so it is the one that saves the
+          # backend build cache. The other callers only read it.
+          save_build_cache: true
 
     run-e2e:
         # No explicit if: needed here -- the default success() check skips this
@@ -128,6 +132,7 @@ jobs:
             # Avoid Buildx Bake concurrent image export collisions in CI.
             COMPOSE_BAKE: false
             TOGGLE_RUNNERS_ENABLED: "true"
+            TOGGLE_OPIK_CONNECT_ENABLED: "true"
             # Match how the server runs in production: ids whose embedded UUIDv7
             # timestamp is outside the ingestion window are rejected, not accepted.
             UUID_VALIDATION_ENABLED: "true"
@@ -150,7 +155,7 @@ jobs:
         - name: Install opik SDK
           run: |
             cd ${{ github.workspace }}/sdks/python
-            uv pip install --system .
+            uv pip install --system ".[evaluation]"
 
         - name: Run smoke tests
           run: |
@@ -191,8 +196,16 @@ jobs:
           run: |
             docker logs opik-backend-1 > ${{ github.workspace }}/opik-backend_p${{matrix.python_version}}.log
 
-        - name: Attach BE log
+        # GitHub masks secrets in logs, not in uploaded artifacts.
+        - name: Check BE log for secrets
+          id: secret-scan
           if: failure()
+          env:
+            SCAN_SECRET_OPENAI_API_KEY_PYTHON_SDK_TESTS: ${{ secrets.OPENAI_API_KEY_PYTHON_SDK_TESTS }}
+          run: python3 .github/scripts/check_reports_for_secrets.py "${{ github.workspace }}/opik-backend_p${{matrix.python_version}}.log"
+
+        - name: Attach BE log
+          if: failure() && steps.secret-scan.outcome == 'success'
           uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
           with:
               name: opik-backend-log-p${{matrix.python_version}}

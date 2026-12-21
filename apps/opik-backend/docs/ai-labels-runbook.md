@@ -24,7 +24,25 @@ have.
 
 ## Opting workspaces in and out
 
-Opt-in is the `ai_label_workspaces` table in the state database (MySQL). There is no API.
+Opt-in is `AI_LABELS_ENABLED_WORKSPACES`: comma-separated workspace ids, or `*` for every workspace with a project, those
+created later included. Empty, the default, labels nothing. It is a Helm value, so a change is a deploy. There is no API.
+
+`*` is for single-tenant deployments: every workspace starts its backfill at once, and the sweep's queries and the
+`ai_labels.enabled_workspace.reads` metric carry every workspace id.
+
+Earlier versions read the opt-in from the `ai_label_workspaces` table in MySQL. Before upgrading a deployment that has
+rows there, set `AI_LABELS_ENABLED_WORKSPACES` to the ids this returns. Otherwise ai-labels and Topics stop for them.
+
+```sql
+-- MySQL
+SELECT workspace_id FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY workspace_id;
+```
+
+With ai-labels on, the backend compares the two at startup and logs a warning with the number of enabled rows missing
+from the list. A workspace taken off the list on purpose counts too, until its row is disabled.
+
+A rollback to such a version reads the table again, as it was left. If the list has changed since the upgrade, bring the
+table's rows in line with it before rolling back.
 
 Before enabling a workspace, check how much it will backfill: its traces in the horizon (7 days by default). Traces
 created before a task's `applies_from` are never labeled.
@@ -44,18 +62,8 @@ backfill works backward from now, and when the pool can't keep up the oldest tra
 default) bounds how much waits in opik-inference, and is shared out evenly between the workspaces that have traces to
 label.
 
-```sql
--- MySQL: enable (or re-enable) a workspace
-INSERT INTO ai_label_workspaces (workspace_id, enabled, added_by)
-VALUES ('<workspace_id>', TRUE, '<your name>')
-ON DUPLICATE KEY UPDATE enabled = TRUE, added_by = '<your name>';
-
--- MySQL: disable a workspace. Immediate: the next sweep drops it. Jobs in flight still load, and labels stay.
-UPDATE ai_label_workspaces SET enabled = FALSE WHERE workspace_id = '<workspace_id>';
-
--- MySQL: list the enabled workspaces
-SELECT workspace_id, added_at, added_by FROM ai_label_workspaces WHERE enabled = TRUE ORDER BY added_at;
-```
+To disable a workspace, take it off the list. The sweep drops it once the new pods run. Jobs in flight still load, and
+labels stay. To stop one workspace out of `*`, replace `*` with the ids to keep.
 
 ## Reading summaries
 
@@ -152,6 +160,7 @@ retention deletes.
 | `ai_labels.jobs.oldest_open_seconds` | How long the oldest open job has been out, measured at scrape time. Past a few tick intervals the pipeline is stuck: the job is hung at the service, or the leader stopped ticking (the gauge then keeps growing on the last leader). 0 with none open. |
 | `ai_labels.render.traces` / `ai_labels.submit.traces` | Traces rendered vs admitted. Far apart means renders are wasted: raise `AI_LABELS_MIN_ITEM_BYTES` toward a typical item. |
 | `ai_labels.items.failed` by `error_code` | `render_over_budget`, `render_error`, `item_too_large`, `job_lost`, `missing_result`, `missing_answer`, or the service's code. |
+| `ai_labels.items.skipped` by `workspace_id`, `reason` | (trace, task) pairs never submitted because the trace has nothing to label: see "Skipped traces". |
 | `ai_labels.submit.rejected` | A submit rejected with 400: a renderer or task bug. |
 | `ai_labels.sweep.guard_trips` | A sweep query hit a ClickHouse guard: raise `AI_LABELS_SWEEP_BUCKETS`. |
 | `ai_labels.render.compaction_level`, `.bytes` | How far traces had to be compacted to fit. |
@@ -159,6 +168,34 @@ retention deletes.
 | `ai_labels.render.history_errors` | Failed reads of earlier turns. The chunk's render fails and is retried as `render_error`. |
 | `ai_labels.render.duration_seconds` by `outcome` | Wall time per chunk (ClickHouse reads + render): `ok`, or `one_at_a_time` after a chunk read failed. |
 | `ai_labels.render.cpu_seconds` | Java CPU spent rendering, excluding ClickHouse reads; its rate is cores. Spec 10 budgets about 0.25 core of Opik CPU per tick. Emitted only when the JVM supports and enables current-thread CPU time: no series means no measurement, not zero CPU or a met budget. ClickHouse's side is in `system.query_log`, where `log_comment` starts with `ai-labels:render:` (filter `log_comment LIKE 'ai-labels:render:%'`). |
+
+## Skipped traces
+
+A trace with no input or output in it or in any of its spans is never sent to opik-inference: its label could only
+restate the trace's name. Empty means null, a blank string, or an object or array that holds only those. The pair gets
+status `skipped` with the reason in `error_code`, is settled like `done`, and gets no `ai_labels` row, so Topics never
+sees it.
+
+| `error_code` | Meaning |
+|---|---|
+| `empty` | No input or output in the trace or its spans. Threaded traces too: the history is not this trace. |
+
+Skipped pairs per workspace and reason, for one day of trace creation:
+
+```sql
+SELECT workspace_id, error_code AS reason, count() AS pairs
+FROM (
+    SELECT workspace_id, error_code, status
+    FROM ai_label_status
+    WHERE trace_created_at >= '<day>' AND trace_created_at < '<day>' + INTERVAL 1 DAY
+    ORDER BY workspace_id, project_id, task, trace_id, updated_at DESC
+    LIMIT 1 BY workspace_id, project_id, task, trace_id
+)
+WHERE status = 'skipped'
+GROUP BY workspace_id, reason
+ORDER BY pairs DESC
+SETTINGS max_threads = 2, max_memory_usage = 2147483648;
+```
 
 ## Reading topics
 
@@ -228,16 +265,13 @@ row as it is.
 
 ### Reading a project by hand
 
+First check the config: a workspace outside `AI_LABELS_ENABLED_WORKSPACES`, or not in `TOPICS_ENABLED_WORKSPACES` with no
+stage or as `<id>:ui`, is `disabled`.
+
 The queries only read, so a read-only database user can run them for any workspace. Run the MySQL ones first: the ClickHouse query
 takes their output.
 
 ```sql
--- MySQL: 1 when the workspace is enabled in ai-labels. The workspace must also be in TOPICS_ENABLED_WORKSPACES, with no
--- stage or as `<id>:ui`. Not in the list, at an earlier stage, or 0 here, means `disabled`
-SELECT COUNT(*) > 0 AS eligible
-FROM ai_label_workspaces
-WHERE workspace_id = '<workspace_id>' AND enabled = TRUE;
-
 -- MySQL: the discovery run and the last saved run (`last_run_at` is `last_success_at`). No row, or no
 -- `list_run_id`, means no live topic: `collecting`
 SELECT first_built_at, last_success_at, list_run_id
@@ -417,7 +451,7 @@ writes:
 | Table | Database | What |
 |---|---|---|
 | `topics` | MySQL | One row per live topic: name, definition, `born` (the window's end date, or the run's day if that is later), `size` (traces the run read: the window, or its sample), and `vectors`, the prototype vectors traces are assigned by. |
-| `topic_projects` | MySQL | One row per project the topics jobs know, its current state only. The list columns: `saved_runs`, `list_run_id`, `window_until`, `labels_complete`, `other_vectors`. The run columns, for the current or last run: `run_id`, `run_mode`, `run_status`, `run_error_code`, `cancel_reason`, `run_queued_at`, `run_started_at`, `deadline_at`, `heartbeat_at`, `run_finished_at`, and `failed_runs` and `first_failed_at` for the failed discovery runs since the last saved one. The vectors tick writes the `backfill_*` columns. |
+| `topic_projects` | MySQL | One row per project the topics jobs know, its current state only. The list columns: `saved_runs`, `list_run_id`, `window_until`, `labels_complete`, `other_vectors`. The run columns, for the current or last run: `run_id`, `run_mode`, `run_status`, `run_error_code`, `cancel_reason`, `run_queued_at`, `run_started_at`, `deadline_at`, `heartbeat_at`, `run_finished_at`, and `failed_runs` and `last_failed_at` for the failed discovery runs since the last saved one. The vectors tick writes the `backfill_*` columns. |
 | `trace_topics` | ClickHouse | One row per window trace and run (`source = 'run'`): its `topic_id`, the all-zeros id for Other. The latest row by `last_updated_at` wins, a `run` row first on a tie; a latest row with `is_deleted = 1` hides the trace. |
 
 ### How runs work
@@ -529,9 +563,8 @@ without a code change, list every workspace at `:vectors` in `TOPICS_ENABLED_WOR
 `cancel_reason = 'workspace_disabled'`, and a run by hand answers `409`. The job still runs the sweep.
 
 To stop discovery runs for one workspace, list it at `:vectors`, or remove it from `TOPICS_ENABLED_WORKSPACES`, which
-also stops its topic vectors (a deploy). Without a deploy,
-disable it in `ai_label_workspaces`, which also stops its ai-labels summaries (see "Opting workspaces in and out").
-Either one also stops its topic vectors. The next plan cancels its runs in flight with `cancel_reason =
+also stops its topic vectors (a deploy). Taking it off `AI_LABELS_ENABLED_WORKSPACES` (also a deploy) stops both
+its ai-labels summaries and its topic vectors (see "Opting workspaces in and out"). The next plan cancels its runs in flight with `cancel_reason =
 'workspace_disabled'`.
 
 ### Retries

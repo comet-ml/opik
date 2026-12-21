@@ -568,6 +568,7 @@ The default 300ms debounce delay balances:
 
 - Queues are cleared after successful flush
 - Failed batches are logged but not retried (fire-and-forget pattern)
+- Updates are sent one request per entity: a failed one is logged and skipped, the rest of the batch is still sent
 - No unbounded queue growth
 
 ### ID Generation

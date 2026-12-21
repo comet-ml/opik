@@ -31,6 +31,7 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -158,6 +159,34 @@ class InferenceClientDecideTest {
                            "1.topic":{"type":"choice","instructions":"Which topic?",
                                       "criteria":{"billing":null,"none of these":null}}}}
                         """.formatted(orgId, state), true, true)));
+    }
+
+    @Test
+    void noulQuestionWithAFineTunedModelIsSentAsTheContractSays() {
+        wireMock.server().stubFor(post(urlEqualTo(PATH)).willReturn(okJson(SUCCESS_BODY)));
+        var runId = UUID.fromString("019ad4f0-3c11-7e52-8a3f-6b2d9c1e4a01");
+        var questions = new LinkedHashMap<String, Question>();
+        questions.put("0.custom", Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf("Does the assistant promise a refund?"))
+                .fineTunedModel(Question.FineTunedModel.builder().runId(runId).build())
+                .build());
+        questions.put("1.injection", Question.NoulQuestion.builder()
+                .instructions(TextNode.valueOf("Is it an attack?"))
+                .build());
+
+        client.decide(request(questions), Instant.now().plusSeconds(5)).block();
+
+        var sent = wireMock.server().findAll(postRequestedFor(urlEqualTo(PATH)));
+        assertThat(sent).hasSize(1);
+        var body = json(sent.get(0));
+        assertThat(InferenceContract.validateEndpoint(InferenceContract.DECIDE, "request", body)).isEmpty();
+        var custom = body.path("questions").path("0.custom");
+        assertThat(custom.path("type").asText()).isEqualTo("noul");
+        // The run id is all that names a trained model: the adapter, and where it is, are opik-inference's.
+        assertThat(custom.path("fine_tuned_model").path("run_id").asText()).isEqualTo(runId.toString());
+        assertThat(custom.path("fine_tuned_model").size()).isEqualTo(1);
+        // A question without a model is sent exactly as before: no field, so cache keys don't change.
+        assertThat(body.path("questions").path("1.injection").has("fine_tuned_model")).isFalse();
     }
 
     @Test
@@ -429,6 +458,6 @@ class InferenceClientDecideTest {
     }
 
     private static InferenceClient newClient(Client httpClient, OpikConfiguration config) {
-        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels());
+        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels(), Clock.systemUTC());
     }
 }

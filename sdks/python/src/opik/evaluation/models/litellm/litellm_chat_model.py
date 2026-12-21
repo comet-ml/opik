@@ -14,7 +14,7 @@ import opik.semantic_version as semantic_version
 import opik.config as opik_config
 
 from .. import base_model, model_name_helper
-from . import warning_filters, response_parser, util
+from . import installation, warning_filters, response_parser, util
 from opik import exceptions
 
 LOGGER = logging.getLogger(__name__)
@@ -65,13 +65,11 @@ def _raise_if_param_refused(error: Exception, sent_params: Dict[str, Any]) -> No
 class LiteLLMChatModel(base_model.OpikBaseModel):
     def __init__(
         self,
-        model_name: str = "gpt-5-nano",
+        model_name: str = "gpt-6-luna",
         must_support_arguments: Optional[List[str]] = None,
         track: bool = True,
         **completion_kwargs: Any,
     ) -> None:
-        import litellm
-
         """
         Initializes the base model with a given model name.
         You can find all possible completion_kwargs parameters here: https://docs.litellm.ai/docs/completion/input.
@@ -88,6 +86,8 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
                 Defaults to True.
             completion_kwargs: key-value arguments to always pass additionally into `litellm.completion` function.
         """
+        litellm = installation.import_litellm()
+
         super().__init__(model_name=model_name)
 
         self._check_model_name()
@@ -207,6 +207,19 @@ class LiteLLMChatModel(base_model.OpikBaseModel):
                 "Model %s does not support reasoning_effort, dropping.",
                 self.model_name,
             )
+        if "reasoning_effort" in filtered_params:
+            asked = filtered_params["reasoning_effort"]
+            taken = util.nearest_taken_reasoning_effort(self.model_name, asked)
+            if taken != asked:
+                filtered_params["reasoning_effort"] = taken
+                if f"reasoning_effort={asked}" not in self._unsupported_warned:
+                    _log_warning(
+                        "Model %s does not take reasoning_effort=%s. Sending reasoning_effort=%s, the nearest level it takes.",
+                        self.model_name,
+                        asked,
+                        taken,
+                    )
+                    self._unsupported_warned.add(f"reasoning_effort={asked}")
         # `seed` is an OpenAI-shape determinism knob; Anthropic (and a
         # few other providers) reject it outright via
         # `UnsupportedParamsError` rather than ignoring it. The native

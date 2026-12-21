@@ -42,6 +42,11 @@ def shutdown_cached_client_after_test():
     connection_resources.MANAGER.close_all(flush=False)
 
 
+# Child processes the tests start don't load pytest, so `import opik` there would set
+# up error reporting to Opik's Sentry project.
+os.environ["OPIK_SENTRY_ENABLE"] = "false"
+
+
 @pytest.fixture(autouse=True)
 def skip_local_configuration_file(tmp_path):
     # Point config path to a non-existent file so the global config is never read

@@ -3,10 +3,12 @@ package com.comet.opik.infrastructure.bi;
 import com.comet.opik.api.resources.v1.jobs.AgentInsightsAutoFirstRunJob;
 import com.comet.opik.api.resources.v1.jobs.AgentInsightsReportJob;
 import com.comet.opik.api.resources.v1.jobs.AiLabelsJob;
+import com.comet.opik.api.resources.v1.jobs.AlertJob;
 import com.comet.opik.api.resources.v1.jobs.AnnotationQueueRoutingFlushJob;
 import com.comet.opik.api.resources.v1.jobs.ClickHousePartitionMetricsJob;
 import com.comet.opik.api.resources.v1.jobs.DatasetVersionItemsTotalMigrationJob;
 import com.comet.opik.api.resources.v1.jobs.ExperimentDenormalizationJob;
+import com.comet.opik.api.resources.v1.jobs.GuardrailTrainingRunsJob;
 import com.comet.opik.api.resources.v1.jobs.LocalRunnerReaperJob;
 import com.comet.opik.api.resources.v1.jobs.MetricsAlertJob;
 import com.comet.opik.api.resources.v1.jobs.OptimizationStalledReaperJob;
@@ -20,6 +22,7 @@ import com.comet.opik.api.resources.v1.jobs.TopicVectorsJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsSweepJob;
 import com.comet.opik.api.resources.v1.jobs.TraceThreadsClosingJob;
+import com.comet.opik.domain.ailabels.AiLabelWorkspaceService;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.ExperimentDenormalizationConfig;
 import com.comet.opik.infrastructure.LlmModelRegistryConfig;
@@ -70,6 +73,7 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
                 reportInstallationsIfNeeded();
                 setupDailyJob();
                 setTraceThreadsClosingJob();
+                setAlertJob();
                 setMetricsAlertJob();
                 setAgentInsightsJobs();
                 setExperimentDenormalizationJob();
@@ -82,6 +86,7 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
                 setLocalRunnerReaperJob();
                 setStreamConsumerReaperJob();
                 setOptimizationStalledReaperJob();
+                setGuardrailTrainingRunsJob();
                 setRetentionJobs();
                 setPartitionMetricsJob();
                 setSpanWeeksBackfillJob();
@@ -146,6 +151,12 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
                 denormConfig.getJobInterval().toJavaDuration(), null);
     }
 
+    private void setAlertJob() {
+        var debouncingConfig = injector.get().getInstance(OpikConfiguration.class).getWebhook().getDebouncing();
+
+        scheduleRepeatingJob(AlertJob.class, debouncingConfig.getAlertJobInterval().toJavaDuration(), null);
+    }
+
     private void setMetricsAlertJob() {
         var webhookConfig = injector.get().getInstance(OpikConfiguration.class).getWebhook();
 
@@ -194,6 +205,8 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
             log.info("ai-labels is disabled, skipping job setup");
             return;
         }
+
+        injector.get().getInstance(AiLabelWorkspaceService.class).warnAboutUnlistedRows();
 
         scheduleRepeatingJob(AiLabelsJob.class, aiLabelsConfig.getTickInterval().toJavaDuration(), null);
     }
@@ -253,6 +266,19 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
         scheduleRepeatingJob(StreamConsumerReaperJob.class,
                 reaperConfig.jobInterval().toJavaDuration(),
                 reaperConfig.startupDelay().toJavaDuration());
+    }
+
+    private void setGuardrailTrainingRunsJob() {
+        var configuration = injector.get().getInstance(OpikConfiguration.class);
+        var trainingConfig = configuration.getGuardrailsTraining();
+
+        if (!configuration.getServiceToggles().isGuardrailsFineTuningEnabled() || !trainingConfig.pollEnabled()) {
+            log.info("Guardrail training runs poll is disabled, skipping job setup");
+            return;
+        }
+
+        scheduleRepeatingJob(GuardrailTrainingRunsJob.class, trainingConfig.pollInterval().toJavaDuration(),
+                trainingConfig.startupDelay().toJavaDuration());
     }
 
     private void setOptimizationStalledReaperJob() {

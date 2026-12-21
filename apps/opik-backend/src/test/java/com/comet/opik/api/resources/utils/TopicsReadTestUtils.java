@@ -7,7 +7,6 @@ import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.domain.topics.PrototypeVectors;
 import com.comet.opik.domain.topics.Topic;
 import com.comet.opik.domain.topics.TopicEmbedding;
@@ -27,7 +26,6 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
-import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.time.Duration;
@@ -41,7 +39,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import static com.comet.opik.infrastructure.db.TransactionTemplateAsync.WRITE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Callers, projects, opt-in, topics and project state for the resource tests of the topics read API and filter. */
@@ -58,7 +55,6 @@ public class TopicsReadTestUtils {
     private final @NonNull ClientSupport client;
     private final @NonNull String baseUrl;
     private final @NonNull ProjectResourceClient projectClient;
-    private final @NonNull TransactionTemplate template;
     private final @NonNull OpikConfiguration opikConfig;
 
     public record Caller(String apiKey, String workspaceName, String workspaceId) {
@@ -99,9 +95,11 @@ public class TopicsReadTestUtils {
                 .toList();
         traceClient.batchCreateTraces(traces, caller.apiKey(), caller.workspaceName());
         // After the cut-over the API writes through the Distributed traces table, which ships rows in the background
-        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back.
+        // (prefer_localhost_replica = 0 in users.xml): wait until each trace reads back. Read at once, as the batch
+        // ships together: once the first trace reads back, the others mostly do too.
         return traces.stream()
-                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS)
+                .map(trace -> Awaitility.await().atMost(10, TimeUnit.SECONDS).pollDelay(Duration.ZERO)
+                        .pollInterval(100, TimeUnit.MILLISECONDS)
                         .ignoreExceptions()
                         .until(() -> traceClient.getById(trace.id(), caller.workspaceName(), caller.apiKey()),
                                 read -> read.createdAt() != null))
@@ -109,7 +107,7 @@ public class TopicsReadTestUtils {
     }
 
     /**
-     * Enabled in ai_label_workspaces, and added to topics.enabledWorkspaces without a stage, as a Helm change would.
+     * Added to aiLabels.enabledWorkspaces, and to topics.enabledWorkspaces without a stage, as a Helm change would.
      */
     public void optIn(String workspaceId) {
         optIn(workspaceId, TopicsStage.ALL);
@@ -117,10 +115,7 @@ public class TopicsReadTestUtils {
 
     /** As {@link #optIn(String)}, listed as {@code id:stage}. The other listed workspaces keep their stage. */
     public void optIn(String workspaceId, TopicsStage stage) {
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true, "test");
-            return null;
-        });
+        AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), workspaceId, true);
         var topics = opikConfig.getTopics();
         var listed = new TreeMap<>(topics.enabledWorkspaceStages());
         listed.put(workspaceId, stage);
@@ -154,7 +149,7 @@ public class TopicsReadTestUtils {
         var runDAO = handle.attach(TopicProjectDAO.class);
         startRun(handle, workspaceId, projectId, runId, savedAt.minus(Duration.ofMinutes(5)));
         runDAO.saveList(workspaceId, projectId, null, runId, savedAt,
-                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null, TopicEmbedding.MODEL);
+                LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC), null);
         runDAO.markSaved(workspaceId, projectId, runId, savedAt);
     }
 

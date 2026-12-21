@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.dropwizard.client.JerseyClientConfiguration;
+import io.dropwizard.core.server.AbstractServerFactory;
 import io.dropwizard.db.DataSourceFactory;
 import io.dropwizard.jobs.JobConfiguration;
 import io.dropwizard.util.Duration;
@@ -95,6 +96,11 @@ public class OpikConfiguration extends JobConfiguration {
     private EncryptionConfig encryption = new EncryptionConfig();
 
     @Valid @NotNull @JsonProperty
+    @ToString.Exclude
+    private OptimizerJobCredentialConfig optimizerJobCredential = OptimizerJobCredentialConfig.builder().key("")
+            .build();
+
+    @Valid @NotNull @JsonProperty
     private LlmProviderClientConfig llmProviderClient = new LlmProviderClientConfig();
 
     @Valid @NotNull @JsonProperty
@@ -102,6 +108,9 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     private CacheConfiguration cacheManager = new CacheConfiguration();
+
+    @Valid @NotNull @JsonProperty
+    private TemplateConfig templates = TemplateConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private OnlineScoringConfig onlineScoring = new OnlineScoringConfig();
@@ -134,6 +143,9 @@ public class OpikConfiguration extends JobConfiguration {
     private GuardrailsTrainingDatasetConfig guardrailsTrainingDataset = new GuardrailsTrainingDatasetConfig();
 
     @Valid @NotNull @JsonProperty
+    private GuardrailsTrainingConfig guardrailsTraining = GuardrailsTrainingConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
     private PythonEvaluatorConfig pythonEvaluator = new PythonEvaluatorConfig();
 
     @Valid @NotNull @JsonProperty
@@ -162,6 +174,9 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     private JacksonConfig jacksonConfig = new JacksonConfig();
+
+    @Valid @NotNull @JsonProperty
+    private OffloadConfig offload = OffloadConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private AttachmentsConfig attachmentsConfig = new AttachmentsConfig();
@@ -222,7 +237,10 @@ public class OpikConfiguration extends JobConfiguration {
     private AgentConfigConfiguration agentConfig = new AgentConfigConfiguration();
 
     @Valid @NotNull @JsonProperty
-    private EnvironmentConfig environment = new EnvironmentConfig();
+    private EnvironmentConfig environment = EnvironmentConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
+    private EvaluationStartersConfig evaluationStarters = EvaluationStartersConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();
@@ -242,22 +260,32 @@ public class OpikConfiguration extends JobConfiguration {
     @Valid @NotNull @JsonProperty
     private WorkspaceFeaturesConfig workspaceFeatures = new WorkspaceFeaturesConfig();
 
+    // The request scheduler stands in for the Jetty thread a request waits on, so it must never throttle requests.
     @JsonIgnore
-    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) must be set when serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED) is true: the backend runs guardrail checks on opik-inference")
+    @AssertTrue(message = "offload.virtualThreadsCap (OFFLOAD_VIRTUAL_THREADS_CAP) must not be below server.maxThreads: requests would queue behind the request scheduler")
+    public boolean isOffloadCapAtLeastServerMaxThreads() {
+        if (offload == null || !(getServerFactory() instanceof AbstractServerFactory serverFactory)) {
+            return true;
+        }
+        return offload.threadCap(serverFactory.getMaxThreads()) >= serverFactory.getMaxThreads();
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE) must be set when serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED) is true: the backend runs guardrail checks on opik-inference")
     public boolean isGuardrailsInferenceConfigured() {
         return !serviceToggles.isGuardrailsValidationsEnabled() || inference.isConfigured();
     }
 
-    // Every guardrail models endpoint passes the guardrails gate, which needs the validations toggle: training alone
+    // Every guardrail models endpoint passes the guardrails gate, which needs the validations toggle: fine-tuning alone
     // would only make each of them a 403.
     @JsonIgnore
-    @AssertTrue(message = "serviceToggles.guardrailsTrainingEnabled (TOGGLE_GUARDRAILS_TRAINING_ENABLED) requires serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED): guardrail models are used by guardrail checks")
-    public boolean isGuardrailsValidationsEnabledForTraining() {
-        return !serviceToggles.isGuardrailsTrainingEnabled() || serviceToggles.isGuardrailsValidationsEnabled();
+    @AssertTrue(message = "serviceToggles.guardrailsFineTuningEnabled (TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED) requires serviceToggles.guardrailsValidationsEnabled (TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED): guardrail models are used by guardrail checks")
+    public boolean isGuardrailsValidationsEnabledForFineTuning() {
+        return !serviceToggles.isGuardrailsFineTuningEnabled() || serviceToggles.isGuardrailsValidationsEnabled();
     }
 
     @JsonIgnore
-    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) must be set when aiLabels.enabled (AI_LABELS_ENABLED) is true")
+    @AssertTrue(message = "inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE) must be set when aiLabels.enabled (AI_LABELS_ENABLED) is true")
     public boolean isAiLabelsInferenceConfigured() {
         return !aiLabels.isEnabled() || inference.isConfigured();
     }
@@ -280,7 +308,7 @@ public class OpikConfiguration extends JobConfiguration {
 
     // Topics embeds ai-labels' summaries through ai-labels' opik-inference deployment: without labels there is nothing.
     @JsonIgnore
-    @AssertTrue(message = "topics.enabled (TOPICS_ENABLED) requires aiLabels.enabled (AI_LABELS_ENABLED), inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL)")
+    @AssertTrue(message = "topics.enabled (TOPICS_ENABLED) requires aiLabels.enabled (AI_LABELS_ENABLED), inference.url (OPIK_INFERENCE_URL) and inference.credential (OPIK_INFERENCE_CREDENTIAL) or inference.tokenFile (OPIK_INFERENCE_TOKEN_FILE)")
     public boolean isTopicsAiLabelsEnabled() {
         return !topics.isEnabled() || (aiLabels.isEnabled() && inference.isConfigured());
     }

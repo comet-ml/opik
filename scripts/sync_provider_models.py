@@ -694,6 +694,13 @@ def write_file(rel_path: Path, content: str) -> None:
     (REPO_ROOT / rel_path).write_text(content, encoding="utf-8")
 
 
+def write_github_output(name: str, value: str) -> None:
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            output.write(f"{name}={value}\n")
+
+
 def parse_java_enum_2arg(content: str) -> dict[str, tuple[str, bool]]:
     """Parse enums like ENUM_NAME("value", true/false)."""
     pattern = re.compile(r"^\s+(\w+)\(\s*\"([^\"]+)\"\s*,\s*(true|false)\s*\)", re.MULTILINE)
@@ -893,21 +900,22 @@ def regenerate_providers_ts(
     return content[:opik_free_end] + new_body + content[enum_close:]
 
 
+_PROVIDER_TO_TS_TYPE = {
+    "openai": "OPEN_AI",
+    "anthropic": "ANTHROPIC",
+    "openrouter": "OPEN_ROUTER",
+    "gemini": "GEMINI",
+    "vertexai": "VERTEX_AI",
+}
+
+
 def regenerate_models_data_ts(
     content: str,
     models_by_provider: dict[str, list[ModelEntry]],
 ) -> str:
     """Regenerate PROVIDER_MODELS entries in src/constants/providerModels.ts."""
-    provider_type_map = {
-        "openai": "OPEN_AI",
-        "anthropic": "ANTHROPIC",
-        "openrouter": "OPEN_ROUTER",
-        "gemini": "GEMINI",
-        "vertexai": "VERTEX_AI",
-    }
-
     for provider, entries in models_by_provider.items():
-        ts_provider = provider_type_map[provider]
+        ts_provider = _PROVIDER_TO_TS_TYPE[provider]
         section_marker = f"[PROVIDER_TYPE.{ts_provider}]: ["
 
         start_idx = content.index(section_marker)
@@ -940,6 +948,36 @@ def regenerate_models_data_ts(
         content = content[:bracket_start] + "\n".join(lines) + content[bracket_end + 1 :]
 
     return content
+
+
+HIDDEN_MODELS_DECLARATION = "export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {"
+
+
+def regenerate_hidden_models_ts(
+    content: str,
+    hidden_by_provider: dict[str, list[ModelEntry]],
+    kept_providers: frozenset[str] | set[str] = frozenset(),
+) -> str:
+    """Regenerate HIDDEN_PROVIDER_MODELS in src/constants/providerModels.ts: the models the YAML lists without a label."""
+    start = content.index(HIDDEN_MODELS_DECLARATION)
+    end = content.index("\n};\n", start) + len("\n};\n")
+    existing_block = content[start:end]
+
+    lines = [HIDDEN_MODELS_DECLARATION]
+    for provider, ts_provider in _PROVIDER_TO_TS_TYPE.items():
+        if provider in kept_providers:
+            section = re.search(rf"\[PROVIDER_TYPE\.{ts_provider}\]: \[(.*?)\]", existing_block, re.DOTALL)
+            enum_names = re.findall(r"PROVIDER_MODEL_TYPE\.(\w+)", section.group(1)) if section else []
+        else:
+            enum_names = [entry.enum_name for entry in hidden_by_provider.get(provider, [])]
+        if not enum_names:
+            continue
+        lines.append(f"  [PROVIDER_TYPE.{ts_provider}]: [")
+        lines.extend(f"    PROVIDER_MODEL_TYPE.{enum_name}," for enum_name in enum_names)
+        lines.append("  ],")
+    lines.append("};")
+
+    return content[:start] + "\n".join(lines) + "\n" + content[end:]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2073,6 +2111,10 @@ def main():
 
     # A failed provider keeps its current entries in every file; Vertex AI goes with Gemini, whose labels it would otherwise lose.
     kept_providers = failed_providers | ({"vertexai"} if "gemini" in failed_providers else set())
+    # The workflow writes this list into the PR description and closes an older partial PR only when its list is the
+    # same: if another provider failed there, that PR may have newer models for a provider this run kept.
+    failed_calls = failed_providers | ({"openrouter regions"} if regions_failed else set())
+    write_github_output("failed_api_calls", ", ".join(sorted(failed_calls)))
 
     # 2. Read current files
     or_java = read_file(OPENROUTER_JAVA)
@@ -2135,6 +2177,13 @@ def main():
         models_data_ts,
         {provider: entries for provider, entries in dropdown_by_provider.items() if provider not in kept_providers},
     )
+    # Same split as the YAML's unlabelled entries below, so the frontend's store holds the same models before the
+    # registry loads as after it.
+    hidden_by_provider = {}
+    for provider, entries in models_by_provider.items():
+        dropdown_values = {e.value for e in dropdown_by_provider[provider]}
+        hidden_by_provider[provider] = sorted((e for e in entries if e.value not in dropdown_values), key=lambda e: e.value)
+    new_models_data_ts = regenerate_hidden_models_ts(new_models_data_ts, hidden_by_provider, kept_providers)
 
     # Regenerate llm-models-default.yaml with the full model list per provider
     # so the YAML stays a superset and the backend's classpath fallback covers

@@ -87,6 +87,15 @@ const wrapMethod = <T extends GenericMethod>(
   try {
     const res = tracedMethod(...args);
 
+    const chunkEvent = getChunkEvent(res);
+    if (chunkEvent) {
+      return traceEventStream(
+        res as EventStream,
+        chunkEvent,
+        createStreamTracer(rootTracer, hasUserProvidedParent, observationData)
+      ) as ReturnType<T>;
+    }
+
     if (isAsyncIterable(res)) {
       return wrapAsyncIterable(
         res,
@@ -100,11 +109,14 @@ const wrapMethod = <T extends GenericMethod>(
       const wrappedPromise = res
         .then((result) => {
           if (isAsyncIterable(result)) {
-            return wrapAsyncIterable(
+            return keepStream(
               result,
-              rootTracer,
-              hasUserProvidedParent,
-              observationData
+              wrapAsyncIterable(
+                result,
+                rootTracer,
+                hasUserProvidedParent,
+                observationData
+              )
             );
           }
 
@@ -141,7 +153,7 @@ const wrapMethod = <T extends GenericMethod>(
           throw err;
         });
 
-      return wrappedPromise;
+      return keepWithResponse(res, wrappedPromise);
     }
 
     return res as ReturnType<T>;
@@ -149,6 +161,58 @@ const wrapMethod = <T extends GenericMethod>(
     handleError(error as Error, rootTracer, observationData);
     throw error;
   }
+};
+
+type WithResponse = () => Promise<{
+  response: Response;
+  request_id?: string | null;
+}>;
+
+// OpenAI methods return an APIPromise, whose `withResponse()` gives the raw
+// HTTP response next to the data. `.then()` returns a plain Promise without
+// it, so add it back on the traced promise.
+const keepWithResponse = <P extends Promise<unknown>>(
+  original: Promise<unknown> & { withResponse?: WithResponse },
+  traced: P
+): P => {
+  const withResponse = original.withResponse?.bind(original);
+  if (!withResponse) {
+    return traced;
+  }
+
+  return Object.assign(traced, {
+    withResponse: async () => {
+      const [data, { response, request_id }] = await Promise.all([
+        traced,
+        withResponse(),
+      ]);
+      return { data, response, request_id };
+    },
+  });
+};
+
+type StreamClass = new (
+  iterator: () => AsyncIterator<unknown>,
+  controller: AbortController
+) => AsyncIterable<unknown>;
+
+// `create({ stream: true })` resolves to an OpenAI `Stream`, which also has
+// `controller`, `tee()` and `toReadableStream()`. Return a stream of the same
+// class that reads the traced chunks, so those keep working and stay traced.
+const keepStream = (
+  original: AsyncIterable<unknown>,
+  traced: AsyncIterable<unknown>
+): AsyncIterable<unknown> => {
+  const { controller, tee } = original as {
+    controller?: unknown;
+    tee?: unknown;
+  };
+  if (!(controller instanceof AbortController) || typeof tee !== "function") {
+    return traced;
+  }
+
+  const OpenAIStream = original.constructor as StreamClass;
+  return new OpenAIStream(() => traced[Symbol.asyncIterator](), controller);
 };
 
 type ChunkUsage =
@@ -206,6 +270,67 @@ const processResponseChunk = (
   };
 };
 
+type StreamTracer = {
+  addChunk: (rawChunk: unknown) => void;
+  fail: (error: Error) => void;
+  finish: () => void;
+};
+
+// Builds the span of a streamed call from its chunks.
+const createStreamTracer = (
+  rootTracer: OpikParent,
+  hasUserProvidedParent: boolean | undefined,
+  initialObservationData: ObservationData
+): StreamTracer => {
+  let textChunks: string[] = [];
+  let toolCallChunks: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[] =
+    [];
+  let usage: ChunkUsage = undefined;
+  let outputFromChunks: Record<string, unknown> | null = null;
+  let observationData = { ...initialObservationData };
+
+  return {
+    addChunk: (rawChunk) => {
+      const {
+        output,
+        usage: chunkUsage,
+        chunkData,
+        updatedObservationData,
+      } = processResponseChunk(rawChunk, observationData);
+
+      if (output) outputFromChunks = output;
+      if (chunkUsage) usage = chunkUsage;
+      observationData = updatedObservationData;
+
+      if (chunkData.isToolCall) {
+        toolCallChunks = [...toolCallChunks, ...chunkData.data];
+        if (chunkData.text) textChunks = [...textChunks, chunkData.text];
+      } else {
+        textChunks = [...textChunks, chunkData.data as string];
+      }
+    },
+    fail: (error) => handleError(error, rootTracer, observationData),
+    finish: () => {
+      const finalOutput =
+        outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
+
+      const usageData = parseUsage({ usage });
+
+      rootTracer.span({
+        ...observationData,
+        output: finalOutput,
+        endTime: new Date(),
+        type: OpikSpanType.Llm,
+        usage: usageData,
+      });
+
+      if (!hasUserProvidedParent) {
+        rootTracer.update({ output: finalOutput, endTime: new Date() });
+      }
+    },
+  };
+};
+
 function wrapAsyncIterable<T>(
   iterable: AsyncIterable<unknown>,
   rootTracer: OpikParent,
@@ -217,66 +342,75 @@ function wrapAsyncIterable<T>(
     void,
     unknown
   > {
-    let textChunks: string[] = [];
-    let toolCallChunks: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[] =
-      [];
-    let completionStartTime: Date | null = null;
-    let usage: ChunkUsage = undefined;
-    let outputFromChunks = null;
-    let observationData = { ...initialObservationData };
+    const tracer = createStreamTracer(
+      rootTracer,
+      hasUserProvidedParent,
+      initialObservationData
+    );
     let failed = false;
 
     try {
       for await (const rawChunk of iterable) {
-        completionStartTime = completionStartTime ?? new Date();
-
-        const {
-          output,
-          usage: chunkUsage,
-          chunkData,
-          updatedObservationData,
-        } = processResponseChunk(rawChunk, observationData);
-
-        if (output) outputFromChunks = output;
-        if (chunkUsage) usage = chunkUsage;
-        observationData = updatedObservationData;
-
-        if (chunkData.isToolCall) {
-          toolCallChunks = [...toolCallChunks, ...chunkData.data];
-          if (chunkData.text) textChunks = [...textChunks, chunkData.text];
-        } else {
-          textChunks = [...textChunks, chunkData.data as string];
-        }
-
+        tracer.addChunk(rawChunk);
         yield rawChunk;
       }
     } catch (error) {
       failed = true;
-      handleError(error as Error, rootTracer, observationData);
+      tracer.fail(error as Error);
       throw error;
     } finally {
       // Also runs when the caller stops reading early (`break`), so the span
       // keeps what was streamed up to that point.
       if (!failed) {
-        const finalOutput =
-          outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
-
-        const usageData = parseUsage({ usage });
-
-        rootTracer.span({
-          ...observationData,
-          output: finalOutput,
-          endTime: new Date(),
-          type: OpikSpanType.Llm,
-          usage: usageData,
-        });
-
-        if (!hasUserProvidedParent) {
-          rootTracer.update({ output: finalOutput, endTime: new Date() });
-        }
+        tracer.finish();
       }
     }
   }
 
   return tracedOutputGenerator() as AsyncIterable<T>;
 }
+
+type EventStream = {
+  on: (event: string, listener: (chunk: unknown) => void) => unknown;
+  done: () => Promise<void>;
+  errored: boolean;
+  aborted: boolean;
+};
+
+// `chat.completions.stream()` returns a ChatCompletionStream and
+// `responses.stream()` a ResponseStream. Name the event that carries each
+// chunk of these streams.
+const getChunkEvent = (res: unknown): "chunk" | "event" | undefined => {
+  if (!isAsyncIterable(res)) return undefined;
+
+  const stream = res as unknown as Record<string, unknown>;
+  if (typeof stream.on !== "function" || typeof stream.done !== "function") {
+    return undefined;
+  }
+  if (typeof stream.finalChatCompletion === "function") return "chunk";
+  if (typeof stream.finalResponse === "function") return "event";
+  return undefined;
+};
+
+// These streams also have `on()`, `finalChatCompletion()`, `finalResponse()`
+// and more, and they read the whole response even when nobody iterates them.
+// Return the stream as is and trace it from its events.
+const traceEventStream = (
+  stream: EventStream,
+  chunkEvent: string,
+  tracer: StreamTracer
+): EventStream => {
+  stream.on(chunkEvent, (chunk) => tracer.addChunk(chunk));
+  stream.on("end", () => {
+    // `end` also follows an abort, as on `break`, which keeps what was
+    // streamed. A failed stream's error is read from `done()`, because an
+    // `error` listener would stop it from surfacing when the caller has no
+    // error handler.
+    if (stream.errored && !stream.aborted) {
+      stream.done().catch((error) => tracer.fail(error as Error));
+      return;
+    }
+    tracer.finish();
+  });
+  return stream;
+};

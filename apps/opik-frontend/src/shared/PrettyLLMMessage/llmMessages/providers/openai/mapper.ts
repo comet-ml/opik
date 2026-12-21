@@ -1,4 +1,13 @@
+import isArray from "lodash/isArray";
+import isNil from "lodash/isNil";
+import isObject from "lodash/isObject";
+import isString from "lodash/isString";
 import PrettyLLMMessage from "@/shared/PrettyLLMMessage";
+import { GenAIPart, isGenAITextPart } from "@/lib/genai";
+import {
+  detectBase64MimeType,
+  isBackendAttachmentPlaceholder,
+} from "@/lib/images";
 import {
   FormatMapper,
   LLMMessageDescriptor,
@@ -7,6 +16,7 @@ import {
 } from "../../types";
 import { MessageRole } from "@/shared/PrettyLLMMessage/types";
 import { isPlaceholder } from "../../utils";
+import { hasOpenAIInputFormat } from "./detector";
 
 /**
  * OpenAI message content item types
@@ -55,7 +65,9 @@ interface OpenAIAudio {
 
 interface OpenAIMessage {
   role: MessageRole;
+  finish_reason?: string;
   content?: string | OpenAIContentItem[] | null;
+  parts?: GenAIPart[];
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -80,6 +92,7 @@ interface OpenAIChoice {
 
 interface OpenAIInputData {
   messages: OpenAIMessage[];
+  "gen_ai.system_instructions"?: unknown;
 }
 
 interface OpenAIOutputData {
@@ -235,6 +248,144 @@ const processMultimodalContent = (
   }
 };
 
+const formatJson = (value: unknown): string => {
+  if (!isString(value)) return JSON.stringify(value, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * Maps GenAI semantic-convention parts to blocks, in order. Text, reasoning, transcription and compaction, as well as
+ * Gemini-style untyped parts with a `text`, become text, tool calls and responses become code,
+ * image and audio blobs or URIs become media. Any other part is shown as JSON, so that nothing the
+ * agent sent is hidden.
+ */
+const mapGenAIParts = (
+  parts: GenAIPart[],
+  role: MessageRole,
+  blocks: LLMBlockDescriptor[],
+): void => {
+  parts.forEach((part, index) => {
+    if (!isObject(part)) return;
+
+    if (
+      isGenAITextPart(part, [
+        "text",
+        "reasoning",
+        "transcription",
+        "compaction",
+      ])
+    ) {
+      blocks.push({
+        blockType: "text",
+        component: PrettyLLMMessage.TextBlock,
+        props: { children: part.content, role, showMoreButton: true },
+      });
+      return;
+    }
+
+    // Gemini-style untyped parts carry their text in `text`
+    if (isNil(part.type) && isString(part.text)) {
+      blocks.push({
+        blockType: "text",
+        component: PrettyLLMMessage.TextBlock,
+        props: { children: part.text, role, showMoreButton: true },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call") {
+      blocks.push({
+        blockType: "code",
+        component: PrettyLLMMessage.CodeBlock,
+        props: {
+          code: isNil(part.arguments) ? "" : formatJson(part.arguments),
+          label: part.name || "Tool call",
+        },
+      });
+      return;
+    }
+
+    if (part.type === "tool_call_response") {
+      blocks.push(formatAsToolResult(part.response ?? ""));
+      return;
+    }
+
+    if (part.type === "server_tool_call") {
+      blocks.push({
+        blockType: "code",
+        component: PrettyLLMMessage.CodeBlock,
+        props: {
+          code: formatJson(part.server_tool_call ?? part),
+          label: part.name || "Server tool call",
+        },
+      });
+      return;
+    }
+
+    if (part.type === "server_tool_call_response") {
+      blocks.push(
+        formatAsToolResult(
+          part.server_tool_call_response ?? part,
+          "Server tool result",
+        ),
+      );
+      return;
+    }
+
+    const url =
+      part.type === "uri" && isString(part.uri)
+        ? part.uri
+        : part.type === "blob" && isString(part.content)
+          ? isPlaceholder(part.content) ||
+            isBackendAttachmentPlaceholder(part.content)
+            ? part.content
+            : `data:${part.mime_type || detectBase64MimeType(part.content) || "application/octet-stream"};base64,${part.content}`
+          : undefined;
+    if (url) {
+      const media = [{ url, name: `${part.modality} ${index + 1}` }];
+      if (part.modality === "image") {
+        blocks.push({
+          blockType: "image",
+          component: PrettyLLMMessage.ImageBlock,
+          props: { images: media },
+        });
+        return;
+      }
+      if (part.modality === "audio") {
+        blocks.push({
+          blockType: "audio",
+          component: PrettyLLMMessage.AudioPlayerBlock,
+          props: { audios: media },
+        });
+        return;
+      }
+      if (part.modality === "video") {
+        blocks.push({
+          blockType: "video",
+          component: PrettyLLMMessage.VideoBlock,
+          props: { videos: media },
+        });
+        return;
+      }
+    }
+
+    // An undocumented part carries its provider type in `type_original`
+    const label =
+      part.type === "_OTHER" && isString(part.type_original)
+        ? part.type_original
+        : part.type;
+    blocks.push({
+      blockType: "code",
+      component: PrettyLLMMessage.CodeBlock,
+      props: { code: formatJson(part), label: label || "Part" },
+    });
+  });
+};
+
 /**
  * Maps tool calls to code block descriptors with formatted JSON arguments.
  */
@@ -315,6 +466,7 @@ const formatAsToolResult = (
  */
 interface ContentMappingConfig {
   content: string | OpenAIContentItem[] | null | undefined;
+  parts?: GenAIPart[];
   role: MessageRole;
   messageRole: MessageRole;
   name?: string;
@@ -331,8 +483,12 @@ interface ContentMappingConfig {
 const buildContentBlocks = (
   config: ContentMappingConfig,
 ): LLMBlockDescriptor[] => {
-  const { content, role, messageRole, name, toolCalls, audio } = config;
+  const { content, parts, role, messageRole, name, toolCalls, audio } = config;
   const blocks: LLMBlockDescriptor[] = [];
+
+  if (isNil(content) && isArray(parts)) {
+    mapGenAIParts(parts, role, blocks);
+  }
 
   // Handle string content
   if (typeof content === "string") {
@@ -435,6 +591,7 @@ const mapMessageContent = (
 ): LLMBlockDescriptor[] => {
   return buildContentBlocks({
     content: message.content,
+    parts: message.parts,
     role,
     messageRole: message.role,
     name: message.name,
@@ -492,7 +649,69 @@ const mapOpenAIMessage = (
     role,
     label,
     blocks,
+    // GenAI semantic-convention output messages carry their own finish reason
+    ...(isString(message.finish_reason) && {
+      finishReason: message.finish_reason,
+    }),
   };
+};
+
+// Whitespace-insensitive text of the text parts, to compare the system instructions with a system message
+const normalizedText = (texts: unknown[]): string =>
+  texts.filter(isString).join(" ").replace(/\s+/g, " ").trim();
+
+const systemMessageText = (message: OpenAIMessage): string => {
+  if (isString(message.content)) return normalizedText([message.content]);
+  if (isArray(message.content)) {
+    return normalizedText(
+      message.content.map((item) =>
+        isObject(item) && "text" in item ? item.text : undefined,
+      ),
+    );
+  }
+  return normalizedText(
+    (message.parts ?? []).map((part) =>
+      isGenAITextPart(part, ["text"]) ? part.content : undefined,
+    ),
+  );
+};
+
+/**
+ * The GenAI semantic conventions send the system prompt in `gen_ai.system_instructions`, apart from
+ * the input messages. Shown as a leading system message, without its text when a system message already carries the
+ * same text, so its other parts (images, audio, ...) still show.
+ */
+const withSystemInstructions = (data: OpenAIInputData): OpenAIMessage[] => {
+  const instructions = data["gen_ai.system_instructions"];
+  // Only object parts with content render, so stray entries and blank text must not leave an empty system message
+  const parts = (
+    isArray(instructions)
+      ? (instructions.filter(isObject) as GenAIPart[])
+      : isString(instructions)
+        ? [{ type: "text", content: instructions }]
+        : []
+  ).filter(
+    (part) =>
+      !isGenAITextPart(part, ["text"]) || normalizedText([part.content]) !== "",
+  );
+  if (parts.length === 0) {
+    return data.messages;
+  }
+  const instructionsText = systemMessageText({ role: "system", parts });
+  const duplicated =
+    instructionsText !== "" &&
+    data.messages.some(
+      (message) =>
+        message?.role === "system" &&
+        systemMessageText(message) === instructionsText,
+    );
+  if (!duplicated) {
+    return [{ role: "system", parts }, ...data.messages];
+  }
+  const otherParts = parts.filter((part) => !isGenAITextPart(part, ["text"]));
+  return otherParts.length > 0
+    ? [{ role: "system", parts: otherParts }, ...data.messages]
+    : data.messages;
 };
 
 /**
@@ -506,7 +725,7 @@ const mapOpenAIInput = (
     return { messages: [] };
   }
 
-  const messages = data.messages.map((msg, index) =>
+  const messages = withSystemInstructions(data).map((msg, index) =>
     mapOpenAIMessage(msg, index, fieldType),
   );
 
@@ -640,14 +859,15 @@ export const mapOpenAIMessages: FormatMapper = (data, prettifyConfig) => {
       return mapDirectArrayInput(data as OpenAIDirectArrayInput);
     }
 
+    // Standard format { messages: [...] }, checked first like the detector does: such inputs can
+    // also carry an unrelated top-level `input` (e.g. GenAI spans from some apps)
+    if (hasOpenAIInputFormat(data)) {
+      return mapOpenAIInput(data as OpenAIInputData);
+    }
+
     // Check for custom input format { input: [...] }
     if (typeof data === "object" && "input" in data) {
       return mapCustomInputFormat(data as OpenAICustomInputFormat);
-    }
-
-    // Standard format { messages: [...] }
-    if (typeof data === "object" && "messages" in data) {
-      return mapOpenAIInput(data as OpenAIInputData);
     }
   }
 

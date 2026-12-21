@@ -36,7 +36,16 @@ export interface OpikCallbackHandlerOptions {
   client?: Opik;
   clientConfig?: OpikConfig;
   threadId?: string;
+  /**
+   * How long (ms) to keep a root run's state after its last callback before
+   * dropping it. A root run that never gets an end callback (for example a
+   * stream the caller stops reading) would otherwise stay in memory for the
+   * handler's lifetime. Defaults to 1 hour.
+   */
+  traceTtlMs?: number;
 }
+
+const DEFAULT_TRACE_TTL_MS = 60 * 60 * 1000;
 
 type StartTracingArgs = {
   runId: string;
@@ -68,9 +77,14 @@ export class OpikCallbackHandler
 
   private options: OpikCallbackHandlerOptions;
   private client: Opik;
-  private rootTraceId?: string;
   private tracerMap: Map<string, Trace | Span> = new Map();
   private rootTraces: Map<string, Trace> = new Map();
+  // Root run id of every run in tracerMap, so one handler can trace several
+  // root runs at once (batch, parallel invokes) and clean up only its own.
+  private rootRunIds: Map<string, string> = new Map();
+  // Time of the last callback for each root run, for TTL pruning.
+  private lastSeenByRoot: Map<string, number> = new Map();
+  private traceTtlMs: number;
 
   constructor(options?: Partial<OpikCallbackHandlerOptions>) {
     super();
@@ -78,6 +92,7 @@ export class OpikCallbackHandler
     this.options = {
       ...options,
     };
+    this.traceTtlMs = options?.traceTtlMs ?? DEFAULT_TRACE_TTL_MS;
     this.client = options?.client ?? new Opik(options?.clientConfig);
     if (options?.threadId) {
       this.options.metadata = {
@@ -88,6 +103,32 @@ export class OpikCallbackHandler
 
     if (options?.projectName) {
       this.client.config.projectName = options?.projectName;
+    }
+  }
+
+  private dropRoot(rootRunId: string) {
+    this.rootTraces.delete(rootRunId);
+    this.lastSeenByRoot.delete(rootRunId);
+    for (const [id, root] of this.rootRunIds) {
+      if (root === rootRunId) {
+        this.rootRunIds.delete(id);
+        this.tracerMap.delete(id);
+      }
+    }
+  }
+
+  private pruneStaleRoots(now: number) {
+    for (const [rootRunId, lastSeen] of this.lastSeenByRoot) {
+      if (now - lastSeen > this.traceTtlMs) {
+        this.dropRoot(rootRunId);
+      }
+    }
+  }
+
+  private markActivity(runId: string) {
+    const rootRunId = this.rootRunIds.get(runId);
+    if (rootRunId) {
+      this.lastSeenByRoot.set(rootRunId, Date.now());
     }
   }
 
@@ -103,7 +144,7 @@ export class OpikCallbackHandler
     const provider = metadata?.ls_provider;
     const model = metadata?.ls_model_name;
 
-    if (!parentRunId && runId === this.rootTraceId) {
+    if (!parentRunId && this.rootTraces.has(runId)) {
       return;
     }
 
@@ -116,17 +157,20 @@ export class OpikCallbackHandler
         model,
         provider,
       });
+      this.markActivity(runId);
 
       return;
     }
 
     if (!parentRunId) {
-      this.rootTraceId = runId;
+      const now = Date.now();
+      this.pruneStaleRoots(now);
+
       const trace = this.client.trace({
         name,
         input,
         tags: this.options.tags,
-        metadata,
+        metadata: { ...metadata, ...this.options.metadata },
         threadId: this.options.metadata?.threadId as string | undefined,
       });
 
@@ -143,13 +187,16 @@ export class OpikCallbackHandler
       });
 
       this.tracerMap.set(runId, span);
+      this.rootRunIds.set(runId, runId);
+      this.lastSeenByRoot.set(runId, now);
 
       return;
     }
 
     const parentTracer = this.tracerMap.get(parentRunId);
+    const rootRunId = this.rootRunIds.get(parentRunId);
 
-    if (!parentTracer) {
+    if (!parentTracer || !rootRunId) {
       logger.info(`Parent ${parentRunId} not found`);
       return;
     }
@@ -165,6 +212,8 @@ export class OpikCallbackHandler
     });
 
     this.tracerMap.set(runId, span);
+    this.rootRunIds.set(runId, rootRunId);
+    this.markActivity(runId);
   }
 
   private endTracing({
@@ -202,18 +251,16 @@ export class OpikCallbackHandler
       endTime: new Date(),
     });
 
-    if (runId === this.rootTraceId) {
-      const rootTrace = this.rootTraces.get(this.rootTraceId);
-      if (rootTrace) {
-        rootTrace.update({
-          output,
-          errorInfo,
-          endTime: new Date(),
-        });
-      }
-      this.rootTraceId = undefined;
-      this.tracerMap.clear();
-      this.rootTraces.clear();
+    const rootTrace = this.rootTraces.get(runId);
+    if (rootTrace) {
+      rootTrace.update({
+        output,
+        errorInfo,
+        endTime: new Date(),
+      });
+      this.dropRoot(runId);
+    } else {
+      this.markActivity(runId);
     }
   }
 

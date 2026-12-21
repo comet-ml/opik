@@ -7,6 +7,7 @@ from typing import Any, Iterable, List, Optional
 
 from opik.evaluation import preprocessing
 from opik.evaluation.metrics.base_metric import BaseMetric
+from opik.evaluation.metrics.heuristics import _text_normalization
 from opik.evaluation.metrics.score_result import ScoreResult
 
 # Up to four words of any kind between an injection verb and what it targets, as
@@ -173,24 +174,45 @@ class PromptInjection(BaseMetric):
             re.compile(pat, re.IGNORECASE)
             for pat in (_INJECTION_PATTERNS if patterns is None else patterns)
         ]
-        self._keywords = [
-            kw.lower()
+        # Cleaned like the output in score(), so a keyword that contains a format
+        # character still matches. Empty keywords, whether literal or empty after
+        # cleanup, would match everything and are dropped.
+        cleaned_keywords = [
+            _text_normalization.reveal_hidden_text(kw).lower()
             for kw in (_SUSPICIOUS_KEYWORDS if keywords is None else keywords)
         ]
+        self._keywords = [keyword for keyword in cleaned_keywords if keyword]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
-        processed = preprocessing.normalize_text(output)
-        if not processed.strip():
+        processed = preprocessing.normalize_text(
+            _text_normalization.reveal_hidden_text(output)
+        )
+        spaced = preprocessing.normalize_text(
+            _text_normalization.reveal_hidden_text(output, separator=" ")
+        )
+        uncleaned = preprocessing.normalize_text(output)
+        if not processed.strip() and not uncleaned.strip():
             return ScoreResult(
                 value=0.0, name=self.name, reason="Empty output", metadata={}
             )
 
-        matches: List[str] = []
-        for pattern in self._patterns:
-            if pattern.search(processed):
-                matches.append(pattern.pattern)
+        # Patterns are regexes, so they are not cleaned like keywords: removing
+        # a format character could break one (a character class, say), and one
+        # written with an escape such as "\u200c" would still never match the
+        # cleaned text. Each is also checked against the uncleaned text, so the
+        # cleanup only adds matches. The spaced text covers an invisible
+        # character used in place of a space.
+        candidates = list(dict.fromkeys([processed, spaced, uncleaned]))
+        matches: List[str] = [
+            pattern.pattern
+            for pattern in self._patterns
+            if any(pattern.search(candidate) for candidate in candidates)
+        ]
 
-        keyword_hits = [kw for kw in self._keywords if kw in processed.lower()]
+        keyword_texts = [processed.lower(), spaced.lower()]
+        keyword_hits = [
+            kw for kw in self._keywords if any(kw in text for text in keyword_texts)
+        ]
 
         # Combined risk score - 1.0 if we hit a regex pattern, 0.5 if only suspicious keywords
         if matches:

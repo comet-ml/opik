@@ -109,7 +109,7 @@ class JsonRowValuesTest {
     private static String written(ObjectNode row) throws IOException {
         var client = JsonEachRowBulkInsertTest.clientReturning(1L);
 
-        new JsonEachRowBulkInsert(client, JsonUtils.getMapper(), JsonEachRowBulkInsertTest.streamPayloads(true))
+        new JsonEachRowBulkInsert(client, JsonUtils.getMapper())
                 .insert("spans", "log-comment", List.of(row), Function.identity())
                 .block();
 
@@ -130,7 +130,30 @@ class JsonRowValuesTest {
                         .formatted(PayloadCases.randomAlphanumeric(20), RandomUtils.secure().randomInt())),
                 JsonUtils.getJsonNodeFromString("[{\"long\":\"%s\"},\"%s\",%d]"
                         .formatted(PayloadCases.randomAlphanumeric(max + 1), PayloadCases.randomAlphanumeric(max * 2),
-                                RandomUtils.secure().randomInt())));
+                                RandomUtils.secure().randomInt())),
+                shortPayloadWithEscapes(),
+                payloadJustOverTheSharedBound());
+    }
+
+    // Every string is under the slim limit, so it takes the shared path: its text must match toJsonWithSlim's.
+    private static JsonNode shortPayloadWithEscapes() {
+        var node = JsonUtils.createObjectNode();
+        node.put("quotes", "say \"hi\" \\ / back");
+        node.put("control", "tab\tnewline\ncarriage\rbell\u0007");
+        node.put("unicode", "café ✓ 日本語 e\u0301");
+        node.put("emoji", "rocket \uD83D\uDE80");
+        node.put("lone", "lone \uD800 surrogate");
+        node.putArray("mixed").add(1.5).add(-0.0).add(true).addNull().add(Long.MAX_VALUE);
+        return node;
+    }
+
+    // Short strings only, but too many to share: it streams into each column as before.
+    private static JsonNode payloadJustOverTheSharedBound() {
+        var node = JsonUtils.createArrayNode();
+        for (int i = 0; i < 100; i++) {
+            node.add(PayloadCases.randomAlphanumeric(100));
+        }
+        return node;
     }
 
     @ParameterizedTest
@@ -143,7 +166,12 @@ class JsonRowValuesTest {
 
         var columns = TruncationUtils.toJsonWithSlim(payload);
         assertThat(written(node))
-                .isEqualTo("{\"input\":%s,\"input_slim\":%s}".formatted(columns.json(), columns.slim()));
+                .isEqualTo(storedAsUtf8("{\"input\":%s,\"input_slim\":%s}".formatted(columns.json(), columns.slim())));
+    }
+
+    // The body is UTF-8, whose encoder stores an unpaired surrogate as '?': compare against the stored text.
+    private static String storedAsUtf8(String text) {
+        return new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
     }
 
     static Stream<JsonNode> deepPayloads() {

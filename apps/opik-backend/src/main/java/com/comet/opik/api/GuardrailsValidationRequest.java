@@ -23,7 +23,7 @@ import java.util.List;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record GuardrailsValidationRequest(
         @Schema(description = "The text to check, at most 16384 characters as the decision service counts them: on the text's JSON encoding, so the two quotes count, a quote, backslash or line break counts as 2, and any other control or non-ASCII character as 6 (an emoji as 12). In practice about 16,380 characters of English text fit, about 2,730 of text in Cyrillic, Greek, Hebrew, Arabic, Chinese or Japanese, and about 1,365 emoji. A longer text is rejected rather than cut.") @NotBlank @MaxJsonEncodedLength(MAX_TEXT_LENGTH) String text,
-        @Schema(description = "The checks to run. Together they must fit in 64 questions to the decision service, asked in up to two calls of 32: each PII class and each topic list is one question, prompt injection is one") @NotNull @Size(min = 1, max = 32) @Valid List<@NotNull @Valid ValidationDescriptor> validations) {
+        @Schema(description = "The checks to run. Together they must fit in 64 questions to the decision service, asked in up to two calls of 32: each PII class and each topic list is one question, prompt injection and a custom classifier are one each") @NotNull @Size(min = 1, max = 32) @Valid List<@NotNull @Valid ValidationDescriptor> validations) {
 
     /** The decision service's realtime limit on the text, which it applies to the text's JSON encoding. */
     public static final int MAX_TEXT_LENGTH = 16_384;
@@ -33,7 +33,7 @@ public record GuardrailsValidationRequest(
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ValidationDescriptor(
             @NotNull GuardrailType type,
-            @Schema(implementation = JsonNode.class, ref = "JsonNode", description = "User settings only: PII entities (each supported class at most once), or allowed_topics and restricted_topics (at least one; each up to 254 distinct labels of up to 256 characters, not 'none of these', and no topic in both). Thresholds are set by the server and rejected here.") @NotNull JsonNode config) {
+            @Schema(implementation = JsonNode.class, ref = "JsonNode", description = "User settings only: PII entities (each supported class at most once), or allowed_topics and restricted_topics (at least one; each up to 254 distinct labels of up to 256 characters, not 'none of these', and no topic in both), or a custom classifier's prompt (up to 10,000 characters) or model_id (a model of the workspace with a completed training run), exactly one. Thresholds are set by the server and rejected here.") @NotNull JsonNode config) {
 
         public ValidationDescriptor {
             // Jackson reads an explicit "config": null as a NullNode, which @NotNull would let through.

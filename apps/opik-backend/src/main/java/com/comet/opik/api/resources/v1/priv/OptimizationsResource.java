@@ -12,10 +12,12 @@ import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.OptimizationSearchCriteria;
 import com.comet.opik.domain.OptimizationService;
 import com.comet.opik.domain.StudioModelParameters;
+import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
+import com.comet.opik.utils.Offload;
 import com.fasterxml.jackson.annotation.JsonView;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import io.swagger.v3.oas.annotations.Operation;
@@ -46,6 +48,7 @@ import jakarta.ws.rs.core.UriInfo;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.util.List;
 import java.util.UUID;
@@ -61,10 +64,13 @@ import static com.comet.opik.utils.AsyncUtils.setRequestContext;
 @Tag(name = "Optimizations", description = "Optimization resources")
 public class OptimizationsResource {
 
+    static final String STUDIO_RUNS_PAUSED = "Optimization Studio is temporarily limited: new runs can't be started right now";
+
     private final @NonNull OptimizationService optimizationService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull FiltersFactory filtersFactory;
+    private final @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles;
 
     @PUT
     @Operation(operationId = "upsertOptimization", summary = "Upsert optimization", description = "Upsert optimization", responses = {
@@ -79,9 +85,13 @@ public class OptimizationsResource {
         log.info("Upserting optimization with id '{}', name '{}', datasetName '{}', workspaceId '{}'",
                 optimization.id(), optimization.name(), optimization.datasetName(), workspaceId);
         if (optimization.studioConfig() != null) {
+            if (!serviceToggles.isOptimizationStudioRunsEnabled()) {
+                return studioRunsPaused();
+            }
             StudioModelParameters.validate(optimization.studioConfig());
         }
         var id = optimizationService.upsert(optimization)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -123,6 +133,7 @@ public class OptimizationsResource {
 
         log.info("Finding optimizations by '{}', page '{}', size '{}'", searchCriteria, page, size);
         var optimizations = optimizationService.find(page, size, searchCriteria)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -141,6 +152,7 @@ public class OptimizationsResource {
     public Response get(@PathParam("id") UUID id) {
         log.info("Getting optimization by id '{}'", id);
         var optimization = optimizationService.getById(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Got optimization by id '{}', datasetId '{}'", optimization.id(), optimization.datasetId());
@@ -163,6 +175,9 @@ public class OptimizationsResource {
         // For Studio optimizations, inject the API key from the request header
         var optimizationToCreate = optimization;
         if (optimization.studioConfig() != null) {
+            if (!serviceToggles.isOptimizationStudioRunsEnabled()) {
+                return studioRunsPaused();
+            }
             StudioModelParameters.validate(optimization.studioConfig());
             var opikApiKey = requestContext.get().getHeaders().getFirst(RequestContext.OPIK_API_KEY);
             var enrichedConfig = optimization.studioConfig().toBuilder()
@@ -174,6 +189,7 @@ public class OptimizationsResource {
         }
 
         var id = optimizationService.upsert(optimizationToCreate)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         var uri = uriInfo.getAbsolutePathBuilder().path("/%s".formatted(id)).build();
@@ -192,6 +208,7 @@ public class OptimizationsResource {
             @RequestBody(content = @Content(schema = @Schema(implementation = DeleteIdsHolder.class))) @NotNull @Valid DeleteIdsHolder request) {
         log.info("Deleting optimizations, count '{}'", request.ids().size());
         optimizationService.delete(request.ids())
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
         log.info("Deleted optimizations, count '{}'", request.ids().size());
@@ -208,6 +225,7 @@ public class OptimizationsResource {
         log.info("Update optimization with id '{}', with request '{}'", id, request);
 
         optimizationService.update(id, request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -229,10 +247,19 @@ public class OptimizationsResource {
         log.info("Getting logs for Studio optimization id: '{}'", id);
 
         var logs = optimizationService.generateStudioLogsResponse(id)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
         log.info("Generated logs URL for Studio optimization id: '{}'", id);
         return Response.ok(logs).build();
+    }
+
+    private Response studioRunsPaused() {
+        log.info("Refused a new Optimization Studio run, workspaceId '{}': Studio runs are paused",
+                requestContext.get().getWorkspaceId());
+        return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+                .entity(new ErrorMessage(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), STUDIO_RUNS_PAUSED))
+                .build();
     }
 }

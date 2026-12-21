@@ -1,8 +1,11 @@
+import isArray from "lodash/isArray";
+import isUndefined from "lodash/isUndefined";
 import { FormatDetector } from "../../types";
 
 interface OpenAIMessage {
   role?: string;
   content?: unknown;
+  parts?: unknown;
   tool_calls?: unknown[];
   tool_call_id?: string;
   name?: string;
@@ -34,8 +37,10 @@ const isOpenAIMessage = (msg: unknown): msg is OpenAIMessage => {
   if (!validRoles.includes(m.role)) return false;
 
   // Content can be string, array, null, or undefined (for tool_calls)
-  // Tool messages should have content
-  if (m.role === "tool" && m.content === undefined) return false;
+  // Tool messages should have content, or GenAI semantic-convention parts
+  if (m.role === "tool" && isUndefined(m.content) && !isArray(m.parts)) {
+    return false;
+  }
 
   return true;
 };
@@ -66,7 +71,7 @@ const isCustomInputMessage = (
  * Checks if an object has OpenAI chat completion input format
  * (messages array with role/content objects)
  */
-const hasOpenAIInputFormat = (data: unknown): boolean => {
+export const hasOpenAIInputFormat = (data: unknown): boolean => {
   if (!data || typeof data !== "object") return false;
   const d = data as Record<string, unknown>;
 
