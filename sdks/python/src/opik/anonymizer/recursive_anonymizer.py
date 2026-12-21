@@ -13,14 +13,8 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
     """Abstract base class for anonymizing sensitive data in various data structures.
 
     This class provides a framework for recursively anonymizing text content within
-    nested data structures such as dictionaries, lists, tuples, sets, and strings.
-    Subclasses must implement the anonymize_text() method to define the specific
-    anonymization logic.
-
-    Elements of unordered sets and frozensets are visited with a deterministic
-    ``*`` path segment (``f"{field_name}.*"``) rather than iteration-order
-    indices. Standard set semantics apply to the anonymized output, so distinct
-    elements that anonymize to the same value collapse into a single element.
+    nested data structures such as dictionaries, lists, and strings. Subclasses must
+    implement the anonymize_text() method to define the specific anonymization logic.
     """
 
     def __init__(self, max_depth: int = 10, anonymize_dict_keys: bool = False):
