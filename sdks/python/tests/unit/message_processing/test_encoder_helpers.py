@@ -511,7 +511,10 @@ class TestEncodeAndAnonymize:
         rules_anonymizer = factory.create_anonymizer(
             [
                 {"regex": anonymization_test_helpers.EMAIL_REGEX, "replace": "[EMAIL]"},
-                {"regex": anonymization_test_helpers.API_KEY_REGEX, "replace": "[API_KEY]"},
+                {
+                    "regex": anonymization_test_helpers.API_KEY_REGEX,
+                    "replace": "[API_KEY]",
+                },
             ]
         )
 

@@ -35,7 +35,10 @@ def test_create_span_message_batcher__error_info_is_anonymized_before_batching()
                     "regex": anonymization_test_helpers.EMAIL_REGEX,
                     "replace": "[EMAIL]",
                 },
-                {"regex": anonymization_test_helpers.API_KEY_REGEX, "replace": "[API_KEY]"},
+                {
+                    "regex": anonymization_test_helpers.API_KEY_REGEX,
+                    "replace": "[API_KEY]",
+                },
             ]
         )
     )
