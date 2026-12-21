@@ -1,3 +1,4 @@
+import isString from "lodash/isString";
 import { LLMMessageFormat } from "./types";
 
 /**
@@ -55,7 +56,7 @@ const FORMAT_BY_PROVIDER = new Map<string, LLMMessageFormat>(
 export const getFormatHintForProvider = (
   provider: unknown,
 ): LLMMessageFormat | undefined => {
-  if (typeof provider !== "string") return undefined;
+  if (!isString(provider)) return undefined;
   const normalized = provider.trim().toLowerCase().replace(/-/g, "_");
   return FORMAT_BY_PROVIDER.get(normalized);
 };
