@@ -127,6 +127,46 @@ class AgentInsightsReportPublisherTest {
         verifyNoInteractions(redisson, idGenerator, runGuidanceService);
     }
 
+    private AgentInsightsReportPublisher skillPublisher(boolean ollieEnabled, boolean skillReviewsEnabled) {
+        var serviceToggles = new ServiceTogglesConfig();
+        serviceToggles.setOllieEnabled(ollieEnabled);
+        serviceToggles.setSkillReviewsEnabled(skillReviewsEnabled);
+        return new AgentInsightsReportPublisher(redisson, new AgentInsightsReportConfig(), serviceToggles,
+                idGenerator, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A skill reviews run is published typed as skill_reviews, without touching guidance")
+    void enqueueSkillReviews__whenEnabled__publishesWithoutGuidance() {
+        var reportId = UUID.randomUUID();
+        when(idGenerator.generateId()).thenReturn(reportId);
+        when(redisson.getStream(anyString(), any(Codec.class))).thenReturn(stream);
+        when(stream.add(any())).thenReturn(Mono.just(new StreamMessageId(1, 0)));
+
+        StepVerifier.create(skillPublisher(true, true).enqueueSkillReviews(UUID.randomUUID(), WORKSPACE_ID,
+                PERIOD_START, PERIOD_END, AgentInsightsMetrics.SCHEDULED))
+                .expectNext(reportId.toString())
+                .verifyComplete();
+
+        verify(stream).add(any());
+        verifyNoInteractions(runGuidanceService);
+    }
+
+    @ParameterizedTest(name = "ollieEnabled={0}, skillReviewsEnabled={1}")
+    @MethodSource("disabledSkillToggles")
+    @DisplayName("Skill reviews off, or Ollie off: the trigger is dropped without touching Redis")
+    void enqueueSkillReviews__whenDisabled__dropsTrigger(boolean ollieEnabled, boolean skillReviewsEnabled) {
+        StepVerifier.create(skillPublisher(ollieEnabled, skillReviewsEnabled).enqueueSkillReviews(
+                UUID.randomUUID(), WORKSPACE_ID, PERIOD_START, PERIOD_END, AgentInsightsMetrics.SCHEDULED))
+                .verifyComplete();
+
+        verifyNoInteractions(redisson, idGenerator, runGuidanceService);
+    }
+
+    static Stream<Arguments> disabledSkillToggles() {
+        return Stream.of(Arguments.of(true, false), Arguments.of(false, true), Arguments.of(false, false));
+    }
+
     static Stream<Arguments> disabledToggles() {
         return Stream.of(
                 Arguments.of(true, false),

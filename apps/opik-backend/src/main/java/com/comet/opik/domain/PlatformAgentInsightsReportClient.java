@@ -27,8 +27,6 @@ import java.util.UUID;
 @Singleton
 public class PlatformAgentInsightsReportClient implements AgentInsightsReportClient {
 
-    private static final String REPORT_TYPE = "agent_insights";
-
     private final @NonNull Client httpClient;
     private final @NonNull AgentInsightsReportConfig config;
 
@@ -45,7 +43,7 @@ public class PlatformAgentInsightsReportClient implements AgentInsightsReportCli
         UUID projectId = trigger.projectId();
 
         var payload = AgentInsightsTriggerRequest.builder()
-                .reportType(REPORT_TYPE)
+                .reportType(trigger.reportType() != null ? trigger.reportType() : REPORT_TYPE_AGENT_INSIGHTS)
                 .reportId(reportId)
                 .projectId(projectId)
                 .workspaceId(trigger.workspaceId())
@@ -77,9 +75,14 @@ public class PlatformAgentInsightsReportClient implements AgentInsightsReportCli
         try {
             // A 402 with no body reads as null, and counts as a plain credits rejection.
             var body = response.readEntity(PaymentRequiredBody.class);
-            return body != null && AgentInsightsJob.FailureReason.FREE_POOL_EXHAUSTED.equals(body.errorCode())
-                    ? AgentInsightsJob.FailureReason.FREE_POOL_EXHAUSTED
-                    : AgentInsightsJob.FailureReason.OUT_OF_CREDITS;
+            if (body != null && AgentInsightsJob.FailureReason.FREE_POOL_EXHAUSTED.equals(body.errorCode())) {
+                return AgentInsightsJob.FailureReason.FREE_POOL_EXHAUSTED;
+            }
+            if (body != null
+                    && AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED.equals(body.errorCode())) {
+                return AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED;
+            }
+            return AgentInsightsJob.FailureReason.OUT_OF_CREDITS;
         } catch (ProcessingException | IllegalStateException e) {
             // An unreadable body is still a credits rejection: reading it as free_pool_exhausted instead would
             // cancel the whole rollout over a malformed response.

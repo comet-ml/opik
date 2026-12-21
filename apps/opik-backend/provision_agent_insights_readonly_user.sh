@@ -10,6 +10,8 @@ set -euo pipefail
 #     feedback_scores and trace_threads.
 #     traces/spans keep a project bound but an optional one; everything else is workspace-bound only,
 #     authored_feedback_scores included.
+#   - Cost Intelligence SQL for skill reviews (ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED, also requires
+#     TOGGLE_OLLIE_ENABLED) - the cipx_* session and spend tables plus traces and spans, all bound to workspace AND project.
 #
 # Isolation is the row policies. Each table read through a Distributed wrapper gets the same policy, and the grant, on
 # its local table as well (traces_local, spans_local): a distributed read evaluates the initial user's policies on the
@@ -50,6 +52,8 @@ ro_user="${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_USER:-comet_readonly_freeform_sql
 ro_pass="${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_PASS:-opik}"
 ro_extended_user="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER:-comet_readonly_freeform_extended_sql_user}"
 ro_extended_pass="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_PASS:-opik}"
+ro_ci_user="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER:-comet_readonly_cost_intelligence_sql_user}"
+ro_ci_pass="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS:-opik}"
 ch_url="http://${ch_host}:${ch_port}/?user=${ch_admin_user}&password=${ch_admin_pass}"
 
 # Settings pinned CONST on the profile: each one can, on some version or configuration, stop row policies applying
@@ -121,6 +125,18 @@ if is_true "${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}"
         experiments experiment_items dataset_items dataset_item_versions
 fi
 
+# Cost Intelligence account: every table carries project_id, so every one is bound to workspace AND project.
+if is_true "${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED:-false}"; then
+    echo "Provisioning Cost Intelligence read-only ClickHouse user '${ro_ci_user}'..."
+    statements+=(
+        "CREATE USER IF NOT EXISTS ${ro_ci_user} IDENTIFIED BY '${ro_ci_pass}'"
+        "ALTER USER ${ro_ci_user} SETTINGS PROFILE 'comet_llm_readonly_freeform_sql_profile'"
+    )
+    policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" \
+        cipx_session_skill_flags cipx_session_skills cipx_session_tasks cipx_session_chapters \
+        cipx_session_analysis cipx_spends cipx_spend_blocks cipx_trace_identities traces spans
+fi
+
 for stmt in "${statements[@]}"; do
     response=$(curl -sS -w $'\n%{http_code}' "$ch_url" --data-binary "$stmt")
     http_code="${response##*$'\n'}"
@@ -153,7 +169,7 @@ for pair in "${expected_user_table_pairs[@]}"; do
         exit 1
     fi
 done
-for user in ${ro_user} $(is_true "${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}" && echo "${ro_extended_user}"); do
+for user in ${ro_user} $(is_true "${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}" && echo "${ro_extended_user}") $(is_true "${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED:-false}" && echo "${ro_ci_user}"); do
     unpoliced=$(query "$ch_url" "SELECT arrayStringConcat(groupArray(table), ', ') FROM system.grants WHERE user_name = '${user}' AND access_type = 'SELECT' AND database = '${ch_db}' AND table NOT IN (SELECT table FROM system.row_policies WHERE database = '${ch_db}' AND has(apply_to_list, '${user}'))")
     if [ -n "$unpoliced" ]; then
         echo "Read-only CH user check failed: '${user}' can SELECT ${unpoliced} with no row policy" >&2
@@ -170,6 +186,7 @@ for pair in "${expected_user_table_pairs[@]}"; do
     [ "$(query "$ch_url" "EXISTS TABLE ${ch_db}.${table}")" = "1" ] || continue
     pass="${ro_pass}"
     [ "$user" = "${ro_extended_user}" ] && pass="${ro_extended_pass}"
+    [ "$user" = "${ro_ci_user}" ] && pass="${ro_ci_pass}"
     visible=$(query "http://${ch_host}:${ch_port}/?user=${user}&password=${pass}" "SELECT count() FROM ${ch_db}.${table} SETTINGS ${probe_scope}")
     if [ "$visible" != "0" ]; then
         echo "Read-only CH user check failed: '${user}' sees ${visible} rows of ${ch_db}.${table} outside any workspace" >&2

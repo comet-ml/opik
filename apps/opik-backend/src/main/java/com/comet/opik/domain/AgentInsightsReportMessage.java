@@ -17,6 +17,8 @@ import java.util.UUID;
  *                      crossing the trace threshold), carried through to the Ollie trigger. Nullable (not
  *                      {@code @NonNull}) so a message queued before this field existed still deserializes on
  *                      a rolling upgrade; the subscriber defaults a null to "scheduled".
+ * @param reportType "skill_reviews" for a skill reviews run; null (or "agent_insights") for Diagnostics. Nullable so a
+ *                   message queued before this field existed still deserializes on a rolling upgrade.
  * @param guidance the project guidance read at enqueue; null when there is none or the guidance toggle is off.
  * @param guidanceVersion the guidance version the run carries; null when the guidance toggle is off.
  */
@@ -29,6 +31,11 @@ public record AgentInsightsReportMessage(
         @NonNull Instant periodStart,
         @NonNull Instant periodEnd,
         String triggerSource,
+        String reportType,
         String guidance,
         Integer guidanceVersion) implements RedisSubscriberMessage {
+
+    public boolean isSkillReviews() {
+        return AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS.equals(reportType);
+    }
 }

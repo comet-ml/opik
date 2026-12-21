@@ -83,6 +83,10 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                 ? message.triggerSource()
                 : AgentInsightsMetrics.SCHEDULED;
 
+        if (message.isSkillReviews()) {
+            return processSkillReviews(message, triggerSource);
+        }
+
         // Re-checked here so turning guidance off also drops it from runs already queued.
         boolean guidanceActive = serviceToggles.isAgentInsightsGuidanceActive();
         String guidance = guidanceActive ? message.guidance() : null;
@@ -127,6 +131,45 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                     markRunFailed(message, throwable);
                     // Nor did it get the guidance, so a later report must not be recorded under this stamp.
                     replaceRunGuidanceStamp(message, stampedForRun, null);
+                    return Mono.empty();
+                });
+    }
+
+    /**
+     * Skill runs carry no guidance and have no job row, so there is nothing to stamp, mark failed or cancel: a
+     * failure is only logged, and dropped like any other (at-most-once).
+     */
+    private Mono<Void> processSkillReviews(AgentInsightsReportMessage message, String triggerSource) {
+        if (!serviceToggles.isSkillReviewsActive()) {
+            log.info("Skill reviews are disabled, dropping queued run: reportId='{}', project='{}'",
+                    message.reportId(), message.projectId());
+            return Mono.empty();
+        }
+        var trigger = AgentInsightsReportClient.Trigger.builder()
+                .reportId(message.reportId())
+                .projectId(message.projectId())
+                .workspaceId(message.workspaceId())
+                .periodStart(message.periodStart())
+                .periodEnd(message.periodEnd())
+                .triggerSource(triggerSource)
+                .reportType(AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS)
+                .build();
+
+        return Mono.fromRunnable(() -> reportClient.triggerAgentInsights(trigger))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then()
+                .doOnSuccess(unused -> {
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_SUCCESS);
+                    log.info("Triggered skill reviews run: reportId='{}', project='{}'", message.reportId(),
+                            message.projectId());
+                })
+                .onErrorResume(throwable -> {
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_FAILURE);
+                    String reason = throwable instanceof AgentInsightsTriggerException triggerFailure
+                            ? triggerFailure.getReason()
+                            : AgentInsightsJob.FailureReason.DID_NOT_START;
+                    log.error("Failed to trigger skill reviews run, dropping reportId='{}', project='{}', reason='{}'",
+                            message.reportId(), message.projectId(), reason, throwable);
                     return Mono.empty();
                 });
     }
@@ -179,9 +222,10 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
         }
     }
 
+    // The same stream carries skill reviews runs, so either feature keeps the subscriber running.
     private boolean isDisabled() {
-        if (!serviceToggles.isAgentInsightsActive()) {
-            log.info("Agent Insights is disabled, skipping report subscriber lifecycle operation");
+        if (!serviceToggles.isAgentInsightsActive() && !serviceToggles.isSkillReviewsActive()) {
+            log.info("Agent Insights and skill reviews are disabled, skipping report subscriber lifecycle operation");
             return true;
         }
         return false;

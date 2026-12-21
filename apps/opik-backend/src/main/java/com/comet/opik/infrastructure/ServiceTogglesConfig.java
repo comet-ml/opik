@@ -84,6 +84,8 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean agentInsightsGuidanceEnabled;
     @JsonProperty
+    @NotNull boolean skillReviewsEnabled;
+    @JsonProperty
     @NotNull boolean evaluationStartersEnabled;
     @JsonProperty
     @NotNull boolean opikConnectEnabled;
@@ -117,6 +119,12 @@ public class ServiceTogglesConfig {
     @JsonIgnore
     public boolean isAgentInsightsActive() {
         return ollieEnabled && agentInsightsEnabled;
+    }
+
+    /** Skill reviews run on Ollie, so they need it on as well. */
+    @JsonIgnore
+    public boolean isSkillReviewsActive() {
+        return ollieEnabled && skillReviewsEnabled;
     }
 
     /** Builds run on Ollie; without it starters still work from the code. */

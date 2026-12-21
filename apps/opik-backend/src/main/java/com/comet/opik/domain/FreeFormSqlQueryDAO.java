@@ -110,20 +110,27 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
 
     private final Client readOnlyClient;
     private final Client extendedReadOnlyClient;
+    private final Client costIntelligenceReadOnlyClient;
     private final Client analyticsClient;
 
     @Inject
     FreeFormSqlQueryDAOImpl(
             @Named(DatabaseAnalyticsModule.READ_ONLY_FREE_FORM_SQL_CLICKHOUSE_CLIENT) @NonNull Client readOnlyClient,
             @Named(DatabaseAnalyticsModule.READ_ONLY_FREE_FORM_EXTENDED_SQL_CLICKHOUSE_CLIENT) @NonNull Client extendedReadOnlyClient,
+            @Named(DatabaseAnalyticsModule.READ_ONLY_COST_INTELLIGENCE_SQL_CLICKHOUSE_CLIENT) @NonNull Client costIntelligenceReadOnlyClient,
             @NonNull Client analyticsClient) {
         this.readOnlyClient = readOnlyClient;
         this.extendedReadOnlyClient = extendedReadOnlyClient;
+        this.costIntelligenceReadOnlyClient = costIntelligenceReadOnlyClient;
         this.analyticsClient = analyticsClient;
     }
 
     private Client clientFor(FreeFormSqlAccount account) {
-        return account == FreeFormSqlAccount.EXTENDED ? extendedReadOnlyClient : readOnlyClient;
+        return switch (account) {
+            case STANDARD -> readOnlyClient;
+            case EXTENDED -> extendedReadOnlyClient;
+            case COST_INTELLIGENCE -> costIntelligenceReadOnlyClient;
+        };
     }
 
     @Override

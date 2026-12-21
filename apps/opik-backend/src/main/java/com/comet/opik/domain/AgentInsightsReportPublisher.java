@@ -100,6 +100,38 @@ public class AgentInsightsReportPublisher {
     }
 
     /**
+     * Enqueues a skill reviews run, completing empty when skill reviews are off. Unlike Diagnostics it reads no
+     * guidance and stamps no job row: it has neither.
+     */
+    public Mono<String> enqueueSkillReviews(@NonNull UUID projectId, @NonNull String workspaceId,
+            @NonNull Instant periodStart, @NonNull Instant periodEnd, @NonNull String triggerSource) {
+        if (!serviceToggles.isSkillReviewsActive()) {
+            log.debug("Skill reviews are disabled, ignoring trigger for project '{}'", projectId);
+            return Mono.empty();
+        }
+
+        String reportId = idGenerator.generateId().toString();
+        var message = AgentInsightsReportMessage.builder()
+                .reportId(reportId)
+                .projectId(projectId)
+                .workspaceId(workspaceId)
+                .periodStart(periodStart)
+                .periodEnd(periodEnd)
+                .triggerSource(triggerSource)
+                .reportType(AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS)
+                .build();
+
+        RStreamReactive<String, AgentInsightsReportMessage> stream = redisson.getStream(
+                config.getStreamName(), config.getCodec());
+
+        return stream.add(RedisStreamUtils.buildAddArgs(AgentInsightsReportConfig.PAYLOAD_FIELD, message, config))
+                .map(streamMessageId -> reportId)
+                .doOnError(throwable -> log.error(
+                        "Failed to publish skill reviews trigger: reportId='{}', project='{}'", reportId, projectId,
+                        throwable));
+    }
+
+    /**
      * Best-effort: the run is already queued, so failing here would report a run that did start as one that did
      * not. A missed stamp only leaves the "guidance changed" callout less precise.
      */

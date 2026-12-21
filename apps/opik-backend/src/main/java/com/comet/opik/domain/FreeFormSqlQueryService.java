@@ -158,7 +158,10 @@ public class FreeFormSqlQueryService {
     private static final Map<FreeFormSqlAccount, Set<String>> ALLOWED_TABLES = Map.of(
             FreeFormSqlAccount.STANDARD, Set.of("spans", "traces", "authored_feedback_scores"),
             FreeFormSqlAccount.EXTENDED, Set.of("spans", "traces", "authored_feedback_scores", "feedback_scores",
-                    "trace_threads", "experiments", "experiment_items", "dataset_items", "dataset_item_versions"));
+                    "trace_threads", "experiments", "experiment_items", "dataset_items", "dataset_item_versions"),
+            FreeFormSqlAccount.COST_INTELLIGENCE, Set.of("cipx_session_skill_flags", "cipx_session_skills",
+                    "cipx_session_tasks", "cipx_session_chapters", "cipx_session_analysis", "cipx_spends",
+                    "cipx_spend_blocks", "cipx_trace_identities", "traces", "spans"));
 
     private static final String FUNCTION_AST_PREFIX = "Function ";
     public static final String PARSE_ERROR_MESSAGE = "Query rejected: could not be parsed";
@@ -209,14 +212,16 @@ public class FreeFormSqlQueryService {
             @NonNull @Config("freeFormSqlPostRunCheck") FreeFormSqlPostRunCheckConfig postRunCheck,
             @NonNull @Config("databaseAnalytics") DatabaseAnalyticsFactory databaseAnalytics,
             @NonNull @Config("databaseAnalyticsReadOnlyFreeFormSql") DatabaseAnalyticsReadOnlyFreeFormSqlConfig standard,
-            @NonNull @Config("databaseAnalyticsReadOnlyFreeFormExtendedSql") DatabaseAnalyticsReadOnlyFreeFormSqlConfig extended) {
+            @NonNull @Config("databaseAnalyticsReadOnlyFreeFormExtendedSql") DatabaseAnalyticsReadOnlyFreeFormSqlConfig extended,
+            @NonNull @Config("databaseAnalyticsReadOnlyCostIntelligenceSql") DatabaseAnalyticsReadOnlyFreeFormSqlConfig costIntelligence) {
         this.freeFormSqlQueryDAO = freeFormSqlQueryDAO;
         this.entityNameEnricher = entityNameEnricher;
         this.queryLogReader = queryLogReader;
         this.mode = postRunCheck.getMode();
         this.database = databaseAnalytics.getDatabaseName();
         this.users = Map.of(FreeFormSqlAccount.STANDARD, standard.getUsername(),
-                FreeFormSqlAccount.EXTENDED, extended.getUsername());
+                FreeFormSqlAccount.EXTENDED, extended.getUsername(),
+                FreeFormSqlAccount.COST_INTELLIGENCE, costIntelligence.getUsername());
 
         var meter = GlobalOpenTelemetry.get().getMeter(METRIC_NAMESPACE);
         this.duration = meter

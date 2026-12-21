@@ -12,5 +12,7 @@ package com.comet.opik.domain;
  */
 public enum FreeFormSqlAccount {
     STANDARD,
-    EXTENDED
+    EXTENDED,
+    /** Cost Intelligence (skill reviews): its own tables, every one bound to workspace and project. */
+    COST_INTELLIGENCE
 }

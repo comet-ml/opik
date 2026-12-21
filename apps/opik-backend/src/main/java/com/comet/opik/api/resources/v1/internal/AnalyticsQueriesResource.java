@@ -10,6 +10,8 @@ import com.comet.opik.domain.FreeFormSqlQueryService;
 import com.comet.opik.infrastructure.CustomChartsConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.auth.RequiredPermissions;
+import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import com.comet.opik.infrastructure.redaction.RedactionGuard;
 import com.google.common.base.Throwables;
@@ -43,7 +45,7 @@ import java.util.concurrent.CompletionException;
  * caller's workspace. Authentication is required only to derive that bound. Every query must return exactly one
  * column named {@code result}, produced via {@code toJSONString(...)}.
  *
- * <p>Two endpoints, running as <em>different</em> ClickHouse accounts whose row policies differ — not merely
+ * <p>Three endpoints, running as <em>different</em> ClickHouse accounts whose row policies differ — not merely
  * whose grants do:
  *
  * <ul>
@@ -55,9 +57,12 @@ import java.util.concurrent.CompletionException;
  * bound to workspace <em>and</em> project; its request body has no project field at all. Gated on
  * {@code ollieEnabled}. It is expected to be removed once its callers move to the endpoint above, which is why
  * that one carries no qualifier in its path.</li>
+ * <li>{@code POST /cost-intelligence/projects/{projectId}} — scope in the path. The Cost Intelligence tables, every
+ * one bound to workspace <em>and</em> project. Gated on {@code skillReviewsEnabled}, and only for a workspace named
+ * {@code __ai_spend_*}.</li>
  * </ul>
  *
- * <p>Either gate returns {@code 501 Not Implemented} when closed, with no ClickHouse access.
+ * <p>Every gate returns {@code 501 Not Implemented} when closed, with no ClickHouse access.
  */
 @Path("/v1/internal/analytics-queries")
 @Produces(MediaType.APPLICATION_JSON)
@@ -134,6 +139,32 @@ public class AnalyticsQueriesResource {
                 request.projectId() == null ? "all" : request.projectId());
 
         return execute(FreeFormSqlAccount.EXTENDED, workspaceId, request.projectId(), request.query());
+    }
+
+    @POST
+    @Path("/cost-intelligence/projects/{projectId}")
+    @Operation(operationId = "executeCostIntelligenceAnalyticsQuery", summary = "Execute Cost Intelligence free-form SQL", description = "Runs read-only SQL over the Cost Intelligence tables, bounded to the caller's workspace and the requested project. Returns 501 when skill reviews are off and 403 outside a Cost Intelligence workspace.", responses = {
+            @ApiResponse(responseCode = "200", description = "Query results", content = @Content(schema = @Schema(implementation = AnalyticsQueryResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled")})
+    @RateLimited
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    public Response executeCostIntelligenceQuery(@PathParam("projectId") @NotNull UUID projectId,
+            @RequestBody(content = @Content(schema = @Schema(implementation = AnalyticsQueryRequest.class))) @NotNull @Valid AnalyticsQueryRequest request) {
+
+        SkillReviewsGuard.check(serviceToggles, requestContext.get());
+
+        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(),
+                "Cost Intelligence free-form SQL");
+
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        log.info("Executing Cost Intelligence free-form SQL for workspace '{}', project '{}'", workspaceId,
+                projectId);
+
+        return execute(FreeFormSqlAccount.COST_INTELLIGENCE, workspaceId, projectId, request.query());
     }
 
     /**

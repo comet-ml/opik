@@ -46,6 +46,8 @@ class ProvisionAgentInsightsReadonlyUserTest {
             .getDatabaseAnalyticsReadOnlyFreeFormSql();
     private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig EXTENDED = TestConfigUtils.loadConfigTest()
             .getDatabaseAnalyticsReadOnlyFreeFormExtendedSql();
+    private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig COST_INTELLIGENCE = TestConfigUtils
+            .loadConfigTest().getDatabaseAnalyticsReadOnlyCostIntelligenceSql();
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     /** The script's own admin account; the script defaults an empty password, so it needs one. */
     private static final String ADMIN = "provisioning_admin";
@@ -88,7 +90,7 @@ class ProvisionAgentInsightsReadonlyUserTest {
 
     @Test
     @Order(1)
-    @DisplayName("provisions both accounts, each scoped by its row policies, with the local tables covered")
+    @DisplayName("provisions all three accounts, each scoped by its row policies, with the local tables covered")
     void provisionsScopedAccounts() throws Exception {
         assertThat(provision().exitCode()).isZero();
 
@@ -96,9 +98,12 @@ class ProvisionAgentInsightsReadonlyUserTest {
         assertThat(count(EXTENDED, WORKSPACE_A, "*")).as("optional project: the whole workspace")
                 .isEqualTo(2 * ROWS);
         assertThat(count(STANDARD, WORKSPACE_A, "*")).as("the standard account stays project-bound").isZero();
+        assertThat(count(COST_INTELLIGENCE, WORKSPACE_A, PROJECT_A1)).as("cost intelligence: workspace and project")
+                .isEqualTo(ROWS);
+        assertThat(count(COST_INTELLIGENCE, WORKSPACE_A, "*")).as("cost intelligence stays project-bound").isZero();
         for (var table : new String[]{"traces_local", "spans_local"}) {
             assertThat(single("SELECT count() FROM system.row_policies WHERE database = '%s' AND table = '%s'"
-                    .formatted(DATABASE_NAME, table))).as(table).isEqualTo("2");
+                    .formatted(DATABASE_NAME, table))).as(table).isEqualTo("3");
         }
         assertThat(single("""
                 SELECT count() FROM system.settings_profile_elements
@@ -140,6 +145,9 @@ class ProvisionAgentInsightsReadonlyUserTest {
         process.environment().putAll(Map.ofEntries(
                 Map.entry("TOGGLE_OLLIE_ENABLED", "true"),
                 Map.entry("ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED", "true"),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED", "true"),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER", COST_INTELLIGENCE.getUsername()),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS", COST_INTELLIGENCE.getPassword()),
                 Map.entry("ANALYTICS_DB_HOST", clickHouse.getHost()),
                 Map.entry("ANALYTICS_DB_PORT", String.valueOf(clickHouse.getMappedPort(8123))),
                 Map.entry("ANALYTICS_DB_USERNAME", ADMIN),

@@ -184,7 +184,7 @@ class FreeFormSqlPostRunCheckTest {
         // Names are presentation, out of scope here: the enricher hands the extended account's rows back as they are.
         return new FreeFormSqlQueryService(dao, mock(FreeFormSqlEntityNameEnricher.class,
                 invocation -> invocation.getArgument(0)), new FreeFormSqlQueryLogReader(dao, postRunCheck),
-                postRunCheck, analytics, standardConfig, extendedConfig);
+                postRunCheck, analytics, standardConfig, extendedConfig, extendedConfig);
     }
 
     /**
@@ -192,7 +192,7 @@ class FreeFormSqlPostRunCheckTest {
      * ClickHouse's own flush interval, so a case takes milliseconds rather than the configured delay.
      */
     private FreeFormSqlQueryDAO flushingDao(Client standardClient) {
-        return new FreeFormSqlQueryDAOImpl(standardClient, extended, admin) {
+        return new FreeFormSqlQueryDAOImpl(standardClient, extended, extended, admin) {
             @Override
             public CompletableFuture<List<FreeFormSqlQueryLogEntry>> fetchQueryLog(String queryId, String user) {
                 admin.queryAll("SYSTEM FLUSH LOGS ON CLUSTER '{cluster}' query_log");
@@ -367,7 +367,7 @@ class FreeFormSqlPostRunCheckTest {
     @MethodSource
     @DisplayName("ClickHouse's real resolved tree shows a setting changed by the query or by any subquery")
     void scopedSettingsAreInTheResolvedTree(String name, String query) {
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, extended, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
 
         assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isTrue();
@@ -377,7 +377,7 @@ class FreeFormSqlPostRunCheckTest {
     @MethodSource("verifiedShapes")
     @DisplayName("the resolved tree of a query that changes no setting shows none, though the scope is sent as settings")
     void resolvedTreeShowsNoSettingsOfTheRequest(String name, String query, int expected) {
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, extended, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
 
         assertThat(FreeFormSqlQueryService.containsScopedSettings(tree)).isFalse();
@@ -437,7 +437,7 @@ class FreeFormSqlPostRunCheckTest {
     @DisplayName("a scalar subquery stored by reference hides its reads, so it is rejected too")
     void storedScalarIsOpaque() {
         String query = "SELECT count() FROM traces WHERE has((SELECT groupArray(id) FROM spans), id)";
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, extended, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         assertThat(FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME).opaque()).isTrue();
         assertRejected("""
@@ -450,7 +450,7 @@ class FreeFormSqlPostRunCheckTest {
     @MethodSource
     @DisplayName("the scalar gate classifies subqueries from ClickHouse's real resolved query tree")
     void scalarReads(String name, String query, Set<String> expected) {
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, extended, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         assertThat(FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME).scalar()).isEqualTo(expected);
     }
@@ -463,7 +463,7 @@ class FreeFormSqlPostRunCheckTest {
                 WHERE id IN (SELECT id FROM spans) AND EXISTS (SELECT 1 FROM authored_feedback_scores)
                     AND id IN (SELECT id FROM traces WHERE id != (SELECT max(id) FROM spans))
                 """;
-        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, admin)
+        var tree = new FreeFormSqlQueryDAOImpl(standard, extended, extended, admin)
                 .explainQueryTree(FreeFormSqlAccount.STANDARD, workspaceA, projectA.toString(), query).join();
         var reads = FreeFormSqlSubqueries.subqueryReads(tree, DATABASE_NAME);
         assertThat(reads.filter()).containsExactlyInAnyOrder("%s.spans".formatted(DATABASE_NAME),

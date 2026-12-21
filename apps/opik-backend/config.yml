@@ -311,6 +311,19 @@ databaseAnalyticsReadOnlyFreeFormExtendedSql:
   #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
   socketTimeout: ${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_SOCKET_TIMEOUT:-200s}
 
+# Description: credentials for the Cost Intelligence read-only free-form SQL ClickHouse user (skill reviews).
+# Only used when serviceToggles.skillReviewsEnabled is on.
+databaseAnalyticsReadOnlyCostIntelligenceSql:
+  #  Default: comet_readonly_cost_intelligence_sql_user
+  #  Description: The read-only username used to connect to the server
+  username: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER:-comet_readonly_cost_intelligence_sql_user}
+  #  Default: opik
+  #  Description: The read-only user password used to connect to the server
+  password: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS:-opik}
+  #  Default: 200s
+  #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
+  socketTimeout: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_SOCKET_TIMEOUT:-200s}
+
 # Custom Charts. The ClickHouse credentials it runs as are in databaseAnalyticsReadOnlyFreeFormExtendedSql instead:
 # those describe a database connection and keep the same shape as the account Agent Insights uses.
 customCharts:
@@ -399,6 +412,11 @@ health:
     # Non-critical for the same reason as the check above: Custom Charts is opt-in, and when it is off the probe
     # reports healthy without querying ClickHouse.
     - name: clickhouse-readonly-freeform-extended-sql
+      critical: false
+      type: ready
+    # Non-critical for the same reason: skill reviews are opt-in, and when off the probe reports healthy without
+    # querying ClickHouse.
+    - name: clickhouse-readonly-cost-intelligence-sql
       critical: false
       type: ready
     # Toggle-gated (databaseAnalytics.clusterHealthCheckEnabled). When the toggle is off the probe reports healthy
@@ -2277,6 +2295,11 @@ serviceToggles:
   #   ones included) are sent without guidance. Close notes are accepted either way; the UI hides "Close as not
   #   useful" and the other guidance controls when it is off.
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether skill reviews are enabled, effective only while ollieEnabled is on. Gates the nightly skill
+  #   reviews sweep, the Cost Intelligence query route and the skill library forwarding routes (501 when off). The
+  #   account behind the query route is provisioned separately (ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED).
+  skillReviewsEnabled: ${TOGGLE_SKILL_REVIEWS_ENABLED:-"false"}
   # Default: false
   # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
   #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the

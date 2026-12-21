@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.jobs;
 import com.comet.opik.api.AgentInsightsJob.EnabledJob;
 import com.comet.opik.domain.AgentInsightsJobService;
 import com.comet.opik.domain.AgentInsightsReportPublisher;
+import com.comet.opik.domain.CipxSkillFlagsDAO;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -42,12 +44,16 @@ class AgentInsightsReportJobTest {
     @Mock
     private AgentInsightsReportPublisher reportPublisher;
     @Mock
+    private CipxSkillFlagsDAO skillFlagsDAO;
+    @Mock
     private LockService lockService;
     @Mock
     private OpikConfiguration config;
 
     private AgentInsightsReportJob job() {
-        return new AgentInsightsReportJob(agentInsightsJobService, traceService, reportPublisher, lockService, config);
+        return new AgentInsightsReportJob(agentInsightsJobService, traceService, reportPublisher, skillFlagsDAO,
+                lockService,
+                config);
     }
 
     private static EnabledJob enabledJob(String workspaceId) {
@@ -112,5 +118,48 @@ class AgentInsightsReportJobTest {
         job().runSweep(PERIOD_START, PERIOD_END).block();
 
         verify(reportPublisher).enqueue(jobB.projectId(), workspaceId, PERIOD_START, PERIOD_END, "scheduled");
+    }
+
+    @Test
+    @DisplayName("Skill sweep enqueues one skill reviews run per flagged (workspace, project), scheduled")
+    void runSkillReviewsSweep__enqueuesEachFlaggedProject() {
+        var a = new CipxSkillFlagsDAO.WorkspaceProject("ws-a", UUID.randomUUID());
+        var b = new CipxSkillFlagsDAO.WorkspaceProject("ws-b", UUID.randomUUID());
+        when(skillFlagsDAO.findFlaggedWorkspaceProjects(PERIOD_START, PERIOD_END)).thenReturn(Mono.just(List.of(a, b)));
+        when(reportPublisher.enqueueSkillReviews(any(), any(), any(), any(), any())).thenReturn(Mono.just("id"));
+
+        job().runSkillReviewsSweep(PERIOD_START, PERIOD_END).block();
+
+        verify(skillFlagsDAO).findFlaggedWorkspaceProjects(PERIOD_START, PERIOD_END);
+        verify(reportPublisher).enqueueSkillReviews(a.projectId(), "ws-a", PERIOD_START, PERIOD_END, "scheduled");
+        verify(reportPublisher).enqueueSkillReviews(b.projectId(), "ws-b", PERIOD_START, PERIOD_END, "scheduled");
+        verifyNoInteractions(agentInsightsJobService);
+    }
+
+    @Test
+    @DisplayName("A failed skill enqueue does not skip the remaining projects")
+    void runSkillReviewsSweep__perItemFailureIsolated() {
+        var a = new CipxSkillFlagsDAO.WorkspaceProject("ws-a", UUID.randomUUID());
+        var b = new CipxSkillFlagsDAO.WorkspaceProject("ws-b", UUID.randomUUID());
+        when(skillFlagsDAO.findFlaggedWorkspaceProjects(any(), any())).thenReturn(Mono.just(List.of(a, b)));
+        when(reportPublisher.enqueueSkillReviews(eq(a.projectId()), any(), any(), any(), any()))
+                .thenReturn(Mono.error(new RuntimeException("redis down")));
+        when(reportPublisher.enqueueSkillReviews(eq(b.projectId()), any(), any(), any(), any()))
+                .thenReturn(Mono.just("id"));
+
+        job().runSkillReviewsSweep(PERIOD_START, PERIOD_END).block();
+
+        verify(reportPublisher).enqueueSkillReviews(b.projectId(), "ws-b", PERIOD_START, PERIOD_END, "scheduled");
+    }
+
+    @Test
+    @DisplayName("A flags table that does not exist yet is logged and enqueues nothing")
+    void runSkillReviewsSweep__flagsReadFails__enqueuesNothing() {
+        when(skillFlagsDAO.findFlaggedWorkspaceProjects(any(), any()))
+                .thenReturn(Mono.error(new IllegalStateException("Unknown table cipx_session_skill_flags")));
+
+        job().runSkillReviewsSweep(PERIOD_START, PERIOD_END).block();
+
+        verifyNoInteractions(reportPublisher);
     }
 }
