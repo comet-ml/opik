@@ -3,6 +3,7 @@ import datetime
 from typing import Any, Iterator, List
 from unittest import mock
 
+import httpx
 import pytest
 
 import opik
@@ -15,7 +16,7 @@ from opik.message_processing import (
     messages,
     streamer_constructors,
 )
-from opik.message_processing.replay import message_serialization
+from opik.message_processing.replay import db_manager, message_serialization
 from opik.message_processing.preprocessing import constants
 from opik.message_processing.processors import (
     attachments_extraction_processor,
@@ -476,3 +477,24 @@ def test_anonymize_message_in_place__registry_cleared_after_check__message_not_m
         opik.hooks.clear_anonymizers()
 
     assert rest_client.spans.update_span.call_args.kwargs["input"] == {"note": "notea"}
+
+
+class _UnreachableServiceAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data: Any, **kwargs: Any) -> Any:
+        raise httpx.ConnectError("anonymization service unreachable")
+
+
+def test_message_processor__anonymizer_connection_error__message_kept_for_replay():
+    replay_manager = mock.Mock(has_server_connection=True)
+    message = _update_span_message(error_info=None, input={"note": "note"})
+
+    opik.hooks.add_anonymizer(_UnreachableServiceAnonymizer())
+    try:
+        _online_processor(replay_manager=replay_manager).process(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    replay_manager.register_message.assert_called_once_with(
+        message, status=db_manager.MessageStatus.failed
+    )
+    replay_manager.message_sent_failed.assert_not_called()

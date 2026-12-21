@@ -284,11 +284,18 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
                 "Failed to process message: '%s' due to connection error. Will be retried later when connection is restored.",
                 message_type.__name__,
             )
-            # mark a message as failed with replay manager due to a connection error
-            self._replay_manager.message_sent_failed(
-                message.message_id,  # type: ignore
-                failure_reason=str(ex),
-            )
+            if should_register_message and message.message_id is None:
+                # failed before it was registered, e.g. in an anonymizer that calls
+                # a service: keep it for replay, where it is anonymized again
+                self._replay_manager.register_message(
+                    message, status=db_manager.MessageStatus.failed
+                )
+            else:
+                # mark a message as failed with replay manager due to a connection error
+                self._replay_manager.message_sent_failed(
+                    message.message_id,  # type: ignore
+                    failure_reason=str(ex),
+                )
         except Exception as exception:
             error_tracking_extra = _generate_error_tracking_extra(exception, message)
             LOGGER.error(
