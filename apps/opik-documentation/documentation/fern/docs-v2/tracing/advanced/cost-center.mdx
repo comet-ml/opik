@@ -63,7 +63,7 @@ A custom price can be:
   don't need a row for every dated version.
 </Tip>
 
-## How a span's cost is computed
+## How costs are computed
 
 Opik prices an `llm` span from its `model`, `provider` and `usage`:
 
@@ -203,8 +203,11 @@ their cost, so check the key name your spans really use.
 To send your own amounts, add them to the span's `usage`, next to the token counts. Each custom field is one more key,
 named exactly like the field's usage key:
 
-<CodeBlocks>
-```python title="Web searches on a hosted model" wordWrap
+<Tabs>
+  <Tab title="Web searches on a hosted model">
+    OpenAI doesn't report web searches in its usage, so the app counts them and sends `web_search_requests`:
+
+```python wordWrap
 from opik import track, opik_context
 
 @track(type="llm")
@@ -221,8 +224,11 @@ def llm_call(input):
   )
   return "Hello, world!"
 ```
+  </Tab>
+  <Tab title="GPU time on your own model">
+    A model on your own server sends its compute time as `gpu_ms`, next to Ollama's own token counts:
 
-```python title="GPU time on your own model" wordWrap
+```python wordWrap
 from opik import track, opik_context
 
 @track(type="llm")
@@ -238,7 +244,8 @@ def llm_call(input):
   )
   return "Hello, world!"
 ```
-</CodeBlocks>
+  </Tab>
+</Tabs>
 
 ## Add models and prices
 

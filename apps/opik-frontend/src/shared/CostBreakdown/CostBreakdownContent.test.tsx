@@ -214,7 +214,7 @@ describe("CostBreakdownContent Cost center footer", () => {
 
     const docsLink = await screen.findByRole("link", { name: DOCS_LINK_NAME });
     expect(docsLink.getAttribute("href")).toBe(
-      "https://www.comet.com/docs/opik/tracing/advanced/cost-center?from=llm#how-a-spans-cost-is-computed",
+      "https://www.comet.com/docs/opik/tracing/advanced/cost-center?from=llm#how-costs-are-computed",
     );
     expect(docsLink.getAttribute("target")).toBe("_blank");
   });

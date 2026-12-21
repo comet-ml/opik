@@ -44,7 +44,7 @@ const CostBreakdownContent: React.FC<CostBreakdownContentProps> = ({
         <a
           href={buildDocsUrl(
             "/tracing/advanced/cost-center",
-            "#how-a-spans-cost-is-computed",
+            "#how-costs-are-computed",
           )}
           target="_blank"
           rel="noreferrer"
