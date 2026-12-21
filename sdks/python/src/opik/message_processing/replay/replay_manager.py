@@ -172,12 +172,13 @@ class ReplayManager(threading.Thread):
         batches once ``timeout`` seconds have passed. Whatever is left stays
         parked for the next flush.
 
-        Returns False if messages are still parked because the time ran out."""
-        self._check_replay_callback()
-        start = time.monotonic()
-        self._replay_failed_messages(timeout)
-        if timeout is None or time.monotonic() - start < timeout:
-            return True
+        Returns False if replay is still in progress or messages remain parked."""
+        return (
+            self._replay_failed_messages(timeout, wait_for_replay=True)
+            and self.has_no_failed_messages()
+        )
+
+    def has_no_failed_messages(self) -> bool:
         return self._db_manager.failed_messages_count() == 0
 
     def _loop(self) -> None:
@@ -208,21 +209,28 @@ class ReplayManager(threading.Thread):
                 "Replay callback must be set before starting the replay manager"
             )
 
-    def _replay_failed_messages(self, timeout: Optional[float] = None) -> None:
+    def _replay_failed_messages(
+        self, timeout: Optional[float] = None, *, wait_for_replay: bool = False
+    ) -> bool:
         self._check_replay_callback()
         try:
             # ignore MyPy check because already asserted above
             replayed = self._db_manager.replay_failed_messages(
                 self._replay_callback,  # type: ignore
                 timeout,
+                wait_for_replay=wait_for_replay,
             )
 
+            if replayed is None:
+                return False
             if replayed > 0:
                 LOGGER.info(
                     "Replayed %d message(s) that were not sent due to server connection issues",
                     replayed,
                 )
+            return True
         except Exception as ex:
             LOGGER.error(
                 "Failed to replay failed messages, reason: %s", ex, exc_info=True
             )
+            return False
