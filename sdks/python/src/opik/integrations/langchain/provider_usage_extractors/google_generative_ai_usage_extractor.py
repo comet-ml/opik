@@ -61,7 +61,9 @@ def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsa
             run_dict, candidate_keys=None
         ):
             if isinstance(token_usage, langchain_usage.LangChainUsage):
-                gemini_usage_dict = token_usage.map_to_google_gemini_usage()
+                gemini_usage_dict = token_usage.map_to_google_gemini_usage(
+                    output_tokens_include_thoughts=True
+                )
                 return llm_usage.OpikUsage.from_google_dict(gemini_usage_dict)
 
         opik_logging.log_once_at_level(

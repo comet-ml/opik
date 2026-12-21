@@ -75,16 +75,27 @@ class LangChainUsage(pydantic.BaseModel):
             output_token_details=output_token_details,
         )
 
-    def map_to_google_gemini_usage(self) -> Dict[str, Any]:
+    def map_to_google_gemini_usage(
+        self, output_tokens_include_thoughts: bool = False
+    ) -> Dict[str, Any]:
+        """Map to Gemini usage.
+
+        Args:
+            output_tokens_include_thoughts: True for langchain-google-genai, which
+                adds the thoughts tokens into `output_tokens`. langchain-google-vertexai
+                reports only the candidates tokens there.
+        """
         thoughts = (
             self.output_token_details.reasoning
             if self.output_token_details is not None
             else None
         )
+        candidates = self.output_tokens
+        if output_tokens_include_thoughts:
+            candidates -= thoughts or 0
         google_usage: Dict[str, Any] = {
             "prompt_token_count": self.input_tokens,
-            # LangChain's output_tokens already includes the thoughts.
-            "candidates_token_count": self.output_tokens - (thoughts or 0),
+            "candidates_token_count": candidates,
             "total_token_count": self.total_tokens,
         }
         if self.input_token_details is not None:
