@@ -89,7 +89,7 @@ def apply_model_specific_filters(
             warn,
         )
 
-    if _vendor_model_name(model_name).startswith(("gpt-5", "gpt-6")):
+    if vendor_model_name(model_name).startswith(("gpt-5", "gpt-6")):
         _apply_gpt5_filters(params, already_warned, warn)
         return
 
@@ -211,7 +211,7 @@ def _normalize_model_name(model_name: str) -> str:
     return model_name
 
 
-def _vendor_model_name(model_name: str) -> str:
+def vendor_model_name(model_name: str) -> str:
     """The vendor's own model name behind a routing prefix, e.g.
     openrouter/openai/gpt-6-luna -> gpt-6-luna."""
     for route in _ROUTING_PREFIXES:

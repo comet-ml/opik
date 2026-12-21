@@ -54,6 +54,28 @@ class TestSimpleSelectors:
 
 
 class TestHeuristicSelector:
+    @pytest.mark.parametrize(
+        "model_name,expected_strategy,expected_budget",
+        [
+            ("anthropic/claude-sonnet-4-6", "agentic", 498_500),
+            ("openai/gpt-4o", "agentic", 62_500),
+            ("openrouter/openai/gpt-5", "agentic", 198_500),
+            ("openai/gpt-5-nano", "one_shot", 198_500),
+            ("openai/unknown", "one_shot", 6_500),
+            ("unrelated/gpt-5", "one_shot", 6_500),
+        ],
+    )
+    def test_prefixed_model__strategy_and_budget(
+        self, model_name, expected_strategy, expected_budget
+    ):
+        sel = strategy_selector.HeuristicSelector()
+        ctx = _fake_ctx(payload={"trace": {"id": "t"}, "spans": []})
+        assert (
+            sel.select(trace_tool_context=ctx, model_name=model_name, assertions=[])
+            == expected_strategy
+        )
+        assert strategy_selector.compute_budget_tokens(model_name) == expected_budget
+
     def test_no_context__returns_one_shot(self):
         sel = strategy_selector.HeuristicSelector()
         assert (
@@ -109,6 +131,13 @@ class TestHeuristicSelector:
 
 
 class TestCapabilityLookup:
+    def test_custom_provider_match__wins_over_bare_name(self):
+        custom = model_capabilities.ModelCapability(
+            "openai/gpt-5", context_window=16_000, agentic_in_auto=False
+        )
+        table = [*model_capabilities.MODEL_CAPABILITIES, custom]
+        assert strategy_selector._capability_for("openai/gpt-5", table) is custom
+
     def test_capability_prefix_match__longest_wins(self):
         table = [
             model_capabilities.ModelCapability(

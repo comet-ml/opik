@@ -11,6 +11,8 @@ import enum
 import logging
 from typing import Any, List, Literal, Optional, Sequence, Union
 
+from opik.evaluation.models.litellm import util as litellm_util
+
 from . import config as llm_judge_config
 from . import model_capabilities as capabilities_registry
 
@@ -76,16 +78,16 @@ def _capability_for(
         if capabilities is not None
         else capabilities_registry.MODEL_CAPABILITIES
     )
-    best: Optional[capabilities_registry.ModelCapability] = None
-    best_len = -1
-    for cap in table:
-        prefix = cap.model_name_prefix
-        if model_name == prefix:
-            return cap
-        if model_name.startswith(prefix) and len(prefix) > best_len:
-            best = cap
-            best_len = len(prefix)
-    return best if best is not None else capabilities_registry.DEFAULT_CAPABILITY
+    # Give provider-specific entries in custom tables precedence.
+    for candidate in (model_name, litellm_util.vendor_model_name(model_name)):
+        best = max(
+            (cap for cap in table if candidate.startswith(cap.model_name_prefix)),
+            key=lambda cap: len(cap.model_name_prefix),
+            default=None,
+        )
+        if best is not None:
+            return best
+    return capabilities_registry.DEFAULT_CAPABILITY
 
 
 def compute_budget_tokens(
