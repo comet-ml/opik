@@ -1,8 +1,9 @@
 from typing import Dict, Optional, Any
 
-from opik.anonymizer import anonymizer, recursive_anonymizer
+import pytest
 
-from opik.message_processing import encoder_helpers
+from opik.anonymizer import anonymizer, recursive_anonymizer
+from opik.message_processing import encoder_helpers, messages
 
 EMAIL_REGEX = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
 
@@ -490,3 +491,42 @@ class TestEncodeAndAnonymize:
         # Should apply both anonymizers in order: first prefix, then suffix
         expected = {"email": "PREFIX_test@example.com_SUFFIX", "name": "John Doe"}
         assert result == expected
+
+    @pytest.mark.parametrize(
+        "message_class, object_type",
+        [
+            (messages.CreateSpanMessage, "span"),
+            (messages.UpdateSpanMessage, "span"),
+            (messages.CreateTraceMessage, "trace"),
+            (messages.UpdateTraceMessage, "trace"),
+            (messages.CreateSpansBatchMessage, "span"),
+            (messages.CreateTraceBatchMessage, "trace"),
+        ],
+    )
+    def test_anonymize_encoded_obj__error_info_is_anonymized_for_span_and_trace_messages(
+        self, message_class, object_type
+    ):
+        class ErrorInfoAnonymizer(anonymizer.Anonymizer):
+            def anonymize(self, data, **kwargs):
+                if kwargs.get("field_name") == "error_info" and isinstance(data, dict):
+                    return {field_name: "[ANONYMIZED]" for field_name in data}
+                return data
+
+        obj = {
+            "error_info": {
+                "message": "secret@example.com",
+                "traceback": "failed for secret@example.com",
+            }
+        }
+
+        result = encoder_helpers.anonymize_encoded_obj(
+            obj=obj,
+            anonymizers=[ErrorInfoAnonymizer()],
+            fields_to_anonymize=message_class.fields_to_anonymize(),
+            object_type=object_type,
+        )
+
+        assert result["error_info"] == {
+            "message": "[ANONYMIZED]",
+            "traceback": "[ANONYMIZED]",
+        }
