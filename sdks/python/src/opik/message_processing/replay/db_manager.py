@@ -413,8 +413,12 @@ class DBManager:
                 raise
 
     def replay_failed_messages(
-        self, replay_callback: ReplayCallback, timeout: Optional[float] = None
-    ) -> int:
+        self,
+        replay_callback: ReplayCallback,
+        timeout: Optional[float] = None,
+        *,
+        wait_for_replay: bool = False,
+    ) -> Optional[int]:
         """
         Replays previously failed messages by fetching them in batches, marking them as
         "in progress," and invoking the provided callback for processing.
@@ -430,18 +434,18 @@ class DBManager:
         calling the replay callback and before sleeping between batches so that
         producers (register_message / update_message) are never blocked during replay.
 
-        Concurrent calls are serialized by a non-blocking mutex: if a replay is
-        already in progress, the second caller returns 0 immediately, preventing
-        duplicate re-fetching of the same failed messages.
+        Concurrent calls return 0 immediately by default. Explicit flushes can
+        wait for an active replay to finish handing off its current messages.
 
         Args:
             replay_callback: A callback function that processes the
                 replayed messages.
             timeout: If set, stop between batches once this many seconds have
                 passed. Messages not replayed yet stay marked as failed.
+            wait_for_replay: Wait for the replay mutex within the same timeout.
 
         Returns:
-            int: The total count of successfully replayed messages.
+            The number replayed, or None if waiting for the mutex timed out.
         """
         if self.closed:
             LOGGER.debug("DBManager already closed")
@@ -456,11 +460,16 @@ class DBManager:
         # self.__lock__, so without this guard two simultaneous callers could
         # both see the same rows before either has had a chance to mark them
         # as in-progress.
-        if not self._replay_mutex.acquire(blocking=False):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        if wait_for_replay:
+            remaining = (
+                -1 if deadline is None else max(0.0, deadline - time.monotonic())
+            )
+            if not self._replay_mutex.acquire(timeout=remaining):
+                return None
+        elif not self._replay_mutex.acquire(blocking=False):
             LOGGER.debug("Replay already in progress - skipping concurrent call")
             return 0
-
-        deadline = None if timeout is None else time.monotonic() + timeout
         try:
             return self._replay_failed_messages_impl(replay_callback, deadline)
         finally:
