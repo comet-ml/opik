@@ -258,13 +258,13 @@ class ProjectsResourceTest {
     class RequiredPermissionsTest {
 
         @Test
-        @DisplayName("Update project returns 403 when PROJECT_CREATE permission is denied")
+        @DisplayName("Update project returns 403 when PROJECT_EDIT permission is denied")
         void updateProjectReturnsForbiddenWhenPermissionDenied() {
             String apiKey = UUID.randomUUID().toString();
             String workspaceName = "test-workspace-" + UUID.randomUUID();
 
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_CREATE.getValue());
+                    WorkspaceUserPermission.PROJECT_EDIT.getValue());
 
             try (var response = client.target(URL_TEMPLATE.formatted(baseURI))
                     .path(UUID.randomUUID().toString())

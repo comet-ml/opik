@@ -67,7 +67,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "409", description = "Conflict (config already exists)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response createAgentConfig(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigCreate.class))) @NotNull @Valid AgentConfigCreate request,
             @Context UriInfo uriInfo) {
@@ -99,7 +99,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found (no config or mask not found)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response createBlueprintFromMask(
             @PathParam("project_id") UUID projectId,
             @PathParam("mask_id") UUID maskId,
@@ -131,7 +131,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "204", description = "No changes needed (no config or keys already removed)"),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response removeConfigKeys(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigRemoveValues.class))) @NotNull @Valid AgentConfigRemoveValues request,
             @Context UriInfo uriInfo) {
@@ -172,7 +172,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found (no config for project)", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response updateAgentConfig(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigCreate.class))) @NotNull @Valid AgentConfigCreate request,
             @Context UriInfo uriInfo) {
@@ -296,7 +296,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response createOrUpdateEnvs(
             @RequestBody(content = @Content(schema = @Schema(implementation = AgentConfigEnvUpdate.class))) @NotNull @Valid AgentConfigEnvUpdate request) {
 
@@ -317,7 +317,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "404", description = "Not Found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response setEnvByBlueprintName(
             @PathParam("env_name") String envName,
             @PathParam("project_id") UUID projectId,
@@ -340,7 +340,7 @@ public class AgentConfigsResource {
             @ApiResponse(responseCode = "204", description = "Environment deleted"),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROMPT_EDIT)
+    @RequiredPermissions(WorkspaceUserPermission.AGENT_CONFIG_UPDATE)
     public Response deleteEnv(
             @PathParam("env_name") String envName,
             @PathParam("project_id") UUID projectId) {

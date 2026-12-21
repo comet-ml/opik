@@ -58,7 +58,7 @@ public class ReportFailuresResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE)
+    @RequiredPermissions(WorkspaceUserPermission.DIAGNOSTICS_USE)
     public Response create(
             @RequestBody(content = @Content(schema = @Schema(implementation = ReportFailure.class))) @NotNull @Valid ReportFailure failure,
             @Context UriInfo uriInfo) {

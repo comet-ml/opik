@@ -131,7 +131,7 @@ const FeedbackDefinitionsSelectBox: React.FC<
       };
 
   const {
-    permissions: { canAnnotateTraceSpanThread },
+    permissions: { canUpdateFeedbackDefinitions },
   } = usePermissions();
 
   const actionPanel = useMemo(
@@ -151,7 +151,7 @@ const FeedbackDefinitionsSelectBox: React.FC<
     <>
       <LoadableSelectBox
         {...loadableSelectBoxProps}
-        actionPanel={canAnnotateTraceSpanThread ? actionPanel : undefined}
+        actionPanel={canUpdateFeedbackDefinitions ? actionPanel : undefined}
         onLoadMore={
           total > DEFAULT_LOADED_FEEDBACK_DEFINITION_ITEMS && !isLoadedMore
             ? loadMoreHandler

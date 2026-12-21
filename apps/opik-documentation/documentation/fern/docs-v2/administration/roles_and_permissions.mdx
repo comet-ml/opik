@@ -63,12 +63,15 @@ The table below shows the default permissions for each role. Custom roles can co
 | Experiment management    | Manage project visibility       | Yes    | No    | No       | No   |
 | Experiment management    | Manage the model registry       | Yes    | No    | No       | No   |
 | Opik observability       | Create Opik projects            | Yes    | Yes   | No       | No   |
+| Opik observability       | Edit Opik projects              | Yes    | Yes   | No       | No   |
 | Opik observability       | Delete Opik projects            | Yes    | Yes   | No       | No   |
 | Opik observability       | View traces and logs            | Yes    | Yes   | Yes      | Yes  |
 | Opik observability       | View unanonymized data          | Yes    | Yes   | Yes      | Yes  |
 | Opik observability       | Log traces, spans, and threads  | Yes    | Yes   | No       | No   |
 | Opik observability       | Annotate traces, spans, and threads | Yes | Yes   | Yes      | No   |
 | Opik observability       | Delete traces, spans, and threads | Yes  | Yes   | No       | No   |
+| Opik observability       | Manage feedback definitions     | Yes    | Yes   | No       | No   |
+| Opik observability       | Manage environments             | Yes    | Yes   | No       | No   |
 | Opik observability       | View dashboards                 | Yes    | Yes   | No       | Yes  |
 | Opik observability       | Create dashboards               | Yes    | Yes   | No       | No   |
 | Opik observability       | Edit dashboards                 | Yes    | Yes   | No       | No   |
@@ -77,6 +80,7 @@ The table below shows the default permissions for each role. Custom roles can co
 | Opik development         | Create prompts                  | Yes    | Yes   | No       | No   |
 | Opik development         | Edit prompts                    | Yes    | Yes   | No       | No   |
 | Opik development         | Delete prompts                  | Yes    | Yes   | No       | No   |
+| Opik development         | Manage agent configurations     | Yes    | Yes   | No       | No   |
 | Opik development         | Use the agent playground        | Yes    | Yes   | No       | Yes  |
 | Opik development         | Use the prompt playground       | Yes    | Yes   | No       | No   |
 | Opik development         | View optimization runs          | Yes    | Yes   | No       | Yes  |
@@ -100,6 +104,10 @@ The table below shows the default permissions for each role. Custom roles can co
 | Opik production          | Manage alerts                   | Yes    | Yes   | No       | No   |
 | Opik production          | View guardrail policies         | Yes    | Yes   | No       | Yes  |
 | Opik production          | Manage guardrail policies       | Yes    | Yes   | No       | No   |
+| Opik production          | Run and triage Diagnostics      | Yes    | Yes   | No       | No   |
+| Opik production          | Configure Diagnostics           | Yes    | No    | No       | No   |
+| Opik production          | Generate daily briefings        | Yes    | Yes   | No       | No   |
+| Opik production          | Configure the daily briefing    | Yes    | No    | No       | No   |
 
 <Note>
   **View unanonymized data** only has an effect when [data anonymization](/production/pii-redaction/data-anonymization)

@@ -258,15 +258,26 @@ class RequiredPermissionsCoverageArchTest {
 
         @Override
         public boolean test(JavaMethod method) {
-            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith) && isAuthenticated(method.getOwner());
+            return MUTATING_VERBS.stream().anyMatch(method::isAnnotatedWith) && isAuthenticated(method);
         }
 
-        private static boolean isAuthenticated(JavaClass resource) {
+        /**
+         * Resolves the endpoint's path from the class and method {@code @Path} together, as the auth filter does,
+         * so a path split between the two is still checked.
+         */
+        private static boolean isAuthenticated(JavaMethod method) {
+            JavaClass resource = method.getOwner();
             if (resource.getPackageName().startsWith(PRIVATE_PACKAGE)) {
                 return true;
             }
-            return resource.isAnnotatedWith(Path.class)
-                    && AuthFilter.requiresAuthentication(resource.getAnnotationOfType(Path.class).value());
+            if (!resource.isAnnotatedWith(Path.class)) {
+                return false;
+            }
+            String path = resource.getAnnotationOfType(Path.class).value();
+            if (method.isAnnotatedWith(Path.class)) {
+                path += "/" + method.getAnnotationOfType(Path.class).value();
+            }
+            return AuthFilter.requiresAuthentication(path.replaceAll("/{2,}", "/"));
         }
     }
 }

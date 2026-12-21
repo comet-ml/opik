@@ -69,15 +69,15 @@ export const countAffectedTraces = (issues: AgentInsightsIssue[]): number =>
 // What the guidance-changed callout offers: run, the out-of-credits popover, or nothing
 // (no permission to run, or a run that can't start right now).
 export const getGuidanceCalloutAction = ({
-  canConfigure,
+  canRunDiagnostics,
   canRun,
   isOutOfCredits,
 }: {
-  canConfigure: boolean;
+  canRunDiagnostics: boolean;
   canRun: boolean;
   isOutOfCredits: boolean;
 }): "run" | "outOfCredits" | null => {
-  if (!canConfigure) return null;
+  if (!canRunDiagnostics) return null;
   if (isOutOfCredits) return "outOfCredits";
   return canRun ? "run" : null;
 };
@@ -88,14 +88,16 @@ export const getGuidanceCalloutAction = ({
 export const getHeaderControls = ({
   showClosed,
   canConfigure,
+  canRunDiagnostics,
   canEditGuidance,
   showJobControls,
 }: {
   showClosed: boolean;
   canConfigure: boolean;
+  canRunDiagnostics: boolean;
   canEditGuidance: boolean;
   showJobControls: boolean;
 }) => ({
   settings: !showClosed && (canConfigure || canEditGuidance),
-  run: !showClosed && canConfigure && showJobControls,
+  run: !showClosed && canRunDiagnostics && showJobControls,
 });

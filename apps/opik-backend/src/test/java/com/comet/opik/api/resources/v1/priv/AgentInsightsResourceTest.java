@@ -1114,12 +1114,12 @@ class AgentInsightsResourceTest {
         }
 
         @Test
-        @DisplayName("A caller without online evaluation rule update permission gets 403")
+        @DisplayName("A caller without diagnostics use permission gets 403")
         void updateIssueStatusWhenPermissionDeniedThenForbidden() {
             var apiKey = UUID.randomUUID().toString();
             var workspaceName = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.ONLINE_EVALUATION_RULE_UPDATE.getValue());
+                    WorkspaceUserPermission.DIAGNOSTICS_USE.getValue());
 
             agentInsightsResourceClient.updateStatus(UUID.randomUUID(),
                     AgentInsightsIssueUpdate.builder()
