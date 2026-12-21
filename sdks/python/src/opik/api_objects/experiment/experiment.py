@@ -446,7 +446,7 @@ class Experiment:
                 so a bad item -- failing validation, or too large to fit a
                 request on its own -- raises before any request is sent and all
                 failures are reported together, at the cost of converting each
-                item twice. ``False`` uploads in a single pass and checks each
+                item twice, registered anonymizers included. ``False`` uploads in a single pass and checks each
                 item as it is sent, so a bad one raises when it is reached, with
                 the batches before it already delivered and no rollback.
 
