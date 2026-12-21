@@ -7,10 +7,12 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.events.RedisSubscriberMessage;
 import com.comet.opik.api.events.TraceThreadToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceThreadToScoreUserDefinedMetricPython;
+import com.comet.opik.api.resources.v1.events.OnlineScoringEngine;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.redis.OrganizationIdStamper;
 import com.comet.opik.infrastructure.redis.RedisStreamUtils;
 import com.google.inject.ImplementedBy;
@@ -208,17 +210,23 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
                             .toList(),
                     rule.getType(), organizationId);
             case AutomationRuleEvaluatorTraceThreadUserDefinedMetricPython definedMetricPython -> {
-                if (serviceTogglesConfig.isTraceThreadPythonEvaluatorEnabled()) {
-                    yield enqueueMessage(
-                            threadIds.stream()
-                                    .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
-                                            workspaceId, userName, definedMetricPython.getCode()))
-                                    .toList(),
-                            rule.getType(), organizationId);
+                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                    log.warn("Python evaluator is disabled, skipping enqueueing for ruleId '{}'", rule.getId());
+                    yield Mono.<Void>empty();
                 }
-                log.warn("Trace Thread online scoring python evaluator is disabled, skipping enqueueing "
-                        + "for ruleId: '{}'", rule.getId());
-                yield Mono.<Void>empty();
+                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                    OnlineScoringEngine.logPythonEvaluatorNotAllowed(
+                            UserFacingLoggingFactory.getLogger(OnlineScorePublisherImpl.class), log, workspaceId,
+                            rule.getId());
+                    yield Mono.<Void>empty();
+                }
+                yield enqueueMessage(
+                        threadIds.stream()
+                                .map(threadId -> toDefinedMetricPython(threadId, rule.getId(), projectId,
+                                        workspaceId, userName, rule.getLastUpdatedBy(),
+                                        definedMetricPython.getCode()))
+                                .toList(),
+                        rule.getType(), organizationId);
             }
             default -> Mono.<Void>error(new IllegalStateException("Unknown rule evaluator type: " + rule));
         };
@@ -242,13 +250,15 @@ class OnlineScorePublisherImpl implements OnlineScorePublisher {
 
     /** @see #toLlmAsJudgeMessage on why {@code threadIds} stays a list. */
     private TraceThreadToScoreUserDefinedMetricPython toDefinedMetricPython(String threadId, UUID ruleId,
-            UUID projectId, String workspaceId, String userName, TraceThreadUserDefinedMetricPythonCode code) {
+            UUID projectId, String workspaceId, String userName, String ruleLastUpdatedBy,
+            TraceThreadUserDefinedMetricPythonCode code) {
         return TraceThreadToScoreUserDefinedMetricPython.builder()
                 .threadIds(List.of(threadId))
                 .ruleId(ruleId)
                 .projectId(projectId)
                 .workspaceId(workspaceId)
                 .userName(userName)
+                .ruleLastUpdatedBy(ruleLastUpdatedBy)
                 .code(code)
                 .build();
     }
