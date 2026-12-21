@@ -86,6 +86,12 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
         if (message.isSkillReviews()) {
             return processSkillReviews(message, triggerSource);
         }
+        // Skill reviews alone keep the subscriber running; stale Diagnostics messages are dropped, not consumed.
+        if (!serviceToggles.isAgentInsightsActive()) {
+            log.info("Agent Insights is disabled, dropping queued run: reportId='{}', project='{}'",
+                    message.reportId(), message.projectId());
+            return Mono.empty();
+        }
 
         // Re-checked here so turning guidance off also drops it from runs already queued.
         boolean guidanceActive = serviceToggles.isAgentInsightsGuidanceActive();
@@ -114,12 +120,14 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                     // The base class records every message as success because processEvent swallows failures
                     // (at-most-once drop), so its processing-errors metric never fires for a failed trigger.
                     // This counter restores the success/failure outcome signal for the platform trigger call.
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_SUCCESS);
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1,
+                            AgentInsightsMetrics.TRIGGERED_AGENT_INSIGHTS_SUCCESS);
                     log.info("Triggered Agent Insights report: reportId='{}', project='{}'",
                             message.reportId(), message.projectId());
                 })
                 .onErrorResume(throwable -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_FAILURE);
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1,
+                            AgentInsightsMetrics.TRIGGERED_AGENT_INSIGHTS_FAILURE);
                     // At-most-once on purpose: report generation is a non-idempotent side effect (Ollie
                     // compute + a user-facing report), and the trigger isn't deduplicated downstream, so a
                     // redelivery would run the same report twice. We ack on failure (log + complete) rather
@@ -159,12 +167,12 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                 .subscribeOn(Schedulers.boundedElastic())
                 .then()
                 .doOnSuccess(unused -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_SUCCESS);
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.TRIGGERED_SKILL_REVIEWS_SUCCESS);
                     log.info("Triggered skill reviews run: reportId='{}', project='{}'", message.reportId(),
                             message.projectId());
                 })
                 .onErrorResume(throwable -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.OUTCOME_FAILURE);
+                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.TRIGGERED_SKILL_REVIEWS_FAILURE);
                     String reason = throwable instanceof AgentInsightsTriggerException triggerFailure
                             ? triggerFailure.getReason()
                             : AgentInsightsJob.FailureReason.DID_NOT_START;

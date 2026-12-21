@@ -9,6 +9,7 @@ import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.google.common.annotations.VisibleForTesting;
 import io.dropwizard.jobs.Job;
+import io.opentelemetry.api.metrics.LongHistogram;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -69,21 +70,16 @@ public class AgentInsightsReportJob extends Job {
         // Record duration only when the sweep actually runs (lock acquired), so a lock miss is not counted
         // as a successful sweep. Timing starts at sweep subscription, excluding the lock-wait.
         Mono<Void> timedSweep = Mono.defer(() -> {
-            long startMillis = System.currentTimeMillis();
             Mono<Void> diagnosticsSweep = serviceToggles.isAgentInsightsActive()
-                    ? runSweep(periodStart, periodEnd)
+                    ? timed(runSweep(periodStart, periodEnd), AgentInsightsMetrics.SWEEP_DURATION_MS)
                     : Mono.empty();
             Mono<Void> skillReviewsSweep = serviceToggles.isSkillReviewsActive()
-                    ? runSkillReviewsSweep(periodStart, periodEnd)
+                    ? timed(runSkillReviewsSweep(periodStart, periodEnd),
+                            AgentInsightsMetrics.SKILL_REVIEWS_SWEEP_DURATION_MS)
                     : Mono.empty();
             // Delay errors so a failed Diagnostics sweep does not skip the skill reviews one.
             return Mono.whenDelayError(diagnosticsSweep, skillReviewsSweep)
-                    .doOnSuccess(__ -> log.info("Agent Insights report job completed"))
-                    .doFinally(signalType -> AgentInsightsMetrics.SWEEP_DURATION_MS.record(
-                            System.currentTimeMillis() - startMillis,
-                            signalType == SignalType.ON_COMPLETE
-                                    ? AgentInsightsMetrics.OUTCOME_SUCCESS
-                                    : AgentInsightsMetrics.OUTCOME_FAILURE));
+                    .doOnSuccess(__ -> log.info("Agent Insights report job completed"));
         });
         // holdUntilExpiry: only one replica runs the sweep per day (idempotent across replicas).
         lockService.bestEffortLock(
@@ -102,6 +98,16 @@ public class AgentInsightsReportJob extends Job {
                         error -> log.error("Agent Insights report job failed", error));
     }
 
+    private static Mono<Void> timed(Mono<Void> sweep, LongHistogram histogram) {
+        return Mono.defer(() -> {
+            long startMillis = System.currentTimeMillis();
+            return sweep.doFinally(signalType -> histogram.record(System.currentTimeMillis() - startMillis,
+                    signalType == SignalType.ON_COMPLETE
+                            ? AgentInsightsMetrics.OUTCOME_SUCCESS
+                            : AgentInsightsMetrics.OUTCOME_FAILURE));
+        });
+    }
+
     // Visible for testing: ONE ClickHouse query for the (workspace, project) pairs with skill flags analyzed in the
     // window; each is enqueued with per-item failure isolation. A missing flags table (migration not deployed) or
     // any failed read is logged and enqueues nothing.
@@ -109,7 +115,8 @@ public class AgentInsightsReportJob extends Job {
     public Mono<Void> runSkillReviewsSweep(Instant periodStart, Instant periodEnd) {
         return skillFlagsDAO.findFlaggedWorkspaceProjects(periodStart, periodEnd)
                 .onErrorResume(e -> {
-                    log.warn("Could not read cipx_session_skill_flags, enqueuing no skill reviews runs", e);
+                    // Debug: until the flags table's migration ships this repeats every night.
+                    log.debug("Could not read cipx_session_skill_flags, enqueuing no skill reviews runs", e);
                     return Mono.empty();
                 })
                 .flatMapMany(Flux::fromIterable)

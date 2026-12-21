@@ -6,6 +6,7 @@ import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
+import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
@@ -13,6 +14,7 @@ import jakarta.inject.Provider;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
@@ -28,7 +30,8 @@ import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
-import java.util.function.Supplier;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Function;
 
 /**
  * Internal routes the skill reviews agent uses to reach the skill library and review store in cost-api. A fixed list,
@@ -45,6 +48,9 @@ public class CostIntelligenceSkillsResource {
 
     /** Mirrors cost-api's skill name pattern (cost_api/skill_library/manifest.py). */
     static final String NAME_PATTERN = "^[A-Za-z0-9_:-][A-Za-z0-9._:-]{0,127}$";
+
+    /** Matches cost-api's review body cap. */
+    static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
 
     private final CostIntelligenceSkillsClient skillsClient;
     private final Provider<RequestContext> requestContext;
@@ -65,9 +71,8 @@ public class CostIntelligenceSkillsResource {
     @Path("/library")
     @Operation(operationId = "listCostIntelligenceSkills", summary = "List the skill library")
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
-    public Response listSkills(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-            @HeaderParam(RequestContext.WORKSPACE_HEADER) String workspace) {
-        return forward(() -> skillsClient.get("/library", authorization, workspace));
+    public Response listSkills(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        return forward(workspace -> skillsClient.get("/library", authorization, workspace));
     }
 
     @GET
@@ -75,9 +80,8 @@ public class CostIntelligenceSkillsResource {
     @Operation(operationId = "listCostIntelligenceSkillVersions", summary = "List the versions of a skill")
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response listVersions(@PathParam("name") @NotNull @Pattern(regexp = NAME_PATTERN) String name,
-            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-            @HeaderParam(RequestContext.WORKSPACE_HEADER) String workspace) {
-        return forward(() -> skillsClient.get("/library/%s/versions".formatted(name), authorization, workspace));
+            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        return forward(workspace -> skillsClient.get("/library/%s/versions".formatted(name), authorization, workspace));
     }
 
     @GET
@@ -86,9 +90,8 @@ public class CostIntelligenceSkillsResource {
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response getVersion(@PathParam("name") @NotNull @Pattern(regexp = NAME_PATTERN) String name,
             @PathParam("version") @Min(1) int version,
-            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-            @HeaderParam(RequestContext.WORKSPACE_HEADER) String workspace) {
-        return forward(() -> skillsClient.get("/library/%s/versions/%d".formatted(name, version), authorization,
+            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        return forward(workspace -> skillsClient.get("/library/%s/versions/%d".formatted(name, version), authorization,
                 workspace));
     }
 
@@ -96,29 +99,35 @@ public class CostIntelligenceSkillsResource {
     @Path("/reviews/state")
     @Operation(operationId = "getCostIntelligenceSkillReviewsState", summary = "Get what was reviewed and decided per skill")
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
-    public Response getReviewsState(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-            @HeaderParam(RequestContext.WORKSPACE_HEADER) String workspace) {
-        return forward(() -> skillsClient.get("/reviews/state", authorization, workspace));
+    public Response getReviewsState(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        return forward(workspace -> skillsClient.get("/reviews/state", authorization, workspace));
     }
 
     @POST
     @Path("/reviews")
     @Operation(operationId = "createCostIntelligenceSkillReview", summary = "Record a skill review outcome")
+    @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response createReview(@NotNull String body,
-            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-            @HeaderParam(RequestContext.WORKSPACE_HEADER) String workspace) {
-        return forward(() -> skillsClient.post("/reviews", body, authorization, workspace));
+            @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
+        if (body.getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES) {
+            throw new ClientErrorException("Review body is too large", Response.Status.REQUEST_ENTITY_TOO_LARGE);
+        }
+        return forward(workspace -> skillsClient.post("/reviews", body, authorization, workspace));
     }
 
-    private Response forward(Supplier<Response> call) {
-        SkillReviewsGuard.check(serviceToggles, requestContext.get());
-        try (Response upstream = call.get()) {
-            // Body as text, so cost-api's JSON (or its error) reaches the caller byte for byte.
-            return Response.status(upstream.getStatus())
-                    .entity(upstream.hasEntity() ? upstream.readEntity(String.class) : null)
-                    .type(MediaType.APPLICATION_JSON)
-                    .build();
+    private Response forward(Function<String, Response> call) {
+        var context = requestContext.get();
+        SkillReviewsGuard.check(serviceToggles, context);
+        // The resolved workspace name, not the raw header, so cost-api sees what the guard checked.
+        try (Response upstream = call.apply(context.getWorkspaceName())) {
+            // Body as text, so cost-api's reply (or its error) reaches the caller byte for byte.
+            var forwarded = Response.status(upstream.getStatus())
+                    .entity(upstream.hasEntity() ? upstream.readEntity(String.class) : null);
+            if (upstream.getMediaType() != null) {
+                forwarded.type(upstream.getMediaType());
+            }
+            return forwarded.build();
         } catch (ProcessingException e) {
             log.warn("cost-api skills call failed", e);
             return Response.status(Response.Status.BAD_GATEWAY).build();

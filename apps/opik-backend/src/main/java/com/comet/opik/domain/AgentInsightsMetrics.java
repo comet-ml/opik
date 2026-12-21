@@ -28,6 +28,13 @@ public class AgentInsightsMetrics {
             .ofLongs()
             .build();
 
+    public static final LongHistogram SKILL_REVIEWS_SWEEP_DURATION_MS = METER
+            .histogramBuilder("skill_reviews_sweep_duration_ms")
+            .setDescription("Wall time of the nightly skill reviews sweep; _count by outcome gives run totals")
+            .setUnit("ms")
+            .ofLongs()
+            .build();
+
     public static final LongHistogram AUTO_FIRST_RUN_DURATION_MS = METER
             .histogramBuilder("auto_first_run_duration_ms")
             .setDescription("Wall time of the auto-first-run sweep; _count by outcome gives run totals")
@@ -56,6 +63,7 @@ public class AgentInsightsMetrics {
             .build();
 
     public static final AttributeKey<String> TRIGGER = AttributeKey.stringKey("trigger");
+    public static final AttributeKey<String> REPORT_TYPE = AttributeKey.stringKey("report_type");
     public static final AttributeKey<String> OUTCOME = AttributeKey.stringKey("outcome");
 
     public static final String SCHEDULED = "scheduled";
@@ -66,6 +74,14 @@ public class AgentInsightsMetrics {
 
     // Cached attribute sets for the fixed label combinations emitted on hot paths (sweep/trigger/enqueue),
     // so the counters/histogram reuse one immutable Attributes instance per outcome instead of allocating.
+    public static final Attributes TRIGGERED_AGENT_INSIGHTS_SUCCESS = Attributes.of(OUTCOME, SUCCESS, REPORT_TYPE,
+            "agent_insights");
+    public static final Attributes TRIGGERED_AGENT_INSIGHTS_FAILURE = Attributes.of(OUTCOME, FAILURE, REPORT_TYPE,
+            "agent_insights");
+    public static final Attributes TRIGGERED_SKILL_REVIEWS_SUCCESS = Attributes.of(OUTCOME, SUCCESS, REPORT_TYPE,
+            "skill_reviews");
+    public static final Attributes TRIGGERED_SKILL_REVIEWS_FAILURE = Attributes.of(OUTCOME, FAILURE, REPORT_TYPE,
+            "skill_reviews");
     public static final Attributes OUTCOME_SUCCESS = Attributes.of(OUTCOME, SUCCESS);
     public static final Attributes OUTCOME_FAILURE = Attributes.of(OUTCOME, FAILURE);
     public static final Attributes ENQUEUE_SCHEDULED_SUCCESS = Attributes.of(TRIGGER, SCHEDULED, OUTCOME, SUCCESS);

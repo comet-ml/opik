@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -67,6 +68,7 @@ class AgentInsightsReportSubscriberTest {
     void setUp() {
         subscriber = new AgentInsightsReportSubscriber(config, serviceToggles, redisson, reportClient, jobService,
                 runGuidanceService);
+        lenient().when(serviceToggles.isAgentInsightsActive()).thenReturn(true);
     }
 
     private static AgentInsightsReportMessage message() {
@@ -249,6 +251,16 @@ class AgentInsightsReportSubscriberTest {
         when(serviceToggles.isSkillReviewsActive()).thenReturn(false);
 
         StepVerifier.create(subscriber.processEvent(skillMessage())).verifyComplete();
+
+        verifyNoInteractions(reportClient, jobService, runGuidanceService);
+    }
+
+    @Test
+    @DisplayName("A Diagnostics run is dropped when Agent Insights is off, even with skill reviews on")
+    void processEvent__diagnosticsOff__dropsRun() {
+        when(serviceToggles.isAgentInsightsActive()).thenReturn(false);
+
+        StepVerifier.create(subscriber.processEvent(message())).verifyComplete();
 
         verifyNoInteractions(reportClient, jobService, runGuidanceService);
     }

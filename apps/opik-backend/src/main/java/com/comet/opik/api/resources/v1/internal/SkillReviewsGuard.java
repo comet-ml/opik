@@ -8,7 +8,11 @@ import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
-/** The checks shared by every skill reviews route: the toggle, then a Cost Intelligence workspace. */
+/**
+ * The checks shared by every skill reviews route: the toggle, then a Cost Intelligence workspace. Callers are admin
+ * only without a check here: in an {@code __ai_spend_} workspace the platform's auth refuses any required permission
+ * to a non-admin member, so {@code @RequiredPermissions} passes only for org admins and the company's service account.
+ */
 @UtilityClass
 class SkillReviewsGuard {
 

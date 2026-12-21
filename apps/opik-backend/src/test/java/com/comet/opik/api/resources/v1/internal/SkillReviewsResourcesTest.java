@@ -169,6 +169,9 @@ class SkillReviewsResourcesTest {
             // Outside the window, and deleted: neither may be listed by the sweep.
             insertFlag("ws-old", projectA, "skill-old", "2026-06-10 10:00:00", 0);
             insertFlag("ws-deleted", projectA, "skill-del", "2026-06-13 12:00:00", 1);
+            // A live row and a later deletion of the same key, both in the window: only FINAL hides the pair.
+            insertFlag("ws-gone", projectA, "skill-gone", "2026-06-13 10:00:00", 0);
+            insertFlag("ws-gone", projectA, "skill-gone", "2026-06-13 12:00:00", 1);
         }
 
         private void insertFlag(String workspaceId, UUID projectId, String skill, String analyzedAt, int deleted)

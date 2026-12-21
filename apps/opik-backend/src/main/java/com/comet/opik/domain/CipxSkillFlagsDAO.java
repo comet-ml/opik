@@ -34,6 +34,7 @@ public class CipxSkillFlagsDAO {
             WHERE is_deleted = 0
             AND analyzed_at >= parseDateTime64BestEffort({from:String}, 6, 'UTC')
             AND analyzed_at < parseDateTime64BestEffort({to:String}, 6, 'UTC')
+            SETTINGS log_comment = 'skill_flags_workspace_projects_in_range'
             """;
 
     private final @NonNull Client client;
