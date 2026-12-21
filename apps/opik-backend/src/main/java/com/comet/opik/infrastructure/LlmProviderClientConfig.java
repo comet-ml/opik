@@ -19,15 +19,30 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.util.concurrent.TimeUnit;
 
 @Data
+@Builder(toBuilder = true)
+@NoArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonIgnore)
 public class LlmProviderClientConfig {
 
     @NotNull @Min(1) private Integer maxAttempts;
 
+    /**
+     * Retries a judge's provider client makes on its own. {@code ChatCompletionService.scoreTrace} already retries every
+     * judge call and the scoring stream redelivers it, so a client's own retries multiply the attempts, holding a scoring
+     * slot that much longer while a provider hangs.
+     */
+    @NotNull @Min(0) @Max(3) private Integer judgeMaxRetries;
+
+    @Builder.Default
     @Min(1) private int delayMillis = 500;
 
     @Positive private Double jitterScale;

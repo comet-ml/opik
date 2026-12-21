@@ -6,22 +6,18 @@ export enum GuardrailTypes {
   CUSTOM_CLASSIFIER = "CUSTOM_CLASSIFIER",
 }
 
-// Subset configurable via the in-app "Set a guardrail" quick-config dialog today.
-// LLM judge, prompt injection, and custom guardrails are configured through the SDK.
-export type QuickConfigGuardrailType =
-  | GuardrailTypes.TOPIC
-  | GuardrailTypes.PII;
-
 export enum GuardrailResult {
   PASSED = "passed",
   FAILED = "failed",
 }
 
 export enum PiiSupportedEntities {
+  BANK_ACCOUNT = "BANK_ACCOUNT",
   CREDIT_CARD = "CREDIT_CARD",
   CRYPTO = "CRYPTO",
   DATE_TIME = "DATE_TIME",
   EMAIL_ADDRESS = "EMAIL_ADDRESS",
+  GOVERNMENT_ID = "GOVERNMENT_ID",
   IBAN_CODE = "IBAN_CODE",
   IP_ADDRESS = "IP_ADDRESS",
   NRP = "NRP",
@@ -81,4 +77,118 @@ export type GuardrailValidation = {
 export type GuardrailComputedResult = {
   name: GuardrailTypes;
   status: GuardrailResult;
+};
+
+/**
+ * When a stored policy applies: `on_request` when the SDK names it, `global` on every check in
+ * the workspace.
+ */
+export enum GUARDRAIL_EXECUTION_SCOPE {
+  ON_REQUEST = "on_request",
+  GLOBAL = "global",
+}
+
+export type PiiRuleConfig = {
+  entities: string[];
+};
+
+/** At least one of the two lists is set. */
+export type TopicRuleConfig = {
+  allowed_topics?: string[];
+  restricted_topics?: string[];
+};
+
+export type PromptInjectionRuleConfig = Record<string, never>;
+
+export type CustomClassifierRuleConfig =
+  | { prompt: string; model_id?: never }
+  | { model_id: string; prompt?: never };
+
+/**
+ * One check of a policy. `type` discriminates the shape of `config`, and a policy holds at most
+ * one rule per type, which is what makes the form a toggle per type.
+ */
+export type GuardrailPolicyRule =
+  | { type: GuardrailTypes.PII; config: PiiRuleConfig }
+  | { type: GuardrailTypes.TOPIC; config: TopicRuleConfig }
+  | {
+      type: GuardrailTypes.PROMPT_INJECTION;
+      config: PromptInjectionRuleConfig;
+    }
+  | {
+      type: GuardrailTypes.CUSTOM_CLASSIFIER;
+      config: CustomClassifierRuleConfig;
+    };
+
+export type GuardrailPolicyRuleType = GuardrailPolicyRule["type"];
+
+export type GuardrailPolicy = {
+  id: string;
+  name: string;
+  description?: string;
+  execution_scope: GUARDRAIL_EXECUTION_SCOPE;
+  rules: GuardrailPolicyRule[];
+  created_at: string;
+  created_by: string;
+  last_updated_at: string;
+  last_updated_by: string;
+};
+
+export enum GUARDRAIL_TRAINING_RUN_STATUS {
+  QUEUED = "queued",
+  RUNNING = "running",
+  COMPLETED = "completed",
+  FAILED = "failed",
+  CANCELLED = "cancelled",
+}
+
+export type GuardrailTrainingDataset = {
+  rows: number;
+  rows_yes: number;
+  rows_no: number;
+  bytes: number;
+};
+
+export type GuardrailTrainingRunMetadata = {
+  layout?: number;
+  dataset_run_id?: string;
+  dataset?: GuardrailTrainingDataset;
+  submitted_at?: string;
+  detail?: string;
+  retryable?: boolean;
+  started_at?: string;
+  epochs_completed?: number;
+  partial?: boolean;
+};
+
+export type GuardrailTrainingRun = {
+  id: string;
+  model_id: string;
+  status: GUARDRAIL_TRAINING_RUN_STATUS;
+  status_message?: string;
+  attempt: number;
+  metadata?: GuardrailTrainingRunMetadata;
+  finished_at?: string;
+  created_at: string;
+  created_by: string;
+  last_updated_at: string;
+  last_updated_by: string;
+};
+
+export type GuardrailModelConfig = {
+  version?: number;
+  prompt: string;
+};
+
+export type GuardrailModel = {
+  id: string;
+  name: string;
+  description?: string;
+  config: GuardrailModelConfig;
+  serving_run?: GuardrailTrainingRun | null;
+  latest_run?: GuardrailTrainingRun | null;
+  created_at: string;
+  created_by: string;
+  last_updated_at: string;
+  last_updated_by: string;
 };

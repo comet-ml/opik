@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #######################################################################
 # Multi-stage build: Build stage
 #######################################################################
-FROM docker:29.9.2@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977 AS builder
+FROM docker:29.10.2@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5 AS builder
 
 # Alpine base ships /bin/ash, not bash; ash honors -o pipefail for the RUN
 # below whose pipe into xargs would otherwise mask a failing find.
@@ -14,7 +14,7 @@ RUN apk add --no-cache python3 py3-pip build-base python3-dev musl-dev gcc libff
 
 # uv is a drop-in faster pip; the binary is copied from the official distroless
 # image (pinned) and used only in this builder stage — it never reaches runtime.
-COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 
 WORKDIR /opt/opik-python-backend
 
@@ -44,11 +44,13 @@ RUN set -eux; \
 #######################################################################
 # Multi-stage build: Runtime stage
 #######################################################################
-FROM docker:29.9.2@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977
+FROM docker:29.10.2@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5
 
-# tini (PID 1 reaper) + python3 are the runtime-only OS deps.
+# tini (PID 1 reaper) + python3 are the runtime-only OS deps. The buildx and compose CLI plugins are never
+# run here (the executor uses the Docker SDK; the entrypoint only needs docker info/load) and only carry CVEs.
 # hadolint ignore=DL3018
-RUN apk add --no-cache tini python3
+RUN apk add --no-cache tini python3 && \
+    rm -rf /usr/local/libexec/docker/cli-plugins /usr/local/bin/docker-compose
 
 WORKDIR /opt/opik-python-backend
 

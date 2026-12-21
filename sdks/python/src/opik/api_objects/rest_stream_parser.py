@@ -92,10 +92,10 @@ def read_and_parse_full_stream(
                 cursor_field=cursor_field,
             )
         except _SIZE_CORRELATED_ERRORS as exc:
-            if batch_size <= MIN_ENDPOINT_BATCH_SIZE:
+            if current_batch_size <= MIN_ENDPOINT_BATCH_SIZE:
                 # Already at the floor — the failure isn't size-correlated.
                 raise
-            batch_size = max(batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
+            batch_size = max(current_batch_size // 2, MIN_ENDPOINT_BATCH_SIZE)
             LOGGER.warning(
                 "Stream read failed with %s; halving page size to %d and "
                 "retrying from the same cursor.",
@@ -115,11 +115,14 @@ def read_and_parse_full_stream(
             # request would only re-fetch the same NULL rows.
             cursor = page_last_id["id"]
         elif parsed_items:
-            # No decoded line carried a cursor value, so fall back to
-            # the last parsed record: the read still advances instead of
-            # stopping at the first page. The backend position above always
-            # wins when it is reported.
-            cursor = getattr(parsed_items[-1], cursor_field, None)
+            last_item = parsed_items[-1]
+            fallback_cursor = (
+                last_item.get(cursor_field)
+                if isinstance(last_item, dict)
+                else getattr(last_item, cursor_field, None)
+            )
+            if fallback_cursor is not None:
+                cursor = fallback_cursor
 
         # Records the backend sent but that failed to parse were still part of
         # this page, so they count towards it being full. Leaving them out makes
@@ -164,6 +167,19 @@ def read_and_parse_full_stream(
                 dropped_records["count"],
                 parsed_item_class.__name__,
             )
+
+        if (
+            records_received >= current_batch_size
+            and parsed_items
+            and cursor == cursor_before_page
+        ):
+            # A full page that didn't move the cursor would be served again; stop,
+            # as the TypeScript SDK's readAllStreamPages does.
+            LOGGER.warning(
+                "Stream read stopped early: no record of the current page carried "
+                "an id, so pagination could not advance."
+            )
+            break
 
         if current_batch_size > records_received:
             break

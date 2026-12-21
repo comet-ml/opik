@@ -13,6 +13,7 @@ import {
 } from "@/types/providers";
 import {
   OpenRouterParam,
+  getGeminiOrVertexListedParams,
   getOpenRouterReasoningEffortOptions,
   isAnthropicThinkingRequested,
   resolveEffort,
@@ -28,9 +29,11 @@ import { getModelParams, toParamsRoute } from "@/lib/modelParams";
 import { ModelParams } from "@/types/modelParams";
 import {
   ANTHROPIC_PANEL,
+  GEMINI_PANEL,
   GenericPanelPresentation,
   getShownControls,
   OPENAI_PANEL,
+  VERTEX_AI_PANEL,
 } from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/genericPanels";
 import { resolveSamplingPresentation } from "@/v2/pages-shared/llm/PromptModelSettings/providerConfigs/ExclusiveSamplingParams";
 
@@ -122,6 +125,7 @@ const getGeminiFamilyVisibleControls = (
     thinkingLevel: showThinkingLevel,
     throttling: supports("throttling"),
     maxConcurrentRequests: supports("maxConcurrentRequests"),
+    customParameters: supports("customParameters"),
   };
 };
 
@@ -251,7 +255,19 @@ export const hasVisibleControls = (
         }),
       );
     }
-    case PROVIDER_TYPE.GEMINI:
+    case PROVIDER_TYPE.GEMINI: {
+      const params = getGeminiOrVertexListedParams(model);
+      if (params) {
+        return (
+          hasGenericControls(
+            params,
+            GEMINI_PANEL,
+            configs as Record<string, unknown>,
+            unsupportedParams,
+            model,
+          ) || supports("customParameters")
+        );
+      }
       return isAnyControlVisible(
         getGeminiVisibleControls({
           model,
@@ -259,7 +275,20 @@ export const hasVisibleControls = (
           supports,
         }),
       );
-    case PROVIDER_TYPE.VERTEX_AI:
+    }
+    case PROVIDER_TYPE.VERTEX_AI: {
+      const params = getGeminiOrVertexListedParams(model);
+      if (params) {
+        return (
+          hasGenericControls(
+            params,
+            VERTEX_AI_PANEL,
+            configs as Record<string, unknown>,
+            unsupportedParams,
+            model,
+          ) || supports("customParameters")
+        );
+      }
       return isAnyControlVisible(
         getVertexAIVisibleControls({
           model,
@@ -267,6 +296,7 @@ export const hasVisibleControls = (
           supports,
         }),
       );
+    }
     case PROVIDER_TYPE.OPEN_ROUTER:
       return isAnyControlVisible(
         getOpenRouterVisibleControls({

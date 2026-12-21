@@ -4,6 +4,7 @@ import isNull from "lodash/isNull";
 
 import {
   COMPOSED_PROVIDER_TYPE,
+  OpenRouterRegion,
   PROVIDER_TYPE,
   ProviderObject,
 } from "@/types/providers";
@@ -64,6 +65,7 @@ export function useModelOptions(
   configuredProvidersList: ProviderObject[],
   providerModelsMap: Record<string, ModelOption[]>,
   filterValue: string,
+  openRouterRegion?: OpenRouterRegion,
 ): UseModelOptionsResult {
   const modelProviderMapRef = useRef<Record<string, COMPOSED_PROVIDER_TYPE>>(
     {},
@@ -134,14 +136,14 @@ export function useModelOptions(
         if (!options.length) return null;
 
         return {
-          label: getProviderDisplayName(configuredProvider),
+          label: getProviderDisplayName(configuredProvider, openRouterRegion),
           options,
           icon: getProviderIcon(configuredProvider),
           composedProviderType,
         };
       })
       .filter((g): g is NonNullable<typeof g> => !isNull(g));
-  }, [configuredProvidersList, providerModelsMap]);
+  }, [configuredProvidersList, providerModelsMap, openRouterRegion]);
 
   // Combined filtering logic
   const { filteredFreeModel, filteredGroups } = useMemo(() => {

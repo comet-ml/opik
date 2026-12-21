@@ -2646,6 +2646,7 @@ describe("an OpenAI or Gemini model reached through OpenRouter", () => {
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_3_FLASH_PREVIEW_BATCH,
     PROVIDER_MODEL_TYPE.OPENAI_GPT_5_CHAT,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
+    PROVIDER_MODEL_TYPE.OPENAI_O3_MINI_HIGH,
   ];
 
   beforeEach(() => {
@@ -3610,26 +3611,6 @@ describe("OpenRouter parameters follow the model's OpenRouter lists", () => {
   };
 
   beforeEach(() => {
-    const snapshot = getLatestProviderModelsSnapshot();
-    // The app's store holds the whole registry, models out of the picker included; the static seed only holds the
-    // picker, which drops a model on the day its provider retires it.
-    setLatestProviderModelsSnapshot({
-      ...snapshot,
-      [PROVIDER_TYPE.OPEN_AI]: [
-        ...(snapshot[PROVIDER_TYPE.OPEN_AI] ?? []),
-        {
-          value: PROVIDER_MODEL_TYPE.GPT_O4_MINI,
-          label: PROVIDER_MODEL_TYPE.GPT_O4_MINI,
-        },
-      ],
-      [PROVIDER_TYPE.OPEN_ROUTER]: [
-        ...(snapshot[PROVIDER_TYPE.OPEN_ROUTER] ?? []),
-        {
-          value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
-          label: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_2_5_FLASH,
-        },
-      ],
-    });
     setLatestModelFlags(
       new Map(
         Object.entries(LISTS).map(([model, lists]) => [

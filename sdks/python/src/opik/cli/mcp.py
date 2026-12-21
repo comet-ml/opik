@@ -20,6 +20,7 @@ from opik.configurator import configure as opik_configure
 from opik.configurator import consent
 from opik.configurator import interactive_helpers
 from opik.configurator import opik_rest_helpers
+from opik.configurator.mcp import detection as mcp_detection
 from opik.configurator.mcp import handoff as mcp_handoff
 from opik.configurator.mcp import status as mcp_status
 from opik.configurator.mcp import targets as mcp_targets
@@ -114,11 +115,8 @@ def _check_connection_flags(
             raise click.UsageError(
                 "--url needs a full address, such as http://localhost:5173."
             )
-    if deployment is self_hosted and not (url and workspace):
-        # Not guessed: an account with several would be read from the wrong one.
-        raise click.UsageError(
-            "--deployment self-hosted needs --url and --workspace (or OPIK_WORKSPACE)."
-        )
+    if deployment is self_hosted and not url:
+        raise click.UsageError("--deployment self-hosted needs --url.")
 
 
 def _named_opik(
@@ -138,6 +136,7 @@ def _flag_params(
     deployment: interactive_helpers.DeploymentType,
     url: Optional[str],
     workspace: Optional[str],
+    local_server: bool,
 ) -> McpSetupParams:
     """The Opik the flags name. Asks nothing, so it works without a terminal."""
     if deployment is interactive_helpers.DeploymentType.CLOUD:
@@ -151,17 +150,61 @@ def _flag_params(
                 "runs at: --url <url>."
             )
         return _named_opik(urllib.parse.urljoin(base_url, "api/"))
-    # Never a flag: that would leave it in the shell history and an agent's transcript.
-    api_key = os.environ.get("OPIK_API_KEY", "").strip()
-    if not api_key:
+    api_url = _comet_api_url(base_url)
+    # Never a flag: that would leave it in the shell history and an agent's
+    # transcript. Only a local server uses it; a hosted one signs in in the browser.
+    api_key = os.environ.get("OPIK_API_KEY", "").strip() or None
+    # Checked now, so a script or an agent sees it in the exit status.
+    if api_key is None and (
+        local_server
+        # Not the saved setting: "don't check certificates" was for another Opik.
+        or not _runs_mcp_server(base_url, check_tls_certificate=True)
+    ):
+        needs_local_server = (
+            "--local-server asks for a local MCP server"
+            if local_server
+            else f"{base_url} runs no hosted MCP server, so the AI client needs a "
+            "local one"
+        )
         raise click.ClickException(
-            "--deployment self-hosted reads the API key from OPIK_API_KEY, which is "
+            f"{needs_local_server}, which reads the API key from OPIK_API_KEY. It is "
             "not set."
         )
-    return _named_opik(
-        urllib.parse.urljoin(base_url, "opik/api/"),
-        api_key=api_key,
-        workspace=workspace,
+    return _named_opik(api_url, api_key=api_key, workspace=workspace)
+
+
+def _comet_api_url(base_url: str) -> str:
+    return urllib.parse.urljoin(base_url, "opik/api/")
+
+
+def _runs_mcp_server(base_url: str, check_tls_certificate: bool) -> bool:
+    """Whether the Opik at ``base_url`` runs an MCP server, so no API key is needed."""
+    api_url = _comet_api_url(base_url)
+    return (
+        mcp_detection.detect_hosted_mcp_server(
+            base_url=base_url,
+            api_url=api_url,
+            check_tls_certificate=check_tls_certificate,
+        )
+        is not None
+        # An open-source Opik under a /opik root path runs it with no sign-in.
+        or mcp_detection.detect_open_source_mcp_server(
+            api_url=api_url, check_tls_certificate=check_tls_certificate
+        )
+        is not None
+    )
+
+
+def _is_open_source_with_mcp_server(params: McpSetupParams) -> bool:
+    """Whether a saved Opik that looks like a Comet platform is an open-source one
+    under a ``/opik`` root path, running the MCP server: no API key is missing."""
+    return (
+        params["self_hosted_comet"]
+        and mcp_detection.detect_open_source_mcp_server(
+            api_url=params["api_url"],
+            check_tls_certificate=params["check_tls_certificate"],
+        )
+        is not None
     )
 
 
@@ -274,8 +317,8 @@ def _resolve_host_keys(hosts: Tuple[str, ...]) -> Optional[List[str]]:
     help="Which Opik to connect to, instead of the saved one or the question: "
     "`cloud` (the hosted server; no API key, the AI client signs in in the "
     "browser), `local` (an Opik you run yourself, at http://localhost:5173 unless "
-    "--url says otherwise) or `self-hosted` (a Comet platform at --url, with the "
-    "API key from OPIK_API_KEY).",
+    "--url says otherwise) or `self-hosted` (a Comet platform at --url; no API key "
+    "when it runs the hosted server, otherwise the key from OPIK_API_KEY).",
 )
 @click.option(
     "--url",
@@ -286,7 +329,8 @@ def _resolve_host_keys(hosts: Tuple[str, ...]) -> Optional[List[str]]:
     "--workspace",
     default=None,
     help="The workspace, for --deployment self-hosted: the segment after /opik/ "
-    "in your Opik URL. Defaults to OPIK_WORKSPACE.",
+    "in your Opik URL. Defaults to OPIK_WORKSPACE. Only a local server uses it; "
+    "with the hosted one you pick it when signing in.",
 )
 def configure(
     local_server: bool,
@@ -420,8 +464,16 @@ def run_configure(
 
         if named_deployment is not None:
             stage = "deployment"
-            params = _flag_params(named_deployment, url=url, workspace=workspace)
-        elif saved is not None and not _needs_opik_configuration(params):
+            params = _flag_params(
+                named_deployment,
+                url=url,
+                workspace=workspace,
+                local_server=local_server,
+            )
+        elif saved is not None and (
+            not _needs_opik_configuration(params)
+            or (not local_server and _is_open_source_with_mcp_server(params))
+        ):
             # A redirect from `opik configure` has just shown these settings.
             if invoked_via == "direct":
                 install_view.render_connection(
@@ -462,9 +514,10 @@ def run_configure(
                     f"    opik mcp configure {clients} --deployment cloud\n"
                     f"    opik mcp configure {clients} --deployment local --url <url>\n"
                     f"    opik mcp configure {clients} --deployment self-hosted "
-                    "--url <url> --workspace <workspace>\n\n"
-                    "Opik Cloud needs no API key: the AI client signs in in the "
-                    "browser. Self-hosted reads the key from OPIK_API_KEY."
+                    "--url <url>\n\n"
+                    "Opik Cloud needs no API key, nor does a Comet platform running "
+                    "the hosted MCP server: the AI client signs in in the browser. "
+                    "Otherwise the key is read from OPIK_API_KEY."
                 )
             install_view.render_connection(
                 opik_url=params["base_url"],
@@ -485,8 +538,26 @@ def run_configure(
                 params = _opik_cloud_params()
             else:
                 stage = "credentials"
+                check_tls_certificate = saved is None or saved.check_tls_certificate
+
+                def needs_api_key(base_url: str) -> bool:
+                    if local_server:
+                        return True
+                    with install_view.RichInstallView().step(
+                        "Looking for a hosted Opik MCP server"
+                    ):
+                        if _runs_mcp_server(base_url, check_tls_certificate):
+                            return False
+                    install_view.render_configure_hint(
+                        # Without the address: it can hold a password.
+                        "No hosted MCP server found there. A local one needs an "
+                        "API key."
+                    )
+                    return True
+
                 params = cast(
-                    McpSetupParams, configure_cli.ask_for_connection(deployment)
+                    McpSetupParams,
+                    configure_cli.ask_for_connection(deployment, needs_api_key),
                 )
                 # A gap before the client picker, which the questions do not leave.
                 click.echo()

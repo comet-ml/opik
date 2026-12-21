@@ -42,6 +42,9 @@ class LLMProvider(str, enum.Enum):
     MISTRALAI = "mistral"
     """Used for models hosted by Mistral AI. https://mistral.ai"""
 
+    OLLAMA = "ollama"
+    """Used for models served by Ollama. https://ollama.com"""
+
     @classmethod
     def has_value(cls, value: str) -> bool:
         return value in [enum_item.value for enum_item in cls]

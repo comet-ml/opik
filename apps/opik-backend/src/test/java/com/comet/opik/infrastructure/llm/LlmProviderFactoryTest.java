@@ -6,6 +6,8 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.ModelParams;
 import com.comet.opik.api.ModelParams.NumberParam;
 import com.comet.opik.api.ProviderApiKey;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchema;
+import com.comet.opik.api.evaluators.LlmAsJudgeOutputSchemaType;
 import com.comet.opik.domain.LlmProviderApiKeyService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderService;
@@ -23,6 +25,7 @@ import com.comet.opik.infrastructure.llm.customllm.AuthTokenProvider;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmClientGenerator;
 import com.comet.opik.infrastructure.llm.customllm.CustomLlmModule;
 import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
+import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.llm.gemini.GeminiClientGenerator;
 import com.comet.opik.infrastructure.llm.gemini.GeminiModelName;
 import com.comet.opik.infrastructure.llm.gemini.GeminiModule;
@@ -38,6 +41,9 @@ import com.comet.opik.infrastructure.llm.vertexai.VertexAIModelName;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModule;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.podam.PodamFactoryUtils;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.lang3.EnumUtils;
 import org.junit.jupiter.api.BeforeAll;
@@ -146,7 +152,7 @@ class LlmProviderFactoryTest {
 
         VertexAIClientGenerator vertexAIClientGenerator = vertexAIModule.clientGenerator(llmProviderClientConfig,
                 registryService, LlmTestClients.REMOTE_MEDIA_INLINER,
-                LlmTestClients.VIDEO_MIME_TYPE_UTILS);
+                LlmTestClients.VIDEO_MIME_TYPE_UTILS, mock(SharedTokenCache.class));
         vertexAIModule.llmServiceProvider(llmProviderFactory, vertexAIClientGenerator);
 
         LlmProviderService actual = llmProviderFactory.getService(workspaceId, model);
@@ -206,7 +212,10 @@ class LlmProviderFactoryTest {
         CustomLlmModule customLlmModule = new CustomLlmModule();
         CustomLlmClientGenerator customLlmClientGenerator = customLlmModule.clientGenerator(llmProviderClientConfig,
                 RELAXED_GUARD, mock(AuthTokenProvider.class), LlmTestClients.LLM_HTTP_CLIENT_BUILDERS);
-        customLlmModule.llmServiceProvider(llmProviderFactory, customLlmClientGenerator);
+        customLlmModule.llmServiceProvider(llmProviderFactory, customLlmClientGenerator,
+                new AnthropicClientGenerator(llmProviderClientConfig, registryService,
+                        LlmTestClients.LLM_HTTP_CLIENT_BUILDERS),
+                registryService);
 
         // When & Then - Should successfully get the service
         LlmProviderService actual = llmProviderFactory.getService(workspaceId, modelToRequest);
@@ -244,7 +253,10 @@ class LlmProviderFactoryTest {
         CustomLlmModule customLlmModule = new CustomLlmModule();
         CustomLlmClientGenerator customLlmClientGenerator = customLlmModule.clientGenerator(llmProviderClientConfig,
                 RELAXED_GUARD, mock(AuthTokenProvider.class), LlmTestClients.LLM_HTTP_CLIENT_BUILDERS);
-        customLlmModule.llmServiceProvider(llmProviderFactory, customLlmClientGenerator);
+        customLlmModule.llmServiceProvider(llmProviderFactory, customLlmClientGenerator,
+                new AnthropicClientGenerator(llmProviderClientConfig, registryService,
+                        LlmTestClients.LLM_HTTP_CLIENT_BUILDERS),
+                registryService);
 
         // When & Then - Should throw BadRequestException
         assertThatThrownBy(() -> llmProviderFactory.getService(workspaceId, modelToRequest))
@@ -477,6 +489,20 @@ class LlmProviderFactoryTest {
         assertThat(llmProviderFactory.getLlmProvider(model.toString())).isEqualTo(LlmProvider.OPEN_ROUTER);
     }
 
+    @ParameterizedTest
+    @MethodSource("decisionModels")
+    @DisplayName("getLlmProvider returns the provider the decisions catalog names, so the key matches the client")
+    void testGetLlmProvider_matchesTheDecisionsCatalog(DecisionModels.DecisionModel model) {
+        var llmProviderFactory = new LlmProviderFactoryImpl(mock(LlmProviderApiKeyService.class),
+                createMockConfigWithFreeModel(false, "gpt-4o-mini", "openai"), registryService, RELAXED_GUARD);
+
+        assertThat(llmProviderFactory.getLlmProvider(model.name())).isEqualTo(model.provider());
+    }
+
+    static Stream<DecisionModels.DecisionModel> decisionModels() {
+        return DecisionModels.ALL.stream();
+    }
+
     @Test
     @DisplayName("getClientApiConfig returns the decrypted workspace key for the model's provider")
     void testGetClientApiConfig_returnsDecryptedKey() {
@@ -554,6 +580,24 @@ class LlmProviderFactoryTest {
         assertThat(strategy).isInstanceOf(InstructionStrategy.class);
     }
 
+    @Test
+    @DisplayName("getStructuredOutputStrategy for a custom provider model sends the output format as a system message")
+    void testGetStructuredOutputStrategy_putsOutputFormatInSystemMessage_forCustomLlmModel() {
+        var llmProviderFactory = new LlmProviderFactoryImpl(mock(LlmProviderApiKeyService.class),
+                createMockConfigWithFreeModel(false, "gpt-4o-mini", "openai"), registryService, RELAXED_GUARD);
+        var userMessage = UserMessage.from("Is Paris the capital of France?");
+        var schema = List.of(
+                new LlmAsJudgeOutputSchema("Correctness", LlmAsJudgeOutputSchemaType.BOOLEAN, "True if correct"));
+
+        var messages = llmProviderFactory.getStructuredOutputStrategy("custom-llm/gateway/gateway-model")
+                .apply(ChatRequest.builder(), List.of(userMessage), schema)
+                .build()
+                .messages();
+
+        assertThat(messages.getFirst()).isInstanceOf(SystemMessage.class);
+        assertThat(messages.subList(1, messages.size())).isEqualTo(List.of(userMessage));
+    }
+
     @ParameterizedTest
     @CsvSource({"o3, true", "gpt-4o, false", "claude-sonnet-4-6, false", "unknown-model, false"})
     @DisplayName("catalogParams refuse temperature for the OpenAI models the registry flags as reasoning")
@@ -591,7 +635,7 @@ class LlmProviderFactoryTest {
         var vertexAIModule = new VertexAIModule();
         vertexAIModule.llmServiceProvider(llmProviderFactory,
                 vertexAIModule.clientGenerator(llmProviderClientConfig, registry, LlmTestClients.REMOTE_MEDIA_INLINER,
-                        LlmTestClients.VIDEO_MIME_TYPE_UTILS));
+                        LlmTestClients.VIDEO_MIME_TYPE_UTILS, mock(SharedTokenCache.class)));
 
         assertThat(llmProviderFactory.getService(workspaceId, model)).isInstanceOf(LlmProviderVertexAI.class);
     }

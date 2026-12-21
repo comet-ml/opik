@@ -274,7 +274,7 @@ export const INTEGRATIONS: Integration[] = [
     category: INTEGRATION_CATEGORIES.FRAMEWORKS_TOOLS,
     icon: liteLLMLogoUrl,
     code: liteLLMCode,
-    installCommand: "pip install -U opik litellm",
+    installCommand: 'pip install -U "opik[evaluation]"',
     docsLink: buildDocsUrl("/integrations/litellm"),
   },
 
@@ -315,7 +315,7 @@ export const INTEGRATIONS: Integration[] = [
     category: INTEGRATION_CATEGORIES.FRAMEWORKS_TOOLS,
     icon: groqLogoUrl,
     code: groqCode,
-    installCommand: "pip install -U opik litellm",
+    installCommand: 'pip install -U "opik[evaluation]"',
     docsLink: buildDocsUrl("/integrations/groq"),
   },
 
@@ -326,7 +326,7 @@ export const INTEGRATIONS: Integration[] = [
     category: INTEGRATION_CATEGORIES.LLM_PROVIDERS,
     icon: googleAdkLogoUrl,
     code: adkCode,
-    installCommand: "pip install -U opik google-adk litellm",
+    installCommand: 'pip install -U "opik[evaluation]" google-adk',
     docsLink: buildDocsUrl("/integrations/adk"),
   },
   // TODO: Code snippet required

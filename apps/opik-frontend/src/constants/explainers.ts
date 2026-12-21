@@ -39,6 +39,7 @@ export enum EXPLAINER_ID {
   whats_the_playground = "whats_the_playground",
   whats_these_configuration_things = "whats_these_configuration_things",
   why_do_i_need_an_ai_provider = "why_do_i_need_an_ai_provider",
+  what_is_a_model_alias = "what_is_a_model_alias",
   why_do_i_need_the_collaborators_tab = "why_do_i_need_the_collaborators_tab",
   what_does_the_test_suite_do_here = "what_does_the_test_suite_do_here",
   how_do_i_use_the_test_suite_in_the_playground = "how_do_i_use_the_test_suite_in_the_playground",
@@ -318,6 +319,11 @@ export const EXPLAINERS_MAP: Record<EXPLAINER_ID, Explainer> = {
     id: EXPLAINER_ID.why_do_i_need_an_ai_provider,
     description:
       "Connect AI providers to test prompts, preview model responses, and score traces using online evaluation rules in the Playground.",
+  },
+  [EXPLAINER_ID.what_is_a_model_alias]: {
+    id: EXPLAINER_ID.what_is_a_model_alias,
+    description:
+      "Fills in another model's prices. Left as they are, they follow that model's; change any and they're this model's own.",
   },
   [EXPLAINER_ID.what_does_the_test_suite_do_here]: {
     id: EXPLAINER_ID.what_does_the_test_suite_do_here,

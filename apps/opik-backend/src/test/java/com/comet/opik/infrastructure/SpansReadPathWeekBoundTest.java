@@ -58,6 +58,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -96,6 +97,7 @@ class SpansReadPathWeekBoundTest {
 
     private static final String GET_SPANS_BY_IDS = "get_spans_by_ids";
     private static final String GET_EXPERIMENT_REFS_BY_SPAN_IDS = "get_experiment_refs_by_span_ids";
+    private static final String INSERT_SPAN = "insert_span";
 
     /** Past 2106, the only era whose two {@code id_at} representations differ. */
     private static final Instant FAR_FUTURE_ID_AT = Instant.parse("2200-01-01T00:00:00Z");
@@ -243,6 +245,33 @@ class SpansReadPathWeekBoundTest {
         assertThat(actual.name()).as("name of %s (id_at %s)", span.id(), idAt).isEqualTo(span.name());
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("farFutureAndPastCeilingIdAts")
+    void batchUsageUpdateRepricesTheSpan(Instant idAt) {
+        // The batch reads each span's stored model to price it, so a missed read leaves the cost as it was.
+        var span = newSpan(idAt, ID_GENERATOR.generateId()).toBuilder()
+                .model("gpt-4o")
+                .provider("openai")
+                .usage(Map.of("prompt_tokens", 1_000_000, "completion_tokens", 100_000))
+                .metadata(null)
+                .totalEstimatedCost(null)
+                .build();
+        spanResourceClient.createSpan(span, API_KEY, WORKSPACE_NAME);
+
+        spanResourceClient.batchUpdateSpans(SpanBatchUpdate.builder()
+                .ids(Set.of(span.id()))
+                .update(SpanUpdate.builder()
+                        .traceId(span.traceId())
+                        .usage(Map.of("prompt_tokens", 1_000_000, "completion_tokens", 1_000_000))
+                        .build())
+                .build(), API_KEY, WORKSPACE_NAME);
+
+        var actual = spanResourceClient.getById(span.id(), WORKSPACE_NAME, API_KEY);
+        // gpt-4o's built-in $2.50 input and $10 output per 1M
+        assertThat(actual.totalEstimatedCost()).as("cost of %s (id_at %s)", span.id(), idAt)
+                .isEqualByComparingTo("12.5");
+    }
+
     @Test
     void datasetItemCreationRejectsAFarFutureSpanFromAnotherWorkspace() {
         // The caller reduces with allMatch, which is true over an empty result, so a missed read would accept this.
@@ -336,6 +365,20 @@ class SpansReadPathWeekBoundTest {
                 .traceId(span.traceId())
                 .tags(Set.of("week-bound"))
                 .build(), API_KEY, WORKSPACE_NAME);
+    }
+
+    /**
+     * The test server's profile turns {@code async_insert} off (users.xml), so ingestion stays async only because the
+     * backend's own connection settings turn it back on. Here because this class already reads span statements back
+     * from {@code query_log}.
+     */
+    @Test
+    void spanInsertRunsAsAnAsyncInsert() {
+        var span = createSpan(Instant.now(), ID_GENERATOR.generateId());
+
+        var actualAsyncInsert = lastQueryLogValue("Settings['async_insert']", INSERT_SPAN, span.id());
+
+        assertThat(actualAsyncInsert).isEqualTo("1");
     }
 
     /** A span through the real ingestion path whose {@code id} carries {@code idAt}; {@code startTime} stays today. */

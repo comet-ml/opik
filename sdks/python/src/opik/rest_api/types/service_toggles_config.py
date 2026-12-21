@@ -18,11 +18,22 @@ class ServiceTogglesConfig(UniversalBaseModel):
         bool, FieldMetadata(alias="spanUserDefinedMetricPythonEnabled")
     ]
     guardrails_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="guardrailsEnabled")]
+    guardrails_validations_enabled: typing_extensions.Annotated[
+        bool, FieldMetadata(alias="guardrailsValidationsEnabled")
+    ]
+    guardrails_fine_tuning_enabled: typing_extensions.Annotated[
+        bool, FieldMetadata(alias="guardrailsFineTuningEnabled")
+    ]
     opik_ai_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="opikAIEnabled")]
     alerts_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="alertsEnabled")]
     welcome_wizard_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="welcomeWizardEnabled")]
     export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="exportEnabled")]
     cost_intelligence_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="costIntelligenceEnabled")]
+    model_prices_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="modelPricesEnabled")]
+    custom_rates_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="customRatesEnabled")]
+    custom_rates_organizations: typing_extensions.Annotated[
+        typing.Optional[str], FieldMetadata(alias="customRatesOrganizations")
+    ] = None
     dataset_versioning_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetVersioningEnabled")]
     dataset_export_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="datasetExportEnabled")]
     demo_data_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="demoDataEnabled")]
@@ -39,10 +50,8 @@ class ServiceTogglesConfig(UniversalBaseModel):
     agent_insights_guidance_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="agentInsightsGuidanceEnabled")
     ]
+    evaluation_starters_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="evaluationStartersEnabled")]
     project_homepage_enabled: typing_extensions.Annotated[bool, FieldMetadata(alias="projectHomepageEnabled")]
-    online_scoring_tracing_enabled: typing_extensions.Annotated[
-        bool, FieldMetadata(alias="onlineScoringTracingEnabled")
-    ]
     annotation_queue_automation_enabled: typing_extensions.Annotated[
         bool, FieldMetadata(alias="annotationQueueAutomationEnabled")
     ]
@@ -51,6 +60,7 @@ class ServiceTogglesConfig(UniversalBaseModel):
     custom_charts_enabled_for_workspace: typing_extensions.Annotated[
         typing.Optional[bool], FieldMetadata(alias="customChartsEnabledForWorkspace")
     ] = None
+    topics_enabled: typing_extensions.Annotated[typing.Optional[bool], FieldMetadata(alias="topicsEnabled")] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

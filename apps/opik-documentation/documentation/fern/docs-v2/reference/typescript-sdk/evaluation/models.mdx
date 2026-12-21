@@ -393,7 +393,7 @@ The SDK automatically resolves models in this order:
 1. **If a string is provided**: Auto-detects provider and creates appropriate model
 2. **If LanguageModel is provided**: Uses the instance directly
 3. **If OpikBaseModel is provided**: Uses the custom implementation
-4. **If undefined**: Defaults to `"gpt-5-nano"`
+4. **If undefined**: Defaults to `"gpt-6-luna"`
 
 ```typescript wordWrap
 // String → Auto-detected as OpenAI
@@ -406,7 +406,7 @@ model: openai("gpt-5-nano");
 // Custom implementation
 model: new CustomProviderModel("my-model", apiKey, baseUrl);
 
-// Undefined → Defaults to "gpt-5-nano"
+// Undefined → Defaults to "gpt-6-luna"
 model: undefined;
 ```
 

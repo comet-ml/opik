@@ -8,7 +8,13 @@ export const LOGS_TABLE_ID: Record<TRACE_DATA_TYPE, string> = {
 
 export const LOGS_DEFAULT_PINNED_CHIPS: Record<TRACE_DATA_TYPE, string[]> = {
   [TRACE_DATA_TYPE.traces]: TRACE_DEFAULT_PINNED_CHIPS,
-  [TRACE_DATA_TYPE.spans]: ["type", "tags", "with_errors", "metadata"],
+  [TRACE_DATA_TYPE.spans]: [
+    "type",
+    "tags",
+    "with_errors",
+    "orphans",
+    "metadata",
+  ],
 };
 
 export const THREADS_FILTERS_URL_KEY = "threads_filters";

@@ -384,6 +384,23 @@ class TestBulkUploadItemsSerialization:
         assert "trace" not in sent_item
         assert sent_item["evaluate_task_result"] == {"answer": "a"}
 
+    def test_batch_upload_items__tuple_key_in_output__is_stringified_not_rejected(
+        self, respx_mock: Any
+    ) -> None:
+        sent_item = self._sent_items(
+            respx_mock,
+            [
+                _record(
+                    trace=bulk_item.ExperimentItemBulkTrace(
+                        start_time=START_TIME,
+                        output={"docs": {("doc", 1): "v"}},
+                    )
+                )
+            ],
+        )[0]
+
+        assert sent_item["trace"]["output"] == {"docs": {"('doc', 1)": "v"}}
+
     def test_batch_upload_items__no_spans_or_scores__keys_are_omitted(
         self, respx_mock: Any
     ) -> None:

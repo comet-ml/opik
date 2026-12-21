@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   getMaxOutputTokens,
   getOpenRouterMaxOutputTokens,
@@ -6,6 +6,20 @@ import {
 } from "@/lib/modelCapabilities";
 import { CUSTOM_PROVIDER_MODEL_PREFIX } from "@/constants/providers";
 import { PROVIDER_MODEL_TYPE } from "@/types/providers";
+
+// The daily price sync rewrites OpenRouter's rows, so the OpenRouter limits are read from rows the test owns.
+vi.mock("@/data/model_prices_openrouter.json", async (importOriginal) => {
+  const { default: rows } = await importOriginal<{
+    default: Record<string, object>;
+  }>();
+  const fixedRows: Record<string, object> = {
+    ...rows,
+    "openrouter/acme/routed-model": { max_output_tokens: 32768 },
+    "openrouter/acme/routed-model:free": { max_output_tokens: 4096 },
+  };
+  delete fixedRows["openrouter/openai/computer-use-preview"];
+  return { default: fixedRows };
+});
 
 describe("supportsAudioInput", () => {
   describe("models flagged under another provider's name", () => {
@@ -95,19 +109,18 @@ describe("getOpenRouterMaxOutputTokens", () => {
   it.each([
     {
       reads: "a model's own OpenRouter row",
-      model: PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_5_CONTENT_SAFETY,
-      limit: 117964,
+      model: "acme/routed-model",
+      limit: 32768,
     },
     {
       reads: "a variant's own row over its base model's",
-      model: PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_5_CONTENT_SAFETY_FREE,
-      limit: 8192,
+      model: "acme/routed-model:free",
+      limit: 4096,
     },
     {
       reads: "the base model's row for a variant without its own",
-      model:
-        PROVIDER_MODEL_TYPE.COGNITIVECOMPUTATIONS_DOLPHIN_MISTRAL_24B_VENICE_EDITION_FREE,
-      limit: 8192,
+      model: "acme/routed-model:batch",
+      limit: 32768,
     },
     {
       reads: "no other provider's row",

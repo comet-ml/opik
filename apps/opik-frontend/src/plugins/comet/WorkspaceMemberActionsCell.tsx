@@ -10,14 +10,12 @@ import {
 } from "@/ui/dropdown-menu";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
 import CellWrapper from "@/shared/DataTableCells/CellWrapper";
-import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 import { WorkspaceMember } from "@/plugins/comet/types";
 import { useRemoveFromTeamMutation } from "@/plugins/comet/api/useRemoveFromTeamMutation";
 import useWorkspace from "@/plugins/comet/useWorkspace";
+import WorkspaceInviteActionsCell from "@/plugins/comet/WorkspaceInviteActionsCell";
 
-const WorkspaceMemberActionsCell = (
-  context: CellContext<WorkspaceMember, unknown>,
-) => {
+const MemberActionsCell = (context: CellContext<WorkspaceMember, unknown>) => {
   const row = context.row.original;
   const resetKeyRef = useRef(0);
   const [open, setOpen] = useState(false);
@@ -26,7 +24,6 @@ const WorkspaceMemberActionsCell = (
   const { mutate: removeFromTeam } = useRemoveFromTeamMutation();
 
   const userName = row.userName || row.email;
-  const isInvitedByEmail = !row.isMember;
 
   const deleteUserHandler = useCallback(() => {
     if (workspace?.workspaceId && userName) {
@@ -52,11 +49,7 @@ const WorkspaceMemberActionsCell = (
   );
 
   const deleteMenuItem = (
-    <DropdownMenuItem
-      onClick={handleDeleteClick}
-      disabled={isInvitedByEmail}
-      variant="destructive"
-    >
+    <DropdownMenuItem onClick={handleDeleteClick} variant="destructive">
       <Trash className="mr-2 size-4" />
       Delete
     </DropdownMenuItem>
@@ -82,17 +75,21 @@ const WorkspaceMemberActionsCell = (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>{menuButton}</DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          {isInvitedByEmail ? (
-            <TooltipWrapper content="Cannot remove users invited by email">
-              <div className="w-full">{deleteMenuItem}</div>
-            </TooltipWrapper>
-          ) : (
-            deleteMenuItem
-          )}
+          {deleteMenuItem}
         </DropdownMenuContent>
       </DropdownMenu>
     </CellWrapper>
   );
 };
+
+// a row is either a member or an invite sent by email that is still pending
+const WorkspaceMemberActionsCell = (
+  context: CellContext<WorkspaceMember, unknown>,
+) =>
+  context.row.original.isMember ? (
+    <MemberActionsCell {...context} />
+  ) : (
+    <WorkspaceInviteActionsCell {...context} />
+  );
 
 export default WorkspaceMemberActionsCell;

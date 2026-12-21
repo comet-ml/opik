@@ -4,6 +4,7 @@ import {
   TRACE_CHIP_ORDER,
   buildTraceChipDefinitions,
 } from "./traceChipDefinitions";
+import { buildTopicChip } from "./topicChipOptions";
 import { LOGS_SOURCE } from "@/types/traces";
 import { ChipOptionsConfig } from "@/shared/filter-chips/types";
 
@@ -42,10 +43,14 @@ const optionArgs = (
     : undefined;
 };
 
+const withoutTopics = (ids: string[]) => ids.filter((id) => id !== "topic_id");
+
 describe("buildTraceChipDefinitions", () => {
   it("returns the chips in the declared order", () => {
     const ids = build().map((d) => d.id);
-    expect(ids).toEqual(TRACE_CHIP_ORDER.filter((id) => id !== "guardrails"));
+    expect(ids).toEqual(
+      withoutTopics(TRACE_CHIP_ORDER).filter((id) => id !== "guardrails"),
+    );
   });
 
   it("adds the guardrails chip only when the feature is on, in its declared slot", () => {
@@ -53,7 +58,18 @@ describe("buildTraceChipDefinitions", () => {
 
     const ids = build({ isGuardrailsEnabled: true }).map((d) => d.id);
     expect(ids).toContain("guardrails");
-    expect(ids).toEqual(TRACE_CHIP_ORDER);
+    expect(ids).toEqual(withoutTopics(TRACE_CHIP_ORDER));
+  });
+
+  it("filters by topic id", () => {
+    const chip = build({ topicChip: buildTopicChip([]) }).find(
+      (d) => d.id === "topic_id",
+    );
+    expect(chip).toMatchObject({
+      field: "topic_id",
+      kind: "single-select",
+      operator: "=",
+    });
   });
 
   // The source decides which traces the tag / error-type / metadata-path autocompletes are computed
@@ -75,6 +91,19 @@ describe("buildTraceChipDefinitions", () => {
     expect(optionArgs(build({ logsSource: undefined }), chipId)).toMatchObject({
       logsSource: undefined,
     });
+  });
+
+  it("offers a comments chip that only filters on whether comments exist", () => {
+    const comments = build().find((d) => d.id === "comments");
+
+    expect(comments).toMatchObject({
+      field: "comments",
+      kind: "query-builder",
+      operators: ["is_not_empty", "is_empty"],
+      defaultOperator: "is_not_empty",
+    });
+    expect(comments).not.toHaveProperty("key");
+    expect(comments).not.toHaveProperty("value");
   });
 
   it("keeps trace and span feedback scores as separate chips", () => {

@@ -1,4 +1,6 @@
 import json
+import math
+import types
 import typing
 
 from opik.api_objects.prompt.base_prompt import BasePrompt
@@ -23,8 +25,8 @@ def backend_type_to_python_type(backend_type: str) -> typing.Optional[type]:
 
 
 def unwrap_optional(py_type: typing.Any) -> typing.Optional[typing.Any]:
-    """Return the inner type of Optional[T] (i.e. Union[T, None]), or None if not Optional."""
-    if typing.get_origin(py_type) is typing.Union:
+    """Return T for Optional[T], Union[T, None] or T | None; otherwise return None."""
+    if typing.get_origin(py_type) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(py_type) if a is not type(None)]
         if len(args) == 1:
             return args[0]
@@ -82,6 +84,9 @@ def python_value_to_backend_value(
 ) -> typing.Optional[str]:
     if value is None:
         return None
+    inner = unwrap_optional(py_type)
+    if inner is not None:
+        py_type = inner
     if py_type is bool:
         return "true" if value else "false"
     if py_type in (int, float):
@@ -113,6 +118,10 @@ def backend_value_to_python_value(
     if value is None:
         return None
 
+    inner = unwrap_optional(py_type)
+    if inner is not None:
+        py_type = inner
+
     if py_type is bool:
         if isinstance(value, bool):
             return value
@@ -123,11 +132,20 @@ def backend_value_to_python_value(
             raise TypeError("Cannot cast bool to int")
         if isinstance(value, int):
             return value
+        if isinstance(value, str):
+            # Parsed as an int first: float() rounds integers above 2**53, so
+            # "9007199254740993" would come back as 9007199254740992.
+            try:
+                return int(value)
+            except ValueError:
+                pass
         try:
             f = float(value)  # type: ignore[arg-type]
         except (ValueError, TypeError):
             raise TypeError(f"Cannot cast {value!r} to int")
-        if f != int(f):
+        if not math.isfinite(f):
+            raise TypeError(f"Cannot cast {value!r} to int: not a finite number")
+        if not f.is_integer():
             raise TypeError(f"Cannot cast {value!r} to int: not a whole number")
         return int(f)
 

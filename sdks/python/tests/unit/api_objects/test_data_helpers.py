@@ -1,3 +1,5 @@
+import pydantic
+
 from opik.api_objects import data_helpers
 
 
@@ -73,3 +75,26 @@ def test_merge_metadata_empty_dicts():
     """Test merge_metadata with empty dictionaries."""
     result = data_helpers.merge_metadata({}, {})
     assert result is None
+
+
+def test_merge_metadata__with_prompts__caller_metadata_not_modified():
+    new_metadata = {"key": "value"}
+    prompts = [{"name": "system_prompt"}]
+
+    result = data_helpers.merge_metadata(None, new_metadata, prompts=prompts)
+
+    assert result == {"key": "value", "opik_prompts": prompts}
+    assert new_metadata == {"key": "value"}
+
+
+def test_merge_metadata__pydantic_metadata_with_prompts__merged():
+    class Metadata(pydantic.BaseModel):
+        key: str = "value"
+
+    prompts = [{"name": "system_prompt"}]
+
+    result = data_helpers.merge_metadata(
+        {"existing": "kept"}, Metadata(), prompts=prompts
+    )
+
+    assert result == {"existing": "kept", "key": "value", "opik_prompts": prompts}

@@ -711,9 +711,15 @@ class SpansPartitionPruningMutationTest {
         traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
         var existing = newSpan(trace.projectName(), trace.id()).build();
         spanResourceClient.createSpan(existing, API_KEY, WORKSPACE_NAME);
-        assertThat(spanIdsOf(trace))
-                .as("the pre-existing row is readable before the setup re-runs")
-                .contains(existing.id());
+        // The insert goes through the Distributed wrapper, which with prefer_localhost_replica = 0 (users.xml) queues
+        // it and forwards it to spans_local in the background, so the row becomes readable shortly after the call.
+        Awaitility.await()
+                .alias("the pre-existing row was forwarded to spans_local")
+                .atMost(Duration.ofSeconds(30))
+                .pollInterval(Duration.ofMillis(200))
+                .untilAsserted(() -> assertThat(spanIdsOf(trace))
+                        .as("the pre-existing row is readable before the setup re-runs")
+                        .contains(existing.id()));
 
         // Not a tautology: a step that failed to early-return would THROW, not quietly repeat itself - the EXCHANGE
         // needs `spans_local_v2`, which the install renamed away, and the wrap ends in a RENAME onto an existing name.

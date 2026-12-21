@@ -8,6 +8,7 @@ import GitHubStarListItem from "@/v2/layout/SideBar/GitHubStarListItem/GitHubSta
 import BackToProjectButton from "@/v2/layout/SideBar/BackToProjectButton";
 import { getWorkspaceSidebarMenuItems } from "@/v2/layout/SideBar/helpers/getMenuItems";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import useGuardrailsEnabled from "@/api/guardrail-policies/useGuardrailsEnabled";
 
 interface WorkspaceSidebarContentProps {
   expanded: boolean;
@@ -21,12 +22,17 @@ const WorkspaceSidebarContent: React.FC<WorkspaceSidebarContentProps> = ({
     (state) => state.SidebarWorkspaceSelector,
   );
   const {
-    permissions: { canViewDashboards },
+    permissions: { canViewDashboards, canViewGuardrailPolicies },
   } = usePermissions();
 
   const displayName = calculateWorkspaceName(workspaceName);
 
-  const menuGroups = getWorkspaceSidebarMenuItems({ canViewDashboards });
+  const { isEnabled: isGuardrailsEnabled } = useGuardrailsEnabled();
+
+  const menuGroups = getWorkspaceSidebarMenuItems({
+    canViewDashboards,
+    canViewGuardrails: isGuardrailsEnabled && canViewGuardrailPolicies,
+  });
 
   const initial = (displayName || workspaceName).charAt(0).toUpperCase();
 

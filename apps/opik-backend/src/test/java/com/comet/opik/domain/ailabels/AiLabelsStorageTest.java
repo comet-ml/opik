@@ -135,7 +135,7 @@ class AiLabelsStorageTest {
         }
 
         assertThat(config.getAiLabels().isEnabled()).isFalse();
-        assertThat(config.getAiLabels().getInference().getUrl()).isNull();
+        assertThat(config.getInference().getUrl()).isNull();
         assertThat(jobClasses).isNotEmpty().doesNotContain(AiLabelsJob.class);
     }
 
@@ -419,49 +419,6 @@ class AiLabelsStorageTest {
 
         private Instant now() {
             return Instant.now().truncatedTo(ChronoUnit.MICROS);
-        }
-    }
-
-    @Nested
-    @DisplayName("ai_label_workspaces")
-    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-    class Workspaces {
-
-        @Test
-        @DisplayName("upsert enables and disables a workspace, and enabledWorkspaceIds lists only enabled ones")
-        void upsertAndEnabledWorkspaceIds() {
-            var enabled = UUID.randomUUID().toString();
-            var disabledLater = UUID.randomUUID().toString();
-            var neverEnabled = UUID.randomUUID().toString();
-
-            withWorkspaces(dao -> {
-                dao.upsert(enabled, true, "operator");
-                dao.upsert(disabledLater, true, "operator");
-                dao.upsert(neverEnabled, false, "operator");
-                dao.upsert(disabledLater, false, "other-operator");
-                return null;
-            });
-
-            var actual = enabledWorkspaceIds();
-            assertThat(actual).contains(enabled).doesNotContain(disabledLater, neverEnabled);
-
-            withWorkspaces(dao -> {
-                dao.upsert(disabledLater, true, "operator");
-                return null;
-            });
-
-            assertThat(enabledWorkspaceIds())
-                    .contains(enabled, disabledLater)
-                    .doesNotContain(neverEnabled);
-        }
-
-        private <T> T withWorkspaces(java.util.function.Function<AiLabelWorkspaceDAO, T> action) {
-            return template.inTransaction(WRITE, handle -> action.apply(handle.attach(AiLabelWorkspaceDAO.class)));
-        }
-
-        private List<String> enabledWorkspaceIds() {
-            return template.inTransaction(READ_ONLY,
-                    handle -> handle.attach(AiLabelWorkspaceDAO.class).enabledWorkspaceIds());
         }
     }
 

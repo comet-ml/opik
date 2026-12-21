@@ -5,6 +5,9 @@ import {
   PROVIDER_MODEL_TYPE,
   OPENAI_PIPELINE_MODE_VALUES,
   OpenAiPipelineMode,
+  BEDROCK_API_VALUES,
+  BedrockApi,
+  OpenRouterRegion,
 } from "@/types/providers";
 import {
   CUSTOM_PROVIDER_MODEL_PREFIX,
@@ -15,8 +18,24 @@ import {
   getLatestProviderModelsSnapshot,
   KNOWN_PROVIDER_TYPES,
 } from "@/lib/modelRegistryStore";
+import { getOpenRouterRegionShortName } from "@/lib/openRouterRegion";
 
-export const getProviderDisplayName = (providerKey: ProviderObject) => {
+export const getProviderTypeLabel = (
+  provider: PROVIDER_TYPE,
+  openRouterRegion?: OpenRouterRegion,
+) => {
+  const label = PROVIDERS[provider]?.label ?? "";
+  const regionShortName =
+    provider === PROVIDER_TYPE.OPEN_ROUTER
+      ? getOpenRouterRegionShortName(openRouterRegion)
+      : undefined;
+  return regionShortName ? `${label} (${regionShortName})` : label;
+};
+
+export const getProviderDisplayName = (
+  providerKey: ProviderObject,
+  openRouterRegion?: OpenRouterRegion,
+) => {
   const { provider, provider_name } = providerKey;
 
   if (provider === PROVIDER_TYPE.CUSTOM) {
@@ -27,7 +46,7 @@ export const getProviderDisplayName = (providerKey: ProviderObject) => {
     return provider_name ?? PROVIDERS[provider]?.label ?? "";
   }
 
-  return PROVIDERS[provider]?.label ?? "";
+  return getProviderTypeLabel(provider, openRouterRegion);
 };
 
 export const getProviderIcon = (providerKey: ProviderObject) => {
@@ -141,4 +160,38 @@ export const normalizeOpenAiPipelineMode = (
   return (OPENAI_PIPELINE_MODE_VALUES as readonly string[]).includes(lowered)
     ? (lowered as OpenAiPipelineMode)
     : DEFAULT_OPENAI_PIPELINE_MODE;
+};
+
+export const DEFAULT_BEDROCK_API: BedrockApi = "chat_completions";
+
+export const normalizeBedrockApi = (
+  value: string | undefined | null,
+): BedrockApi => {
+  const normalized = value?.trim().toLowerCase();
+  return (BEDROCK_API_VALUES as readonly string[]).includes(normalized ?? "")
+    ? (normalized as BedrockApi)
+    : DEFAULT_BEDROCK_API;
+};
+
+const BEDROCK_RUNTIME_HOST_REGEX =
+  /(^|\.)bedrock-runtime(-fips)?\.([a-z0-9-]+\.)+amazonaws\.com(\.cn)?$/;
+
+const BEDROCK_RUNTIME_PATHS: Record<BedrockApi, string> = {
+  chat_completions: "/openai/v1",
+  anthropic_messages: "/anthropic",
+  converse: "",
+};
+
+// AWS's own bedrock-runtime hosts serve each API on one fixed path, so a URL typed for one API is wrong for the next.
+// Other hosts, such as bedrock-mantle or a company gateway, have their own paths and keep what the user typed.
+export const bedrockUrlForApi = (url: string, api: BedrockApi): string => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return url;
+  }
+  return BEDROCK_RUNTIME_HOST_REGEX.test(parsed.hostname)
+    ? `${parsed.origin}${BEDROCK_RUNTIME_PATHS[api]}${parsed.search}`
+    : url;
 };

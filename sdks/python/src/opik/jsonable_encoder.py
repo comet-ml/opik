@@ -20,10 +20,20 @@ except ImportError:
 LOGGER = logging.getLogger(__name__)
 
 _ENCODER_EXTENSIONS: Set[Tuple[Type, Callable[[Any], Any]]] = set()
+_TRACKED_CONTAINER_BASES = (dict, list, set, frozenset, GeneratorType, tuple)
+_TRACKED_CONTAINER_TYPES = frozenset(_TRACKED_CONTAINER_BASES)
+_UNTRACKED_LEAF_TYPES = frozenset({str, int, float, bool, type(None), bytes})
 
 
 def register_encoder_extension(obj_type: Type, encoder: Callable[[Any], Any]) -> None:
     _ENCODER_EXTENSIONS.add((obj_type, encoder))
+
+
+def stringify_key(key: Any) -> str:
+    if isinstance(key, frozenset):
+        # Set iteration order depends on PYTHONHASHSEED; sort for a stable key.
+        return "frozenset({" + ", ".join(sorted(repr(k) for k in key)) + "})"
+    return str(key)
 
 
 def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
@@ -35,10 +45,23 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
     if seen is None:
         seen = set()
 
-    is_dataclass = dataclasses.is_dataclass(obj)
-    # slots=True dataclass instances have no __dict__, or only a partial one
-    # inherited from a non-slots base, but are still encoded recursively.
-    track_cycles = is_dataclass or hasattr(obj, "__dict__")
+    obj_type = type(obj)
+    if obj_type in _UNTRACKED_LEAF_TYPES:
+        is_dataclass = False
+        track_cycles = False
+    elif obj_type in _TRACKED_CONTAINER_TYPES:
+        is_dataclass = False
+        track_cycles = True
+    else:
+        is_dataclass = dataclasses.is_dataclass(obj)
+        # slots=True dataclass instances have no __dict__, or only a partial one
+        # inherited from a non-slots base, but are still encoded recursively.
+        track_cycles = (
+            is_dataclass
+            or hasattr(obj, "__dict__")
+            or isinstance(obj, _TRACKED_CONTAINER_BASES)
+            or (np is not None and isinstance(obj, np.ndarray))
+        )
     if track_cycles:
         obj_id = id(obj)
         if obj_id in seen:
@@ -83,14 +106,22 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
         if isinstance(obj, dict):
             encoded_dict = {}
             allowed_keys = set(obj.keys())
+            # Keys that cannot stay as-is (hashable dataclass keys encode to a dict,
+            # tuple or frozenset keys to a list) are stringified. Native keys are
+            # placed first so a stringified key never overwrites one of them.
+            stringified = []
             for key, value in obj.items():
                 if key in allowed_keys:
                     encoded_key = encode(key, seen)
-                    if isinstance(encoded_key, dict):
-                        # Hashable dataclass keys encode to a dict, which cannot be a key.
-                        encoded_key = str(key)
-                    encoded_value = encode(value, seen)
-                    encoded_dict[encoded_key] = encoded_value
+                    if isinstance(encoded_key, (dict, list)):
+                        stringified.append((key, value))
+                        continue
+                    encoded_dict[encoded_key] = encode(value, seen)
+            for key, value in stringified:
+                text = stringify_key(key)
+                while text in encoded_dict:
+                    text = f"{text} [{type(key).__name__}]"
+                encoded_dict[text] = encode(value, seen)
             return encoded_dict
 
         if isinstance(obj, (list, set, frozenset, GeneratorType, tuple)):
@@ -101,6 +132,19 @@ def encode(obj: Any, seen: Optional[Set[int]] = None) -> Any:
 
         if np is not None and isinstance(obj, np.ndarray):
             return encode(obj.tolist(), seen)
+
+        # Only booleans, integers and real floats are converted to Python
+        # primitives. np.generic is too broad: .item() on datetime64[ns] returns
+        # a raw int, and on longdouble returns another longdouble.
+        # np.timedelta64 subclasses np.integer but would lose its unit as an int.
+        # np.float64 is a float subclass and is already returned by the check above.
+        if np is not None:
+            if isinstance(obj, np.bool_):
+                return bool(obj)
+            if isinstance(obj, np.integer) and not isinstance(obj, np.timedelta64):
+                return int(obj)
+            if isinstance(obj, np.floating):
+                return float(obj)
 
         if _is_pydantic_iterator_validator(obj):
             return "<Pydantic ValidatorIterator serialization is not supported>"

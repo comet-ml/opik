@@ -109,7 +109,7 @@ def prepare_resume_context(
         experiment=experiment,
         dataset=dataset_version,
         completed_runs_by_item_id=_count_completed_runs_by_item_id(
-            experiment.get_items()
+            experiment.get_items(max_results=None)
         ),
         default_runs_per_item=persisted.default_runs_per_item,
         dataset_filter_string=persisted.dataset_filter_string,

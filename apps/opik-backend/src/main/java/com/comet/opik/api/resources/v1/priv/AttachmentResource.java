@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.Project;
 import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.AttachmentSearchCriteria;
@@ -13,6 +14,7 @@ import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.redaction.RedactionGuard;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -26,6 +28,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
@@ -115,7 +118,7 @@ public class AttachmentResource {
     public Response uploadAttachment(
             InputStream inputStream,
             @QueryParam("file_name") @NotNull String fileName,
-            @QueryParam("project_name") @Pattern(regexp = NULL_OR_NOT_BLANK, message = "must not be blank") @Schema(description = "If null, the default project is used") String projectName,
+            @QueryParam("project_name") @Pattern(regexp = NULL_OR_NOT_BLANK, message = "must not be blank") @Size(max = Project.NAME_MAX_LENGTH, message = "cannot exceed {max} characters") @Schema(description = "If null, the default project is used") String projectName,
             @QueryParam("mime_type") String mimeType,
             @QueryParam("entity_type") @NotNull EntityType entityType,
             @QueryParam("entity_id") @NotNull UUID entityId) throws IOException {
@@ -166,6 +169,7 @@ public class AttachmentResource {
         log.info("Attachment list for workspace_id '{}', by '{}'", workspaceId, searchCriteria);
 
         var attachmentPage = attachmentService.list(page, size, searchCriteria, path)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -231,6 +235,7 @@ public class AttachmentResource {
         log.info("Delete attachments on workspace_id '{}' with request '{}'", workspaceId, request);
 
         attachmentService.delete(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 

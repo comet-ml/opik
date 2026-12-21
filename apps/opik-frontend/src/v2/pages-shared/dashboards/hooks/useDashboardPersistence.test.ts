@@ -2,12 +2,7 @@ import { renderHook, act } from "@testing-library/react";
 import { type Mock } from "vitest";
 
 import { useDashboardPersistence } from "./useDashboardPersistence";
-import {
-  Dashboard,
-  DashboardState,
-  DASHBOARD_TYPE,
-  DASHBOARD_SCOPE,
-} from "@/types/dashboard";
+import { Dashboard, DashboardState, DASHBOARD_SCOPE } from "@/types/dashboard";
 
 import useDashboardById from "@/api/dashboards/useDashboardById";
 import useDashboardUpdateMutation from "@/api/dashboards/useDashboardUpdateMutation";
@@ -17,6 +12,7 @@ import {
   clearLocal,
 } from "@/lib/dashboard/dashboardLocalDb";
 import { keepaliveSaveDashboard } from "@/api/dashboards/dashboardKeepaliveSave";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { useDashboardStore } from "@/store/DashboardStore";
 import {
   DASHBOARD_EXTERNAL_UPDATE_EVENT,
@@ -44,6 +40,10 @@ vi.mock("@/store/DashboardStore", () => {
   };
 });
 vi.mock("@/lib/dashboard/utils");
+vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/analytics/tracking")>()),
+  trackEvent: vi.fn(),
+}));
 
 const makeConfig = (overrides?: Partial<DashboardState>): DashboardState => ({
   version: 4,
@@ -58,7 +58,6 @@ const makeDashboard = (overrides?: Partial<Dashboard>): Dashboard => ({
   description: "",
   workspace_id: "ws-1",
   config: makeConfig(),
-  type: DASHBOARD_TYPE.MULTI_PROJECT,
   scope: DASHBOARD_SCOPE.INSIGHTS,
   created_at: "2025-01-01T00:00:00Z",
   last_updated_at: "2025-01-01T00:00:00Z",
@@ -143,6 +142,28 @@ describe("useDashboardPersistence", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
   });
+
+  it.each([
+    { createdBy: "system", isTemplate: true },
+    { createdBy: "user-1", isTemplate: false },
+    { createdBy: undefined, isTemplate: false },
+  ])(
+    "marks the opened dashboard as the seeded template when created by $createdBy",
+    async ({ createdBy, isTemplate }) => {
+      setupMocks(makeDashboard({ created_by: createdBy }));
+
+      renderHook(() => useDashboardPersistence({ dashboardId: "dash-1" }));
+      await flushPromises();
+
+      expect(trackEvent).toHaveBeenCalledWith(
+        OpikEvent.DASHBOARD_OPENED,
+        expect.objectContaining({
+          dashboard_id: "dash-1",
+          is_template: isTemplate,
+        }),
+      );
+    },
+  );
 
   describe("config resolution", () => {
     it("resolves to backend config when no local entry exists", async () => {

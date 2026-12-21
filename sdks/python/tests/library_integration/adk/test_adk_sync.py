@@ -15,6 +15,7 @@ from opik import semantic_version
 from opik.integrations.adk import OpikTracer, track_adk_agent_recursive
 from opik.integrations.adk import helpers as opik_adk_helpers
 from opik.integrations.adk import opik_tracer, legacy_opik_tracer
+from ... import llm_constants
 from . import agent_tools
 from . import constants, helpers
 from .agent_instructions import TOOL_USE_WEATHER, TOOL_USE_WEATHER_OR_TIME
@@ -639,7 +640,7 @@ def test_adk__tool_calls_tracked_function__tracked_function_span_attached_to_the
 def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
     fake_backend,
 ):
-    model_name = "openai/gpt-5-nano"
+    model_name = llm_constants.LITELLM_OPENAI_GPT_5_LUNA
 
     opik_tracer = OpikTracer(
         tags=["adk-test"], metadata={"adk-metadata-key": "adk-metadata-value"}
@@ -647,7 +648,9 @@ def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
 
     root_agent = adk_agents.Agent(
         name="weather_time_agent",
-        model=adk_lite_llm.LiteLlm(model_name, reasoning_effort="minimal"),
+        model=adk_lite_llm.LiteLlm(
+            model_name, reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT
+        ),
         description=(
             "Agent to answer questions about the weather in a city (only 'New York' supported)."
         ),
@@ -709,7 +712,7 @@ def test_adk__litellm_used_for_openai_model__usage_logged_in_openai_format(
 def test_adk__litellm_used_for_openai_model__streaming_mode_is_SSE__usage_logged_in_openai_format(
     fake_backend,
 ):
-    model_name = "openai/gpt-5-nano"
+    model_name = llm_constants.LITELLM_OPENAI_GPT_5_LUNA
 
     opik_tracer = OpikTracer(
         tags=["adk-test"], metadata={"adk-metadata-key": "adk-metadata-value"}
@@ -717,7 +720,14 @@ def test_adk__litellm_used_for_openai_model__streaming_mode_is_SSE__usage_logged
 
     root_agent = adk_agents.Agent(
         name="weather_time_agent",
-        model=adk_lite_llm.LiteLlm(model_name, reasoning_effort="minimal"),
+        # litellm<1.97 sends gpt-5.4+ calls with tools and reasoning_effort
+        # through its Responses API bridge, which streams usage only when
+        # asked; google-adk<1.3.0 does not ask.
+        model=adk_lite_llm.LiteLlm(
+            model_name,
+            reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
+            stream_options={"include_usage": True},
+        ),
         description=(
             "Agent to answer questions about the weather in a city (only 'New York' supported)."
         ),
@@ -903,6 +913,27 @@ def test_adk__track_adk_agent_recursive__sequential_agent_with_subagent__every_s
     assert_equal(EXPECTED_TRACE_TREE, trace_tree)
 
 
+def _call_translator_once_then_answer(callback_context, llm_request):
+    # Gemini sometimes calls a tool it was never given (google:python_interpreter).
+    # The first call may call only the Translator, and the call after the
+    # Translator's answer may call no tool, as the expected trace tree has it.
+    translator_answered = any(
+        part.function_response and part.function_response.name == "Translator"
+        for content in llm_request.contents
+        for part in content.parts or []
+    )
+    if translator_answered:
+        function_calling_config = genai_types.FunctionCallingConfig(mode="NONE")
+    else:
+        function_calling_config = genai_types.FunctionCallingConfig(
+            mode="ANY", allowed_function_names=["Translator"]
+        )
+    llm_request.config.tool_config = genai_types.ToolConfig(
+        function_calling_config=function_calling_config
+    )
+    return None
+
+
 @helpers.pytest_skip_for_adk_older_than_1_3_0
 def test_adk__track_adk_agent_recursive__agent_tool_is_used__agent_tool_is_tracked(
     fake_backend,
@@ -926,6 +957,7 @@ def test_adk__track_adk_agent_recursive__agent_tool_is_used__agent_tool_is_track
             "Then return the tool's result verbatim. "
             "Never answer directly without calling the tool."
         ),
+        before_model_callback=_call_translator_once_then_answer,
     )
 
     track_adk_agent_recursive(root_agent, opik_tracer)

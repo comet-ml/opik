@@ -40,6 +40,7 @@ import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStor
 import {
   generateActionsColumDef,
   generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
   getRowId,
 } from "@/shared/DataTable/utils";
 import SearchInput from "@/shared/SearchInput/SearchInput";
@@ -493,22 +494,20 @@ const TraceQueueItemsTab: React.FC<TraceQueueItemsTabProps> = ({
   });
 
   const scoresColumnsData = useMemo(() => {
-    return [
-      ...dynamicScoresColumns.map(
-        ({ label, id, columnType }) =>
-          ({
-            id,
-            label,
-            type: columnType,
-            header: FeedbackScoreHeader as never,
-            cell: FeedbackScoreCell as never,
-            accessorFn: (row) =>
-              row.feedback_scores?.find((f) => f.name === label),
-            statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
-            statisticDataFormater: formatScoreDisplay,
-          }) as ColumnData<Trace>,
-      ),
-    ];
+    return dynamicScoresColumns.map(
+      ({ label, id, columnType }) =>
+        ({
+          id,
+          label,
+          type: columnType,
+          header: FeedbackScoreHeader as never,
+          cell: FeedbackScoreCell as never,
+          accessorFn: (row) =>
+            row.feedback_scores?.find((f) => f.name === label),
+          statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
+          statisticDataFormater: formatScoreDisplay,
+        }) as ColumnData<Trace>,
+    );
   }, [dynamicScoresColumns]);
 
   const selectedRows: Trace[] = useMemo(() => {
@@ -537,7 +536,7 @@ const TraceQueueItemsTab: React.FC<TraceQueueItemsTabProps> = ({
     );
 
     return [
-      generateSelectColumDef<Trace>(),
+      generateSelectColumDef<Trace>(undefined, PAGE_BODY_SELECT_COLUMN_SIZE),
       ...injectColumnCallback(
         convertedColumns,
         "thread_id",
