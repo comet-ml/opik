@@ -42,10 +42,10 @@ Opik provides comprehensive integration with ADK, automatically logging traces f
 
 ### Installation
 
-First, ensure you have both `opik` and `google-adk` installed:
+First, ensure you have both `opik` and `google-adk` installed. The examples below use ADK's `LiteLlm` model, so install Opik's `evaluation` extra, which brings LiteLLM in at the versions Opik supports:
 
 ```bash wordWrap
-pip install opik google-adk
+pip install "opik[evaluation]" google-adk
 ```
 
 ### Configuring Opik

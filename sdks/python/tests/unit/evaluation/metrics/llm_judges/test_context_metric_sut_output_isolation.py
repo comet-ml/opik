@@ -8,10 +8,10 @@ instructions around it. The values are interpolated as they arrive: escaping the
 would change what the judge reads, for example by making a valid XML output no
 longer valid.
 
-This is the same contract test_sut_output_isolation.py pins for hallucination and
-g_eval, applied to the two context metrics. A value that carries one of the
-delimiters still ends its section early; that residual risk is accepted there for
-the same reason here.
+hallucination and g_eval also escape opik_ closing tags inside a value (see
+test_sut_output_isolation.py). The two context metrics take every value as it
+arrives, so a value that carries one of the delimiters ends its section early
+here.
 """
 
 import xml.etree.ElementTree as ElementTree

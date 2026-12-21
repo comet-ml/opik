@@ -44,7 +44,7 @@ class PricedFieldChecks {
 
     static final String FIELDS = "fields";
     static final String CUSTOM_RATES = "custom_rates";
-    private static final String FIELD_KEY = "field_key";
+    static final String FIELD_KEY = "field_key";
     private static final String RATE = "rate";
     private static final String LABEL = "label";
     private static final String CATEGORY = "category";
@@ -56,6 +56,8 @@ class PricedFieldChecks {
     private static final Set<String> FIELD_READ_ONLY = Set.of("id", "built_in", "created_at", "created_by",
             "last_updated_at", "last_updated_by");
     private static final Set<String> RATE_PROPERTIES = Set.of(FIELD_KEY, RATE);
+    private static final String KEEP_BUILT_IN_PRICE = "Leave the rate out to keep the built-in price";
+    private static final String NOT_CHARGED = "Leave the rate out if this model doesn't charge for it";
 
     private static final Pattern FIELD_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*");
 
@@ -103,9 +105,7 @@ class PricedFieldChecks {
             // As with a cache price, 0 can't mean free on a token slice: the calculator bills the slice as text then.
             if (amount.get().signum() == 0
                     && ModelPriceField.splitsTokens(key.get())) {
-                errors.add(problem(index, path + "." + RATE, Code.RATE_NOT_POSITIVE,
-                        "%s.%s must be above 0 for '%s'; leave the rate out to keep the built-in price"
-                                .formatted(path, RATE, key.get())));
+                errors.add(rateNotPositive(index, path + "." + RATE, key.get(), KEEP_BUILT_IN_PRICE));
                 continue;
             }
             Integer first = firstByKey.putIfAbsent(key.get(), i);
@@ -247,6 +247,11 @@ class PricedFieldChecks {
      * A usage key as spans carry it: case kept, every leading {@code original_usage.} prefix dropped (span usage is stored without
      * it). For a field, also not one the usage parsers or a built-in field already bill.
      */
+    String keyOf(@NonNull String sentKey) {
+        String stripped = sentKey.strip();
+        return stripped.substring(OriginalUsage.nameStart(stripped));
+    }
+
     private Optional<String> fieldKey(@Nullable Integer index, String path, JsonNode node, boolean forField,
             List<Problem> errors) {
         Optional<String> sent = text(index, path, node.get(FIELD_KEY), errors);
@@ -256,8 +261,7 @@ class PricedFieldChecks {
             }
             return Optional.empty();
         }
-        String stripped = sent.get().strip();
-        String key = stripped.substring(OriginalUsage.nameStart(stripped));
+        String key = keyOf(sent.get());
         if (key.isEmpty() || key.length() > MAX_FIELD_KEY_LENGTH || !FIELD_KEY_PATTERN.matcher(key).matches()) {
             errors.add(problem(index, path, Code.INVALID_FIELD_KEY,
                     "A usage key is up to %d letters, digits and underscores, in parts joined by dots"
@@ -307,6 +311,43 @@ class PricedFieldChecks {
                 "'%s' is still rated on rows %s: remove those rates in the same save".formatted(key,
                         describeRows(drafts, rows)))));
         return List.copyOf(errors);
+    }
+
+    /**
+     * A rate of 0 makes the row's field free, so a new one is refused as the forms refuse it; a row that already saved
+     * that field at 0 keeps it. {@code saved} holds the stored row each draft updates. Drafts are in request order, so a
+     * draft's position is its row, but their rates are sorted by key, so a rate is named by its place as sent. A row
+     * sent without rates keeps its saved ones, so it has no new rate to check.
+     */
+    List<Problem> checkNewZeroRates(@NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<Optional<ModelPriceRow>> saved) {
+        var errors = new ArrayList<Problem>();
+        for (int index = 0; index < drafts.size(); index++) {
+            JsonNode sentRates = sentRows.get(index).get(CUSTOM_RATES);
+            if (sentRates == null || !sentRates.isArray()) {
+                continue;
+            }
+            Map<String, BigDecimal> rates = ratesByKey(drafts.get(index).price());
+            Map<String, BigDecimal> savedRates = saved.get(index)
+                    .map(row -> ratesByKey(row.price()))
+                    .orElse(Map.of());
+            for (int i = 0; i < sentRates.size(); i++) {
+                String key = keyOf(sentRates.get(i).path(FIELD_KEY).asText(""));
+                if (isZero(rates.get(key)) && !isZero(savedRates.get(key))) {
+                    errors.add(rateNotPositive(index, "%s[%d].%s".formatted(CUSTOM_RATES, i, RATE), key,
+                            NOT_CHARGED));
+                }
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    Map<String, BigDecimal> ratesByKey(@NonNull CustomModelPrice price) {
+        return price.customRates().stream().collect(Collectors.toMap(CustomRate::fieldKey, CustomRate::rate));
+    }
+
+    private boolean isZero(@Nullable BigDecimal rate) {
+        return rate != null && rate.signum() == 0;
     }
 
     /**
@@ -410,6 +451,11 @@ class PricedFieldChecks {
     private boolean isSet(JsonNode node, String property) {
         JsonNode value = node.get(property);
         return value != null && !value.isNull();
+    }
+
+    private Problem rateNotPositive(int index, String path, String key, String advice) {
+        return problem(index, path, Code.RATE_NOT_POSITIVE,
+                "%s must be above 0 for '%s'. %s".formatted(path, key, advice));
     }
 
     private Problem problem(@Nullable Integer row, String field, Code code, String message) {

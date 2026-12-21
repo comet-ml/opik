@@ -216,6 +216,12 @@ class LangChainUsage(pydantic.BaseModel):
 
         return groq_usage
 
+    def map_to_ollama_usage(self) -> Dict[str, Any]:
+        return {
+            "prompt_eval_count": self.input_tokens,
+            "eval_count": self.output_tokens,
+        }
+
 
 def is_langchain_usage(usage_dict: Dict[str, Any]) -> bool:
     if usage_dict is None:

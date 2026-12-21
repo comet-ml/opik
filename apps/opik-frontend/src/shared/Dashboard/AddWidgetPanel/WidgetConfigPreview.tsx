@@ -29,7 +29,9 @@ const WidgetConfigPreview: React.FunctionComponent = () => {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <p className="comet-body-s-accented pl-0.5">Widget preview</p>
-      <WidgetComponent preview />
+      <div className="min-h-0 flex-1">
+        <WidgetComponent preview />
+      </div>
     </div>
   );
 };

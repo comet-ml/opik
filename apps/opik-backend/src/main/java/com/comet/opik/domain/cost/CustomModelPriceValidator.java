@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -42,6 +43,7 @@ public class CustomModelPriceValidator {
     static final int MAX_PRICE_TEXT_LENGTH = 40;
     static final int MAX_ECHOED_LENGTH = 64;
     private static final BigDecimal OUT_OF_RANGE_FACTOR = BigDecimal.TEN;
+    private static final BigDecimal FAR_FROM_SAVED_FACTOR = BigDecimal.valueOf(3);
 
     private static final String MODEL = "model";
     private static final String PROVIDER = "provider";
@@ -62,6 +64,8 @@ public class CustomModelPriceValidator {
     private static final Set<String> READ_ONLY_FIELDS = Set.of("id", "created_at", "created_by", "last_updated_at",
             "last_updated_by");
     private static final Set<String> ALIAS_OF_FIELDS = Set.of(MODEL, PROVIDER);
+    private static final Map<String, String> PRICE_LABELS = Map.of(INPUT_PRICE, "Input price", OUTPUT_PRICE,
+            "Output price", CACHE_READ_PRICE, "Cache read price", CACHE_WRITE_PRICE, "Cache write price");
 
     /** The codes of errors and warnings, which the frontend and the EM tab match on. */
     public enum Code {
@@ -94,6 +98,7 @@ public class CustomModelPriceValidator {
         NO_BASE,
         PRICED_PER_UNIT,
         PRICE_OUT_OF_RANGE,
+        FAR_FROM_SAVED,
         NOT_A_LIST,
         CUSTOM_RATES_DISABLED,
         TOO_MANY_RATES,
@@ -218,6 +223,96 @@ public class CustomModelPriceValidator {
             errors.addAll(PricedFieldChecks.checkRepricedFields(drafts, fields, stored));
         }
         return List.copyOf(errors);
+    }
+
+    /**
+     * The rates of 0 the save would add: refused unless the row they're on already saved that field at 0. Run against
+     * the saved rows, with omitted rates restored; {@code sentRows} are the rows as sent, in the drafts' order.
+     */
+    public List<Problem> checkNewZeroRates(@NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<ModelPriceRow> stored) {
+        return PricedFieldChecks.checkNewZeroRates(sentRows, drafts, ModelPriceDiff.matches(stored, drafts));
+    }
+
+    // Catches a slipped digit the built-in check misses when the organization pays far from the built-in price.
+    // Drafts are in request order, so a draft's position is its row, but their rates are sorted by key, so a rate is
+    // named by its place in the row as sent.
+    public List<Problem> savedPriceWarnings(@NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<ModelPriceChange> changes) {
+        var warnings = new ArrayList<Problem>();
+        for (ModelPriceChange change : changes) {
+            CustomModelPrice before = change.before().price();
+            CustomModelPrice after = change.after().price();
+            int index = IntStream.range(0, drafts.size())
+                    .filter(position -> isSameRow(drafts.get(position).price(), after))
+                    .findFirst()
+                    .orElse(-1);
+            if (index < 0) {
+                continue;
+            }
+            Stream.of(
+                    farFromSaved(index, INPUT_PRICE, before.inputPerMillion(), after.inputPerMillion()),
+                    farFromSaved(index, OUTPUT_PRICE, before.outputPerMillion(), after.outputPerMillion()),
+                    farFromSaved(index, CACHE_READ_PRICE, before.cacheReadPerMillion(),
+                            after.cacheReadPerMillion()),
+                    farFromSaved(index, CACHE_WRITE_PRICE, before.cacheWritePerMillion(),
+                            after.cacheWritePerMillion()))
+                    .flatMap(Optional::stream)
+                    .forEach(warnings::add);
+            warnings.addAll(farFromSavedRates(index, sentRows.get(index), before, after));
+        }
+        return List.copyOf(warnings);
+    }
+
+    private boolean isSameRow(CustomModelPrice draft, CustomModelPrice changed) {
+        return draft.modelName().equals(changed.modelName()) && draft.provider().equals(changed.provider());
+    }
+
+    private List<Problem> farFromSavedRates(int index, JsonNode sentRow, CustomModelPrice before,
+            CustomModelPrice after) {
+        JsonNode sentRates = sentRow.get(PricedFieldChecks.CUSTOM_RATES);
+        if (sentRates == null || !sentRates.isArray()) {
+            return List.of();
+        }
+        Map<String, BigDecimal> saved = PricedFieldChecks.ratesByKey(before);
+        Map<String, BigDecimal> updated = PricedFieldChecks.ratesByKey(after);
+        var warnings = new ArrayList<Problem>();
+        for (int i = 0; i < sentRates.size(); i++) {
+            String key = PricedFieldChecks.keyOf(sentRates.get(i).path(PricedFieldChecks.FIELD_KEY).asText(""));
+            BigDecimal rate = updated.get(key);
+            if (isFarFrom(rate, saved.get(key))) {
+                warnings.add(problem(index, "%s[%d].rate".formatted(PricedFieldChecks.CUSTOM_RATES, i),
+                        Code.FAR_FROM_SAVED, "The %s rate changed from %s to %s, %s the saved rate".formatted(key,
+                                plain(saved.get(key)), plain(rate), describeFarFrom(rate, saved.get(key)))));
+            }
+        }
+        return warnings;
+    }
+
+    private Optional<Problem> farFromSaved(int index, String field, @Nullable BigDecimal saved,
+            @Nullable BigDecimal perMillion) {
+        if (!isFarFrom(perMillion, saved)) {
+            return Optional.empty();
+        }
+        return Optional.of(problem(index, field, Code.FAR_FROM_SAVED,
+                "%s changed from %s to %s per 1M tokens, %s the saved price".formatted(PRICE_LABELS.get(field),
+                        plain(saved), plain(perMillion), describeFarFrom(perMillion, saved))));
+    }
+
+    private boolean isFarFrom(@Nullable BigDecimal value, @Nullable BigDecimal saved) {
+        if (value == null || saved == null || value.signum() <= 0 || saved.signum() <= 0) {
+            return false;
+        }
+        return value.compareTo(saved.multiply(FAR_FROM_SAVED_FACTOR)) > 0
+                || value.multiply(FAR_FROM_SAVED_FACTOR).compareTo(saved) < 0;
+    }
+
+    private String describeFarFrom(BigDecimal value, BigDecimal saved) {
+        return value.compareTo(saved) > 0 ? "over 3 times" : "under a third of";
+    }
+
+    private String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     private Problem duplicateRow(int index, ParsedRow first, String modelName, RowKey key) {

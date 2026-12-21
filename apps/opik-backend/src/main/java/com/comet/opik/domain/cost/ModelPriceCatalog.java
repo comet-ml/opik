@@ -167,17 +167,14 @@ public class ModelPriceCatalog {
         return switch (price.kind()) {
             case FIXED -> {
                 Optional<BuiltInModelPrice> base = match.map(PriceMatch::builtIn);
+                boolean layered = ModelPriceList.isLayered(price, customRatesEnabled);
                 yield RowEntry.builder()
-                        .entry(entry.type(base.isPresent()
-                                ? CustomModelPriceCatalogType.OVERRIDE
-                                : CustomModelPriceCatalogType.CUSTOM)
+                        .entry(entry.type(fixedType(base.isPresent(), layered))
                                 .mode(base.map(BuiltInModelPrice::mode).orElse(null))
                                 .builtIn(base.map(ModelPriceCatalog::builtInRates).orElse(null))
                                 .prices(match.map(ModelPriceCatalog::pricesOf).orElse(CustomModelPriceRates.NONE))
                                 .build())
-                        .replaces(ModelPriceList.isLayered(price, customRatesEnabled)
-                                ? replacedBy(price, base, layers)
-                                : namesakesOf(price))
+                        .replaces(layered ? replacedBy(price, base, layers) : namesakesOf(price))
                         .build();
             }
             case ALIAS -> {
@@ -195,6 +192,14 @@ public class ModelPriceCatalog {
                         .build();
             }
         };
+    }
+
+    // A row the toggle sets aside prices nothing, so its spans pay the built-in price, as its default's would.
+    private CustomModelPriceCatalogType fixedType(boolean hasBase, boolean layered) {
+        if (!hasBase) {
+            return CustomModelPriceCatalogType.CUSTOM;
+        }
+        return layered ? CustomModelPriceCatalogType.OVERRIDE : CustomModelPriceCatalogType.DEFAULT;
     }
 
     // A row can find its base through a looser spelling (a date stripped) or the vendor its name starts with, while

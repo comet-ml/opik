@@ -1,9 +1,12 @@
 import {
   CatalogEntry,
   CatalogType,
+  CUSTOM_LABEL,
+  catalogTypeLabel,
   describePricedBy,
   isCatalogType,
 } from "@/lib/model-prices";
+import { formatPrice } from "@/shared/CostBreakdown/format";
 import { PROVIDERS } from "@/constants/providers";
 import { PROVIDER_TYPE } from "@/types/providers";
 
@@ -26,16 +29,29 @@ export const providerIconOf = (provider: string) => {
 };
 
 export const TYPE_DESCRIPTIONS: Record<CatalogType, string> = {
-  default: "Built-in price from Opik",
-  override: "Custom price for an existing model",
-  custom: "Custom model added by your organization",
-  alias: "Uses another model's price",
+  default: "Opik's public price",
+  override: "Your price, used instead of Opik's",
+  custom: "A model Opik has no price for, priced by your organization",
+  alias: "Uses another model's prices",
 };
 
-export const typeDescriptionOf = ({
-  type,
-  pricedBy,
-}: Pick<CatalogEntry, "type" | "pricedBy">) => {
-  if (pricedBy) return describePricedBy(pricedBy);
-  return isCatalogType(type) ? TYPE_DESCRIPTIONS[type] : undefined;
+type PriceFromOf = Pick<CatalogEntry, "type" | "pricedBy" | "builtIn" | "row">;
+
+const aliasTargetOf = ({ row }: Pick<CatalogEntry, "row">) =>
+  row?.kind === "alias" ? row.alias_of?.model : undefined;
+
+export const priceFromLabelOf = (
+  entry: Pick<CatalogEntry, "type" | "pricedBy">,
+) => (entry.pricedBy ? CUSTOM_LABEL : catalogTypeLabel(entry.type));
+
+export const typeDescriptionOf = (entry: PriceFromOf) => {
+  if (entry.pricedBy) return describePricedBy(entry.pricedBy);
+  const target = aliasTargetOf(entry);
+  if (target) return `Uses ${target}'s prices`;
+  const input = formatPrice(entry.builtIn?.input_price);
+  const output = formatPrice(entry.builtIn?.output_price);
+  if (entry.type === "override" && input && output) {
+    return `${TYPE_DESCRIPTIONS.override} (input ${input}, output ${output} per 1M tokens)`;
+  }
+  return isCatalogType(entry.type) ? TYPE_DESCRIPTIONS[entry.type] : undefined;
 };

@@ -28,13 +28,6 @@
       ],
       "env": {}
     },
-    "opik-playwright-test": {
-      "command": "sh",
-      "args": [
-        "-c",
-        "cd \"$(git rev-parse --show-toplevel)/tests_end_to_end/e2e\" && exec npx playwright run-test-mcp-server"
-      ]
-    },
     "opik-sentry": {
       "type": "http",
       "url": "https://mcp.sentry.dev/mcp"

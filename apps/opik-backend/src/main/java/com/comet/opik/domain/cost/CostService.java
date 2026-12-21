@@ -16,16 +16,25 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Slf4j
 public class CostService {
     // Usage priced although it contradicts its provider's format: shapes no format reads yet, or numbers that disagree.
-    private static final LongCounter USAGE_WARNINGS = GlobalOpenTelemetry.get().getMeter("opik.cost")
+    private static final LongCounter USAGE_WARNINGS = GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER)
             .counterBuilder("opik.cost.usage.warnings")
             .setDescription("Span usage priced despite not matching its provider's usage format (tagged by type)")
             .build();
     private static final AttributeKey<String> WARNING_TYPE_KEY = AttributeKey.stringKey("type");
+    private static final PriceLookupMetrics PRICE_LOOKUPS = new PriceLookupMetrics(
+            GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER));
     private static final ModelPrice DEFAULT_COST = ModelPrice.empty();
+
+    // The span metadata keys pricing reads. A batch update reads only these from a stored span's metadata
+    // (SpanDAO.PRICING_METADATA_COLUMNS), so a key pricing starts reading goes here too.
+    public static final String METADATA_MODEL_KEY = "model";
+    public static final String METADATA_COST_KEY = "cost";
+    public static final Set<String> PRICING_METADATA_KEYS = Set.of(METADATA_MODEL_KEY, METADATA_COST_KEY);
 
     @Builder(toBuilder = true)
     private record Estimate(@NonNull BigDecimal cost, boolean fromOrganization) {
@@ -44,7 +53,17 @@ public class CostService {
      */
     public static PricedCost price(@Nullable String modelName, @Nullable String provider,
             @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull PriceLayers layers) {
-        Estimate estimate = estimateCost(modelName, provider, usage, layers);
+        return batchPricer(layers).price(modelName, provider, usage, metadata);
+    }
+
+    /** Prices the spans of one batch, resolving each model and provider once for the batch. */
+    public static BatchPricer batchPricer(@NonNull PriceLayers layers) {
+        return new BatchPricer(layers);
+    }
+
+    static PricedCost price(@Nullable String modelName, @Nullable String provider,
+            @Nullable Map<String, Integer> usage, @Nullable JsonNode metadata, @NonNull BatchPricer pricer) {
+        Estimate estimate = estimateCost(modelName, provider, usage, pricer);
         if (estimate.fromOrganization() && hasUsage(usage)) {
             return PricedCost.builder().cost(estimate.cost()).source(CostSource.ORGANIZATION).build();
         }
@@ -64,11 +83,11 @@ public class CostService {
 
     // Pricing runs while spans are ingested, so it never fails the caller: an error while pricing gives no estimate.
     private static Estimate estimateCost(@Nullable String modelName, @Nullable String provider,
-            @Nullable Map<String, Integer> usage, PriceLayers layers) {
+            @Nullable Map<String, Integer> usage, BatchPricer pricer) {
         try {
-            Optional<String> resolvedProvider = ProviderRegistry.resolve(provider, modelName);
-            Optional<ModelPriceResolver.PriceMatch> match = ModelPriceResolver.resolveForProvider(modelName,
-                    resolvedProvider, layers);
+            Optional<String> resolvedProvider = pricer.resolveProvider(provider, modelName);
+            Optional<ModelPriceResolver.PriceMatch> match = PRICE_LOOKUPS.resolveForProvider(modelName,
+                    resolvedProvider, pricer.layers(), pricer.matches());
             ModelPrice modelPrice = match.map(ModelPriceResolver.PriceMatch::price).orElse(DEFAULT_COST);
             SpanUsage spanUsage = SpanUsageFactory.create(resolvedProvider.orElse(null), usage);
             spanUsage.warnings().forEach(warning -> USAGE_WARNINGS.add(1,
@@ -87,7 +106,7 @@ public class CostService {
 
     public static BigDecimal getCostFromMetadata(JsonNode metadata) {
         return Optional.ofNullable(metadata)
-                .map(md -> md.get("cost"))
+                .map(md -> md.get(METADATA_COST_KEY))
                 .map(cost -> Optional.ofNullable(cost.get("currency"))
                         .map(JsonNode::asText)
                         .filter("USD"::equals)

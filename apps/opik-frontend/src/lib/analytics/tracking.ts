@@ -43,6 +43,10 @@ export const OpikEvent = {
   DIAGNOSTICS_CONTINUE_WITH_OLLIE: "opik_diagnostics_continue_with_ollie",
   TOPICS_SORT_CHANGED: "opik_topics_sort_changed",
   TOPICS_VIEW_ALL_LOGS_CLICKED: "opik_topics_view_all_logs_clicked",
+  TOPICS_PAGE_VIEWED: "opik_topics_page_viewed",
+  TOPICS_NAV_BADGE_SHOWN: "opik_topics_nav_badge_shown",
+  TOPICS_TOPIC_OPENED: "opik_topics_topic_opened",
+  TOPICS_SAMPLE_TRACE_OPENED: "opik_topics_sample_trace_opened",
   TRACE_ERROR_EXPANDED: "opik_trace_error_expanded",
   // Named after the surface they come from, not the control they sit on: the
   // MCP entry points will multiply, and `opik_mcp_popover_opened` would not say
@@ -73,6 +77,7 @@ export const OpikEvent = {
   ANNOTATION_QUEUE_VIEW_OLLIE_CLICKED:
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",
+  COST_CENTER_LINK_CLICKED: "opik_cost_center_link_clicked",
 } as const;
 
 type OpikEventValues = (typeof OpikEvent)[keyof typeof OpikEvent];

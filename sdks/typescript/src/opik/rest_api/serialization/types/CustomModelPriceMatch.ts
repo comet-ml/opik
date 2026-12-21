@@ -3,6 +3,7 @@
 import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
+import { CustomModelPriceMatchType } from "./CustomModelPriceMatchType.js";
 import { CustomModelPriceRow } from "./CustomModelPriceRow.js";
 
 export const CustomModelPriceMatch: core.serialization.ObjectSchema<
@@ -13,6 +14,7 @@ export const CustomModelPriceMatch: core.serialization.ObjectSchema<
     nameForm: core.serialization.property("name_form", core.serialization.string().optional()),
     row: CustomModelPriceRow.optional(),
     targetRow: core.serialization.property("target_row", CustomModelPriceRow.optional()),
+    type: CustomModelPriceMatchType.optional(),
 });
 
 export declare namespace CustomModelPriceMatch {
@@ -21,5 +23,6 @@ export declare namespace CustomModelPriceMatch {
         name_form?: string | null;
         row?: CustomModelPriceRow.Raw | null;
         target_row?: CustomModelPriceRow.Raw | null;
+        type?: CustomModelPriceMatchType.Raw | null;
     }
 }

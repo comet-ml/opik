@@ -155,6 +155,12 @@ Opik also supports the CrewAI Flows API. When you enable tracking with `track_cr
 - Captures any LLM calls (via LiteLLM) within those steps with token usage
 - Flow methods are compatible with other Opik integrations (e.g., OpenAI, Anthropic, LangChain) and the `@opik.track` decorator. Any spans created inside flow steps are correctly attached to the flow's span tree.
 
+The example below calls LiteLLM directly, which the install line above does not cover. Opik's `evaluation` extra brings it in at the versions Opik supports:
+
+```bash wordWrap
+pip install "opik[evaluation]"
+```
+
 Example:
 
 ```python wordWrap

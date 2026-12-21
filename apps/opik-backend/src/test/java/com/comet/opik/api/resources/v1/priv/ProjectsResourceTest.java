@@ -68,7 +68,6 @@ import com.comet.opik.utils.ValidationUtils;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.HttpMethod;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -127,7 +126,6 @@ import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KE
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.MATRIX_PARAMETERS_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NOT_FOUND_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
@@ -230,10 +228,6 @@ class ProjectsResourceTest {
             String workspaceId) {
         AuthTestUtils.mockSessionCookieTargetWorkspace(wireMock.server(), sessionToken, workspaceName, workspaceId,
                 USER);
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     @AfterAll
@@ -350,19 +344,17 @@ class ProjectsResourceTest {
         }
 
         @Test
-        @DisplayName("Find projects falls back to public visibility when PROJECT_DATA_VIEW permission is denied")
-        void findProjectsFallsBackToPublicVisibilityWhenPermissionDenied() {
+        @DisplayName("Find projects returns 403 when PROJECT_DATA_VIEW permission is denied")
+        void findProjectsReturnsForbiddenWhenPermissionDenied() {
             String apiKey = UUID.randomUUID().toString();
             String workspaceName = "test-workspace-" + UUID.randomUUID();
-            String workspaceId = UUID.randomUUID().toString();
 
             AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
                     WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             wireMock.server().resetRequests();
             try (var response = projectResourceClient.callFindProjects(apiKey, workspaceName)) {
-                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
             }
 
             wireMock.server().verify(
@@ -408,21 +400,10 @@ class ProjectsResourceTest {
                     arguments("", false, NO_API_KEY_RESPONSE));
         }
 
-        Stream<Arguments> publicCredentials() {
-            return Stream.of(
-                    arguments(okApikey, PRIVATE),
-                    arguments(fakeApikey, PUBLIC),
-                    arguments("", PUBLIC));
-        }
-
-        Stream<Arguments> getProjectPublicCredentials() {
-            return Stream.of(
-                    arguments(okApikey, PRIVATE, 200),
-                    arguments(okApikey, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200));
+        Stream<Arguments> credentialsByVisibility() {
+            return credentials().flatMap(credential -> Stream.of(PRIVATE, PUBLIC)
+                    .map(visibility -> arguments(credential.get()[0], visibility, credential.get()[1],
+                            credential.get()[2])));
         }
 
         @BeforeEach
@@ -621,15 +602,14 @@ class ProjectsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getProjectPublicCredentials")
-        @DisplayName("get project by id: when api key is present, then return proper response")
+        @MethodSource("credentialsByVisibility")
+        @DisplayName("get project by id: when api key is present, then return proper response for any visibility")
         void getProjectById__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility,
-                int expectedCode) {
+                boolean success, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             String workspaceName = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             var id = createProject(factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build());
 
@@ -640,11 +620,14 @@ class ProjectsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
+                if (success) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    assertThat(actualResponse.readEntity(Project.class).id()).isEqualTo(id);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(401);
                     assertThat(actualResponse.hasEntity()).isTrue();
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(id));
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -712,15 +695,15 @@ class ProjectsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
-        @DisplayName("get projects: when api key is present, then return proper response")
-        void getProjects__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility) {
+        @MethodSource("credentials")
+        @DisplayName("get projects: when api key is present, then return proper response for any visibility")
+        void getProjects__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, boolean success,
+                io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var projects = prepareProjectsListWithOnePublic();
             projects.forEach(project -> createProject(project, okApikey, workspaceName));
@@ -730,14 +713,16 @@ class ProjectsResourceTest {
                     .header(HttpHeaders.AUTHORIZATION, apiKey)
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                var actualEntity = actualResponse.readEntity(Project.ProjectPage.class);
 
-                if (visibility == PRIVATE) {
-                    assertThat(actualEntity.content()).hasSize(projects.size());
+                if (success) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    assertThat(actualResponse.readEntity(Project.ProjectPage.class).content())
+                            .hasSize(projects.size());
                 } else {
-                    assertThat(actualEntity.content()).hasSize(1);
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(401);
+                    assertThat(actualResponse.hasEntity()).isTrue();
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -758,18 +743,10 @@ class ProjectsResourceTest {
                     arguments(fakeSessionToken, false, UUID.randomUUID().toString()));
         }
 
-        Stream<Arguments> getProjectPublicCredentials() {
-            return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
-        }
-
-        Stream<Arguments> publicCredentials() {
-            return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID()),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString()));
+        Stream<Arguments> credentialsByVisibility() {
+            return credentials().flatMap(credential -> Stream.of(PRIVATE, PUBLIC)
+                    .map(visibility -> arguments(credential.get()[0], visibility, credential.get()[1],
+                            credential.get()[2])));
         }
 
         @BeforeAll
@@ -816,13 +793,12 @@ class ProjectsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getProjectPublicCredentials")
-        @DisplayName("get project by id: when session token is present, then return proper response")
+        @MethodSource("credentialsByVisibility")
+        @DisplayName("get project by id: when session token is present, then return proper response for any visibility")
         void getProjectById__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean success, String workspaceName) {
             var id = createProject(factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build());
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             try (var actualResponse = client.target(URL_TEMPLATE.formatted(baseURI))
                     .path(id.toString())
@@ -831,11 +807,14 @@ class ProjectsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
+                if (success) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    assertThat(actualResponse.readEntity(Project.class).id()).isEqualTo(id);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(401);
                     assertThat(actualResponse.hasEntity()).isTrue();
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(id));
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -893,17 +872,15 @@ class ProjectsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
-        @DisplayName("get projects: when session token is present, then return proper response")
-        void getProjects__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
-                Visibility visibility,
+        @MethodSource("credentials")
+        @DisplayName("get projects: when session token is present, then return proper response for any visibility")
+        void getProjects__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken, boolean success,
                 String workspaceName) {
 
             String workspaceId = UUID.randomUUID().toString();
             String apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
 
             var projects = prepareProjectsListWithOnePublic();
@@ -915,14 +892,15 @@ class ProjectsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                var actualEntity = actualResponse.readEntity(Project.ProjectPage.class);
-
-                if (visibility == PRIVATE) {
-                    assertThat(actualEntity.content()).hasSize(projects.size());
+                if (success) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    assertThat(actualResponse.readEntity(Project.ProjectPage.class).content())
+                            .hasSize(projects.size());
                 } else {
-                    assertThat(actualEntity.content()).hasSize(1);
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(401);
+                    assertThat(actualResponse.hasEntity()).isTrue();
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
