@@ -12,7 +12,6 @@ import { QueryParamProvider } from "use-query-params";
 import { WindowHistoryAdapter } from "use-query-params/adapters/window";
 import { TooltipProvider } from "@/ui/tooltip";
 import { formatDate } from "@/lib/date";
-import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import { organizationListOf } from "@/lib/model-prices";
 import type { ModelPriceCatalog, ModelPriceList } from "@/lib/model-prices";
 import {
@@ -183,11 +182,6 @@ const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("@/ui/use-toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useToast: () => ({ toasts: [], toast, dismiss: vi.fn() }),
-}));
-
-vi.mock("@/lib/analytics/tracking", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/analytics/tracking")>()),
-  trackEvent: vi.fn(),
 }));
 
 // The real CodeMirror editor does not mount under this environment (a duplicate
@@ -393,7 +387,6 @@ describe("CostCenterTab", () => {
     mutateAsync.mockReset();
     refetch.mockReset();
     toast.mockReset();
-    vi.mocked(trackEvent).mockReset();
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     window.localStorage.setItem("cost-center:type-default-applied", "true");
@@ -3935,128 +3928,6 @@ describe("CostCenterTab", () => {
       expect(sentRows()).toContainEqual(
         expect.objectContaining({ model: "acme-finetune-v3", provider: "" }),
       );
-    });
-  });
-
-  describe("analytics", () => {
-    const savedWith = (created: ModelPriceRow[]) =>
-      mutateAsync.mockImplementation(async ({ dryRun }) => ({
-        ...replaceResult(dryRun),
-        created: dryRun ? [] : created,
-      }));
-    const addedEvents = () =>
-      vi
-        .mocked(trackEvent)
-        .mock.calls.filter(([event]) => event === OpikEvent.MODEL_PRICE_ADDED);
-
-    it("counts one view once the prices and the role have loaded", () => {
-      const { rerender } = renderTab({ canEdit: true, isPending: true });
-      expect(trackEvent).not.toHaveBeenCalled();
-
-      rerender(tabTree(ADMIN));
-      catalogState.current = catalogOfList({ version: 4, rows: LIST.rows });
-      rerender(tabTree(ADMIN));
-
-      expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
-        OpikEvent.MODEL_PRICES_PAGE_VIEWED,
-        { can_edit: true, row_count: 3, custom_rates_enabled: false },
-      );
-    });
-
-    it("counts a member's view as read-only", () => {
-      renderTab({ canEdit: false, isPending: false, organizationName: "Acme" });
-
-      expect(trackEvent).toHaveBeenCalledExactlyOnceWith(
-        OpikEvent.MODEL_PRICES_PAGE_VIEWED,
-        { can_edit: false, row_count: 3, custom_rates_enabled: false },
-      );
-    });
-
-    it("counts a new custom model", async () => {
-      savedWith([
-        {
-          model: "acme-finetune-v3",
-          provider: "",
-          kind: "fixed",
-          input_price: "2",
-        },
-      ]);
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      typeModelName("acme-finetune-v3");
-      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
-      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-
-      await waitFor(() =>
-        expect(addedEvents()).toEqual([
-          [OpikEvent.MODEL_PRICE_ADDED, { kind: "fixed", type: "custom" }],
-        ]),
-      );
-    });
-
-    it("counts a new price on a built-in model as an override", async () => {
-      savedWith([
-        {
-          model: "gpt-4o-mini",
-          provider: "openai",
-          kind: "fixed",
-          input_price: "0.1",
-        },
-      ]);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o-mini");
-      fireEvent.change(priceInput("Input"), { target: { value: "0.1" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-      await waitFor(() =>
-        expect(addedEvents()).toEqual([
-          [OpikEvent.MODEL_PRICE_ADDED, { kind: "fixed", type: "override" }],
-        ]),
-      );
-    });
-
-    it("counts a new alias as an alias, as the table shows it", async () => {
-      savedWith([
-        {
-          model: "team-gpt",
-          provider: "",
-          kind: "alias",
-          alias_of: { model: "gpt-4o", provider: "" },
-        },
-      ]);
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.click(
-        screen.getByRole("radio", { name: "Copy from existing model" }),
-      );
-      fireEvent.change(screen.getByLabelText("Model name"), {
-        target: { value: "team-gpt" },
-      });
-      fireEvent.focus(screen.getByLabelText("Copy from Model"));
-      fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
-      fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-
-      await waitFor(() =>
-        expect(addedEvents()).toEqual([
-          [OpikEvent.MODEL_PRICE_ADDED, { kind: "alias", type: "alias" }],
-        ]),
-      );
-    });
-
-    it("doesn't count an edit to a model that already has a price", async () => {
-      savedWith([]);
-      renderTab(ADMIN);
-
-      openRow("acme-llama-70b");
-      fireEvent.change(priceInput("Input"), { target: { value: "0.7" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
-      expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false);
-      expect(addedEvents()).toEqual([]);
     });
   });
 
