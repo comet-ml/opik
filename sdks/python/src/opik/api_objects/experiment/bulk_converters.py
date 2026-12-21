@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Union
 
 import pydantic
 
@@ -336,7 +336,6 @@ def payload_size_MB(rest_record: Any) -> float:
 def _anonymized(
     fields: Dict[str, Any], object_type: Literal["span", "trace"]
 ) -> Dict[str, Any]:
-    """The fields as the streaming path would send them: through the anonymizers."""
     if not opik.hooks.has_anonymizers():
         return fields
     present = {name: value for name, value in fields.items() if value is not None}
@@ -348,7 +347,10 @@ def _anonymized(
     }
 
 
-def _data_fields(source: Any, object_type: Literal["span", "trace"]) -> Dict[str, Any]:
+def _data_fields(
+    source: Union[bulk_item.ExperimentItemBulkTrace, bulk_item.ExperimentItemBulkSpan],
+    object_type: Literal["span", "trace"],
+) -> Dict[str, Any]:
     return _anonymized(
         {
             "input": source.input,
