@@ -76,4 +76,51 @@ describe("CodeBlock hide null values", () => {
     expect(body()).not.toContain("top_p");
     expect(toggle("Show null values")).not.toBeNull();
   });
+
+  describe("with a Pretty mode", () => {
+    // An OpenAI chat request as the SDK logs it, with unset optional fields
+    const openaiInput = {
+      messages: [{ role: "user", content: "Hi" }],
+      model: "gpt-4o",
+      tools: null,
+      response_format: null,
+    };
+
+    it("is not offered while the block shows Pretty mode", () => {
+      renderBlock({
+        withHideNulls: true,
+        data: openaiInput,
+        prettifyConfig: { fieldType: "input" },
+      });
+
+      expect(toggle("Hide null values")).toBeNull();
+    });
+
+    it("is offered once the block is switched to JSON", () => {
+      window.localStorage.setItem("input-mode", JSON.stringify("json"));
+      renderBlock({
+        withHideNulls: true,
+        data: openaiInput,
+        prettifyConfig: { fieldType: "input" },
+        preserveKey: "input-mode",
+      });
+
+      expect(body()).toContain('"tools": null');
+      fireEvent.click(toggle("Hide null values")!);
+      expect(body()).not.toContain("tools");
+      expect(body()).toContain('"model": "gpt-4o"');
+    });
+
+    it("is offered when Pretty mode falls back to YAML", () => {
+      renderBlock({
+        withHideNulls: true,
+        data: { settings: { seed: 1, stop: null } },
+        prettifyConfig: { fieldType: "input" },
+      });
+
+      fireEvent.click(toggle("Hide null values")!);
+      expect(body()).toContain("seed: 1");
+      expect(body()).not.toContain("stop");
+    });
+  });
 });

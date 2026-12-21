@@ -9,6 +9,7 @@ import {
   useSyntaxHighlighterOptions,
 } from "@/shared/SyntaxHighlighter/hooks/useSyntaxHighlighterHooks";
 import { MODE_TYPE } from "@/shared/SyntaxHighlighter/constants";
+import { generateSyntaxHighlighterCode } from "@/shared/SyntaxHighlighter/utils";
 import { PrettifyConfig } from "@/shared/SyntaxHighlighter/types";
 import { QuickFilterCodeConfig } from "@/shared/SyntaxHighlighter/quickFilterExtension";
 import {
@@ -83,20 +84,33 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
     HIDE_NULL_VALUES_KEY,
     { defaultValue: false },
   );
-  const canHideNulls = useMemo(
-    () => Boolean(withHideNulls) && hasNullValues(data),
-    [withHideNulls, data],
-  );
-  const displayData = useMemo(
-    () => (canHideNulls && hideNullValues ? omitNullValues(data) : data),
-    [canHideNulls, hideNullValues, data],
-  );
-
   const { mode, setMode } = useSyntaxHighlighterMode(
     prettifyConfig,
     preserveKey,
   );
-  const code = useSyntaxHighlighterCode(displayData, mode, prettifyConfig);
+  const rawCode = useSyntaxHighlighterCode(data, mode, prettifyConfig);
+
+  // Pretty mode renders the messages, not the raw fields, so the toggle is
+  // only offered when the block shows YAML or JSON (including Pretty's YAML
+  // fallback for data that can't be prettified).
+  const canHideNulls = useMemo(
+    () =>
+      Boolean(withHideNulls) &&
+      rawCode.mode !== MODE_TYPE.pretty &&
+      hasNullValues(data),
+    [withHideNulls, rawCode.mode, data],
+  );
+  const code = useMemo(
+    () =>
+      canHideNulls && hideNullValues
+        ? generateSyntaxHighlighterCode(
+            omitNullValues(data),
+            mode,
+            prettifyConfig,
+          )
+        : rawCode,
+    [canHideNulls, hideNullValues, data, mode, prettifyConfig, rawCode],
+  );
   const options = useSyntaxHighlighterOptions(
     prettifyConfig,
     code.canBePrettified,
