@@ -33,15 +33,16 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
  * asked "is this caller in the workspace?" rather than "may this caller do this?", so every member — read-only
  * roles included — and every organization auditor, who reaches all workspaces of its organization, may call it.
  * <p>
- * A view permission is no better on a write. Read-only roles and auditors hold every {@code *_VIEW} permission,
- * so a write gated by one is open to them all the same: Diagnostics runs and Daily Report generation were once
- * gated by {@code PROJECT_DATA_VIEW} alone.
+ * A permission read-only roles hold is no better on a write. Read-only roles and auditors hold every
+ * {@code *_VIEW} permission and {@code ANNOTATION_QUEUE_RESULTS_EXPORT}, so a write gated only by those is open to
+ * them all the same: Diagnostics runs and Daily Report generation were once gated by {@code PROJECT_DATA_VIEW}
+ * alone.
  * <p>
  * Two rules follow, over every mutating endpoint the auth filter authenticates ({@code v1/private} and the
  * authenticated {@code v1/internal} resources):
  * <ul>
  * <li>It declares a non-empty {@link RequiredPermissions}, unless it is in {@link #DELIBERATELY_UNGATED}.</li>
- * <li>If every permission it declares is a view permission, it is in {@link #OPEN_TO_READ_ONLY_ROLES}: a
+ * <li>If every permission it declares is one read-only roles hold, it is in {@link #OPEN_TO_READ_ONLY_ROLES}: a
  * {@code POST} that only reads, carrying a body too large for a query string, or a write that is deliberately open
  * to read-only callers.</li>
  * </ul>
@@ -72,7 +73,7 @@ class RequiredPermissionsCoverageArchTest {
             "ModelPricesResource.resolveBatch");
 
     /**
-     * Mutating endpoints gated only by view permissions, and so open to read-only roles and auditors, as
+     * Mutating endpoints gated only by permissions read-only roles hold, and so open to them and to auditors, as
      * {@code SimpleClassName.methodName}. Most only read; a few write, but nothing another user sees.
      */
     private static final Set<String> OPEN_TO_READ_ONLY_ROLES = Set.of(
@@ -127,12 +128,13 @@ class RequiredPermissionsCoverageArchTest {
                     """);
 
     @ArchTest
-    static final ArchRule mutating_endpoints_gated_only_by_view_permissions_must_be_open_to_read_only_roles = methods()
+    static final ArchRule mutating_endpoints_gated_only_by_read_only_role_permissions_must_be_listed = methods()
             .that(new AuthenticatedMutatingEndpoint())
-            .should(beOpenToReadOnlyRolesWhenGatedOnlyByViewPermissions())
+            .should(beOpenToReadOnlyRolesWhenGatedOnlyByTheirPermissions())
             .because("""
-                    read-only roles and organization auditors hold every view permission, so a write gated by \
-                    view permissions alone is open to them. Require the permission that matches the write. Add \
+                    read-only roles and organization auditors hold every *_VIEW permission and \
+                    ANNOTATION_QUEUE_RESULTS_EXPORT, so a write gated only by those is open to them. Require the \
+                    permission that matches the write. Add \
                     the endpoint to OPEN_TO_READ_ONLY_ROLES, with a reason, only when it reads or is meant to be \
                     open to read-only callers
                     """);
@@ -148,21 +150,22 @@ class RequiredPermissionsCoverageArchTest {
                     "leave no stale DELIBERATELY_UNGATED or OPEN_TO_READ_ONLY_ROLES entry behind") {
 
                 private final Set<String> unannotated = new HashSet<>();
-                private final Set<String> gatedOnlyByViewPermissions = new HashSet<>();
+                private final Set<String> gatedOnlyByReadOnlyRolePermissions = new HashSet<>();
 
                 @Override
                 public void check(JavaMethod method, ConditionEvents events) {
                     if (!method.isAnnotatedWith(RequiredPermissions.class)) {
                         unannotated.add(identifier(method));
-                    } else if (isGatedOnlyByViewPermissions(method)) {
-                        gatedOnlyByViewPermissions.add(identifier(method));
+                    } else if (isGatedOnlyByReadOnlyRolePermissions(method)) {
+                        gatedOnlyByReadOnlyRolePermissions.add(identifier(method));
                     }
                 }
 
                 @Override
                 public void finish(ConditionEvents events) {
                     reportStale(events, "DELIBERATELY_UNGATED", DELIBERATELY_UNGATED, unannotated);
-                    reportStale(events, "OPEN_TO_READ_ONLY_ROLES", OPEN_TO_READ_ONLY_ROLES, gatedOnlyByViewPermissions);
+                    reportStale(events, "OPEN_TO_READ_ONLY_ROLES", OPEN_TO_READ_ONLY_ROLES,
+                            gatedOnlyByReadOnlyRolePermissions);
                 }
 
                 private void reportStale(ConditionEvents events, String listName, Set<String> list,
@@ -203,22 +206,22 @@ class RequiredPermissionsCoverageArchTest {
         };
     }
 
-    private static ArchCondition<JavaMethod> beOpenToReadOnlyRolesWhenGatedOnlyByViewPermissions() {
+    private static ArchCondition<JavaMethod> beOpenToReadOnlyRolesWhenGatedOnlyByTheirPermissions() {
         return new ArchCondition<>(
-                "require a permission beyond view permissions, or be listed as open to read-only roles") {
+                "require a permission read-only roles don't hold, or be listed as open to read-only roles") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
                 String identifier = identifier(method);
-                if (isGatedOnlyByViewPermissions(method) && !OPEN_TO_READ_ONLY_ROLES.contains(identifier)) {
+                if (isGatedOnlyByReadOnlyRolePermissions(method) && !OPEN_TO_READ_ONLY_ROLES.contains(identifier)) {
                     events.add(SimpleConditionEvent.violated(method,
-                            "%s is a mutating endpoint gated only by view permissions %s"
+                            "%s is a mutating endpoint gated only by permissions read-only roles hold %s"
                                     .formatted(identifier, requiredPermissions(method))));
                 }
             }
         };
     }
 
-    private static boolean isGatedOnlyByViewPermissions(JavaMethod method) {
+    private static boolean isGatedOnlyByReadOnlyRolePermissions(JavaMethod method) {
         List<WorkspaceUserPermission> permissions = requiredPermissions(method);
         return !permissions.isEmpty() && permissions.stream().allMatch(
                 RequiredPermissionsCoverageArchTest::isHeldByReadOnlyRoles);

@@ -64,7 +64,7 @@ public class EvaluationStarterBuildReportsResource {
             @ApiResponse(responseCode = "404", description = "Build not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "The build already has a result", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
-    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     public Response reportBuild(@PathParam("id") @NotNull UUID id,
             @RequestBody(content = @Content(schema = @Schema(implementation = EvaluationStarterBuildReport.class))) @NotNull @Valid EvaluationStarterBuildReport report) {
         if (!serviceToggles.isEvaluationStartersEnabled()) {
