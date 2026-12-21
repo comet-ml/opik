@@ -326,6 +326,28 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
       ),
     ],
     [
+      "Anthropic through Opik's playground or an experiment",
+      "anthropic",
+      usage(
+        "prompt_tokens",
+        1250,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        1350,
+        "original_usage.prompt_tokens",
+        1250,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        1350,
+        "original_usage.prompt_tokens_details.cached_tokens",
+        200,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+    ],
+    [
       "Claude on Vertex",
       "vertex_ai-anthropic_models",
       usage(
@@ -564,6 +586,65 @@ describe("readSpanUsage", () => {
       { name: "output", tokens: 100, source: "completion_tokens" },
     ]);
   });
+
+  it.each([
+    [
+      "with cache reads and writes",
+      usage(
+        "prompt_tokens",
+        1000,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        1100,
+        "original_usage.prompt_tokens",
+        1000,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        1100,
+        "original_usage.prompt_tokens_details.cached_tokens",
+        150,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+      [800, 150, 50, 100],
+    ],
+    [
+      "with cache writes only",
+      usage(
+        "prompt_tokens",
+        850,
+        "completion_tokens",
+        100,
+        "total_tokens",
+        950,
+        "original_usage.prompt_tokens",
+        850,
+        "original_usage.completion_tokens",
+        100,
+        "original_usage.total_tokens",
+        950,
+        "original_usage.prompt_tokens_details.cache_write_tokens",
+        50,
+      ),
+      [800, 0, 50, 100],
+    ],
+  ])(
+    "reads Anthropic through Opik's playground or an experiment, %s",
+    (_name, spanUsage, [input, cacheRead, cacheWrite, output]) => {
+      expect(readSpanUsage(spanUsage, "anthropic").buckets).toMatchObject([
+        { name: "input", tokens: input },
+        { name: "cache_read", tokens: cacheRead },
+        {
+          name: "cache_write",
+          tokens: cacheWrite,
+          source: "prompt_tokens_details.cache_write_tokens",
+        },
+        { name: "output", tokens: output },
+      ]);
+    },
+  );
 
   it("flags tokens that may bill at rates the explanation doesn't return", () => {
     expect(
