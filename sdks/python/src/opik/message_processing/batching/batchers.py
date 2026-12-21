@@ -26,6 +26,7 @@ def _to_write(
     write_kwargs = encoder_helpers.encode_and_anonymize(
         write_kwargs,
         fields_to_anonymize=message.fields_to_anonymize(),
+        encoded_fields=message.encoded_fields(),
         object_type=object_type,
     )
     return write_class(**write_kwargs)

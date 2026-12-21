@@ -335,6 +335,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -359,6 +360,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 
@@ -384,6 +386,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -410,6 +413,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 

@@ -1,4 +1,4 @@
-from typing import Dict, Any, Set, List, Literal
+from typing import AbstractSet, Dict, Any, Set, List, Literal
 
 import opik.hooks
 
@@ -11,6 +11,7 @@ def encode_and_anonymize(
     kwargs_dict: Dict[str, Any],
     fields_to_anonymize: Set[str],
     object_type: Literal["span", "trace"],
+    encoded_fields: AbstractSet[str] = frozenset(),
 ) -> Dict[str, Any]:
     """
     Encodes and anonymizes the data in the given dictionary based on the specified
@@ -25,12 +26,23 @@ def encode_and_anonymize(
         object_type: A string indicating the type of object ('span' or 'trace')
             that was used to create the kwargs_dict. This is passed to anonymizers
             to provide context about the source object.
+        encoded_fields: Fields that are already encoded and are passed through
+            as they are.
 
     Returns:
         A dictionary that has been encoded and, if applicable, anonymized.
     """
+    encoded_obj = jsonable_encoder.encode(
+        {
+            name: value
+            for name, value in kwargs_dict.items()
+            if name not in encoded_fields
+        }
+    )
+    encoded_obj.update(
+        {name: value for name, value in kwargs_dict.items() if name in encoded_fields}
+    )
     # check if any anonymizer was registered
-    encoded_obj = jsonable_encoder.encode(kwargs_dict)
     if not opik.hooks.has_anonymizers():
         return encoded_obj
 

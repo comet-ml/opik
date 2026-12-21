@@ -7,6 +7,7 @@ import pytest
 
 import opik
 from opik.anonymizer import anonymizer, factory, recursive_anonymizer
+from opik import jsonable_encoder
 from opik.decorator import tracker
 from opik.message_processing import (
     data_loss,
@@ -392,3 +393,32 @@ def test_message_processor__update_span__anonymizers_applied_once():
     sent = rest_client.spans.update_span.call_args.kwargs
     assert sent["input"] == {"note": "note*"}
     assert sent["error_info"]["message"] == "note*"
+
+
+def test_message_processor__anonymizers_registered__input_encoded_once():
+    rest_client = mock.Mock()
+    processor = online_message_processor.OpikMessageProcessor(
+        rest_client=rest_client,
+        file_upload_manager=mock.Mock(),
+        fallback_replay_manager=mock.Mock(),
+        unauthorized_message_types_registry=mock.Mock(),
+        data_loss_tracker=mock.Mock(),
+    )
+    message = _update_span_message(error_info=None, input={"note": "note"})
+    encoded_with_input = []
+
+    def encode(obj, *args, **kwargs):
+        if isinstance(obj, dict) and "input" in obj:
+            encoded_with_input.append(obj)
+        return original_encode(obj, *args, **kwargs)
+
+    original_encode = jsonable_encoder.encode
+    opik.hooks.add_anonymizer(_SuffixAnonymizer())
+    try:
+        with mock.patch.object(jsonable_encoder, "encode", side_effect=encode):
+            processor.process(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert len(encoded_with_input) == 1
+    assert rest_client.spans.update_span.call_args.kwargs["input"] == {"note": "note*"}

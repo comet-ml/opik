@@ -36,7 +36,15 @@ def _fields_to_anonymize(anonymized: bool) -> Set[str]:
     # replay storage; the fields must not go through the anonymizers again.
     if anonymized:
         return set()
-    return {"input", "output", "metadata", "error_info"}
+    return set(_DATA_FIELDS)
+
+
+def _encoded_fields(anonymized: bool) -> Set[str]:
+    # Anonymizing in place encodes the data fields, so they are not encoded again.
+    return set(_DATA_FIELDS) if anonymized else set()
+
+
+_DATA_FIELDS = ("input", "output", "metadata", "error_info")
 
 
 def from_db_message_dict(message_class: Type[T], data: Dict[str, Any]) -> T:
@@ -140,6 +148,9 @@ class CreateTraceMessage(BaseMessage):
     def fields_to_anonymize(self) -> Set[str]:
         return _fields_to_anonymize(self.anonymized)
 
+    def encoded_fields(self) -> Set[str]:
+        return _encoded_fields(self.anonymized)
+
 
 @dataclasses.dataclass
 class UpdateTraceMessage(BaseMessage):
@@ -175,6 +186,9 @@ class UpdateTraceMessage(BaseMessage):
 
     def fields_to_anonymize(self) -> Set[str]:
         return _fields_to_anonymize(self.anonymized)
+
+    def encoded_fields(self) -> Set[str]:
+        return _encoded_fields(self.anonymized)
 
 
 @dataclasses.dataclass
@@ -220,6 +234,9 @@ class CreateSpanMessage(BaseMessage):
     def fields_to_anonymize(self) -> Set[str]:
         return _fields_to_anonymize(self.anonymized)
 
+    def encoded_fields(self) -> Set[str]:
+        return _encoded_fields(self.anonymized)
+
 
 @dataclasses.dataclass
 class UpdateSpanMessage(BaseMessage):
@@ -259,6 +276,9 @@ class UpdateSpanMessage(BaseMessage):
 
     def fields_to_anonymize(self) -> Set[str]:
         return _fields_to_anonymize(self.anonymized)
+
+    def encoded_fields(self) -> Set[str]:
+        return _encoded_fields(self.anonymized)
 
 
 @dataclasses.dataclass
