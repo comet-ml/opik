@@ -31,6 +31,14 @@ def _as_str_tags(tags: Any) -> Any:
     return [_as_str(tag) for tag in tags if tag is not None]
 
 
+def _fields_to_anonymize(data_anonymized: bool) -> Set[str]:
+    # data_anonymized: input, output and metadata already went through the
+    # anonymizers before attachment extraction and must not be anonymized again.
+    if data_anonymized:
+        return {"error_info"}
+    return {"input", "output", "metadata", "error_info"}
+
+
 def from_db_message_dict(message_class: Type[T], data: Dict[str, Any]) -> T:
     """Deserialize a message from a dict.
 
@@ -75,6 +83,7 @@ class BaseMessage:
             constants.MARKER_ATTRIBUTE_NAME,
             "message_id",
             "message_type",
+            "data_anonymized",
         ]
         for attribute in attributes_to_remove:
             data.pop(attribute, None)
@@ -110,6 +119,7 @@ class CreateTraceMessage(BaseMessage):
     last_updated_at: Optional[datetime.datetime]
     source: TraceSource
     environment: Optional[str] = None
+    data_anonymized: bool = field(init=False, default=False)
 
     message_type = "CreateTraceMessage"
 
@@ -127,9 +137,8 @@ class CreateTraceMessage(BaseMessage):
         data["id"] = data.pop("trace_id")
         return data
 
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+    def fields_to_anonymize(self) -> Set[str]:
+        return _fields_to_anonymize(self.data_anonymized)
 
 
 @dataclasses.dataclass
@@ -149,6 +158,7 @@ class UpdateTraceMessage(BaseMessage):
     thread_id: Optional[str]
     source: str
     environment: Optional[str] = None
+    data_anonymized: bool = field(init=False, default=False)
 
     message_type = "UpdateTraceMessage"
 
@@ -163,9 +173,8 @@ class UpdateTraceMessage(BaseMessage):
         data["id"] = data.pop("trace_id")
         return data
 
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+    def fields_to_anonymize(self) -> Set[str]:
+        return _fields_to_anonymize(self.data_anonymized)
 
 
 @dataclasses.dataclass
@@ -190,6 +199,7 @@ class CreateSpanMessage(BaseMessage):
     last_updated_at: Optional[datetime.datetime]
     source: TraceSource
     environment: Optional[str] = None
+    data_anonymized: bool = field(init=False, default=False)
 
     message_type = "CreateSpanMessage"
 
@@ -207,9 +217,8 @@ class CreateSpanMessage(BaseMessage):
         data["total_estimated_cost"] = data.pop("total_cost")
         return data
 
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+    def fields_to_anonymize(self) -> Set[str]:
+        return _fields_to_anonymize(self.data_anonymized)
 
 
 @dataclasses.dataclass
@@ -232,6 +241,7 @@ class UpdateSpanMessage(BaseMessage):
     total_cost: Optional[float]
     source: str
     environment: Optional[str] = None
+    data_anonymized: bool = field(init=False, default=False)
 
     message_type = "UpdateSpanMessage"
 
@@ -247,9 +257,8 @@ class UpdateSpanMessage(BaseMessage):
         data["total_estimated_cost"] = data.pop("total_cost")
         return data
 
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+    def fields_to_anonymize(self) -> Set[str]:
+        return _fields_to_anonymize(self.data_anonymized)
 
 
 @dataclasses.dataclass
@@ -335,10 +344,6 @@ class CreateSpansBatchMessage(BaseMessage):
     def as_db_message_dict(self) -> Dict[str, Any]:
         return _serialize_pydantic_batch_to_dict(self.__dict__, self.batch)
 
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
-
 
 @dataclasses.dataclass
 class CreateTraceBatchMessage(BaseMessage):
@@ -351,10 +356,6 @@ class CreateTraceBatchMessage(BaseMessage):
 
     def as_db_message_dict(self) -> Dict[str, Any]:
         return _serialize_pydantic_batch_to_dict(self.__dict__, self.batch)
-
-    @staticmethod
-    def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
 
 
 @dataclasses.dataclass

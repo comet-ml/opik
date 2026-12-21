@@ -1,5 +1,5 @@
 import logging
-from typing import List, Literal, Set, Type, TypeVar, Union, cast
+from typing import List, Literal, Type, TypeVar, Union, cast
 
 import pydantic
 
@@ -19,13 +19,13 @@ WriteT = TypeVar("WriteT", span_write.SpanWrite, trace_write.TraceWrite)
 def _to_write(
     item: messages.BaseMessage,
     write_class: Type[WriteT],
-    fields_to_anonymize: Set[str],
     object_type: Literal["span", "trace"],
 ) -> WriteT:
-    write_kwargs = dict_utils.remove_none_from_dict(item.as_payload_dict())
+    message = cast(Union[messages.CreateSpanMessage, messages.CreateTraceMessage], item)
+    write_kwargs = dict_utils.remove_none_from_dict(message.as_payload_dict())
     write_kwargs = encoder_helpers.encode_and_anonymize(
         write_kwargs,
-        fields_to_anonymize=fields_to_anonymize,
+        fields_to_anonymize=message.fields_to_anonymize(),
         object_type=object_type,
     )
     return write_class(**write_kwargs)
@@ -64,7 +64,6 @@ class CreateSpanMessageBatcher(_DroppingItemsBatcher):
                     _to_write(
                         item,
                         span_write.SpanWrite,
-                        messages.CreateSpansBatchMessage.fields_to_anonymize(),
                         "span",
                     )
                 )
@@ -102,7 +101,6 @@ class CreateTraceMessageBatcher(_DroppingItemsBatcher):
                     _to_write(
                         item,
                         trace_write.TraceWrite,
-                        messages.CreateTraceBatchMessage.fields_to_anonymize(),
                         "trace",
                     )
                 )

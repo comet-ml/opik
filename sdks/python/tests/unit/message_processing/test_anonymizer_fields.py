@@ -1,14 +1,25 @@
+import base64
 import datetime
-from typing import Any, Iterator
+from typing import Any, Iterator, List
 from unittest import mock
 
 import pytest
 
 import opik
-from opik.anonymizer import anonymizer, factory
+from opik.anonymizer import anonymizer, factory, recursive_anonymizer
 from opik.decorator import tracker
-from opik.message_processing import encoder_helpers, messages
-from opik.message_processing.processors import online_message_processor
+from opik.message_processing import (
+    data_loss,
+    encoder_helpers,
+    messages,
+    streamer_constructors,
+)
+from opik.message_processing.replay import message_serialization
+from opik.message_processing.processors import (
+    message_processors,
+    online_message_processor,
+)
+from ...testlib import backend_emulator_message_processor
 
 EMAIL_REGEX = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
 EMAIL = "jane.doe@example.com"
@@ -188,3 +199,111 @@ def test_message_processor__update_with_error_info__error_info_anonymized(
         "message": "bad user [EMAIL]",
         "traceback": "tb [EMAIL]",
     }
+
+
+_ATTACHMENT_MIN_SIZE = 256_000
+
+
+def _large_base64_pdf() -> str:
+    raw = b"%PDF-1.4\n" + EMAIL.encode() + b"\n" + b"A" * 400_000
+    return base64.b64encode(raw).decode()
+
+
+@pytest.fixture
+def backend_with_attachment_extraction(fake_file_upload_manager, fake_replay_manager):
+    emulator = backend_emulator_message_processor.BackendEmulatorMessageProcessor(
+        file_upload_manager=fake_file_upload_manager
+    )
+    streamer = streamer_constructors.construct_online_streamer(
+        file_uploader=fake_file_upload_manager,
+        use_batching=True,
+        use_attachment_extraction=True,
+        min_base64_embedded_attachment_size=_ATTACHMENT_MIN_SIZE,
+        n_consumers=1,
+        max_queue_size=None,
+        message_processor=message_processors.ChainedMessageProcessor([emulator]),
+        url_override="http://localhost",
+        fallback_replay_manager=fake_replay_manager,
+        data_loss_tracker=data_loss.DataLossTracker(),
+    )
+    with mock.patch.object(
+        streamer_constructors,
+        "construct_online_streamer",
+        mock.Mock(return_value=streamer),
+    ):
+        yield emulator
+    streamer.close(flush=False)
+
+
+def _uploaded_attachments(emulator) -> List[Any]:
+    return list(emulator.span_trees[0].attachments or []) + list(
+        emulator.trace_trees[0].attachments or []
+    )
+
+
+class _InputRedactingAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data: Any, **kwargs: Any) -> Any:
+        if kwargs["field_name"] == "input":
+            return {"document": "[REDACTED]"}
+        return data
+
+
+def test_track__anonymizer_replaces_input_with_large_base64__nothing_uploaded(
+    backend_with_attachment_extraction,
+):
+    @tracker.track
+    def f(document: str) -> str:
+        return "ok"
+
+    opik.hooks.add_anonymizer(_InputRedactingAnonymizer())
+    try:
+        f(_large_base64_pdf())
+        tracker.flush_tracker()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    emulator = backend_with_attachment_extraction
+    assert emulator.span_trees[0].input == {"document": "[REDACTED]"}
+    assert emulator.trace_trees[0].input == {"document": "[REDACTED]"}
+    assert _uploaded_attachments(emulator) == []
+
+
+class _SuffixAnonymizer(recursive_anonymizer.RecursiveAnonymizer):
+    def anonymize_text(self, data: str, **kwargs: Any) -> str:
+        if data.startswith("note"):
+            return data + "*"
+        return data
+
+
+def test_track__input_with_large_base64__anonymizers_applied_once_and_attachment_uploaded(
+    backend_with_attachment_extraction,
+):
+    @tracker.track
+    def f(document: str, note: str) -> str:
+        return "ok"
+
+    opik.hooks.add_anonymizer(_SuffixAnonymizer())
+    try:
+        f(_large_base64_pdf(), "note")
+        tracker.flush_tracker()
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    emulator = backend_with_attachment_extraction
+    for tree in (emulator.span_trees[0], emulator.trace_trees[0]):
+        assert tree.input["note"] == "note*"
+        assert tree.input["document"].startswith("[")
+    assert len(_uploaded_attachments(emulator)) == 2
+
+
+def test_message_serialization__data_anonymized_survives_replay_round_trip():
+    message = _update_span_message(error_info=None)
+    message.data_anonymized = True
+
+    restored = message_serialization.deserialize_message(
+        messages.UpdateSpanMessage,
+        message_serialization.serialize_message(message),
+    )
+
+    assert restored.data_anonymized is True
+    assert "data_anonymized" not in restored.as_payload_dict()
