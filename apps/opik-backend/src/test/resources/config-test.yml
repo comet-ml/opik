@@ -1367,11 +1367,12 @@ serviceToggles:
   # Default: false for testing. It should be enabled for test scenarios when it's relevant.
   # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: "false"
-  # Default: *
+  # Default: empty
   # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
   #   around names ignored), or * for every user. Only those users can create or edit a Python rule or see the option
-  #   in the UI, and a rule runs only while the user who last edited its code is allowed. Empty means nobody.
-  #   Needs pythonEvaluatorEnabled
+  #   in the UI, and a rule runs only while the user who last edited its code is allowed. Empty means nobody, so
+  #   Python evaluators stay off until users are listed. Needs pythonEvaluatorEnabled
+  # Every user for testing, unlike the empty default: suites that enable Python evaluators run as random users.
   pythonEvaluatorUsers: "*"
   # Default: false
   # Description: Whether or not Guardrails feature is enabled

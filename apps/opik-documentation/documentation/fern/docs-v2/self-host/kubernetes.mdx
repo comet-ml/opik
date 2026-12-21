@@ -118,18 +118,9 @@ component:
 With this strategy the chart runs the Python backend container in privileged mode, which its Docker daemon needs. The
 default `process` strategy runs it unprivileged.
 
-To stop Python online evaluation rules from running, turn them off on the backend. One toggle covers every rule
-scope (traces, threads and spans):
-
-```yaml
-component:
-  backend:
-    env:
-      TOGGLE_PYTHON_EVALUATOR_ENABLED: "false"
-```
-
-To keep them for some users only, list their user names instead. Only those users can create or edit a Python rule,
-and a rule runs only while the user who last edited its code is on the list:
+Python online evaluation rules are off until you list the users allowed them. Only those users can create or edit a
+Python rule, of any scope (traces, threads and spans), and a rule runs only while the user who last edited its code is
+on the list. Set `*` to allow every user:
 
 ```yaml
 component:
@@ -137,6 +128,8 @@ component:
     env:
       TOGGLE_PYTHON_EVALUATOR_USERS: "<user-name-1>,<user-name-2>"
 ```
+
+`TOGGLE_PYTHON_EVALUATOR_ENABLED: "false"` turns them off for everyone, whatever the list holds.
 
 These toggles do not affect Optimization Studio code metrics, which always run through the configured execution
 strategy.

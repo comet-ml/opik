@@ -2185,12 +2185,12 @@ serviceToggles:
   # Default: true
   # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: ${TOGGLE_PYTHON_EVALUATOR_ENABLED:-"true"}
-  # Default: *
+  # Default: empty
   # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
   #   around names ignored), or * for every user. Only those users can create or edit a Python rule or see the option
-  #   in the UI, and a rule runs only while the user who last edited its code is allowed. Empty means nobody.
-  #   Needs pythonEvaluatorEnabled
-  pythonEvaluatorUsers: ${TOGGLE_PYTHON_EVALUATOR_USERS:-"*"}
+  #   in the UI, and a rule runs only while the user who last edited its code is allowed. Empty means nobody, so
+  #   Python evaluators stay off until users are listed. Needs pythonEvaluatorEnabled
+  pythonEvaluatorUsers: ${TOGGLE_PYTHON_EVALUATOR_USERS:-""}
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: ${TOGGLE_GUARDRAILS_ENABLED:-"false"}
