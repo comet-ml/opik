@@ -443,6 +443,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "deepseek/deepseek-v4.1-flash-1214",
     },
     {
+      value: PROVIDER_MODEL_TYPE.DEEPSEEK_DEEPSEEK_V4_1_FLASH_1214_TEE,
+      label: "deepseek/deepseek-v4.1-flash-1214:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.ELORIAN_GLIMPSE,
       label: "elorian/glimpse",
     },
@@ -537,6 +541,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_4_NEON,
       label: "google/gemini-4-neon",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HELIUM,
+      label: "google/gemini-helium",
     },
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_NANO_BANANA_2_1,
@@ -683,6 +691,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "meta/muse-ember-1.1",
     },
     {
+      value: PROVIDER_MODEL_TYPE.META_MUSE_GLIMMER_1_5,
+      label: "meta/muse-glimmer-1.5",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.META_MUSE_GLIMMER_30B,
       label: "meta/muse-glimmer-30b",
     },
@@ -815,6 +827,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "moonshotai/kimi-k3.1-pro",
     },
     {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K3_TEE,
+      label: "moonshotai/kimi-k3:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.MORPH_MORPH_V3_FAST,
       label: "morph/morph-v3-fast",
     },
@@ -825,6 +841,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MOTIF_TECHNOLOGIES_MOTIF_3,
       label: "motif-technologies/motif-3",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.NEX_AGI_NEX_IC,
+      label: "nex-agi/nex-ic",
     },
     {
       value: PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_4_405B,
@@ -1138,6 +1158,14 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.PERPLEXITY_SONAR_REASONING_PRO,
       label: "perplexity/sonar-reasoning-pro",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.PRIME_INTELLECT_INTELLECT_4,
+      label: "prime-intellect/intellect-4",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.PRIME_INTELLECT_INTELLECT_4_FREE,
+      label: "prime-intellect/intellect-4:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.PRISM_ML_TERNARY_BONSAI_2_27B,
@@ -1512,16 +1540,8 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "xiaomi/mimo-v2.6-pro-ultraspeed",
     },
     {
-      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5,
-      label: "z-ai/glm-4.5",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5_AIR,
       label: "z-ai/glm-4.5-air",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5V,
-      label: "z-ai/glm-4.5v",
     },
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_4_6,
@@ -1542,10 +1562,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5,
       label: "z-ai/glm-5",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_TURBO,
-      label: "z-ai/glm-5-turbo",
     },
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_1,
@@ -1636,8 +1652,8 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "~google/gemini-flash-latest",
     },
     {
-      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HYDROGEN_LATEST,
-      label: "~google/gemini-hydrogen-latest",
+      value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HELIUM_LATEST,
+      label: "~google/gemini-helium-latest",
     },
     {
       value: PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_NEON_LATEST,
@@ -1650,6 +1666,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_LATEST,
       label: "~moonshotai/kimi-latest",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_LATEST_TEE,
+      label: "~moonshotai/kimi-latest:tee",
     },
     {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_PRO_LATEST,
@@ -1921,6 +1941,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.GPT_IMAGE_2_6_SUNBURST,
     PROVIDER_MODEL_TYPE.GPT_LIVE_1,
     PROVIDER_MODEL_TYPE.GPT_LIVE_1_1,
+    PROVIDER_MODEL_TYPE.GPT_LIVE_1_2,
     PROVIDER_MODEL_TYPE.GPT_O1,
     PROVIDER_MODEL_TYPE.GPT_O1_2024_12_17,
     PROVIDER_MODEL_TYPE.GPT_O1_MINI,
@@ -1962,6 +1983,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.ALLENAI_OLMO_3_1_32B_INSTRUCT,
     PROVIDER_MODEL_TYPE.ALLENAI_OLMO_3_1_32B_THINK,
     PROVIDER_MODEL_TYPE.ALPINDALE_GOLIATH_120B,
+    PROVIDER_MODEL_TYPE.AMAZON_ERGO_1_0_BATCH,
     PROVIDER_MODEL_TYPE.AMAZON_NOVA_PREMIER_V1,
     PROVIDER_MODEL_TYPE.ANTHRACITE_ORG_MAGNUM_V4_72B,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_3_HAIKU,
@@ -2073,6 +2095,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_4_CARBON_BATCH,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_4_HYDROGEN_BATCH,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_4_NEON_BATCH,
+    PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HELIUM_BATCH,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_NANO_BANANA_2_1_BATCH,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMMA_2_9B_IT,
     PROVIDER_MODEL_TYPE.GOOGLE_GEMMA_3_12B_IT_FREE,
@@ -2394,6 +2417,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.QWEN_QWEN3_8_FLASH_NEXT,
     PROVIDER_MODEL_TYPE.QWEN_QWEN3_8_MAX,
     PROVIDER_MODEL_TYPE.QWEN_QWEN3_8_MAX_0902_BATCH,
+    PROVIDER_MODEL_TYPE.QWEN_QWEN4_35B_A3B_BATCH,
     PROVIDER_MODEL_TYPE.QWEN_QWQ_32B,
     PROVIDER_MODEL_TYPE.RAIFLE_SORCERERLM_8X22B,
     PROVIDER_MODEL_TYPE.RECURSIVE_FLINT_V1_0_FREE,
@@ -2458,12 +2482,16 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.XIAOMI_MIMO_V2_5_PRO,
     PROVIDER_MODEL_TYPE.XINGCHEN_AGI_XING4_0_29B_A4B_FREE,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_4_32B,
+    PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5_AIR_FREE,
+    PROVIDER_MODEL_TYPE.Z_AI_GLM_4_5V,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_4_6_EXACTO,
+    PROVIDER_MODEL_TYPE.Z_AI_GLM_5_TURBO,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_5_2_BATCH,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_5_2_FREE,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_FLASH_BATCH,
     PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_BATCH,
+    PROVIDER_MODEL_TYPE.GOOGLE_GEMINI_HYDROGEN_LATEST,
     PROVIDER_MODEL_TYPE.OPENAI_GPT_LATEST,
   ],
   [PROVIDER_TYPE.GEMINI]: [
