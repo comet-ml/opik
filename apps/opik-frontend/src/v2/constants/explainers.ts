@@ -35,11 +35,17 @@ export const EXPLAINERS_MAP: Record<EXPLAINER_ID, Explainer> = {
   },
   [EXPLAINER_ID.hows_the_cost_estimated]: {
     ...BASE_EXPLAINERS[EXPLAINER_ID.hows_the_cost_estimated],
-    docLink: buildDocsUrl("/tracing/advanced/cost_tracking"),
+    docLink: buildDocsUrl(
+      "/tracing/advanced/cost-center",
+      "#how-a-spans-cost-is-computed",
+    ),
   },
   [EXPLAINER_ID.hows_the_thread_cost_estimated]: {
     ...BASE_EXPLAINERS[EXPLAINER_ID.hows_the_thread_cost_estimated],
-    docLink: buildDocsUrl("/tracing/advanced/cost_tracking"),
+    docLink: buildDocsUrl(
+      "/tracing/advanced/cost-center",
+      "#how-a-spans-cost-is-computed",
+    ),
   },
   [EXPLAINER_ID.what_is_the_cost_center]: {
     ...BASE_EXPLAINERS[EXPLAINER_ID.what_is_the_cost_center],
