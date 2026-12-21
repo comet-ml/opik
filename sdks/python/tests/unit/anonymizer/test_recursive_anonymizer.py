@@ -1,13 +1,8 @@
-from collections import namedtuple
 from typing import Any, Dict, List
 
 from unittest.mock import Mock
 
-from opik.anonymizer import rules, rules_anonymizer
-from opik.anonymizer.recursive_anonymizer import (
-    MAX_DEPTH_PLACEHOLDER,
-    RecursiveAnonymizer,
-)
+from opik.anonymizer.recursive_anonymizer import RecursiveAnonymizer
 
 
 class TestRecursiveAnonymizer:
