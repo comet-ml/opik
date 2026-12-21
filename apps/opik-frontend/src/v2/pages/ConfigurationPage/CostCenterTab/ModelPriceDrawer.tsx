@@ -38,6 +38,7 @@ import {
   CatalogType,
   CopySource,
   CopySourceOf,
+  ModelPriceReplaceResult,
   DrawerValues,
   LITELLM_KEYS,
   ModelPriceFieldDef,
@@ -125,6 +126,7 @@ import { chargedPriceFieldsOf } from "./priceTerms";
 import PriceInput, { KeptCheck } from "./PriceInput";
 import SaveWarnings from "./SaveWarnings";
 import WarningCallout from "@/shared/WarningCallout/WarningCallout";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 
 export type DrawerTarget = {
   entry?: CatalogEntry;
@@ -173,6 +175,20 @@ const modelsMatching = (
     ),
     typed,
   ).slice(0, MAX_MODEL_SUGGESTIONS);
+
+const trackAddedPrice = (
+  result: ModelPriceReplaceResult,
+  builtIns: BuiltInPrice[],
+) => {
+  const added = result.created[0];
+  if (!added) return;
+  trackEvent(OpikEvent.MODEL_PRICE_ADDED, {
+    kind: added.kind,
+    type: findBuiltIn(builtIns, added.model, added.provider ?? "")
+      ? "override"
+      : "custom",
+  });
+};
 
 type ModelPriceDrawerProps = {
   open: boolean;
@@ -1188,6 +1204,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     }
     const outcome = await send(request, false);
     if (outcome.kind === "saved") {
+      trackAddedPrice(outcome.result, builtIns);
       setOpen(false);
     } else if (outcome.kind === "invalid") {
       setProblems(errorsForRow(outcome.errors, index, request.rows));

@@ -13,6 +13,7 @@ import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStor
 import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPriceHistory from "@/api/model-prices/useModelPriceHistory";
 import { useModelPricesAccess } from "@/contexts/ModelPricesAccessContext";
+import { OpikEvent, trackEvent } from "@/lib/analytics/tracking";
 import Loader from "@/shared/Loader/Loader";
 import SearchInput from "@/shared/SearchInput/SearchInput";
 import FilterChipBar from "@/shared/filter-chips/FilterChipBar/FilterChipBar";
@@ -102,6 +103,18 @@ const CostCenterTab: React.FC = () => {
     [historyPages],
   );
   const customRatesEnabled = Boolean(list?.custom_rates_enabled);
+
+  // Waits for access too: while the role loads, canEdit reads false and an admin would be counted as read-only.
+  const isViewTracked = useRef(false);
+  useEffect(() => {
+    if (isViewTracked.current || !list || access.isPending) return;
+    isViewTracked.current = true;
+    trackEvent(OpikEvent.MODEL_PRICES_PAGE_VIEWED, {
+      can_edit: canEdit,
+      row_count: list.rows.length,
+      custom_rates_enabled: customRatesEnabled,
+    });
+  }, [list, access.isPending, canEdit, customRatesEnabled]);
   const history = useMemo(
     () =>
       groupLoadedHistory(
