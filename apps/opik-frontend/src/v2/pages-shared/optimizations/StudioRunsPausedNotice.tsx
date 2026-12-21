@@ -22,12 +22,11 @@ const StudioRunsPausedNotice: React.FC<StudioRunsPausedNoticeProps> = ({
     <Alert variant="callout" size="sm" className={className}>
       <Info />
       <AlertTitle size="sm">
-        Optimization Studio is temporarily limited
+        Optimization Studio is temporarily unavailable
       </AlertTitle>
       <AlertDescription size="sm">
-        New runs can&apos;t be started right now. Past runs and their results
-        are still available, and optimizations you run with the SDK are not
-        affected.
+        Past runs and their results are still available, and optimizations you
+        run with the SDK are not affected.
       </AlertDescription>
     </Alert>
   );
