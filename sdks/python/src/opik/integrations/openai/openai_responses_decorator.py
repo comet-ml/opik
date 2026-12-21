@@ -141,25 +141,31 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             "OpenAI decorator will always get aggregator function as input"
         )
 
-        if isinstance(output, openai.Stream):
-            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_sync_stream(
-                stream=output,
-                span_to_end=span_to_end,
-                trace_to_end=trace_to_end,
-                generations_aggregator=generations_aggregator,
-                finally_callback=self._after_call,
-            )
+        # The stream is patched in place, so returning `output` gives the caller the
+        # patched stream, or the raw response that holds it.
+        stream = _get_stream(output)
 
-        if isinstance(output, openai.AsyncStream):
+        if isinstance(stream, openai.Stream):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
-            return stream_patchers.patch_async_stream(
-                stream=output,
+            stream_patchers.patch_sync_stream(
+                stream=stream,
                 span_to_end=span_to_end,
                 trace_to_end=trace_to_end,
                 generations_aggregator=generations_aggregator,
                 finally_callback=self._after_call,
             )
+            return output
+
+        if isinstance(stream, openai.AsyncStream):
+            span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
+            stream_patchers.patch_async_stream(
+                stream=stream,
+                span_to_end=span_to_end,
+                trace_to_end=trace_to_end,
+                generations_aggregator=generations_aggregator,
+                finally_callback=self._after_call,
+            )
+            return output
 
         NOT_A_STREAM = None
         return NOT_A_STREAM
@@ -176,6 +182,20 @@ def _parse_raw_response(output: Any) -> Any:
         return output.parse()
 
     return output
+
+
+def _get_stream(output: Any) -> Any:
+    """
+    With `stream=True`, `with_raw_response` returns a raw response that holds the
+    stream. `parse()` returns that stream without reading from it.
+    """
+    try:
+        return _parse_raw_response(output)
+    except Exception:
+        # Not a stream: a response that can't be parsed, for example because its text
+        # doesn't match `text_format`. The caller must get this error from its own
+        # `parse()` call, not from the API call.
+        return output
 
 
 def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
