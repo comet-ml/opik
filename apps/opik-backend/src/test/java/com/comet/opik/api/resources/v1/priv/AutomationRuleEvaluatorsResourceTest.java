@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.DatasetItemBatch;
@@ -2318,6 +2319,41 @@ class AutomationRuleEvaluatorsResourceTest {
             Awaitility.await().untilAsserted(() -> {
                 var logPage = evaluatorsResourceClient.getLogs(id, WORKSPACE_NAME, API_KEY);
                 assertTraceLogResponse(logPage, id, trace);
+            });
+        }
+
+        @Test
+        void getLogsLlmAsJudgeScorerNamesTheReasonWhenTheTraceIsOverTheRenderBudget()
+                throws JsonProcessingException {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(36);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+            var evaluator = factory.manufacturePojo(AutomationRuleEvaluatorLlmAsJudge.class).toBuilder()
+                    .triggerScope(EvalTriggerScope.PRODUCTION)
+                    .code(OBJECT_MAPPER.readValue(LLM_AS_A_JUDGE_EVALUATOR,
+                            AutomationRuleEvaluatorLlmAsJudge.LlmAsJudgeCode.class))
+                    .samplingRate(1f)
+                    .filters(List.of())
+                    .projectIds(Set.of(projectId))
+                    .build();
+            var id = evaluatorsResourceClient.createEvaluator(evaluator, WORKSPACE_NAME, API_KEY);
+            var maxRenderedChars = TestConfigUtils.loadConfigTest().getTemplates().maxRenderedChars();
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .projectId(projectId)
+                    .projectName(projectName)
+                    .source(null)
+                    .threadId(null)
+                    .input(OBJECT_MAPPER.readTree(INPUT))
+                    .output(OBJECT_MAPPER.createObjectNode()
+                            .put("output", RandomStringUtils.secure().nextAlphanumeric(maxRenderedChars + 1)))
+                    .build();
+            traceResourceClient.createTrace(trace, API_KEY, WORKSPACE_NAME);
+
+            var expectedMessage = "Error preparing LLM request for traceId '%s', reason '%s'".formatted(trace.id(),
+                    "Rendered template exceeds max characters '%d'".formatted(maxRenderedChars));
+            Awaitility.await().untilAsserted(() -> {
+                var logPage = evaluatorsResourceClient.getLogs(id, WORKSPACE_NAME, API_KEY);
+                assertThat(logPage.content())
+                        .anyMatch(log -> log.level() == LogLevel.ERROR && log.message().equals(expectedMessage));
             });
         }
 

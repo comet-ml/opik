@@ -86,9 +86,14 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean evaluationStartersEnabled;
     @JsonProperty
+    @NotNull boolean opikConnectEnabled;
+    @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
+    // Defaults on so a config that omits the key keeps Studio runs as they were before this toggle existed.
+    @JsonProperty
+    @NotNull boolean optimizationStudioRunsEnabled = true;
     @JsonProperty
     @NotNull boolean eventBridgeAlertsEnabled;
 

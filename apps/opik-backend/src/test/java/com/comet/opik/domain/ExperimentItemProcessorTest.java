@@ -1,6 +1,8 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
+import com.comet.opik.api.ErrorInfo;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.ExperimentItem;
 import com.comet.opik.api.OpikPromptEntry;
@@ -12,6 +14,7 @@ import com.comet.opik.api.events.ExperimentItemToProcess;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.template.MustacheParser;
+import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -42,6 +45,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,7 +86,8 @@ class ExperimentItemProcessorTest {
 
     @BeforeEach
     void setUp() {
-        var messageRenderer = new ExperimentMessageRenderer(mustacheParser, llmProviderFactory);
+        var messageRenderer = new ExperimentMessageRenderer(mustacheParser, llmProviderFactory,
+                TestConfigUtils.loadConfigTest().getTemplates());
         var tracePersistence = new ExperimentTracePersistence(
                 traceService, spanService, experimentItemService, llmProviderFactory, idGenerator);
         processor = new ExperimentItemProcessor(
@@ -120,13 +126,17 @@ class ExperimentItemProcessorTest {
     }
 
     private void stubCommonMocks() {
+        stubPersistenceMocks();
+        when(mustacheParser.render(any(), any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    private void stubPersistenceMocks() {
         when(idGenerator.generateId()).thenReturn(UUID.randomUUID(), UUID.randomUUID());
         when(llmProviderFactory.getResolvedModelInfo("gpt-4"))
                 .thenReturn(new LlmProviderFactory.ResolvedModelInfo("gpt-4", "openai"));
         when(traceService.create(any(Trace.class))).thenReturn(Mono.just(UUID.randomUUID()));
         when(spanService.create(any(Span.class))).thenReturn(Mono.just(UUID.randomUUID()));
         when(experimentItemService.create(any())).thenReturn(Mono.empty());
-        when(mustacheParser.render(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     private ExperimentItemToProcess buildMessage(
@@ -181,7 +191,7 @@ class ExperimentItemProcessorTest {
             var datasetId = UUID.randomUUID();
 
             stubCommonMocks();
-            when(mustacheParser.render(eq("Hello {{name}}, how is {{city}}?"), any()))
+            when(mustacheParser.render(eq("Hello {{name}}, how is {{city}}?"), any(), any()))
                     .thenReturn("Hello Alice, how is London?");
             when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
                     .thenReturn(buildLlmResponse("Hi Alice!"));
@@ -191,7 +201,7 @@ class ExperimentItemProcessorTest {
 
             @SuppressWarnings("unchecked")
             var contextCaptor = ArgumentCaptor.forClass(Map.class);
-            verify(mustacheParser).render(eq("Hello {{name}}, how is {{city}}?"), contextCaptor.capture());
+            verify(mustacheParser).render(eq("Hello {{name}}, how is {{city}}?"), contextCaptor.capture(), any());
 
             var context = contextCaptor.getValue();
             assertThat(context).containsEntry("name", "Alice");
@@ -207,7 +217,7 @@ class ExperimentItemProcessorTest {
             var datasetId = UUID.randomUUID();
 
             stubCommonMocks();
-            when(mustacheParser.render(eq("{{content}}"), any()))
+            when(mustacheParser.render(eq("{{content}}"), any(), any()))
                     .thenReturn("<b>bold</b> & 'quoted'");
             when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
                     .thenReturn(buildLlmResponse("response"));
@@ -430,7 +440,7 @@ class ExperimentItemProcessorTest {
             when(traceService.create(any(Trace.class))).thenReturn(Mono.just(traceId));
             when(spanService.create(any(Span.class))).thenReturn(Mono.just(spanId));
             when(experimentItemService.create(any())).thenReturn(Mono.empty());
-            when(mustacheParser.render(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(mustacheParser.render(any(), any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
             when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
                     .thenReturn(buildLlmResponse("response"));
 
@@ -467,7 +477,7 @@ class ExperimentItemProcessorTest {
             when(traceService.create(any(Trace.class))).thenReturn(Mono.just(traceId));
             when(spanService.create(any(Span.class))).thenReturn(Mono.just(spanId));
             when(experimentItemService.create(any())).thenReturn(Mono.empty());
-            when(mustacheParser.render(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(mustacheParser.render(any(), any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
             when(chatCompletionService.create(any(ChatCompletionRequest.class), eq(WORKSPACE_ID)))
                     .thenReturn(buildLlmResponse("response"));
 
@@ -507,6 +517,35 @@ class ExperimentItemProcessorTest {
             verify(traceService).create(any(Trace.class));
             verify(spanService).create(any(Span.class));
             verify(experimentItemService).create(any());
+        }
+
+        @Test
+        void processCreatesTraceWithErrorInfoWhenRenderingFails() {
+            var template = "Hello {{%s}}".formatted(RandomStringUtils.secure().nextAlphabetic(8));
+            var prompt = buildPrompt("gpt-4", "user", template);
+            var datasetItem = buildDatasetItem(UUID.randomUUID(), Map.of());
+            var renderFailure = new IllegalArgumentException("Rendered template exceeds max characters '10'");
+
+            stubPersistenceMocks();
+            doThrow(renderFailure).when(mustacheParser).render(any(), any(), any());
+
+            processor.process(buildMessage(prompt, datasetItem, UUID.randomUUID(), UUID.randomUUID(), null,
+                    PROJECT_NAME, WORKSPACE_ID, USER_NAME)).block();
+
+            var captor = ArgumentCaptor.forClass(Trace.class);
+            verify(traceService).create(captor.capture());
+            var expectedErrorInfo = ErrorInfo.builder()
+                    .exceptionType("IllegalArgumentException")
+                    .message(renderFailure.getMessage())
+                    .traceback(renderFailure.getMessage())
+                    .build();
+            var expectedInput = JsonUtils.createObjectNode();
+            expectedInput.set("messages", JsonUtils.createArrayNode()
+                    .add(JsonUtils.createObjectNode().put("role", "user").put("content", template)));
+            assertThat(captor.getValue().errorInfo()).isEqualTo(expectedErrorInfo);
+            assertThat(captor.getValue().input()).isEqualTo(expectedInput);
+            verify(experimentItemService).create(any());
+            verify(chatCompletionService, never()).create(any(ChatCompletionRequest.class), any());
         }
 
         @Test

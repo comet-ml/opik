@@ -810,7 +810,7 @@ def test_parser__logprob_path_boolean_score_with_digit_alternatives__raises():
         )
 
 
-def _off_scale_reply(*score_tokens):
+def _score_reply(*score_tokens):
     """Content and token stream of a reply whose score spans the given tokens,
     each a list of (token, logprob) candidates, the written one first."""
     entries = [
@@ -836,17 +836,17 @@ def _off_scale_reply(*score_tokens):
 # The weighting drops candidates above 10, so without the check on the text
 # score each reply gets the score in its comment, from the candidates left over.
 _OFF_SCALE_REPLIES = [
-    pytest.param(*_off_scale_reply([("11", -0.1), ("1", -2.3)]), id="11"),  # 0.1
+    pytest.param(*_score_reply([("11", -0.1), ("1", -2.3)]), id="11"),  # 0.1
     pytest.param(
-        *_off_scale_reply([("85", -0.1), ("8", -2.8), ("9", -3.2)]), id="85"
+        *_score_reply([("85", -0.1), ("8", -2.8), ("9", -3.2)]), id="85"
     ),  # 0.84
     pytest.param(
-        *_off_scale_reply([("8", -0.1), ("1", -2.3)], [("5", -0.1), ("0", -2.3)]),
+        *_score_reply([("8", -0.1), ("1", -2.3)], [("5", -0.1), ("0", -2.3)]),
         id="85-in-two-tokens",
     ),  # 1.0, from "1" + "0"
-    pytest.param(*_off_scale_reply([("100", -0.1), ("10", -2.2)]), id="100"),  # 1.0
+    pytest.param(*_score_reply([("100", -0.1), ("10", -2.2)]), id="100"),  # 1.0
     pytest.param(
-        *_off_scale_reply([("1", -0.01)], [("0", -0.01)], [("0", -0.01)]),
+        *_score_reply([("1", -0.01)], [("0", -0.01)], [("0", -0.01)]),
         id="100-in-three-tokens",
     ),  # 0.1, from the first digit alone
 ]
@@ -880,3 +880,101 @@ async def test_geval__score_off_the_scale__raises_async(
 
     with pytest.raises(expected_error, match=logging_messages.GEVAL_SCORE_CALC_FAILED):
         await metric.ascore("any input")
+
+
+# Every candidate below is 10, so the weighted mean is 10 and the score 1.0.
+# Dividing the weighted sum by the probability mass rounds either way: a hair
+# below 1.0 is harmless, but a hair above (about 1 logprob in 100 in these
+# sweeps) failed the [0, 1] check and the whole metric with it.
+_LOGPROB_SWEEP = [-index / 1000 for index in range(1, 501)]
+
+_ALL_MASS_ON_TEN = [
+    pytest.param(lambda lp: _score_reply([("10", lp)]), id="10"),
+    pytest.param(
+        lambda lp: _score_reply([("1", lp)], [("0", lp)]),
+        id="10-in-two-tokens",
+    ),
+    pytest.param(
+        lambda lp: _score_reply([("10", lp), (" 10", lp - 1.0)]),
+        id="10-twice-in-the-candidates",
+    ),
+]
+
+
+def _is_rounded_perfect_score(value):
+    return value <= 1.0 and value == pytest.approx(1.0, abs=1e-15)
+
+
+def _bad_scores(score_for, logprobs):
+    """Run every logprob and return each one that fails, with the error or value."""
+    bad = {}
+    for lp in logprobs:
+        try:
+            value = score_for(lp)
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
+    return bad
+
+
+@pytest.mark.parametrize("reply_for", _ALL_MASS_ON_TEN)
+def test_parser__all_logprob_mass_on_ten__scores_one(reply_for):
+    def score_for(lp):
+        return parser.parse_litellm_model_output(
+            _response(*reply_for(lp)), name="g_eval", log_probs_supported=True
+        ).value
+
+    assert _bad_scores(score_for, _LOGPROB_SWEEP) == {}
+
+
+def test_geval__all_logprob_mass_on_ten__scores_one(monkeypatch):
+    def score_for(lp):
+        content, entries = _score_reply([("10", lp)])
+        metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        return metric.score("any input").value
+
+    assert _bad_scores(score_for, _LOGPROB_SWEEP[:100]) == {}
+
+
+@pytest.mark.asyncio
+async def test_geval__all_logprob_mass_on_ten__scores_one_async(monkeypatch):
+    bad = {}
+    for lp in _LOGPROB_SWEEP[:100]:
+        content, entries = _score_reply([("10", lp)])
+        metric, _ = _geval_on_stubbed_provider(monkeypatch, content, entries)
+        try:
+            value = (await metric.ascore("any input")).value
+        except Exception as error:  # noqa: BLE001 - reported per logprob below
+            bad[lp] = repr(error)
+            continue
+        if not _is_rounded_perfect_score(value):
+            bad[lp] = value
+
+    assert bad == {}
+
+
+def test_parser__weighted_score_above_ten__raises(monkeypatch):
+    # Only rounding is let through: a weighted mean that is really above 10 is
+    # still rejected. No reply can produce one, since off-scale tokens are
+    # rejected before weighting, so the weighted sums are stubbed to reach
+    # this branch.
+    monkeypatch.setattr(
+        parser, "_weighted_score_sums", lambda entries, indices: (1.0, 10.5, "10")
+    )
+    content, entries = _score_reply([("10", -0.01)])
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )
+
+
+def test_parser__nan_logprob__raises():
+    content, entries = _score_reply([("10", float("nan"))])
+
+    with pytest.raises(exceptions.MetricComputationError):
+        parser.parse_litellm_model_output(
+            _response(content, entries), name="g_eval", log_probs_supported=True
+        )

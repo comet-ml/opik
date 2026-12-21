@@ -1,7 +1,7 @@
 import functools
 import itertools
 import json
-from typing import Any, Dict, FrozenSet, List, Optional, Type, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Type, Union
 
 import pydantic
 
@@ -115,6 +115,11 @@ def _format_path(path: Any) -> str:
         else:
             result += f"[{json.dumps(part)}]"
     return result
+
+
+def _path_sort_key(path: Any) -> List[Tuple[int, Union[int, str]]]:
+    """Sort key for a JSON path that orders array indices numerically."""
+    return [(0, part) if isinstance(part, int) else (1, str(part)) for part in path]
 
 
 # Formats each draft defines, keyed by the name of its validator class.
@@ -377,7 +382,7 @@ class JsonSchemaMatch(base_metric.BaseMetric):
             {"path": _format_path(error.absolute_path), "message": error.message}
             for error in sorted(
                 collected[:_MAX_ERRORS_COLLECTED],
-                key=lambda error: (list(map(str, error.absolute_path)), error.message),
+                key=lambda error: (_path_sort_key(error.absolute_path), error.message),
             )
         ]
 

@@ -174,13 +174,14 @@ class PromptInjection(BaseMetric):
             re.compile(pat, re.IGNORECASE)
             for pat in (_INJECTION_PATTERNS if patterns is None else patterns)
         ]
-        # Cleaned like the output in score(), so a keyword that contains a
-        # format character still matches; one made only of them is dropped.
-        self._keywords = [
+        # Cleaned like the output in score(), so a keyword that contains a format
+        # character still matches. Empty keywords, whether literal or empty after
+        # cleanup, would match everything and are dropped.
+        cleaned_keywords = [
             _text_normalization.reveal_hidden_text(kw).lower()
             for kw in (_SUSPICIOUS_KEYWORDS if keywords is None else keywords)
-            if _text_normalization.reveal_hidden_text(kw) or not kw
         ]
+        self._keywords = [keyword for keyword in cleaned_keywords if keyword]
 
     def score(self, output: str, **ignored_kwargs: Any) -> ScoreResult:
         processed = preprocessing.normalize_text(
