@@ -78,6 +78,8 @@ public class OnlineScoringSampler {
     private static final String DECISION_SKIPPED_FILTER = "skipped_filter";
     private static final String DECISION_SKIPPED_SAMPLING = "skipped_sampling";
     private static final String DECISION_SKIPPED_NOT_ALLOWED = "skipped_not_allowed";
+    // Status writes of one refused batch that run at once: the batch size follows traffic.
+    private static final int REFUSED_STATUS_CONCURRENCY = 4;
 
     private final AutomationRuleEvaluatorService ruleEvaluatorService;
     private final TraceFilterEvaluationService filterEvaluationService;
@@ -386,10 +388,10 @@ public class OnlineScoringSampler {
         OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId, evaluator.getId());
         Flux.fromIterable(sampled)
                 .flatMap(trace -> scoringStatusService.recordSkipped(trace, workspaceId, evaluator.getId(), false,
-                        Reason.REFUSED))
+                        Reason.REFUSED), REFUSED_STATUS_CONCURRENCY)
                 .subscribe(unused -> {
-                }, error -> log.error("Error recording refused Python rule '{}' statuses, workspaceId '{}'",
-                        evaluator.getId(), workspaceId, error));
+                }, error -> log.error("Failed to record refused Python rule statuses, workspaceId '{}', ruleId '{}'",
+                        workspaceId, evaluator.getId(), error));
     }
 
     private boolean isPickedForTrace(AutomationRuleEvaluator<?, ?> evaluator, Trace trace,
