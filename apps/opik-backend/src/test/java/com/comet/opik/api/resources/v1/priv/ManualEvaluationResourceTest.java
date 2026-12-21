@@ -133,9 +133,8 @@ class ManualEvaluationResourceTest {
                                 new CustomConfig("pythonEvaluator.url",
                                         wireMock.runtimeInfo().getHttpBaseUrl() + "/pythonBackendMock"),
                                 new CustomConfig("serviceToggles.pythonEvaluatorEnabled", "true"),
-                                new CustomConfig("serviceToggles.traceThreadPythonEvaluatorEnabled", "true"),
-                                new CustomConfig("serviceToggles.spanLlmAsJudgeEnabled", "true"),
-                                new CustomConfig("serviceToggles.spanUserDefinedMetricPythonEnabled", "true")))
+                                new CustomConfig("serviceToggles.pythonEvaluatorUsers", USER),
+                                new CustomConfig("serviceToggles.spanLlmAsJudgeEnabled", "true")))
                         .build());
     }
 

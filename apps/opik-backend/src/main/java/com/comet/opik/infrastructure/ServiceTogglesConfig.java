@@ -1,8 +1,11 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.utils.CommaSeparatedSetDeserializer;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -14,19 +17,35 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.With;
 
+import java.util.Set;
+
 @Data
 @NoArgsConstructor
 // Only for @With; kept from Jackson so config.yml keeps binding through the no-args constructor and its defaults.
 @AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonCreator(mode = JsonCreator.Mode.DISABLED))
 public class ServiceTogglesConfig {
 
+    // The toggles endpoint returns isPythonEvaluatorAllowed for the caller here, so check that method, not this field.
     @Valid @JsonProperty
+    @With
     @NotNull boolean pythonEvaluatorEnabled;
-    @JsonProperty
+    // Comet user names allowed Python evaluators; empty means nobody. Not sent to the frontend, which reads
+    // pythonEvaluatorEnabled for its own user. Check isPythonEvaluatorAllowed instead.
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    @Schema(hidden = true)
+    @NotNull Set<String> pythonEvaluatorUsers;
+    // Set per request by the toggles endpoint, never from config: the caller's isPythonEvaluatorAllowed, since one check
+    // covers trace, thread and span Python evaluators. Kept as fields because the frontend reads them.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
     @NotNull boolean traceThreadPythonEvaluatorEnabled;
     @JsonProperty
     @NotNull boolean spanLlmAsJudgeEnabled;
-    @JsonProperty
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
     @NotNull boolean spanUserDefinedMetricPythonEnabled;
     @JsonProperty
     @NotNull boolean guardrailsEnabled;
@@ -113,6 +132,16 @@ public class ServiceTogglesConfig {
     @With
     @Getter(AccessLevel.NONE)
     boolean topicsEnabled;
+
+    /**
+     * The one check for every Python evaluator, trace, thread and span alike: they are on, and the user is in
+     * {@link #pythonEvaluatorUsers}. Creating or editing a rule checks the caller; running one checks the user who
+     * last saved it. A null user, such as a message queued before that user was recorded, is never allowed.
+     */
+    @JsonIgnore
+    public boolean isPythonEvaluatorAllowed(String userName) {
+        return pythonEvaluatorEnabled && userName != null && pythonEvaluatorUsers.contains(userName);
+    }
 
     @JsonIgnore
     public boolean isAgentInsightsActive() {

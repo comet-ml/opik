@@ -63,7 +63,7 @@ public class OnlineScoringSpanUserDefinedMetricPythonScorer
 
     @Override
     public void start() {
-        if (serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
+        if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
             super.start();
         } else {
             log.warn("Online Scoring Span Python evaluator consumer won't start as it is disabled.");
@@ -80,6 +80,11 @@ public class OnlineScoringSpanUserDefinedMetricPythonScorer
                 UserLog.WORKSPACE_ID, message.workspaceId(),
                 UserLog.SPAN_ID, span.id().toString(),
                 UserLog.RULE_ID, message.ruleId().toString());
+
+        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())) {
+            OnlineScoringEngine.logPythonEvaluatorNotAllowed(userFacingLogger, log, mdc, message.ruleId());
+            return Mono.empty();
+        }
 
         return Mono.fromCallable(() -> prepareData(message, mdc))
                 .flatMap(data -> data.isEmpty()

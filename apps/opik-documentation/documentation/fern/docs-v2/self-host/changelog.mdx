@@ -25,6 +25,23 @@ This page only lists breaking and critical changes that affect self-hosted Opik 
 
 ## Next release
 
+### Backward Incompatible Change
+
+Python online evaluation rules are now off unless the user is listed in the new backend setting
+`TOGGLE_PYTHON_EVALUATOR_USERS` (comma-separated Comet user names). It is empty by default, so
+after the upgrade nobody can create or edit a Python rule, the UI hides the option, and existing Python rules stop
+running: a rule runs only while the user who last saved it is listed, so a listed user saving it again lets it run.
+LLM-as-judge rules are unaffected.
+
+To keep Python rules, list the users who need them under `component.backend.env` in the Helm chart, or export the
+variable before starting Docker Compose. Without authentication, which open-source Opik runs by default, every request
+is the user `admin`, so list `admin`: for example `TOGGLE_PYTHON_EVALUATOR_USERS=admin ./opik.sh`.
+
+`TOGGLE_PYTHON_EVALUATOR_ENABLED` now covers trace, thread and span rules alike, and
+`TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED` and `TOGGLE_SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED` are no longer read:
+if you turned off only thread or span rules with them, turning on Python rules for a user turns those scopes on too.
+See [Kubernetes](/self-host/kubernetes) for details.
+
 ### New MCP server
 
 Opik can now serve its [MCP server](/self-host/configure/mcp-server) at `<your Opik URL>/api/v1/mcp`. Like the rest of open-source Opik, it has no sign-in.
