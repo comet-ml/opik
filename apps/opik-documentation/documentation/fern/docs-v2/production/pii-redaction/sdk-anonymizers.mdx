@@ -28,12 +28,12 @@ To compare SDK anonymizers with the other ways to protect personal data, see [PI
 
 <Warning>
   The SDK uploads large base64 values in `input`, `output`, and `metadata` (for example, images and PDFs) as
-  attachments. Anonymizers run before this upload, so a value that an anonymizer removes or replaces is not uploaded.
+  attachments. Anonymizers do not look inside these files, so they cannot find personal data there. To keep such files
+  out of Opik, write a [custom anonymizer](#custom-anonymizers) that removes the whole field. The SDK does not upload a
+  file from a field that an anonymizer removed.
+  An anonymizer can receive the base64 text of the value or a short reference, such as
+  `[input-attachment-abcdefghijkl.pdf]`, so select the field by its name, not by its content.
   An anonymizer only covers attachments extracted after you register it, so register anonymizers before you log data.
-  Regex rules only see the base64 text, not the decoded file, so they cannot find personal data inside the file. To
-  keep such files out of Opik, write a [custom anonymizer](#custom-anonymizers) that removes them from the field.
-  Because regex rules also run on this base64 text, keep them specific, as described in
-  [Keep anonymizers fast](#keep-anonymizers-fast).
 </Warning>
 
 ## Rules-based anonymizers
