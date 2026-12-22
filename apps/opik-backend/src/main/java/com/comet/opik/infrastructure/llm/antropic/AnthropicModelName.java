@@ -38,7 +38,9 @@ public enum AnthropicModelName implements StructuredOutputSupported {
     CLAUDE_SONNET_4_5_20250929("claude-sonnet-4-5-20250929"),
     CLAUDE_SONNET_4_6("claude-sonnet-4-6"),
     CLAUDE_SONNET_5("claude-sonnet-5"),
-    CLAUDE_SONNET_5_5("claude-sonnet-5-5");
+    CLAUDE_SONNET_5_5("claude-sonnet-5-5"),
+    CLAUDE_OPUS_5_6("claude-opus-5-6"),
+    CLAUDE_SONNET_5_6("claude-sonnet-5-6");
 
     private final String value;
 

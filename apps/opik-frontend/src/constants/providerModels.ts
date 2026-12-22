@@ -139,6 +139,14 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
 
   [PROVIDER_TYPE.ANTHROPIC]: [
     {
+      value: PROVIDER_MODEL_TYPE.CLAUDE_OPUS_5_6,
+      label: "Claude Opus 5.6",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.CLAUDE_SONNET_5_6,
+      label: "Claude Sonnet 5.6",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.CLAUDE_OPUS_5_5,
       label: "Claude Opus 5.5",
     },
@@ -314,6 +322,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "anthropic/claude-opus-5.5",
     },
     {
+      value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_6,
+      label: "anthropic/claude-opus-5.6",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_4_5,
       label: "anthropic/claude-sonnet-4.5",
     },
@@ -328,6 +340,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_5,
       label: "anthropic/claude-sonnet-5.5",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_6,
+      label: "anthropic/claude-sonnet-5.6",
     },
     {
       value: PROVIDER_MODEL_TYPE.BAIDU_ERNIE_5_5_FLASH_PREVIEW,
@@ -827,6 +843,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "moonshotai/kimi-k3.1-pro",
     },
     {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K3_1_PRO_TEE,
+      label: "moonshotai/kimi-k3.1-pro:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K3_TEE,
       label: "moonshotai/kimi-k3:tee",
     },
@@ -1074,6 +1094,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_6_2_ASTRA_PRO,
       label: "openai/gpt-6.2-astra-pro",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.OPENAI_GPT_6_2_CYBER,
+      label: "openai/gpt-6.2-cyber",
     },
     {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_6_2_SOL,
@@ -1424,6 +1448,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "stepfun/step-5",
     },
     {
+      value: PROVIDER_MODEL_TYPE.SUBQUADRATIC_SUBQ_SAVANT_1_5,
+      label: "subquadratic/subq-savant-1.5",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.TENCENT_HY_MT2_1_8B,
       label: "tencent/hy-mt2-1.8b",
     },
@@ -1470,6 +1498,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_2_SMALL,
       label: "thinkingmachines/inkling-2-small",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_2_SMALL_TEE,
+      label: "thinkingmachines/inkling-2-small:tee",
     },
     {
       value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_SMALL,
@@ -1604,6 +1636,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "z-ai/glm-5.3:free",
     },
     {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_TEE,
+      label: "z-ai/glm-5.3:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_4,
       label: "z-ai/glm-5.4",
     },
@@ -1676,6 +1712,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "~moonshotai/kimi-pro-latest",
     },
     {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_PRO_LATEST_TEE,
+      label: "~moonshotai/kimi-pro-latest:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_ASTRA_LATEST,
       label: "~openai/gpt-astra-latest",
     },
@@ -1722,6 +1762,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_LATEST_FREE,
       label: "~z-ai/glm-latest:free",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_LATEST_TEE,
+      label: "~z-ai/glm-latest:tee",
     },
   ],
 
