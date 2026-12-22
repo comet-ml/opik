@@ -516,3 +516,18 @@ def test_anonymize_message_in_place__anonymizer_registered_twice__second_registr
 
     assert fresh.input == {"note": "noteaa"}
     assert late.input == fresh.input
+
+
+def test_get_anonymizers__returned_list_changed__registered_anonymizers_unchanged():
+    message = _update_span_message(error_info=None, input={"note": "note"})
+
+    opik.hooks.add_anonymizer(_TagAnonymizer("a"))
+    try:
+        encoder_helpers.anonymize_message_in_place(message)
+        opik.hooks.get_anonymizers().clear()
+        opik.hooks.add_anonymizer(_TagAnonymizer("b"))
+        encoder_helpers.anonymize_message_in_place(message)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert message.input == {"note": "noteab"}

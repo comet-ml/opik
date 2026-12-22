@@ -35,7 +35,9 @@ def has_anonymizers() -> bool:
 
 def get_anonymizers() -> List[anonymizer.Anonymizer]:
     """Get a list of all registered anonymizers."""
-    return _anonymizers
+    # a copy: changing the registry goes through add_anonymizer and clear_anonymizers
+    with _lock:
+        return list(_anonymizers)
 
 
 def apply_anonymizers(
