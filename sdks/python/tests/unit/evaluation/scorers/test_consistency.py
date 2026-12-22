@@ -1,3 +1,4 @@
+import itertools
 import logging
 import math
 import statistics
@@ -207,3 +208,122 @@ def test_flakiness__boolean_scores__counted_like_the_run_summary():
 def test_flakiness__invalid_arguments__raise_value_error(kwargs):
     with pytest.raises(ValueError):
         consistency.flakiness(**kwargs)
+
+
+def _pass_rates(scores, k):
+    by_name = _scores_by_name(scores)
+    return (
+        by_name[f"equals_metric_pass_at_{k}"].value,
+        by_name[f"equals_metric_pass_hat_{k}"].value,
+    )
+
+
+@pytest.mark.parametrize(
+    "values, k, pass_at_k, pass_hat_k",
+    [
+        ([1, 1, 1], 3, 1.0, 1.0),
+        ([0, 0, 0], 3, 0.0, 0.0),
+        ([1, 0, 1], 3, 1.0, 0.0),
+        # Of the 3 pairs of trials, all have a pass and 1 has two.
+        ([1, 0, 1], 2, 1.0, 1 / 3),
+        # Of the 6 pairs of trials, 3 have a pass and none has two.
+        ([0, 0, 1, 0], 2, 0.5, 0.0),
+        ([1, 0, 1, 0], 1, 0.5, 0.5),
+    ],
+)
+def test_pass_rate__one_item__share_of_the_groups_of_k_trials(
+    values, k, pass_at_k, pass_hat_k
+):
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=k)
+
+    rates = _pass_rates(scorer(_trials({"a": values})), k)
+
+    assert rates == (pytest.approx(pass_at_k), pytest.approx(pass_hat_k))
+
+
+@pytest.mark.parametrize("k", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("passes", [0, 1, 2, 3, 4, 5])
+def test_pass_rate__any_k__same_as_listing_every_group_of_trials(passes, k):
+    values = [1] * passes + [0] * (5 - passes)
+    groups = list(itertools.combinations(values, k))
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=k)
+
+    rates = _pass_rates(scorer(_trials({"a": values})), k)
+
+    assert rates == (
+        pytest.approx(sum(any(group) for group in groups) / len(groups)),
+        pytest.approx(sum(all(group) for group in groups) / len(groups)),
+    )
+
+
+def test_pass_rate__several_items__averaged_with_each_item_counting_once():
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=2)
+
+    scores = scorer(_trials({"a": [1, 1, 1, 1], "b": [0, 0], "c": [1, 0]}))
+
+    assert _pass_rates(scores, 2) == (pytest.approx(2 / 3), pytest.approx(1 / 3))
+    assert all(
+        score.metadata == {"items": 3, "skipped_items": 0, "k": 2, "threshold": 0.5}
+        for score in scores
+    )
+
+
+def test_pass_rate__value_equal_to_threshold__counts_as_a_pass():
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=2, threshold=0.7)
+
+    scores = scorer(_trials({"a": [0.7, 0.9], "b": [0.69, 0.9]}))
+
+    assert _pass_rates(scores, 2) == (1.0, 0.5)
+
+
+def test_pass_rate__items_with_fewer_than_k_usable_trials__skipped():
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=2)
+    results = _trials({"a": [1, 1], "b": [0]}) + [
+        _trial("c", 1, 0.0),
+        _trial("c", 2, 0.0, scoring_failed=True),
+        _trial("c", 3, float("nan")),
+    ]
+
+    scores = scorer(results)
+
+    assert _pass_rates(scores, 2) == (1.0, 1.0)
+    assert scores[0].metadata["items"] == 1
+    assert scores[0].metadata["skipped_items"] == 2
+
+
+def test_pass_rate__no_item_with_k_trials__both_scores_failed_and_warned(caplog):
+    scorer = consistency.pass_rate(metric_name="equals_metric", k=3)
+
+    with caplog.at_level(logging.WARNING, logger=consistency.__name__):
+        scores = scorer(_trials({"a": [1, 1], "b": [0, 1]}))
+
+    assert [score.scoring_failed for score in scores] == [True, True]
+    assert "trial_count of 3 or more" in scores[0].reason
+    assert scores[0].reason in caplog.text
+    assert scores[0].metadata["skipped_items"] == 2
+
+
+def test_pass_rate__metric_name_not_found__reason_names_the_scores_found():
+    scorer = consistency.pass_rate(metric_name="equals", k=2)
+
+    scores = scorer(_trials({"a": [1, 1]}))
+
+    assert [score.scoring_failed for score in scores] == [True, True]
+    assert "No score named 'equals' was found" in scores[0].reason
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"metric_name": "", "k": 2},
+        {"metric_name": "equals_metric", "k": 2, "threshold": float("nan")},
+        {"metric_name": "equals_metric", "k": 0},
+        {"metric_name": "equals_metric", "k": -1},
+        {"metric_name": "equals_metric", "k": True},
+        {"metric_name": "equals_metric", "k": 2.0},
+        {"metric_name": "equals_metric", "k": "2"},
+    ],
+)
+def test_pass_rate__invalid_arguments__raise_value_error(kwargs):
+    with pytest.raises(ValueError):
+        consistency.pass_rate(**kwargs)

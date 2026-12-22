@@ -105,3 +105,83 @@ def flakiness(
         ]
 
     return score
+
+
+def pass_rate(
+    *, metric_name: str, k: int, threshold: float = 0.5
+) -> "types.ExperimentScoreFunction":
+    """Experiment-level chance of passing in ``k`` trials, for
+    ``evaluate(experiment_scoring_functions=..., trial_count=N)``, N >= ``k``.
+
+    Returns two scores, both averaged over dataset items.
+    ``<metric_name>_pass_at_<k>`` (pass@k) is the chance that at least one of
+    ``k`` trials passes, ``<metric_name>_pass_hat_<k>`` (pass^k) that all of
+    them do, a value at or above ``threshold`` being a pass. For one item, each
+    is the share of all groups of ``k`` of its trials for which that holds.
+    Failed and non-finite scores are left out, and so are items with fewer than
+    ``k`` usable trials; with no item left, both scores are failed. A trial
+    whose metric returned several scores under the name counts once, with their
+    mean.
+    """
+    _validate(metric_name, threshold)
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise ValueError(f"k must be an integer of 1 or more, got {k!r}")
+    at_name = f"{metric_name}_pass_at_{k}"
+    hat_name = f"{metric_name}_pass_hat_{k}"
+
+    def score(
+        test_results: List["test_result.TestResult"],
+    ) -> List[score_result.ScoreResult]:
+        item_values = _item_scores.values_by_item(test_results, metric_name)
+        compared = [values for values in item_values.values() if len(values) >= k]
+        metadata = {
+            "items": len(compared),
+            "skipped_items": len(item_values) - len(compared),
+            "k": k,
+            "threshold": threshold,
+        }
+
+        if not compared:
+            reason = _item_scores.missing_score_reason(test_results, metric_name) or (
+                f"No dataset item has {k} or more usable {metric_name!r} scores. "
+                f"Run the evaluation with trial_count of {k} or more; failed and "
+                f"non-finite scores don't count."
+            )
+            LOGGER.warning("Pass rate scores for %r failed: %s", metric_name, reason)
+            return [
+                score_result.ScoreResult(
+                    name=name,
+                    value=0.0,
+                    reason=reason,
+                    metadata=metadata,
+                    scoring_failed=True,
+                )
+                for name in (at_name, hat_name)
+            ]
+
+        any_pass = []
+        all_pass = []
+        for values in compared:
+            passes = sum(1 for value in values if value >= threshold)
+            groups = math.comb(len(values), k)
+            any_pass.append(1 - math.comb(len(values) - passes, k) / groups)
+            all_pass.append(math.comb(passes, k) / groups)
+
+        return [
+            score_result.ScoreResult(
+                name=at_name,
+                value=statistics.fmean(any_pass),
+                reason=f"Chance that at least one of {k} trials passes, "
+                f"averaged over {len(compared)} items",
+                metadata=metadata,
+            ),
+            score_result.ScoreResult(
+                name=hat_name,
+                value=statistics.fmean(all_pass),
+                reason=f"Chance that all of {k} trials pass, "
+                f"averaged over {len(compared)} items",
+                metadata=metadata,
+            ),
+        ]
+
+    return score

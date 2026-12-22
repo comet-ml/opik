@@ -2572,6 +2572,62 @@ def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_t
     }
 
 
+def test_evaluate__pass_rate_scorer__both_scores_logged_to_the_experiment(
+    fake_backend,
+):
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="stable-item", input={"message": "say hello"}, reference="hello"
+            ),
+            dataset_item.DatasetItem(
+                id="flaky-item", input={"message": "say bye"}, reference="bye"
+            ),
+        ]
+    )
+    flaky_answers = itertools.cycle(["bye", "not bye"])
+
+    def say_task(dataset_item: Dict[str, Any]):
+        if dataset_item["input"]["message"] == "say hello":
+            return {"output": "hello"}
+        return {"output": next(flaky_answers)}
+
+    mock_rest_client = mock.Mock()
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="the-experiment-name",
+        dataset_name="the-dataset-name",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+    mock_create_experiment = mock.Mock(return_value=real_experiment)
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        evaluation.evaluate(
+            dataset=mock_dataset,
+            task=say_task,
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            trial_count=3,
+            experiment_scoring_functions=[
+                scorers.consistency.pass_rate(metric_name="equals_metric", k=2)
+            ],
+        )
+
+    update_experiment = mock_rest_client.experiments.update_experiment
+    logged = update_experiment.call_args.kwargs["experiment_scores"]
+    # The flaky item scores 1, 0, 1: every pair of trials has a pass, 1 of 3 has two.
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_pass_at_2": 1.0,
+        "equals_metric_pass_hat_2": pytest.approx((1 + 1 / 3) / 2),
+    }
+
+
 def test_evaluate__versus_baseline_scorer__compares_with_the_earlier_run(
     fake_backend,
 ):

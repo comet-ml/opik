@@ -775,6 +775,41 @@ for score in evaluation.experiment_scores:
 
 For a full walkthrough, from finding the items that flip to comparing two versions of an app, see the [measure reliability across repeated runs cookbook](/evaluation/evaluate_reliability_across_trials).
 
+#### Measuring pass@k and pass^k
+
+An average score doesn't show whether you can rely on an app. If an agent passes 90% of single runs, and the runs are independent, it gets 5 out of 5 right only about 59% of the time. The built-in `pass_rate` experiment score function measures this from repeated trials:
+
+<CodeBlocks>
+```python title="Python" language="python" wordWrap
+from opik.evaluation import evaluate
+from opik.evaluation.metrics import Equals
+from opik.evaluation.scorers import consistency
+
+evaluation = evaluate(
+    dataset=dataset,
+    task=evaluation_task,
+    scoring_metrics=[Equals()],
+    trial_count=5,  # run every dataset item 5 times
+    experiment_scoring_functions=[
+        consistency.pass_rate(metric_name="equals_metric", k=3, threshold=0.5)
+    ],
+    experiment_name="My experiment"
+)
+```
+
+</CodeBlocks>
+
+`metric_name` and `threshold` work as in `flakiness`, and `k` is the number of trials to look at together. It returns two experiment scores, averaged over the dataset items:
+
+- `<metric_name>_pass_at_<k>` (pass@k): the chance that at least one of `k` trials passes. Use it when your app can retry, or when someone picks the best answer.
+- `<metric_name>_pass_hat_<k>` (pass^k): the chance that all `k` trials pass. Use it when every run has to be right, for example for an agent that acts on its own.
+
+For each item, both are computed over all groups of `k` of its trials, so a `trial_count` larger than `k` gives a better estimate.
+
+<Note>
+`pass_rate` needs `trial_count` of `k` or more. Items with fewer than `k` usable trials are skipped. If no item is left, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment.
+</Note>
+
 #### Comparing with a baseline run
 
 A new prompt or model often scores a little higher or lower than the last one by chance alone. To see whether a change is more than noise, pass the results of an earlier run to the built-in `versus_baseline` experiment score function:
