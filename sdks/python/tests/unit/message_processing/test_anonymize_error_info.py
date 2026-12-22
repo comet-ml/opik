@@ -162,7 +162,7 @@ class _ReturnsDict(anonymizer.Anonymizer):
         )
 
 
-def test_batched_create__anonymizer_returns_non_text__error_text_kept_and_span_not_dropped():
+def test_batched_create__anonymizer_returns_non_text__error_text_replaced_and_span_not_dropped():
     opik.hooks.clear_anonymizers()
     opik.hooks.add_anonymizer(_ReturnsDict())
     message = message_of(messages.CreateSpanMessage, error_info=error_info(), **SPAN)
@@ -174,4 +174,7 @@ def test_batched_create__anonymizer_returns_non_text__error_text_kept_and_span_n
         "span",
     )
 
-    assert written.error_info.message == error_info()["message"]
+    assert written.error_info.message == "[redacted]"
+    assert written.error_info.traceback == "[redacted]"
+    assert written.error_info.exception_type == "AuthError"
+    assert SECRET not in written.model_dump_json()

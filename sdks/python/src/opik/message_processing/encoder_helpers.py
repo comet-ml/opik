@@ -5,6 +5,8 @@ import opik.hooks
 from .. import jsonable_encoder
 from ..anonymizer import anonymizer
 
+NON_TEXT_PLACEHOLDER = "[redacted]"
+
 
 def encode_and_anonymize(
     kwargs_dict: Dict[str, Any],
@@ -111,7 +113,10 @@ def _anonymize_error_info(
                 object_type=object_type,
             )
             # A custom anonymizer may return something else than text, which the
-            # backend would reject and drop the whole span or trace over.
-            if isinstance(masked, str):
-                anonymized[key] = masked
+            # backend would reject and drop the whole span or trace over. Never
+            # fall back to the original text: it may hold the very data that the
+            # anonymizer was meant to remove.
+            anonymized[key] = (
+                masked if isinstance(masked, str) else NON_TEXT_PLACEHOLDER
+            )
     obj["error_info"] = anonymized
