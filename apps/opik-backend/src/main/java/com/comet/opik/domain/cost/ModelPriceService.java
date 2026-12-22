@@ -150,8 +150,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return Offload.blocking(() -> {
             var validation = validate(organizationId, request);
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
-                var result = store.replaceAll(handle, organizationId, validation.rows(), validation.fields(),
-                        request.expectedVersion(), userName);
+                var result = store.replaceAll(handle, organizationId, request.rows(), validation.rows(),
+                        validation.fields(), request.expectedVersion(), userName);
                 return SavedList.builder()
                         .result(withWarnings(result, validation, request))
                         .list(store.load(handle, organizationId))
@@ -186,8 +186,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return Offload.blocking(() -> {
             var validation = validate(organizationId, request);
             return withWarnings(transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
-                    organizationId, validation.rows(), validation.fields(), request.expectedVersion())), validation,
-                    request);
+                    organizationId, request.rows(), validation.rows(), validation.fields(), request.expectedVersion())),
+                    validation, request);
         });
     }
 

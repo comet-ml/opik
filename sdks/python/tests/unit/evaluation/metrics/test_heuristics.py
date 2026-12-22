@@ -569,6 +569,52 @@ def test_corpus_bleu__empty_sequences__raise_metric_error(
     assert str(exc_info.value) == expected_message
 
 
+@pytest.mark.parametrize(
+    "candidate,reference",
+    [
+        ("the cat sat", "the dog ran"),
+        ("the cat sat", "the cat sat on the mat"),
+        ("the cat sat", "the cat sat"),
+    ],
+)
+def test_sentence_bleu__weight_only_on_orders_longer_than_candidate__matches_nltk(
+    candidate, reference
+):
+    # A 3-word candidate has no 4-grams, so the 4-gram-only weight must still
+    # go through NLTK smoothing rather than reduce to the brevity penalty.
+    nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
+    weights = [0.0, 0.0, 0.0, 1.0]
+    metric = SentenceBLEU(weights=weights, track=False)
+
+    result = metric.score(output=candidate, reference=reference)
+
+    expected = nltk_bleu_score.sentence_bleu(
+        [reference.split()],
+        candidate.split(),
+        weights=weights,
+        smoothing_function=nltk_bleu_score.SmoothingFunction().method1,
+    )
+    assert result.value == pytest.approx(expected)
+
+
+def test_corpus_bleu__weight_only_on_orders_longer_than_candidates__matches_nltk():
+    nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
+    weights = [0.0, 0.0, 0.0, 1.0]
+    metric = CorpusBLEU(weights=weights, track=False)
+
+    result = metric.score(
+        output=["the cat sat", "a b"], reference=["the dog ran", "c d"]
+    )
+
+    expected = nltk_bleu_score.corpus_bleu(
+        [[["the", "dog", "ran"]], [["c", "d"]]],
+        [["the", "cat", "sat"], ["a", "b"]],
+        weights=weights,
+        smoothing_function=nltk_bleu_score.SmoothingFunction().method1,
+    )
+    assert result.value == pytest.approx(expected)
+
+
 def test_js_divergence_identical_text():
     metric = JSDivergence(track=False)
     result = metric.score(
@@ -1968,6 +2014,26 @@ def test_tone_empty_forbidden_phrases_disable_the_defaults():
     assert Tone(track=False).score(output=text).metadata["forbidden_hit"] is True
     emptied = Tone(track=False, forbidden_phrases=[]).score(output=text)
     assert emptied.metadata["forbidden_hit"] is False
+
+
+@pytest.mark.parametrize(
+    "forbidden_phrases,expected_value,expected_forbidden_hit",
+    [
+        ([""], 1.0, False),
+        (["", "concise"], 0.0, True),
+        (["", "missing phrase"], 1.0, False),
+        ([" "], 0.0, True),
+    ],
+)
+def test_tone__empty_custom_forbidden_phrases__are_dropped(
+    forbidden_phrases, expected_value, expected_forbidden_hit
+):
+    result = Tone(track=False, forbidden_phrases=forbidden_phrases).score(
+        output="A concise answer."
+    )
+
+    assert result.value == expected_value
+    assert result.metadata["forbidden_hit"] is expected_forbidden_hit
 
 
 def test_tone_none_lexicons_keep_the_defaults():

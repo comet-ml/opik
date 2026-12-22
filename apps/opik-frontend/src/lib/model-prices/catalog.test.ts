@@ -4,6 +4,7 @@ import {
   builtInsOf,
   catalogEntriesOf,
   catalogTypeLabel,
+  copySourceLookup,
   describePricedBy,
   effectivePrices,
   extraFields,
@@ -11,6 +12,7 @@ import {
   findBuiltIn,
   matchingNames,
   organizationListOf,
+  priceFromTypeOf,
   providersOf,
   soleProviderOf,
   sortCatalog,
@@ -152,10 +154,10 @@ const API_ENTRIES = [
 ];
 
 describe("catalogTypeLabel", () => {
-  it("names the four types in plain words, and a type a newer backend adds by its own name", () => {
+  it("names a built-in price Opik and anything the organization saved Custom, and a type a newer backend adds by its own name", () => {
     expect(
       ["default", "override", "custom", "alias"].map(catalogTypeLabel),
-    ).toEqual(["Opik", "Your price", "Your model", "Same as another model"]);
+    ).toEqual(["Opik", "Custom", "Custom", "Custom"]);
     expect(catalogTypeLabel("shared")).toBe("Shared");
   });
 });
@@ -308,6 +310,29 @@ describe("catalogEntriesOf", () => {
     expect(
       catalogEntriesOf([defaultOf("gpt-4o", "azure")])[0],
     ).not.toHaveProperty("pricedBy");
+  });
+
+  it("marks a model Opik bills per second or per character, not one with token prices", () => {
+    const entryOf = (model: string, mode: string, input: string) =>
+      apiEntry({
+        model,
+        provider: "openai",
+        type: "default",
+        mode,
+        built_in: rates({ input_price: input, output_price: input }),
+        prices: rates({ input_price: input, output_price: input }),
+      });
+    const [video, speech, tokenSpeech, chat] = catalogEntriesOf([
+      entryOf("sora-2", "video_generation", "0"),
+      entryOf("tts-1", "audio_speech", "0"),
+      entryOf("gpt-4o-mini-tts", "audio_speech", "0.6"),
+      entryOf("free-chat", "chat", "0"),
+    ]);
+
+    expect(video.billedPer).toBe("second");
+    expect(speech.billedPer).toBe("character");
+    expect(tokenSpeech).not.toHaveProperty("billedPer");
+    expect(chat).not.toHaveProperty("billedPer");
   });
 
   it("gives an alias its own key next to a model of the same name", () => {
@@ -526,6 +551,31 @@ describe("filtering and sorting the catalog", () => {
     ).toEqual(["gpt-4o-mini"]);
   });
 
+  it("lists and filters a default one of the organization's rows prices as that row's type", () => {
+    const priced = catalogEntriesOf([
+      apiEntry({
+        model: "gpt-4o-mini",
+        provider: "openai",
+        type: "override",
+        row: { model: "gpt-4o-mini", provider: "openai", kind: "fixed" },
+      }),
+      {
+        ...defaultOf("gpt-4o-mini-2024-07-18", "openai"),
+        priced_by: { model: "gpt-4o-mini", provider: "openai" },
+      },
+      defaultOf("gpt-4o", "openai"),
+    ]);
+
+    expect(priced[1].pricedByType).toBe("override");
+    expect(priceFromTypeOf(priced[1])).toBe("override");
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Your price")] })),
+    ).toEqual(["gpt-4o-mini", "gpt-4o-mini-2024-07-18"]);
+    expect(
+      models(filterCatalog(priced, { filters: [is("type", "Opik")] })),
+    ).toEqual(["gpt-4o"]);
+  });
+
   it("treats two values of one filter as either, and different filters as both", () => {
     expect(
       models(
@@ -597,6 +647,57 @@ describe("filtering and sorting the catalog", () => {
       "zzz-default",
       "claude-haiku-4-5",
       "aaa-default",
+    ]);
+  });
+
+  it("sorts by the input or output price the table shows, an alias by its target's, with no price last both ways", () => {
+    const entryOf = (
+      model: string,
+      prices: Partial<Record<PriceField, string>>,
+      extra: Partial<CatalogEntry> = {},
+    ): CatalogEntry => ({
+      key: model,
+      model,
+      provider: "openai",
+      type: "default",
+      prices,
+      ...extra,
+    });
+    const priced = [
+      entryOf("mid", { input_price: "2", output_price: "8" }),
+      entryOf("video", { input_price: "9" }, { billedPer: "second" }),
+      entryOf("cheap", { input_price: "0.5", output_price: "1" }),
+      entryOf(
+        "alias",
+        {},
+        {
+          type: "alias",
+          row: {
+            model: "alias",
+            provider: "openai",
+            kind: "alias",
+            alias_of: { model: "cheap" },
+          },
+          aliasPrices: { input_price: "1" },
+        },
+      ),
+      entryOf("free", { input_price: "0", output_price: "0" }),
+      entryOf("unpriced", {}),
+    ];
+
+    expect(
+      models(sortCatalog(priced, "asc", undefined, "input_price")),
+    ).toEqual(["free", "cheap", "alias", "mid", "unpriced", "video"]);
+    expect(
+      models(sortCatalog(priced, "desc", undefined, "input_price")),
+    ).toEqual(["mid", "alias", "cheap", "free", "unpriced", "video"]);
+    expect(models(sortCatalog(priced, "asc", "che", "output_price"))).toEqual([
+      "free",
+      "cheap",
+      "mid",
+      "alias",
+      "unpriced",
+      "video",
     ]);
   });
 
@@ -962,6 +1063,60 @@ describe("saving one model", () => {
     ).toBe("Too many");
   });
 
+  it("names a rate far from its saved one by its field's label and unit", () => {
+    const fields = [
+      {
+        field_key: "video_duration_seconds",
+        label: "Video seconds",
+        category: "video" as const,
+        unit: "second" as const,
+        rate_per: 1,
+        built_in: true,
+      },
+      {
+        field_key: "audio_input_tokens",
+        label: "Audio input tokens",
+        category: "audio" as const,
+        unit: "token" as const,
+        rate_per: 1_000_000,
+        built_in: true,
+      },
+    ];
+    const explain = (message: string) =>
+      describeBatchProblem(
+        {
+          row: 0,
+          field: "custom_rates[0].rate",
+          code: "far_from_saved",
+          message,
+        },
+        [{ model: "sora-2", provider: "openai", kind: "fixed" as const }],
+        fields,
+      );
+
+    expect(
+      explain(
+        "The video_duration_seconds rate changed from 0.25 to 0.0083333333, under a third of the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: Video seconds changed from $0.25 to $0.0083333333 per second, under a third of the saved rate.",
+    );
+    expect(
+      explain(
+        "The audio_input_tokens rate changed from 40 to 1200, over 3 times the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: Audio input tokens changed from $40 to $1,200 per 1M tok, over 3 times the saved rate.",
+    );
+    expect(
+      explain(
+        "The unknown_key rate changed from 1 to 9, over 3 times the saved rate",
+      ),
+    ).toBe(
+      "sora-2 on openai: The unknown_key rate changed from 1 to 9, over 3 times the saved rate",
+    );
+  });
+
   it("keeps the problems of the saved row and of the whole list", () => {
     const problems = [
       { row: 0, field: "input_price", code: "a", message: "first" },
@@ -1188,5 +1343,133 @@ describe("appliedRateLookup", () => {
     ]);
 
     expect(lookup(ALIAS, "web_search_requests")).toBeUndefined();
+  });
+
+  it("finds the rate of an alias's target for a model the alias prices, and none for an alias of it", () => {
+    const pricedByAlias: CatalogEntry = {
+      ...entry("gpt-4o-mini-2024-07-18", "openai"),
+      pricedBy: { model: "gpt-4o-mini", provider: "openai" },
+    };
+    const aliasOfDated = entry("team-mini", "openai", {
+      kind: "alias",
+      alias_of: { model: "gpt-4o-mini-2024-07-18", provider: "openai" },
+    });
+    const lookup = appliedRateLookup([
+      entry("gpt-4o-mini", "openai", {
+        kind: "alias",
+        alias_of: { model: "acme-llm", provider: "vllm" },
+      }),
+      entry("acme-llm", "vllm", { custom_rates: SEARCHES }),
+      pricedByAlias,
+      aliasOfDated,
+    ]);
+
+    expect(lookup(pricedByAlias, "web_search_requests")).toEqual({
+      rate: "10",
+      viaAlias: false,
+    });
+    expect(lookup(aliasOfDated, "web_search_requests")).toBeUndefined();
+  });
+
+  describe("copySourceLookup", () => {
+    const priced = (
+      model: string,
+      provider: string,
+      prices: Partial<Record<PriceField, string>>,
+      row?: Partial<ModelPriceRow>,
+    ): CatalogEntry => ({ ...entry(model, provider, row), prices });
+
+    it("copies the prices and custom rates of the model on the named provider, or on the one provider pricing it", () => {
+      const copyOf = copySourceLookup([
+        ALIAS,
+        priced(
+          "acme-llm",
+          "vllm",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+        priced("gpt-4o", "openai", { input_price: "2.5", output_price: "10" }),
+        priced("gpt-4o", "azure", { input_price: "2.75" }),
+      ]);
+
+      expect(copyOf({ model: "acme-llm", provider: "" }, "")).toEqual({
+        from: "acme-llm|vllm",
+        prices: { input_price: "1" },
+        rates: SEARCHES,
+      });
+      expect(copyOf({ model: "GPT-4o", provider: "OpenAI" }, "")).toEqual({
+        from: "gpt-4o|openai",
+        prices: { input_price: "2.5", output_price: "10" },
+        rates: [],
+      });
+      expect(copyOf({ model: "gpt-4o", provider: "" }, "azure")).toEqual({
+        from: "gpt-4o|azure",
+        prices: { input_price: "2.75" },
+        rates: [],
+      });
+    });
+
+    it("copies an Any provider row for a target on a provider it has no price of its own on", () => {
+      const copyOf = copySourceLookup([
+        priced(
+          "acme-llm",
+          "",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+      ]);
+
+      expect(copyOf({ model: "acme-llm", provider: "vllm" }, "")).toEqual({
+        from: "acme-llm|",
+        prices: { input_price: "1" },
+        rates: SEARCHES,
+      });
+    });
+
+    it("copies the built-in price of a target one of the organization's aliases prices, as the backend follows one alias", () => {
+      const copyOf = copySourceLookup([
+        entry("gpt-4o-mini", "openai", {
+          kind: "alias",
+          alias_of: { model: "acme-llm", provider: "vllm" },
+        }),
+        priced(
+          "acme-llm",
+          "vllm",
+          { input_price: "1" },
+          { custom_rates: SEARCHES },
+        ),
+        {
+          ...priced("gpt-4o-mini-2024-07-18", "openai", { input_price: "1" }),
+          builtIn: {
+            model: "gpt-4o-mini-2024-07-18",
+            provider: "openai",
+            input_price: "0.15",
+            output_price: "0.6",
+          },
+          pricedBy: { model: "gpt-4o-mini", provider: "openai" },
+          pricedByType: "alias",
+        },
+      ]);
+
+      expect(
+        copyOf({ model: "gpt-4o-mini-2024-07-18", provider: "openai" }, ""),
+      ).toEqual({
+        from: "gpt-4o-mini-2024-07-18|openai",
+        prices: { input_price: "0.15", output_price: "0.6" },
+        rates: [],
+      });
+    });
+
+    it("finds nothing for an alias, a name no provider prices alone, or no name", () => {
+      const copyOf = copySourceLookup([
+        ALIAS,
+        priced("gpt-4o", "openai", { input_price: "2.5" }),
+        priced("gpt-4o", "azure", { input_price: "2.75" }),
+      ]);
+
+      expect(copyOf({ model: "team-llm", provider: "" }, "")).toBeUndefined();
+      expect(copyOf({ model: "gpt-4o", provider: "" }, "")).toBeUndefined();
+      expect(copyOf({ model: " ", provider: "openai" }, "")).toBeUndefined();
+    });
   });
 });

@@ -71,7 +71,7 @@ const isCustomInputMessage = (
  * Checks if an object has OpenAI chat completion input format
  * (messages array with role/content objects)
  */
-const hasOpenAIInputFormat = (data: unknown): boolean => {
+export const hasOpenAIInputFormat = (data: unknown): boolean => {
   if (!data || typeof data !== "object") return false;
   const d = data as Record<string, unknown>;
 

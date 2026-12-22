@@ -18,12 +18,12 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * Finds topics that cover the same traces. A topic's centre is the normalised mean of its member vectors. Two topics
- * whose centres have a cosine of at least {@code mergeCosine} are one theme split in two: their prototypes interleave,
- * so each trace goes to whichever happens to be nearer and the split carries no meaning. The smaller one is folded
- * into the larger (more members; a tie keeps the lower index), the pair with the highest cosine first. The folded
- * topic's members count for the one that took it, so a chain of three merges into one. A topic with no member has no
- * centre and is never merged.
+ * Finds topics that may cover the same traces. A topic's centre is the normalised mean of its member vectors. Two
+ * topics whose centres have a cosine of at least {@code mergeCosine} are taken for one theme. This is a heuristic:
+ * topics with different goals can have close centres too. The smaller one is folded into the larger (more members; a
+ * tie keeps the lower index), the pair with the highest cosine first. The folded topic's members count for the one
+ * that took it, so a chain of three merges into one. A topic with no member has no centre and is never merged. A
+ * {@code mergeCosine} above 1, the default, switches all of this off.
  *
  * <p>A merged topic covers what its former topics covered together, so neither former name fits it: {@link #rename}
  * asks one call for a name per merged topic. A merged topic the answer leaves out or names badly keeps its first

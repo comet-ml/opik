@@ -4,11 +4,19 @@ import {
   hasUnitRates,
   priceGroup,
   priceSpan,
+  tokenSliceLineOf,
   visibleLines,
 } from "./costBreakdown";
-import type { CostedSpan } from "./costBreakdown";
+import type { CostLine, CostedSpan } from "./costBreakdown";
 import type { ModelPriceResolution } from "./types";
-import { CUSTOM_RATES, searchLine, videoLine } from "./customRates.fixture";
+import {
+  AUDIO_SPAN_COST,
+  AUDIO_SPAN_USAGE,
+  CUSTOM_RATES,
+  audioSliceLines,
+  searchLine,
+  videoLine,
+} from "./customRates.fixture";
 
 const usage = (searches: number) => ({
   prompt_tokens: 1000,
@@ -151,7 +159,7 @@ describe("hasUnitRates", () => {
     );
   });
 
-  it("is false for a row whose rates only change a token slice's rate inside the token cost", () => {
+  it("is true for a row whose rates only change a token slice's rate, as each span's usage decides its lines", () => {
     const slicesOnly = {
       match: {
         provider: "openai",
@@ -166,7 +174,7 @@ describe("hasUnitRates", () => {
         },
       },
     };
-    expect(hasUnitRates(slicesOnly)).toBe(false);
+    expect(hasUnitRates(slicesOnly)).toBe(true);
     expect(
       hasUnitRates({
         match: {
@@ -223,5 +231,121 @@ describe("priceGroup with custom rates", () => {
     const breakdown = priceGroup(group([span(3)]), resolution(3));
 
     expect(breakdown.units).toEqual([]);
+  });
+});
+
+describe("the organization's own audio and reasoning rates", () => {
+  const AUDIO_ROW = {
+    model: "crqa-audio",
+    provider: "openai",
+    kind: "fixed" as const,
+    input_price: "2.5",
+    output_price: "10",
+    custom_rates: [
+      { field_key: "audio_input_tokens", rate: "40" },
+      { field_key: "audio_output_tokens", rate: "80" },
+      { field_key: "reasoning_tokens", rate: "30" },
+    ],
+  };
+  const audioResolution = (
+    unitLines?: ModelPriceResolution["unit_lines"],
+  ): ModelPriceResolution => ({
+    model: "crqa-audio",
+    provider: "openai",
+    cost: String(AUDIO_SPAN_COST),
+    cost_source: "organization",
+    list_version: 3,
+    match: { provider: "openai", name_form: "exact", row: AUDIO_ROW },
+    lines: [
+      { name: "input", rate_per_million: "2.5", source: "organization" },
+      { name: "output", rate_per_million: "10", source: "organization" },
+      { name: "cache_read", rate_per_million: "0", source: "none" },
+      { name: "cache_write", rate_per_million: "0", source: "none" },
+    ],
+    unit_lines: unitLines,
+  });
+  const audioSpan: CostedSpan = {
+    model: "crqa-audio",
+    provider: "openai",
+    usage: AUDIO_SPAN_USAGE,
+    total_estimated_cost: AUDIO_SPAN_COST,
+    total_estimated_cost_version: "1.1;o3",
+  };
+  const tokensAndCosts = (breakdown: { lines: CostLine[] }) =>
+    visibleLines(breakdown.lines).map((line) => [
+      line.name,
+      line.tokens,
+      line.cost,
+    ]);
+
+  it("takes each slice's tokens out of the input or output line it bills apart from, and adds up", () => {
+    const breakdown = priceSpan(audioSpan, audioResolution(audioSliceLines()));
+
+    expect(tokensAndCosts(breakdown)).toEqual([
+      ["input", 1500, 0.00375],
+      ["output", 500, 0.005],
+    ]);
+    expect(
+      breakdown.units.map((unit) => [unit.fieldKey, unit.amount, unit.cost]),
+    ).toEqual([
+      ["audio_input_tokens", 500, 0.02],
+      ["audio_output_tokens", 200, 0.016],
+      ["reasoning_tokens", 300, 0.009],
+    ]);
+    expect(costsMatch(breakdown.linesTotal, AUDIO_SPAN_COST)).toBe(true);
+    expect(breakdown.addsUp).toBe(true);
+  });
+
+  it("keeps the whole token counts, and doesn't add up, when the backend sends no slice lines", () => {
+    const breakdown = priceSpan(audioSpan, audioResolution(undefined));
+
+    expect(tokensAndCosts(breakdown)).toEqual([
+      ["input", 2000, 0.005],
+      ["output", 1000, 0.01],
+    ]);
+    expect(breakdown.addsUp).toBe(false);
+    expect(breakdown.hints).toEqual(["audio", "reasoning"]);
+  });
+
+  it("takes the slices out of a group's lines with each span's own", () => {
+    const group = groupSpanCosts([audioSpan, { ...audioSpan }]).groups[0];
+    const breakdown = priceGroup(group, audioResolution(audioSliceLines()), [
+      audioResolution(audioSliceLines()),
+      audioResolution(audioSliceLines()),
+    ]);
+
+    expect(tokensAndCosts(breakdown)).toEqual([
+      ["input", 3000, 0.0075],
+      ["output", 1000, 0.01],
+    ]);
+    expect(breakdown.units.map((unit) => unit.amount)).toEqual([
+      1000, 400, 600,
+    ]);
+    expect(costsMatch(breakdown.today, 2 * AUDIO_SPAN_COST)).toBe(true);
+    expect(breakdown.unexplainedSpans).toBe(0);
+  });
+
+  it("tells a slice line from a rate billed on top of the tokens", () => {
+    expect(
+      tokenSliceLineOf({
+        fieldKey: "audio_input_tokens",
+        unit: "token",
+        ratePer: 1_000_000,
+      }),
+    ).toBe("input");
+    expect(
+      tokenSliceLineOf({
+        fieldKey: "reasoning_tokens",
+        unit: "token",
+        ratePer: 1_000_000,
+      }),
+    ).toBe("output");
+    expect(
+      tokenSliceLineOf({
+        fieldKey: "web_search_requests",
+        unit: "request",
+        ratePer: 1000,
+      }),
+    ).toBeUndefined();
   });
 });

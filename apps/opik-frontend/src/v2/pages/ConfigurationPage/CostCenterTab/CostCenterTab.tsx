@@ -21,13 +21,10 @@ import { ChipDefinition, chipOptionsValue } from "@/shared/filter-chips/types";
 import { COLUMN_TYPE } from "@/types/shared";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
-import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import { Button } from "@/ui/button";
 import {
   ANY_PROVIDER_LABEL,
-  CATALOG_TYPES,
   PRICE_FROM_LABELS,
   CatalogEntry,
   NOT_DEFAULT_LABEL,
@@ -35,6 +32,7 @@ import {
   builtInsOf,
   appliedRateLookup,
   catalogEntriesOf,
+  copySourceLookup,
   filterCatalog,
   replaceOne,
   errorsForRow,
@@ -170,6 +168,7 @@ const CostCenterTab: React.FC = () => {
         .map(({ model, provider }) => ({ model, provider })),
     [catalog],
   );
+  const copySourceOf = useMemo(() => copySourceLookup(catalog), [catalog]);
   const namedProviders = useMemo(
     () => providerOptions.filter((name) => name !== ANY_PROVIDER_LABEL),
     [providerOptions],
@@ -206,10 +205,6 @@ const CostCenterTab: React.FC = () => {
         options: [
           { value: "default", label: PRICE_FROM_LABELS.default },
           { value: NOT_DEFAULT_TYPE, label: NOT_DEFAULT_LABEL },
-          ...CATALOG_TYPES.filter((type) => type !== "default").map((type) => ({
-            value: type,
-            label: PRICE_FROM_LABELS[type],
-          })),
         ],
       },
       {
@@ -308,6 +303,7 @@ const CostCenterTab: React.FC = () => {
     },
   );
   const sortDirection = sorting[0]?.desc ? "desc" : "asc";
+  const sortColumn = sorting[0]?.id;
   const changeSorting: OnChangeFn<ColumnSort[]> = (updater) => {
     setSorting(updater);
     setPage(1);
@@ -319,8 +315,9 @@ const CostCenterTab: React.FC = () => {
         filterCatalog(catalog, { search, filters: chips.filters }),
         sortDirection,
         search,
+        sortColumn,
       ),
-    [catalog, search, chips.filters, sortDirection],
+    [catalog, search, chips.filters, sortDirection, sortColumn],
   );
   // DataTable lifts pinned rows only within the page it is given, and shows
   // them in the order they were pinned. Ordering the list the same way puts
@@ -457,11 +454,6 @@ const CostCenterTab: React.FC = () => {
         }
       />
 
-      <ExplainerCallout
-        className="mb-4"
-        {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
-      />
-
       <>
         <div className="mb-4 flex flex-wrap items-start gap-1.5">
           <div className="min-w-0 flex-[1_1_510px]">
@@ -573,6 +565,7 @@ const CostCenterTab: React.FC = () => {
           builtIns={builtIns}
           providers={namedProviders}
           pricedModels={pricedModels}
+          copySourceOf={copySourceOf}
           canEdit={canEdit}
           isPinned={drawerEntry ? isPinned(drawerEntry) : false}
           onTogglePin={drawerEntry ? () => togglePin(drawerEntry) : undefined}

@@ -27,12 +27,11 @@ const spansText = (spans: PricedSpanCounts, count = spans.total) => {
   return spans.total === 1 ? "this span" : "these spans";
 };
 
+// Said only when the prices shown aren't simply today's prices the spans ran at.
 const statusOf = (spans: PricedSpanCounts, showsPricesUsed: boolean) => {
   const subject = upperFirst(spansText(spans));
   if (showsPricesUsed) {
-    return spans.changed
-      ? `${subject} ran at these prices.`
-      : `${subject} ran at today's prices.`;
+    return spans.changed ? `${subject} ran at these prices.` : undefined;
   }
   if (spans.changed) {
     return `These are today's prices. ${subject} ran at different ones.`;
@@ -40,7 +39,7 @@ const statusOf = (spans: PricedSpanCounts, showsPricesUsed: boolean) => {
   if (spans.unrecorded) {
     return `These are today's prices. Opik didn't record the ones ${spansText(spans)} ran at.`;
   }
-  return "These are today's prices.";
+  return undefined;
 };
 
 type PriceDetailsProps = {
@@ -122,7 +121,9 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
             {title}
             <PriceTypeBadge tag={tag} />
           </div>
-          <span className="comet-body-xs text-muted-slate">{status}</span>
+          {status && (
+            <span className="comet-body-xs text-muted-slate">{status}</span>
+          )}
           {notes}
         </CostSection>
         <CostSection>{lineItems}</CostSection>
@@ -134,7 +135,7 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
     <div className="flex flex-col gap-2">
       <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
         <PriceTypeBadge tag={tag} />
-        <span className="text-muted-slate">{status}</span>
+        {status && <span className="text-muted-slate">{status}</span>}
       </div>
       {notes}
       {lineItems}

@@ -22,6 +22,12 @@ public final class GenAIMappingRules {
     public static final String PROVIDER_NAME_ATTR = "gen_ai.provider.name";
     public static final String OPERATION_NAME_ATTR = "gen_ai.operation.name";
 
+    /** The attributes of a {@code gen_ai.evaluation.result} event, which becomes a feedback score. */
+    public static final String EVALUATION_NAME_ATTR = "gen_ai.evaluation.name";
+    public static final String EVALUATION_SCORE_VALUE_ATTR = "gen_ai.evaluation.score.value";
+    public static final String EVALUATION_SCORE_LABEL_ATTR = "gen_ai.evaluation.score.label";
+    public static final String EVALUATION_EXPLANATION_ATTR = "gen_ai.evaluation.explanation";
+
     public static final String TIME_TO_FIRST_CHUNK_ATTR = "gen_ai.response.time_to_first_chunk";
 
     // The well-known gen_ai.operation.name values. Agent, workflow, retrieval and memory operations aren't model calls,
@@ -207,6 +213,19 @@ public final class GenAIMappingRules {
             OpenTelemetryMappingRule.builder()
                     .rule(OPERATION_NAME_ATTR).source(SOURCE).outcome(OpenTelemetryMappingRule.Outcome.METADATA)
                     .build(),
+            // The evaluation attributes also make a feedback score, see OpenTelemetryEventsMapper
+            OpenTelemetryMappingRule.builder()
+                    .rule(EVALUATION_NAME_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(EVALUATION_SCORE_VALUE_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(EVALUATION_SCORE_LABEL_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
+            OpenTelemetryMappingRule.builder()
+                    .rule(EVALUATION_EXPLANATION_ATTR).source(SOURCE)
+                    .outcome(OpenTelemetryMappingRule.Outcome.METADATA).build(),
             OpenTelemetryMappingRule.builder()
                     .rule("gen_ai.conversation.id").source(SOURCE)
                     .outcome(OpenTelemetryMappingRule.Outcome.THREAD_ID).build(),

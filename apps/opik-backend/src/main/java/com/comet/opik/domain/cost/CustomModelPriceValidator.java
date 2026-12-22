@@ -225,6 +225,15 @@ public class CustomModelPriceValidator {
         return List.copyOf(errors);
     }
 
+    /**
+     * The rates of 0 the save would add: refused unless the row they're on already saved that field at 0. Run against
+     * the saved rows, with omitted rates restored; {@code sentRows} are the rows as sent, in the drafts' order.
+     */
+    public List<Problem> checkNewZeroRates(@NonNull List<JsonNode> sentRows, @NonNull List<ModelPriceDraft> drafts,
+            @NonNull List<ModelPriceRow> stored) {
+        return PricedFieldChecks.checkNewZeroRates(sentRows, drafts, ModelPriceDiff.matches(stored, drafts));
+    }
+
     // Catches a slipped digit the built-in check misses when the organization pays far from the built-in price.
     // Drafts are in request order, so a draft's position is its row, but their rates are sorted by key, so a rate is
     // named by its place in the row as sent.
@@ -265,8 +274,8 @@ public class CustomModelPriceValidator {
         if (sentRates == null || !sentRates.isArray()) {
             return List.of();
         }
-        Map<String, BigDecimal> saved = ratesByKey(before);
-        Map<String, BigDecimal> updated = ratesByKey(after);
+        Map<String, BigDecimal> saved = PricedFieldChecks.ratesByKey(before);
+        Map<String, BigDecimal> updated = PricedFieldChecks.ratesByKey(after);
         var warnings = new ArrayList<Problem>();
         for (int i = 0; i < sentRates.size(); i++) {
             String key = PricedFieldChecks.keyOf(sentRates.get(i).path(PricedFieldChecks.FIELD_KEY).asText(""));
@@ -278,10 +287,6 @@ public class CustomModelPriceValidator {
             }
         }
         return warnings;
-    }
-
-    private Map<String, BigDecimal> ratesByKey(CustomModelPrice price) {
-        return price.customRates().stream().collect(Collectors.toMap(CustomRate::fieldKey, CustomRate::rate));
     }
 
     private Optional<Problem> farFromSaved(int index, String field, @Nullable BigDecimal saved,

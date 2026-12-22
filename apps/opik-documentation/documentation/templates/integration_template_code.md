@@ -125,7 +125,13 @@ Documentation reference path: /img/tracing/[integration_name]_integration.png
 
 ## Feedback Scores and Evaluation
 
-Once your [INTEGRATION_NAME] calls are logged with Opik, you can evaluate your LLM application using Opik's evaluation framework:
+Once your [INTEGRATION_NAME] calls are logged with Opik, you can evaluate your LLM application using Opik's evaluation framework.
+
+LLM-as-a-judge metrics such as `Hallucination` call an LLM through LiteLLM, which the SDK ships as the optional `evaluation` extra, so install it first:
+
+```bash
+pip install "opik[evaluation]"
+```
 
 ```python
 from opik.evaluation import evaluate

@@ -10,15 +10,15 @@ import {
   overrideFields,
 } from "@/lib/model-prices";
 
-export type Prices = Partial<Record<PriceField, string>>;
+type Prices = Partial<Record<PriceField, string>>;
 
-export type Term = { price?: string; source?: string };
+type Term = { price?: string; source?: string };
 
 // Follows the backend's cost calculation on the row as it will be saved: a
 // field left empty or at the built-in price keeps the built-in price (0 for a
 // cache price when input is free), and a cache price that is set nowhere falls
 // back to the input price.
-export const termOf = (
+const termOf = (
   field: PriceField,
   saved: Prices,
   builtIn?: BuiltInPrice,
@@ -41,16 +41,16 @@ export const termOf = (
   return { source: "no price" };
 };
 
-export const isCharged = (price?: string) => Number(price) > 0;
+const isCharged = (price?: string) => Number(price) > 0;
 
-export const savedPricesOf = (
+const savedPricesOf = (
   prices: Prices,
   builtIn?: BuiltInPrice,
   savedRow?: ModelPriceRow,
 ) => (builtIn ? overrideFields(builtIn, prices, savedRow) : prices);
 
-// The token prices a span of the model pays, as the formula reads them: its own or the built-in one, leaving out a
-// cache price that only falls back to the input price.
+// The token prices a span of the model pays: its own or the built-in one, leaving out a cache price that only falls
+// back to the input price.
 export const chargedPriceFieldsOf = (
   prices: Prices,
   builtIn?: BuiltInPrice,
