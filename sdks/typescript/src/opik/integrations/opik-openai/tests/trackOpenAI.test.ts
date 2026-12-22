@@ -672,3 +672,92 @@ describe("trackOpenAI stream helpers", () => {
     );
   });
 });
+
+describe("trackOpenAI web searches", () => {
+  const webSearchCall = (id: string, action: Record<string, unknown>) => ({
+    id,
+    type: "web_search_call",
+    status: "completed",
+    action,
+  });
+  const search = (id: string) =>
+    webSearchCall(id, { type: "search", query: "weather in Paris" });
+  const message = {
+    id: "msg_1",
+    type: "message",
+    role: "assistant",
+    status: "completed",
+    content: [{ type: "output_text", text: "Sunny.", annotations: [] }],
+  };
+  const response = (
+    output: unknown[],
+    extra: Record<string, unknown> = {}
+  ) => ({
+    id: "resp_1",
+    object: "response",
+    created_at: 0,
+    model: "gpt-5.5",
+    status: "completed",
+    output,
+    usage: { input_tokens: 3, output_tokens: 5, total_tokens: 8 },
+    ...extra,
+  });
+  const usageWithOneSearch = {
+    prompt_tokens: 3,
+    completion_tokens: 5,
+    total_tokens: 8,
+    "original_usage.input_tokens": 3,
+    "original_usage.output_tokens": 5,
+    "original_usage.total_tokens": 8,
+    "original_usage.web_search_requests": 1,
+  };
+
+  it("counts only search actions of a response", async () => {
+    const openPage = webSearchCall("ws_2", {
+      type: "open_page",
+      url: "https://example.com",
+    });
+    const { tracked, parent } = trackedClient(
+      JSON.stringify(response([search("ws_1"), openPage, message])),
+      "application/json"
+    );
+
+    await tracked.responses.create({ model: "gpt-5.5", input: "Weather?" });
+
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
+  });
+
+  it("counts the searches of a streamed response from its tool_usage", async () => {
+    const sse = [
+      {
+        type: "response.created",
+        sequence_number: 0,
+        response: response([], { status: "in_progress", usage: null }),
+      },
+      {
+        type: "response.completed",
+        sequence_number: 1,
+        response: response([search("ws_1"), search("ws_2"), message], {
+          tool_usage: { web_search: { num_requests: 1 } },
+        }),
+      },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .concat("data: [DONE]\n\n")
+      .join("");
+    const { tracked, parent } = trackedClient(sse, "text/event-stream");
+
+    const stream = await tracked.responses.create({
+      model: "gpt-5.5",
+      input: "Weather?",
+      stream: true,
+    });
+    for await (const event of stream) {
+      expect(event).toBeDefined();
+    }
+
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].usage).toEqual(usageWithOneSearch);
+  });
+});
