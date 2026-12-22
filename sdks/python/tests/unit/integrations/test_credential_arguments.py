@@ -49,3 +49,39 @@ def test_remove_credentials__structured_output_schema__logged_as_given():
     )
 
     assert cleaned == {"response_format": response_format}
+
+
+def _nest(levels, innermost):
+    value = innermost
+    for _ in range(levels):
+        value = {"options": [value]}
+    return value
+
+
+def test_remove_credentials__deeply_nested_options__cleaned_at_every_level():
+    arguments = {"extra_body": _nest(20, {"api_key": "fake-key", "top_k": 3})}
+
+    cleaned = _credential_arguments.remove_credentials(arguments)
+
+    assert cleaned == {"extra_body": _nest(20, {"top_k": 3})}
+    assert arguments == {"extra_body": _nest(20, {"api_key": "fake-key", "top_k": 3})}
+
+
+def test_remove_credentials__deeply_nested_tool_schema__logged_as_given():
+    parameters = {"type": "object", "properties": _nest(20, {"password": {}})}
+    arguments = {"tools": _nest(20, {"type": "function", "parameters": parameters})}
+
+    cleaned = _credential_arguments.remove_credentials(arguments)
+
+    assert cleaned == arguments
+
+
+def test_remove_credentials__circular_arguments__repeated_container_hidden():
+    arguments = {"model": "gpt-4o-mini", "api_key": "fake-key"}
+    arguments["extra_body"] = {"parent": arguments}
+
+    cleaned = _credential_arguments.remove_credentials(arguments)
+
+    assert cleaned == {"model": "gpt-4o-mini", "extra_body": {"parent": "***"}}
+    assert arguments["api_key"] == "fake-key"
+    assert arguments["extra_body"]["parent"] is arguments

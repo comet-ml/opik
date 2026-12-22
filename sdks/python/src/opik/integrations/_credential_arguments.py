@@ -6,7 +6,7 @@ Only the logged copy changes: the provider receives the arguments as given, and
 the caller's own dicts and lists are never modified.
 """
 
-from typing import Any, Dict, FrozenSet, Tuple
+from typing import Any, Dict, FrozenSet, Set, Tuple
 
 HIDDEN_VALUE = "***"
 
@@ -61,11 +61,10 @@ _SCHEMA_ARGUMENTS: FrozenSet[str] = frozenset(
         "properties",
     }
 )
-_MAX_DEPTH = 10
 
 
 def remove_credentials(arguments: Dict[str, Any]) -> Dict[str, Any]:
-    return _clean_dict(arguments, depth=0)
+    return _clean_dict(arguments, ancestors={id(arguments)})
 
 
 def _is_credential_name(name: str) -> bool:
@@ -73,7 +72,7 @@ def _is_credential_name(name: str) -> bool:
     return lowered in _CREDENTIAL_NAMES or lowered.endswith(_CREDENTIAL_NAME_SUFFIXES)
 
 
-def _clean_dict(arguments: Dict[Any, Any], depth: int) -> Dict[Any, Any]:
+def _clean_dict(arguments: Dict[Any, Any], ancestors: Set[int]) -> Dict[Any, Any]:
     cleaned: Dict[Any, Any] = {}
     for name, value in arguments.items():
         if isinstance(name, str):
@@ -86,17 +85,22 @@ def _clean_dict(arguments: Dict[Any, Any], depth: int) -> Dict[Any, Any]:
             if lowered in _NAME_VALUE_ARGUMENTS and isinstance(value, dict):
                 cleaned[name] = {key: HIDDEN_VALUE for key in value}
                 continue
-        cleaned[name] = _clean_value(value, depth=depth + 1)
+        cleaned[name] = _clean_value(value, ancestors)
     return cleaned
 
 
-def _clean_value(value: Any, depth: int) -> Any:
-    if depth > _MAX_DEPTH:
+def _clean_value(value: Any, ancestors: Set[int]) -> Any:
+    if not isinstance(value, (dict, list, tuple)):
         return value
-    if isinstance(value, dict):
-        return _clean_dict(value, depth=depth)
-    if isinstance(value, list):
-        return [_clean_value(item, depth=depth + 1) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_clean_value(item, depth=depth + 1) for item in value)
-    return value
+    # `ancestors` holds the containers on the current path, so a container
+    # that contains itself is cut where it repeats instead of looping.
+    if id(value) in ancestors:
+        return HIDDEN_VALUE
+    ancestors.add(id(value))
+    try:
+        if isinstance(value, dict):
+            return _clean_dict(value, ancestors)
+        items = [_clean_value(item, ancestors) for item in value]
+        return items if isinstance(value, list) else tuple(items)
+    finally:
+        ancestors.discard(id(value))
