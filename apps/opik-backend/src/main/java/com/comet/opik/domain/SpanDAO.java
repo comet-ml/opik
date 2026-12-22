@@ -2010,6 +2010,23 @@ public class SpanDAO {
             ;
             """;
 
+    /** Carries the {@code span_weeks} bound of the traces, see {@link #SELECT_BY_TRACE_IDS}. */
+    private static final String SELECT_USAGE_NODES_BY_TRACE_IDS = """
+            SELECT
+                id,
+                parent_span_id,
+                arrayExists(tokens -> tokens > 0, mapValues(usage)) AS has_usage
+            FROM spans
+            WHERE workspace_id = :workspace_id
+            AND project_id = :project_id
+            AND trace_id IN :trace_ids
+            <if(span_weeks_bound)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN (SELECT id_week FROM span_weeks WHERE workspace_id = :workspace_id AND trace_id IN :trace_ids)<endif>
+            ORDER BY (workspace_id, project_id, trace_id, id) DESC, last_updated_at DESC
+            LIMIT 1 BY id
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
     /**
      * Previous-day span counts per workspace, at project granularity so that
      * {@link DemoDataExclusionUtils#foldByWorkspace} can drop demo projects and re-aggregate in Java.
@@ -3627,6 +3644,33 @@ public class SpanDAO {
                 }))
                 .flatMap(result -> result.map((row, rowMetadata) -> row.get("id", UUID.class)))
                 .collect(Collectors.toSet());
+    }
+
+    /** The span tree of {@code traceIds} within {@code projectId}, with the spans that carry usage. */
+    @WithSpan
+    Flux<SpanUsageNode> getUsageNodesByTraceIds(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        if (traceIds.isEmpty()) {
+            return Flux.empty();
+        }
+
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = getSTWithLogComment(SELECT_USAGE_NODES_BY_TRACE_IDS,
+                            "get_span_usage_nodes_by_trace_ids", workspaceId, userName, traceIds.size());
+                    addSpanWeeksBound(template);
+
+                    var statement = connection.createStatement(template.render())
+                            .bind("trace_ids", traceIds.toArray(new UUID[0]))
+                            .bind("workspace_id", workspaceId)
+                            .bind("project_id", projectId);
+
+                    return Flux.from(statement.execute());
+                }))
+                .flatMap(result -> result.map((row, rowMetadata) -> SpanUsageNode.builder()
+                        .id(row.get("id", UUID.class))
+                        .parentSpanId(emptyUuidToNullableUuid(row.get("parent_span_id", String.class)))
+                        .hasUsage(row.get("has_usage", Boolean.class))
+                        .build()));
     }
 
     /**
