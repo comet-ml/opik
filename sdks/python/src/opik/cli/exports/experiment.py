@@ -21,7 +21,7 @@ import opik
 from opik import exceptions
 from opik.cli.export_manifest import ExportManifest
 from opik.rest_api.core.api_error import ApiError
-from .project import _export_rest_retry, _validate_filter_syntax
+from .project import _export_rest_retry, validate_filter_syntax
 from .utils import (
     console,
     create_experiment_data_structure,
@@ -650,7 +650,7 @@ def export_experiment_by_name(
 
         # Validate filter syntax before doing anything else
         if filter_string and filter_string.strip():
-            _validate_filter_syntax(filter_string)
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:
@@ -904,7 +904,7 @@ def export_experiment_by_name_or_id(
 
         # Validate filter syntax before doing anything else
         if filter_string and filter_string.strip():
-            _validate_filter_syntax(filter_string)
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:

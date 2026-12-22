@@ -208,14 +208,14 @@ class TestExportExperimentByIdPropagatesErrors:
 
 
 class TestExportExperimentRejectsInvalidFilter:
+    # matches_trace_filter keeps every trace when the filter does not parse, so an
+    # invalid filter must stop the export instead of exporting all traces.
     @pytest.mark.parametrize(
         "entry_point", ["export_experiment_by_name", "export_experiment_by_name_or_id"]
     )
     def test_export_experiment__invalid_filter__exits_before_fetching(
         self, tmp_path, entry_point
     ):
-        """matches_trace_filter keeps every trace when the filter does not parse,
-        so an invalid filter must stop the export instead of exporting all traces."""
         from opik.cli.exports import experiment
 
         with patch(f"{_EXPERIMENT_MODULE}.opik.Opik") as opik_client:
