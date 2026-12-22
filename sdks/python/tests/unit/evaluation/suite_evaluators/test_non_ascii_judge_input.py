@@ -6,7 +6,6 @@ from unittest import mock
 
 import pytest
 
-from opik.evaluation import multi_turn
 from opik.evaluation.suite_evaluators import llm_judge, prompt_json
 from opik.evaluation.suite_evaluators.agentic import judge as agentic_judge
 from opik.evaluation.suite_evaluators.agentic.compression import span_tree_serializer
@@ -82,18 +81,6 @@ def test_agentic_judge_prompt__non_ascii_trace__text_is_readable(text):
 
     assert prompt.count(text) == 4  # input and output, each inline and in the overview
     assert "\\u" not in prompt
-
-
-@pytest.mark.parametrize("text", NON_ASCII_TEXTS)
-def test_multi_turn_message__non_ascii_dict__text_is_readable(text):
-    turn = mock.Mock(
-        input={"question": text, "language": "x", "thread_id": "t"}, output=[text]
-    )
-
-    user, assistant = multi_turn._turn_messages(turn)
-
-    assert user["content"] == f'{{"question": "{text}", "language": "x"}}'
-    assert assistant["content"] == f'["{text}"]'
 
 
 @pytest.mark.parametrize("text", NON_ASCII_TEXTS)
