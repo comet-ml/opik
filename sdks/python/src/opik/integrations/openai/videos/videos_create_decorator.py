@@ -53,6 +53,28 @@ VIDEO_RESPONSE_KEYS_TO_LOG_AS_OUTPUT = [
 ]
 
 
+# The usage key the backend's video pricing reads
+VIDEO_DURATION_USAGE_KEY = "video_duration_seconds"
+# Usage values are 32-bit integers on the backend
+_MAX_USAGE_VALUE = 2**31 - 1
+
+
+def _whole_seconds(value: Any) -> Optional[int]:
+    # A fractional or unreadable duration is left out of usage rather than
+    # rounded into a number nobody was billed for.
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        LOGGER.debug("Unreadable video duration in OpenAI response: %r", value)
+        return None
+    if not seconds.is_integer() or not 0 <= seconds <= _MAX_USAGE_VALUE:
+        LOGGER.debug("Video duration is not a whole number of seconds: %r", value)
+        return None
+    return int(seconds)
+
+
 class VideosCreateTrackDecorator(base_track_decorator.BaseTrackDecorator):
     """
     Decorator for tracking OpenAI video creation methods (LLM spans).
@@ -134,15 +156,18 @@ class VideosCreateTrackDecorator(base_track_decorator.BaseTrackDecorator):
             result_dict, VIDEO_RESPONSE_KEYS_TO_LOG_AS_OUTPUT
         )
 
-        # Add video generation info to metadata for cost calculation
-        if result_dict.get("seconds") is not None:
-            metadata["video_seconds"] = int(result_dict["seconds"])
+        # The metadata copy stays for anyone already reading it.
+        usage = None
+        video_seconds = _whole_seconds(result_dict.get("seconds"))
+        if video_seconds is not None:
+            metadata["video_seconds"] = video_seconds
+            usage = {VIDEO_DURATION_USAGE_KEY: video_seconds}
         if result_dict.get("size") is not None:
             metadata["video_size"] = result_dict["size"]
 
         return arguments_helpers.EndSpanParameters(
             output=output_data,
-            usage=None,
+            usage=usage,
             metadata=metadata,
             model=result_dict.get("model"),
             provider=self.provider,
