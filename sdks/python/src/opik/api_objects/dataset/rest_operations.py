@@ -82,8 +82,11 @@ def stream_dataset_items(
         def _fetch_batch() -> List[rest_dataset_item_read.DatasetItem]:
             dropped_records["count"] = 0
             page_last_id["id"] = None
-            return rest_stream_parser.read_and_parse_stream(
-                stream=rest_client.datasets.stream_dataset_items(
+            # _fetch_batch itself is retried above; the patched streaming
+            # method must not retry inside it too, or attempts multiply.
+            with retry_decorator.errors_handled_by_caller(Exception):
+                return rest_stream_parser.read_and_parse_stream(
+                    stream=rest_client.datasets.stream_dataset_items(
                     dataset_name=dataset_name,
                     project_name=project_name,
                     last_retrieved_id=last_retrieved_id,
