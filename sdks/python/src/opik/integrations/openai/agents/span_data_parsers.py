@@ -5,7 +5,7 @@ import logging
 from agents import tracing
 
 from opik.llm_usage import litellm_provider_mapping
-from opik.types import SpanType, LLMProvider
+from opik.types import ErrorInfoDict, LLMProvider, SpanType
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 
@@ -196,3 +196,22 @@ def _parse_response_span_content(span_data: tracing.ResponseSpanData) -> ParsedS
         model=response.model,
         provider=_infer_provider(response.model),
     )
+
+
+def parse_span_error(
+    error: Optional[tracing.SpanError],
+) -> Optional[ErrorInfoDict]:
+    if error is None:
+        return None
+
+    raw_message = error.get("message")
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
+
+    error_info: ErrorInfoDict = {
+        "exception_type": "SpanError",
+        "traceback": message or "SpanError",
+    }
+    if message:
+        error_info["message"] = message
+
+    return error_info
