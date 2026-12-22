@@ -7,6 +7,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -75,6 +76,25 @@ class DatasetVersionDeltaReadTest {
                 Duration.ofSeconds(60)))
                 .isSameAs(failure);
         assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void emptyFirstReadDoesNotSpendTheRetryBudget() {
+        var source = Mono.just(List.<DatasetItemIdAndHash>of()).delayElement(Duration.ofMillis(600));
+
+        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(List.of(), source, 0, retry, Duration.ofSeconds(1));
+
+        assertThat(stats).isEqualTo(new DatasetVersionDiffStats(0, 0, 0, 0));
+    }
+
+    @Test
+    void completeFirstReadDoesNotSpendTheRetryBudget() {
+        var rows = List.of(new DatasetItemIdAndHash(UUID.randomUUID(), 1, Set.of(), 0, 0, 0));
+        var source = Mono.just(rows).delayElement(Duration.ofMillis(600));
+
+        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(rows, source, 1, retry, Duration.ofSeconds(1));
+
+        assertThat(stats).isEqualTo(new DatasetVersionDiffStats(0, 0, 0, 1));
     }
 
     @Test

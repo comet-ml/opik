@@ -630,9 +630,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
             Mono<List<DatasetItemIdAndHash>> read, int expected, ZeroRowsRetryPolicy retry,
             Duration lockLease) {
-        // Bound the entire target read, including backoff, leaving time for the metadata transaction.
-        var toItems = retry.retryOnShortRead(read, expected, "dataset version diff")
-                .timeout(lockLease.dividedBy(2))
+        var toItems = retry.retryOnShortRead(read, expected, "dataset version diff", lockLease.dividedBy(2))
                 .block();
         return calculateDiffStatistics(fromItems, toItems);
     }

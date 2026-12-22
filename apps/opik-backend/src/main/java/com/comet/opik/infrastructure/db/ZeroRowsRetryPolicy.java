@@ -3,14 +3,15 @@ package com.comet.opik.infrastructure.db;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.util.List;
 
 /**
- * Application-level retry for ClickHouse write operations that report zero written rows
- * while a non-empty result was expected (OPIK-6674).
+ * Application-level retry for ClickHouse writes that report zero rows (OPIK-6674)
+ * and replica reads that return fewer rows than the preceding write reported.
  *
  * <p>This is intentionally a high-level, reactor-based policy rather than the v2 client's
  * built-in retry: {@code Client.Builder#setMaxRetries} / {@code retryOnFailures} only cover
@@ -18,7 +19,7 @@ import java.util.List;
  * of "the INSERT succeeded at the HTTP layer but wrote 0 rows", which is the business-level
  * condition we need to detect and retry here.
  *
- * <p>Reusable across DAOs that issue {@code INSERT ... SELECT} on replicated tables; it is
+ * <p>Reusable across operations that issue {@code INSERT ... SELECT} on replicated tables; it is
  * decoupled from any specific config class — callers pass the resolved retry parameters.
  */
 @Slf4j
@@ -54,27 +55,32 @@ public class ZeroRowsRetryPolicy {
                 .retryWhen(backoff(ZeroRowsWrittenException.class, operationLabel));
     }
 
-    /** Retry a replica read only while fewer rows are visible than the write reported. */
+    /** The retry budget starts on the first short read, not when the original query starts. */
     public <T> Mono<List<T>> retryOnShortRead(@NonNull Mono<List<T>> read, long expectedRows,
-            @NonNull String operationLabel) {
+            @NonNull String operationLabel, @NonNull Duration retryBudget) {
         if (expectedRows <= 0L) {
             return read;
         }
-        return read.map(rows -> {
-            if (rows.size() < expectedRows) {
-                throw new IncompleteReadException(
-                        "Expected %d rows but only %d were visible".formatted(expectedRows, rows.size()));
-            }
-            return rows;
-        }).retryWhen(backoff(IncompleteReadException.class, operationLabel));
+        return Mono.defer(() -> {
+            var firstShortRead = Sinks.empty();
+            return read.map(rows -> {
+                if (rows.size() < expectedRows) {
+                    firstShortRead.tryEmitEmpty();
+                    throw new IncompleteReadException(
+                            "Expected %d rows but only %d were visible".formatted(expectedRows, rows.size()));
+                }
+                return rows;
+            }).retryWhen(backoff(IncompleteReadException.class, operationLabel))
+                    .timeout(firstShortRead.asMono().then(Mono.delay(retryBudget)));
+        });
     }
 
     private Retry backoff(Class<? extends RuntimeException> failure, String operationLabel) {
         return Retry.backoff(maxAttempts, minBackoff)
                 .maxBackoff(maxBackoff)
                 .filter(failure::isInstance)
-                .doBeforeRetry(rs -> log.warn("[{}] {}; retrying (attempt {}/{})",
-                        operationLabel, rs.failure().getMessage(), rs.totalRetries() + 1, maxAttempts))
+                .doBeforeRetry(rs -> log.warn("Retrying attempt {}/{} for [{}]",
+                        rs.totalRetries() + 1, maxAttempts, operationLabel, rs.failure()))
                 .onRetryExhaustedThrow((spec, signal) -> signal.failure());
     }
 }
