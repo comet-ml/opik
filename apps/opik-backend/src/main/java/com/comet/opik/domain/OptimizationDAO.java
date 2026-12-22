@@ -120,10 +120,10 @@ public interface OptimizationDAO {
 
     /**
      * The optimization row alone — no experiment/trace/score joins, so the aggregate fields
-     * ({@code numTrials}, scores, durations, costs) are left null. The read of the write paths, which
-     * decide on these columns only: a status update must never be blocked by related data (see
-     * {@link #getStatusSnapshotById}). Only the completion event of an update adds {@link #getById}'s
-     * full {@code FIND}, for its aggregates.
+     * ({@code numTrials}, scores, durations, costs) are left null. Upsert and update read it, since they use
+     * these columns only: a status write must never depend on related data (see
+     * {@link #getStatusSnapshotById}). Only an update's completion event also runs {@link #getById}, for its
+     * aggregates.
      */
     Mono<Optimization> getRowById(UUID id);
 }
