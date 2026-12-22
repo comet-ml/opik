@@ -777,7 +777,7 @@ For a full walkthrough, from finding the items that flip to comparing two versio
 
 #### Measuring pass@k and pass^k
 
-An average score doesn't show whether you can rely on an app. If an agent passes 90% of single runs, and the runs are independent, it gets 5 out of 5 right only about 59% of the time. The built-in `pass_rate` experiment score function measures this from repeated trials:
+An average score doesn't show whether you can rely on an app. If an agent passes 90% of single runs, and the runs are independent, it gets 5 out of 5 right only about 59% of the time. The built-in `pass_k` experiment score function measures this from repeated trials:
 
 <CodeBlocks>
 ```python title="Python" language="python" wordWrap
@@ -791,7 +791,7 @@ evaluation = evaluate(
     scoring_metrics=[Equals()],
     trial_count=5,  # run every dataset item 5 times
     experiment_scoring_functions=[
-        consistency.pass_rate(metric_name="equals_metric", k=3, threshold=0.5)
+        consistency.pass_k(metric_name="equals_metric", k=3, threshold=0.5)
     ],
     experiment_name="My experiment"
 )
@@ -807,7 +807,7 @@ evaluation = evaluate(
 For each item, both are computed over all groups of `k` of its trials, so a `trial_count` larger than `k` gives a better estimate.
 
 <Note>
-`pass_rate` needs `trial_count` of `k` or more. Items with fewer than `k` usable trials are skipped. If no item is left, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment.
+`pass_k` needs `trial_count` of `k` or more. Items with fewer than `k` usable trials are skipped. If no item is left, both scores are marked as failed, a warning explaining why is logged, and the scores are not logged to the experiment. As with `flakiness`, a run with no test results at all produces no experiment scores and no warning.
 </Note>
 
 #### Comparing with a baseline run

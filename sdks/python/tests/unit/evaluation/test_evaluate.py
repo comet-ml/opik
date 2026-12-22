@@ -2572,7 +2572,7 @@ def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_t
     }
 
 
-def test_evaluate__pass_rate_scorer__both_scores_logged_to_the_experiment(
+def test_evaluate__pass_k_scorer__both_scores_logged_to_the_experiment(
     fake_backend,
 ):
     mock_dataset = create_mock_dataset(
@@ -2615,7 +2615,7 @@ def test_evaluate__pass_rate_scorer__both_scores_logged_to_the_experiment(
             task_threads=1,
             trial_count=3,
             experiment_scoring_functions=[
-                scorers.consistency.pass_rate(metric_name="equals_metric", k=2)
+                scorers.consistency.pass_k(metric_name="equals_metric", k=2)
             ],
         )
 

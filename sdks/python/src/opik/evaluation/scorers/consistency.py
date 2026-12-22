@@ -107,7 +107,7 @@ def flakiness(
     return score
 
 
-def pass_rate(
+def pass_k(
     *, metric_name: str, k: int, threshold: float = 0.5
 ) -> "types.ExperimentScoreFunction":
     """Experiment-level chance of passing in ``k`` trials, for
@@ -147,7 +147,9 @@ def pass_rate(
                 f"Run the evaluation with trial_count of {k} or more; failed and "
                 f"non-finite scores don't count."
             )
-            LOGGER.warning("Pass rate scores for %r failed: %s", metric_name, reason)
+            LOGGER.warning(
+                "pass@k and pass^k scores for %r failed: %s", metric_name, reason
+            )
             return [
                 score_result.ScoreResult(
                     name=name,
