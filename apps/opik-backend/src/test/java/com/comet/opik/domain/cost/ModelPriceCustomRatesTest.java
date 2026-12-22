@@ -10,7 +10,6 @@ import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
-import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 
@@ -140,7 +139,7 @@ class ModelPriceCustomRatesTest {
     }
 
     @Test
-    void layersWithCustomRatesOffLeaveOutRatesAndFields() {
+    void layersPriceTheRatesOfTheirFields() {
         var list = ModelPriceList.builder()
                 .organizationId(ORGANIZATION_ID)
                 .version(3)
@@ -148,43 +147,17 @@ class ModelPriceCustomRatesTest {
                 .fields(List.of(WEB_SEARCHES))
                 .build();
 
-        var on = list.toLayers(true);
-        var off = list.toLayers(false);
+        var layers = list.toLayers();
 
-        assertThat(on.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
-        assertThat(off.field("web_search_requests")).isNull();
+        assertThat(layers.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
         Map<String, Integer> usage = Map.of("prompt_tokens", 1_000_000, "web_search_requests", 2_000);
-        BigDecimal withRates = CostService.price("gpt-5-mini", "openai", usage, null, on, PriceLookupCaller.SPAN)
-                .cost();
-        BigDecimal withoutRates = CostService.price("gpt-5-mini", "openai", usage, null, off, PriceLookupCaller.SPAN)
-                .cost();
-        // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000 when custom rates are on
-        assertThat(withoutRates).isEqualByComparingTo("1");
-        assertThat(withRates).isEqualByComparingTo("21");
+        // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000
+        assertThat(CostService.price("gpt-5-mini", "openai", usage, null, layers, PriceLookupCaller.SPAN)
+                .cost()).isEqualByComparingTo("21");
     }
 
     @Test
-    void rowThatOnlySetRatesIsLeftOutWithCustomRatesOff() {
-        var list = ModelPriceList.builder()
-                .organizationId(ORGANIZATION_ID)
-                .version(3)
-                .rows(List.of(fixed("gpt-4o", null, rate("web_search_requests", "10"))))
-                .fields(List.of(WEB_SEARCHES))
-                .build();
-        Map<String, Integer> usage = Map.of("web_search_requests", 3);
-        var metadata = JsonUtils.createObjectNode();
-        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.5);
-
-        PricedCost priced = CostService.price("gpt-4o", "openai", usage, metadata, list.toLayers(false),
-                PriceLookupCaller.SPAN);
-
-        assertThat(list.toLayers(false).find("gpt-4o", "openai")).isNull();
-        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
-        assertThat(priced.cost()).isEqualByComparingTo("0.5");
-    }
-
-    @Test
-    void catalogListsARowTheToggleSetsAsideAsTheDefaultItsSpansPay() {
+    void catalogListsARowThatOnlySetsRatesAsAnOverride() {
         var ratesOnly = stored(fixed("gpt-4o", null, rate("web_search_requests", "10")));
         var rows = ModelPriceRows.builder()
                 .version(3)
@@ -217,14 +190,7 @@ class ModelPriceCustomRatesTest {
                 .row(listedRow)
                 .build();
 
-        var on = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, true), "gpt-4o");
-        var off = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, false), "gpt-4o");
-
-        assertThat(on).isEqualTo(override);
-        assertThat(off).isEqualTo(override.toBuilder()
-                .type(CustomModelPriceCatalogType.DEFAULT)
-                .row(listedRow.toBuilder().customRates(null).build())
-                .build());
+        assertThat(rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows), "gpt-4o")).isEqualTo(override);
     }
 
     @Test
