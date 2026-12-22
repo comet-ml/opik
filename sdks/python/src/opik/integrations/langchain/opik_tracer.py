@@ -938,6 +938,27 @@ class OpikTracer(BaseTracer):
 
         self._process_end_span_with_error(run)
 
+    def _on_retriever_start(self, run: Run) -> None:
+        """Process the Retriever Run upon start."""
+        if self._skip_tracking():
+            return
+
+        self._process_start_span(run, allow_duplicating_root_span=True)
+
+    def _on_retriever_end(self, run: Run) -> None:
+        """Process the Retriever Run."""
+        if self._skip_tracking():
+            return
+
+        self._process_end_span(run)
+
+    def _on_retriever_error(self, run: Run) -> None:
+        """Process the Retriever Run upon error."""
+        if self._skip_tracking():
+            return
+
+        self._process_end_span_with_error(run)
+
     def _on_tool_start(self, run: Run) -> None:
         """Process the Tool Run upon start."""
         if self._skip_tracking():
