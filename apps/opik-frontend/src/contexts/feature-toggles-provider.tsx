@@ -41,7 +41,6 @@ const DEFAULT_STATE: FeatureToggles = {
   [FeatureToggleKeys.OPTIMIZATION_STUDIO_RUNS_ENABLED]: true,
   [FeatureToggleKeys.EVENT_BRIDGE_ALERTS_ENABLED]: false,
   [FeatureToggleKeys.COST_INTELLIGENCE_ENABLED]: false,
-  [FeatureToggleKeys.MODEL_PRICES_ENABLED]: false,
   [FeatureToggleKeys.TOPICS_ENABLED]: false,
   [FeatureToggleKeys.SPAN_LLM_AS_JUDGE_ENABLED]: false,
   [FeatureToggleKeys.SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED]: false,
