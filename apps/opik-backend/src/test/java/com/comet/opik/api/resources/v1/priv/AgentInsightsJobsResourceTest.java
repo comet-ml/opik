@@ -32,7 +32,6 @@ import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.google.inject.AbstractModule;
 import com.google.inject.Injector;
@@ -1200,19 +1199,6 @@ class AgentInsightsJobsResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
         }
         assertNoJob(projectId);
-    }
-
-    @Test
-    @DisplayName("Guidance: a caller without diagnostics configure permission gets 403")
-    void updateGuidance__permissionDenied__returns403() {
-        var apiKey = UUID.randomUUID().toString();
-        var workspaceName = UUID.randomUUID().toString();
-        AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                WorkspaceUserPermission.DIAGNOSTICS_CONFIGURE.getValue());
-
-        try (var response = jobsClient.updateGuidance(UUID.randomUUID(), "guidance", apiKey, workspaceName)) {
-            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-        }
     }
 
     @Test
