@@ -1536,6 +1536,10 @@ public class OnlineScoringEngine {
             TraceSection traceSection, String variableName, String jsonPath, String valueToReplace) {
     }
 
+    /**
+     * A Python rule runs only while the user who last saved it is allowed Python evaluators. The message is
+     * acked and dropped, since running it later would need that user allowed again, and the rule's logs say why.
+     */
     // Paths and names are rule configuration the user controls, so they are sanitized like judge-supplied
     // text: a newline must not forge an entry in the persisted log, nor one rule decide how much it carries.
     public static void logUnresolvedEvaluatorArguments(

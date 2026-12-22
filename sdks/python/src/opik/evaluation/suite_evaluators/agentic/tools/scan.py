@@ -21,9 +21,10 @@ total exceeds the cap the head is kept and a truncation suffix tells
 the model to refine the expression.
 """
 
-import json
 import logging
 from typing import Any, Dict, List, Optional
+
+from opik.evaluation.suite_evaluators import prompt_json
 
 from .. import context, entity_ref
 from . import executor, tool_args, path_evaluator
@@ -188,7 +189,7 @@ def _render_value(value: Any) -> str:
     if isinstance(value, str):
         return value
     try:
-        return json.dumps(value, default=str)
+        return prompt_json.dumps(value)
     except (TypeError, ValueError):
         return str(value)
 

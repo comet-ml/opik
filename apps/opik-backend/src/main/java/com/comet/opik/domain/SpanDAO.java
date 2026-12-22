@@ -14,6 +14,7 @@ import com.comet.opik.domain.cost.CostService;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CostVersion;
 import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
@@ -2222,7 +2223,7 @@ public class SpanDAO {
 
             // Resolved here, not in the mapper: pricing belongs to this DAO, and the prices were loaded once for
             // the whole batch before the rows are mapped. The pricer resolves each of the batch's models once.
-            var pricer = CostService.batchPricer(priceLayers);
+            var pricer = CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN);
             boolean nonNullable = spanColumnsNonNullable();
             int truncationSize = configuration.getResponseFormatting().getTruncationSize();
             return jsonBulkInsert.insert(
@@ -3083,7 +3084,7 @@ public class SpanDAO {
 
     // A cost the client sent always wins, even 0, and gets a blank version.
     private SpanCost costOf(Span span, PriceLayers priceLayers) {
-        return costOf(span, CostService.batchPricer(priceLayers));
+        return costOf(span, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
     }
 
     private SpanCost costOf(Span span, BatchPricer pricer) {
@@ -3099,7 +3100,7 @@ public class SpanDAO {
     // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
     // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
     static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
-        return costToWrite(spanUpdate, manualCostExists, CostService.batchPricer(priceLayers));
+        return costToWrite(spanUpdate, manualCostExists, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
     }
 
     private static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists,
@@ -3797,7 +3798,7 @@ public class SpanDAO {
     }
 
     private Map<UUID, SpanCost> costsToWrite(List<Span> storedSpans, SpanUpdate update, PriceLayers priceLayers) {
-        var pricer = CostService.batchPricer(priceLayers);
+        var pricer = CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN);
         var costs = new HashMap<UUID, SpanCost>();
         for (Span storedSpan : storedSpans) {
             costToWrite(withStoredPricingInputs(update, storedSpan), isManualCost(storedSpan), pricer)
