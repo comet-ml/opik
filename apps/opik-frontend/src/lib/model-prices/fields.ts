@@ -298,6 +298,14 @@ export const KNOWN_USAGE_KEYS: KnownUsageKey[] = [
     unit: "request",
     per: 1000,
   },
+  // Opik's OpenAI integrations log OpenAI's billable searches under this key, and apps that count their own searches
+  // are told to use it too, so its label names no provider.
+  {
+    label: "Web searches",
+    key: "web_search_requests",
+    unit: "request",
+    per: 1000,
+  },
 ];
 
 export const findKnownUsageKey = (typed: string): KnownUsageKey | undefined => {

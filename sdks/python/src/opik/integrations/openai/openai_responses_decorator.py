@@ -19,7 +19,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from openai.types import responses as openai_responses
 
-from . import stream_patchers
+from . import stream_patchers, web_search_usage
 
 LOGGER = logging.getLogger(__name__)
 
@@ -113,7 +113,9 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
             # may be overridden when the client targets an OpenAI-compatible API).
             opik_usage = llm_usage.try_build_opik_usage_or_log_error(
                 provider=LLMProvider.OPENAI,
-                usage=result_dict["usage"],
+                usage=web_search_usage.with_web_search_requests(
+                    result_dict["usage"], result_dict
+                ),
                 logger=LOGGER,
                 error_message="Failed to log token usage from openai responses call",
             )
