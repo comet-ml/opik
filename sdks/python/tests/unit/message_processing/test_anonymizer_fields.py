@@ -390,7 +390,7 @@ def test_attachment_extraction__broad_regex_rule__attachment_uploaded_and_refere
 def test_attachment_extraction__anonymizer_removes_one_of_two_files__only_the_other_uploaded(
     extracted_temp_files,
 ):
-    class _DropDraft(anonymizer.Anonymizer):
+    class _DropDraftAnonymizer(anonymizer.Anonymizer):
         def anonymize(self, data: Any, **kwargs: Any) -> Any:
             if kwargs["field_name"] != "input":
                 return data
@@ -402,7 +402,7 @@ def test_attachment_extraction__anonymizer_removes_one_of_two_files__only_the_ot
     )
     streamer = mock.Mock()
 
-    opik.hooks.add_anonymizer(_DropDraft())
+    opik.hooks.add_anonymizer(_DropDraftAnonymizer())
     try:
         _extract_attachments(message, streamer)
     finally:
@@ -503,7 +503,7 @@ def test_attachment_extraction__metadata_shared_with_caller__caller_dict_unchang
 def test_attachment_extraction__anonymizer_returns_tuple__reference_kept(
     extracted_temp_files,
 ):
-    class _Tuple(anonymizer.Anonymizer):
+    class _TupleAnonymizer(anonymizer.Anonymizer):
         def anonymize(self, data: Any, **kwargs: Any) -> Any:
             return {"documents": (data["document"],)}
 
@@ -512,7 +512,7 @@ def test_attachment_extraction__anonymizer_returns_tuple__reference_kept(
     )
     streamer = mock.Mock()
 
-    opik.hooks.add_anonymizer(_Tuple())
+    opik.hooks.add_anonymizer(_TupleAnonymizer())
     try:
         _extract_attachments(message, streamer)
     finally:
