@@ -17,7 +17,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -127,13 +126,14 @@ class PriceLookupMetricsTest {
                     PriceLayers.BUILT_IN_ONLY, lookupCaller);
         }
 
-        assertThat(lookups()).isEqualTo(Arrays.stream(PriceLookupCaller.values()).collect(Collectors.toMap(
-                lookupCaller -> Attributes.of(CALLER, lookupCaller.getValue(), SOURCE, "built_in", NAME_FORM,
-                        "lower_cased"),
-                lookupCaller -> 1L)));
-        assertThat(durations()).isEqualTo(Arrays.stream(PriceLookupCaller.values()).collect(Collectors.toMap(
-                lookupCaller -> Attributes.of(CALLER, lookupCaller.getValue(), SOURCE, "built_in"),
-                lookupCaller -> 1L)));
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, "span", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L,
+                Attributes.of(CALLER, "spend_limit", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L,
+                Attributes.of(CALLER, "resolve", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L));
+        assertThat(durations()).isEqualTo(Map.of(
+                Attributes.of(CALLER, "span", SOURCE, "built_in"), 1L,
+                Attributes.of(CALLER, "spend_limit", SOURCE, "built_in"), 1L,
+                Attributes.of(CALLER, "resolve", SOURCE, "built_in"), 1L));
     }
 
     @Test

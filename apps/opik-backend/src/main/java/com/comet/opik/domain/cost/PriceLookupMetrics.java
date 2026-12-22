@@ -127,7 +127,7 @@ class PriceLookupMetrics {
     }
 
     // Built once per caller at start-up, so a lookup builds no attribute sets.
-    @Builder
+    @Builder(toBuilder = true)
     private record CallerAttributes(
             @NonNull Attributes organizationSource,
             @NonNull Attributes builtInSource,
