@@ -86,8 +86,11 @@ def test_track_completion__acompletion_stream_with_connection_arguments__left_ou
 
 
 def test_litellm_chat_model__connection_arguments__left_out_of_span_metadata(
-    fake_backend,
+    fake_backend, monkeypatch
 ):
+    # The unit test workflow turns this off for the whole run.
+    monkeypatch.setenv("OPIK_ENABLE_LITELLM_MODELS_MONITORING", "true")
+
     model = litellm_chat_model.LiteLLMChatModel(
         model_name="gpt-4o-mini",
         mock_response="ok",
