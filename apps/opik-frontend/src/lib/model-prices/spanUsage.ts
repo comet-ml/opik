@@ -904,7 +904,8 @@ const BEDROCK_VARIANTS: InputVariant[] = withModalityHints(BEDROCK_MODALITIES, [
     matches: (keys) =>
       (keys.has("input_tokens") || keys.has("prompt_tokens")) &&
       (keys.has("cache_read.input_tokens") ||
-        keys.has("cache_creation.input_tokens")),
+        keys.has("cache_creation.input_tokens") ||
+        keys.has("cache_write.input_tokens")),
     read: fromOtelGenAi,
   },
   {
