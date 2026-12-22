@@ -1,5 +1,6 @@
 import functools
 import logging
+import threading
 from typing import Any, AsyncIterator, Callable, Iterator, List, Optional, TypeVar
 
 import cerebras.cloud.sdk as cerebras
@@ -19,6 +20,7 @@ original_async_stream_close_method = cerebras.AsyncStream.close
 
 _sync_stream_patched = False
 _async_stream_patched = False
+_patch_lock = threading.Lock()
 
 StreamItem = TypeVar("StreamItem")
 AggregatedResult = TypeVar("AggregatedResult")
@@ -84,13 +86,20 @@ async def _AsyncStream_close(self: cerebras.AsyncStream) -> None:
 def _patch_sync_stream_class() -> None:
     # Install once and wrap whatever is on the class now, so a later tracked
     # client cannot restore an import-time snapshot over another wrapper.
+    if _sync_stream_patched:
+        return
+
+    with _patch_lock:
+        if _sync_stream_patched:
+            return
+        _install_sync_stream_class()
+
+
+def _install_sync_stream_class() -> None:
     global original_stream_iter_method
     global original_stream_next_method
     global original_stream_close_method
     global _sync_stream_patched
-
-    if _sync_stream_patched:
-        return
 
     original_stream_iter_method = cerebras.Stream.__iter__
     original_stream_next_method = cerebras.Stream.__next__
@@ -140,13 +149,20 @@ def _patch_sync_stream_class() -> None:
 
 
 def _patch_async_stream_class() -> None:
+    if _async_stream_patched:
+        return
+
+    with _patch_lock:
+        if _async_stream_patched:
+            return
+        _install_async_stream_class()
+
+
+def _install_async_stream_class() -> None:
     global original_async_stream_aiter_method
     global original_async_stream_anext_method
     global original_async_stream_close_method
     global _async_stream_patched
-
-    if _async_stream_patched:
-        return
 
     original_async_stream_aiter_method = cerebras.AsyncStream.__aiter__
     original_async_stream_anext_method = cerebras.AsyncStream.__anext__

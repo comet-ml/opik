@@ -1,78 +1,21 @@
 import asyncio
 import gc
-import json
+import threading
 
 import groq
 import httpx
 import pytest
 
 import opik
-from opik.integrations.groq import track_groq
-from ...testlib import (
-    ANY,
-    ANY_BUT_NONE,
-    ANY_DICT,
-    SpanModel,
-    TraceModel,
-    assert_equal,
-)
+from opik.integrations.groq import stream_patchers, track_groq
 
-MODEL = "llama-3.1-8b-instant"
-WORDS = ["one ", "two ", "three"]
-READS = [
-    ("next", "one two three"),
-    ("next_then_loop", "one two three"),
-    ("next_then_close", "one "),
-]
+from ... import llm_constants
+from ...testlib import ANY_BUT_NONE
+from .. import stream_next_helpers as helpers
 
-
-def _chunk(content, finish_reason=None):
-    return {
-        "id": "chatcmpl-1",
-        "object": "chat.completion.chunk",
-        "created": 1,
-        "model": MODEL,
-        "choices": [
-            {
-                "index": 0,
-                "delta": {"role": "assistant", "content": content},
-                "finish_reason": finish_reason,
-            }
-        ],
-    }
-
-
-def _sse_events():
-    events = [_chunk(w) for w in WORDS[:-1]] + [_chunk(WORDS[-1], "stop")]
-    return [f"data: {json.dumps(e)}\n\n".encode() for e in events] + [
-        b"data: [DONE]\n\n"
-    ]
-
-
-class _FailingStream(httpx.SyncByteStream):
-    def __iter__(self):
-        yield _sse_events()[0]
-        raise httpx.ReadError("connection dropped")
-
-
-class _AsyncFailingStream(httpx.AsyncByteStream):
-    async def __aiter__(self):
-        yield _sse_events()[0]
-        raise httpx.ReadError("connection dropped")
-
-
-def _handler(request):
-    return httpx.Response(
-        200,
-        content=b"".join(_sse_events()),
-        headers={"content-type": "text/event-stream"},
-    )
-
-
-def _stream_handler(byte_stream):
-    return lambda request: httpx.Response(
-        200, stream=byte_stream, headers={"content-type": "text/event-stream"}
-    )
+MODEL = llm_constants.GROQ_LLAMA
+_handler = helpers.handler(httpx, MODEL)
+_FailingStream, _AsyncFailingStream = helpers.failing_streams(httpx, MODEL)
 
 
 def _sync_client(handler=_handler, provider=None):
@@ -94,111 +37,39 @@ def _async_client(handler=_handler):
     )
 
 
-def _create_kwargs():
-    return dict(model=MODEL, messages=[{"role": "user", "content": "hi"}], stream=True)
-
-
 def _assert_trace(fake_backend, content, error_info=None, provider="groq"):
-    opik.flush_tracker()
-    assert len(fake_backend.trace_trees) == 1
-    expected_output = (
-        None
-        if error_info
-        else {
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": content},
-                    **({"finish_reason": "stop"} if content == "".join(WORDS) else {}),
-                }
-            ]
-        }
-    )
-    expected_input = ANY_DICT.containing(
-        {"messages": [{"role": "user", "content": "hi"}]}
-    )
-    assert_equal(
-        TraceModel(
-            id=ANY_BUT_NONE,
-            name="chat_completion_stream",
-            input=expected_input,
-            output=expected_output,
-            tags=["groq"],
-            metadata=ANY_DICT,
-            start_time=ANY_BUT_NONE,
-            end_time=ANY_BUT_NONE,
-            last_updated_at=ANY_BUT_NONE,
-            error_info=error_info,
-            spans=[
-                SpanModel(
-                    id=ANY_BUT_NONE,
-                    type="llm",
-                    name="chat_completion_stream",
-                    input=expected_input,
-                    output=expected_output,
-                    tags=["groq"],
-                    metadata=ANY_DICT,
-                    usage=ANY,
-                    start_time=ANY_BUT_NONE,
-                    end_time=ANY_BUT_NONE,
-                    spans=[],
-                    model=MODEL,
-                    provider=provider,
-                    error_info=error_info,
-                )
-            ],
-        ),
-        fake_backend.trace_trees[0],
+    helpers.assert_trace(
+        fake_backend,
+        content,
+        model=MODEL,
+        provider=provider,
+        tags=["groq"],
+        error_info=error_info,
     )
 
 
-def _read(stream, how):
-    if how == "next":
-        return [
-            c.choices[0].delta.content for c in iter(lambda: next(stream, None), None)
-        ]
-    first = next(stream).choices[0].delta.content
-    if how == "next_then_close":
-        stream.close()
-        return [first]
-    return [first] + [c.choices[0].delta.content for c in stream]
-
-
-async def _aread(stream, how):
-    if how == "next":
-        read = []
-        while True:
-            try:
-                read.append((await stream.__anext__()).choices[0].delta.content)
-            except StopAsyncIteration:
-                return read
-    first = (await stream.__anext__()).choices[0].delta.content
-    if how == "next_then_close":
-        await stream.close()
-        return [first]
-    return [first] + [c.choices[0].delta.content async for c in stream]
-
-
-@pytest.mark.parametrize("how, expected", READS)
+@pytest.mark.parametrize("how, expected", helpers.READS)
 def test_groq_stream__read_with_next__span_ended_with_every_chunk_read(
     fake_backend, how, expected
 ):
-    stream = _sync_client().chat.completions.create(**_create_kwargs())
+    stream = _sync_client().chat.completions.create(**helpers.create_kwargs(MODEL))
 
-    read = _read(stream, how)
+    read = helpers.read(stream, how)
 
     assert "".join(read) == expected
     _assert_trace(fake_backend, expected)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("how, expected", READS)
+@pytest.mark.parametrize("how, expected", helpers.READS)
 async def test_groq_async_stream__read_with_anext__span_ended_with_every_chunk_read(
     fake_backend, how, expected
 ):
-    stream = await _async_client().chat.completions.create(**_create_kwargs())
+    stream = await _async_client().chat.completions.create(
+        **helpers.create_kwargs(MODEL)
+    )
 
-    read = await _aread(stream, how)
+    read = await helpers.aread(stream, how)
 
     assert "".join(read) == expected
     _assert_trace(fake_backend, expected)
@@ -207,8 +78,8 @@ async def test_groq_async_stream__read_with_anext__span_ended_with_every_chunk_r
 def test_groq_stream__fails_while_read_with_next__span_ended_with_error(
     fake_backend,
 ):
-    client = _sync_client(_stream_handler(_FailingStream()))
-    stream = client.chat.completions.create(**_create_kwargs())
+    client = _sync_client(helpers.stream_handler(httpx, _FailingStream()))
+    stream = client.chat.completions.create(**helpers.create_kwargs(MODEL))
 
     assert next(stream).choices[0].delta.content == "one "
     with pytest.raises(httpx.ReadError):
@@ -221,8 +92,8 @@ def test_groq_stream__fails_while_read_with_next__span_ended_with_error(
 async def test_groq_async_stream__fails_while_read_with_anext__span_ended_with_error(
     fake_backend,
 ):
-    client = _async_client(_stream_handler(_AsyncFailingStream()))
-    stream = await client.chat.completions.create(**_create_kwargs())
+    client = _async_client(helpers.stream_handler(httpx, _AsyncFailingStream()))
+    stream = await client.chat.completions.create(**helpers.create_kwargs(MODEL))
 
     assert (await stream.__anext__()).choices[0].delta.content == "one "
     with pytest.raises(httpx.ReadError):
@@ -233,12 +104,12 @@ async def test_groq_async_stream__fails_while_read_with_anext__span_ended_with_e
 
 def test_untracked_groq_stream__read_with_next__still_works(fake_backend):
     # A tracked call first, because the patch is installed on the groq classes.
-    _sync_client().chat.completions.create(**_create_kwargs()).close()
+    _sync_client().chat.completions.create(**helpers.create_kwargs(MODEL)).close()
     untracked = groq.Groq(
         api_key="fake-api-key",
         http_client=httpx.Client(transport=httpx.MockTransport(_handler)),
     )
-    stream = untracked.chat.completions.create(**_create_kwargs())
+    stream = untracked.chat.completions.create(**helpers.create_kwargs(MODEL))
 
     assert next(stream).choices[0].delta.content == "one "
     assert [c.choices[0].delta.content for c in stream] == ["two ", "three"]
@@ -247,7 +118,7 @@ def test_untracked_groq_stream__read_with_next__still_works(fake_backend):
 def test_groq_stream__loop_broken_early__span_ended_without_gc(fake_backend):
     gc.disable()
     try:
-        stream = _sync_client().chat.completions.create(**_create_kwargs())
+        stream = _sync_client().chat.completions.create(**helpers.create_kwargs(MODEL))
         for chunk in stream:
             break
         _assert_trace(fake_backend, "one ")
@@ -259,7 +130,9 @@ def test_groq_stream__loop_broken_early__span_ended_without_gc(fake_backend):
 async def test_groq_async_stream__loop_broken_early__span_ended_with_partial_output(
     fake_backend,
 ):
-    stream = await _async_client().chat.completions.create(**_create_kwargs())
+    stream = await _async_client().chat.completions.create(
+        **helpers.create_kwargs(MODEL)
+    )
     async for chunk in stream:
         break
     # A dropped async iterator is closed by the event loop on its next turn.
@@ -271,14 +144,14 @@ def test_groq_stream__two_clients_patched_before_read__each_keeps_its_own_provid
     fake_backend,
 ):
     first = _sync_client(provider="provider-a").chat.completions.create(
-        **_create_kwargs()
+        **helpers.create_kwargs(MODEL)
     )
     second = _sync_client(provider="provider-b").chat.completions.create(
-        **_create_kwargs()
+        **helpers.create_kwargs(MODEL)
     )
 
-    assert "".join(c.choices[0].delta.content for c in first) == "".join(WORDS)
-    assert "".join(c.choices[0].delta.content for c in second) == "".join(WORDS)
+    assert "".join(c.choices[0].delta.content for c in first) == "".join(helpers.WORDS)
+    assert "".join(c.choices[0].delta.content for c in second) == "".join(helpers.WORDS)
 
     opik.flush_tracker()
     providers = sorted(tree.spans[0].provider for tree in fake_backend.trace_trees)
@@ -289,7 +162,7 @@ def test_groq_stream__two_clients_patched_before_read__each_keeps_its_own_provid
 def test_groq_stream__patched_again_after_foreign_wrapper__wrapper_and_untracked_stay(
     fake_backend,
 ):
-    _sync_client().chat.completions.create(**_create_kwargs()).close()
+    _sync_client().chat.completions.create(**helpers.create_kwargs(MODEL)).close()
     patched_next = groq.Stream.__next__
     calls = {"count": 0}
 
@@ -299,14 +172,14 @@ def test_groq_stream__patched_again_after_foreign_wrapper__wrapper_and_untracked
 
     groq.Stream.__next__ = foreign_next
     try:
-        tracked = _sync_client().chat.completions.create(**_create_kwargs())
+        tracked = _sync_client().chat.completions.create(**helpers.create_kwargs(MODEL))
         assert next(tracked).choices[0].delta.content == "one "
         assert "".join(c.choices[0].delta.content for c in tracked) == "two three"
 
         untracked = groq.Groq(
             api_key="fake-api-key",
             http_client=httpx.Client(transport=httpx.MockTransport(_handler)),
-        ).chat.completions.create(**_create_kwargs())
+        ).chat.completions.create(**helpers.create_kwargs(MODEL))
         assert next(untracked).choices[0].delta.content == "one "
         assert groq.Stream.__next__ is foreign_next
         assert calls["count"] >= 2
@@ -320,6 +193,47 @@ def test_groq_stream__patched_again_after_foreign_wrapper__wrapper_and_untracked
         if tree.spans and tree.spans[0].end_time is not None
     ]
     assert any(
-        tree.spans[0].output["choices"][0]["message"]["content"] == "".join(WORDS)
+        tree.spans[0].output["choices"][0]["message"]["content"]
+        == "".join(helpers.WORDS)
         for tree in ended
     )
+
+
+def test_groq_stream__concurrent_first_patch__installs_wrapper_once(fake_backend):
+    groq.Stream.__iter__ = stream_patchers.original_stream_iter_method
+    groq.Stream.__next__ = stream_patchers.original_stream_next_method
+    groq.Stream.close = stream_patchers.original_stream_close_method
+    stream_patchers._sync_stream_patched = False
+
+    barrier = threading.Barrier(8)
+    errors = []
+
+    def patch_once():
+        barrier.wait()
+        try:
+            stream = _sync_client().chat.completions.create(
+                **helpers.create_kwargs(MODEL)
+            )
+            assert next(stream).choices[0].delta.content == "one "
+            stream.close()
+        except Exception as exception:
+            errors.append(exception)
+
+    threads = [threading.Thread(target=patch_once) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert (
+        stream_patchers.original_stream_next_method
+        is not stream_patchers._Stream__next__
+    )
+    assert groq.Stream.__next__ is stream_patchers._Stream__next__
+
+    untracked = groq.Groq(
+        api_key="fake-api-key",
+        http_client=httpx.Client(transport=httpx.MockTransport(_handler)),
+    ).chat.completions.create(**helpers.create_kwargs(MODEL))
+    assert next(untracked).choices[0].delta.content == "one "
