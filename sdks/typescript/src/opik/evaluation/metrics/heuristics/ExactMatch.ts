@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EvaluationScoreResult } from "../../types";
 import { BaseMetric } from "../BaseMetric";
+import { normalizeText } from "./textNormalization";
 
 const validationSchema = z.object({
   output: z.unknown(),
@@ -53,10 +54,10 @@ function valuesMatch(
     }
 
     if (
-      !caseSensitive &&
       typeof output === "string" &&
       typeof expected === "string" &&
-      output.toLowerCase() === expected.toLowerCase()
+      normalizeText(output, caseSensitive) ===
+        normalizeText(expected, caseSensitive)
     ) {
       continue;
     }
@@ -99,7 +100,10 @@ export class ExactMatch extends BaseMetric {
    * Creates a new ExactMatch metric
    * @param name Optional name for the metric (defaults to "exact_match")
    * @param trackMetric Whether to track the metric
-   * @param caseSensitive Whether strings, including nested values, are matched case-sensitively (defaults to true)
+   * @param caseSensitive Whether strings, including nested values, are matched case-sensitively (defaults to true).
+   *   Case-insensitive matching uses Unicode case folding, so "STRASSE" matches "straße".
+   *   Strings are NFC-normalized in both modes, so a precomposed and a decomposed "é" match.
+   *   Object keys are still matched exactly.
    */
   constructor(
     name = "exact_match",

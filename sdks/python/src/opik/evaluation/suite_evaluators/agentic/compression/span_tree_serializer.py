@@ -8,10 +8,10 @@ Python's dataclass shape forces it.
 """
 
 import datetime
-import json
 import sys
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
+from opik.evaluation.suite_evaluators import prompt_json
 from opik.message_processing.emulation import models
 
 from . import tokens
@@ -119,7 +119,7 @@ def _truncate_text(
         text = value
     else:
         try:
-            text = json.dumps(value, default=str)
+            text = prompt_json.dumps(value)
         except (TypeError, ValueError):
             text = str(value)
     if len(text) <= limit:
