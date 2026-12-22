@@ -108,6 +108,57 @@ def test_score__numpy_arrays__same_result_as_lists():
     assert as_item_arrays.value == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "multiplier", "offset"),
+    [
+        pytest.param(np.uint8, 1, 0, id="unsigned-ordinal-ratings"),
+        pytest.param(np.int8, 50, -150, id="narrow-signed-subtraction"),
+        pytest.param(np.uint64, 1, 2**60, id="large-integers-keep-unit-gaps"),
+    ],
+)
+def test_score__ordinal_numpy_integers__preserve_distances(dtype, multiplier, offset):
+    # The two unsigned examples include the same ordinal distances, translated
+    # to different offsets. Directly converting the large labels to float
+    # would lose differences of one, so subtract exact integral values first.
+    judge = [offset + multiplier * n for n in [4, 1, 3]]
+    humans = [
+        [offset + multiplier * n for n in labels] for labels in [[4, 5], [1, 1], [2, 4]]
+    ]
+    metric = JudgeHumanAgreement(scale="ordinal", track=False)
+    expected = metric.score(judge_labels=judge, human_labels=humans)
+
+    with np.errstate(over="raise"):
+        result = metric.score(
+            judge_labels=np.array(judge, dtype=dtype),
+            human_labels=np.array(humans, dtype=dtype),
+        )
+
+    assert expected.value == pytest.approx(161 / 146)
+    assert result.value == pytest.approx(expected.value)
+    assert result.metadata["judge_distance"] == pytest.approx(0.5 * multiplier)
+    assert result.metadata["human_distance"] == pytest.approx(multiplier)
+    assert result.metadata["random_distance"] == pytest.approx(31 / 18 * multiplier)
+
+
+def test_score__ordinal_mixed_numpy_dtypes__preserve_promotion():
+    # Under NumPy 2, float32 minus a Python int can round the int before
+    # subtraction, unlike float32 minus a NumPy int64. Only promote pairs
+    # of integers so this valid mixed-dtype input keeps its unit distances.
+    offset = 2**24
+    judge = [offset + n for n in [4, 0, 2]]
+    humans = [[offset + n for n in labels] for labels in [[3, 5], [0, 0], [1, 4]]]
+    metric = _metric(scale="ordinal")
+    expected = metric.score(judge_labels=judge, human_labels=humans)
+    result = metric.score(
+        judge_labels=np.array(judge, dtype=np.float32),
+        human_labels=np.array(humans, dtype=np.int64),
+    )
+    assert result.value == pytest.approx(expected.value)
+    assert result.metadata["judge_distance"] == pytest.approx(
+        expected.metadata["judge_distance"]
+    )
+
+
 def test_score__series_items_with_any_index__same_result_as_lists():
     pd = pytest.importorskip("pandas")
     judge = ["pass", "fail"] * 3
