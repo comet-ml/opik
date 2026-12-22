@@ -23,12 +23,14 @@ import com.google.common.base.Preconditions;
 import com.google.common.eventbus.EventBus;
 import com.google.inject.ImplementedBy;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
+import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.Response;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -204,14 +206,13 @@ class OptimizationServiceImpl implements OptimizationService {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    // Check if optimization already exists to preserve certain fields.
-                    // Same FIND-independence as applyUpdate, and this path needs it most: an empty result
-                    // here is not a skipped update but a run treated as brand new — forced INITIALIZED,
-                    // a regenerated name, and no preservation of studioConfig, errorInfo or createdAt.
-                    // A FIND mapping regression would therefore resurrect a live run as a fresh one and
-                    // reset the reaper's hard ceiling along with it.
-                    return optimizationDAO.getById(id)
-                            .switchIfEmpty(Mono.defer(() -> optimizationDAO.getRowById(id)))
+                    // Check if optimization already exists to preserve certain fields. Only columns of
+                    // the row are used, so this reads the row alone, like applyUpdate. This path needs
+                    // that independence from related data most: an empty result here is not a skipped
+                    // update but a run treated as brand new — forced INITIALIZED, a regenerated name, and
+                    // no preservation of studioConfig, errorInfo or createdAt, which would resurrect a
+                    // live run as a fresh one and reset the reaper's hard ceiling along with it.
+                    return optimizationDAO.getRowById(id)
                             .map(Optional::of)
                             .defaultIfEmpty(Optional.empty())
                             .flatMap(existingOpt -> {
@@ -414,24 +415,22 @@ class OptimizationServiceImpl implements OptimizationService {
         // read-your-own-writes (async insert, 2 replicas), so studio metadata must still stay effectively
         // single-writer — the lock hardens the in-process race, not the cross-replica one.
         var lock = new LockService.Lock(id, "optimization-update");
-        return lockService.executeWithLock(lock, Mono.defer(() -> applyUpdate(id, update)));
+        return lockService.executeWithLock(lock, Mono.defer(() -> applyUpdate(id, update)))
+                .flatMap(applied -> (applied.isCompletion(update)
+                        ? trackCompletion(applied.previous(), update.status())
+                        : Mono.empty())
+                        .then(Mono.justOrEmpty(applied.updatedRows())));
     }
 
-    private Mono<Long> applyUpdate(@NonNull UUID id, @NonNull OptimizationUpdate update) {
-        return optimizationDAO.getById(id)
-                // Defense in depth: getById's FIND used to drop runs whose related data it could not map
-                // (a trial item pointing at a still-unfinished trace — what a worker killed mid-trial
-                // leaves behind; fixed by FIND's NaN guards, OPIK-7459). A status write must still land
-                // even if FIND ever regresses, or neither the worker's terminal report nor the
-                // stalled-run reaper could move such a run off RUNNING. The raw-row fallback carries
-                // null aggregates, which only degrades the completion analytics event.
-                .switchIfEmpty(Mono.defer(() -> optimizationDAO.getRowById(id)))
+    private Mono<AppliedUpdate> applyUpdate(@NonNull UUID id, @NonNull OptimizationUpdate update) {
+        // Every decision below uses columns of the row only, so it reads the row alone. A status write
+        // must land whatever state the run's related data is in (a worker killed mid-trial leaves a
+        // trial item pointing at a still-unfinished trace), or neither the worker's terminal report nor
+        // the stalled-run reaper could move such a run off RUNNING.
+        return optimizationDAO.getRowById(id)
                 .switchIfEmpty(Mono.error(failWithNotFound("Optimization", id)))
                 .flatMap(optimization -> Mono.deferContextual(ctx -> {
                     String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
-                    // Internal paths (markOptimizationFailedToStart, the stalled-run reaper) seed USER_NAME
-                    // with SYSTEM_USER; getOrDefault keeps the analytics identity resolution tolerant.
-                    String userName = ctx.getOrDefault(RequestContext.USER_NAME, null);
 
                     // Validate cancellation request for Studio optimizations. What counts as cancellable —
                     // including a run parked on a platform-detected failure, for the same reason a worker
@@ -480,7 +479,7 @@ class OptimizationServiceImpl implements OptimizationService {
                         log.info(
                                 "Skipping status update for optimization '{}': already terminal '{}', ignoring requested '{}'",
                                 id, optimization.status(), update.status());
-                        return Mono.just(0L);
+                        return Mono.just(AppliedUpdate.builder().previous(optimization).updatedRows(0L).build());
                     }
 
                     // Merge any incoming metadata onto the existing metadata BEFORE handing it to the DAO,
@@ -505,24 +504,59 @@ class OptimizationServiceImpl implements OptimizationService {
                                 // Safe to call multiple times - just syncs and reduces TTL
                                 if (update.status() != null && update.status().isTerminal()) {
                                     finalizeLogsAsync(workspaceId, id);
-                                    // Only emit completion event on the transition into a terminal state
-                                    if (!optimization.status().isTerminal()) {
-                                        Schedulers.boundedElastic().schedule(() -> analyticsService.trackEvent(
-                                                "opik_optimization_completed",
-                                                Map.of(
-                                                        "optimization_id", optimization.id().toString(),
-                                                        "status", update.status().getValue(),
-                                                        "workspace_id", workspaceId,
-                                                        "num_trials", String.valueOf(optimization.numTrials()),
-                                                        "baseline_objective_score",
-                                                        String.valueOf(optimization.baselineObjectiveScore()),
-                                                        "best_objective_score",
-                                                        String.valueOf(optimization.bestObjectiveScore())),
-                                                userName));
-                                    }
                                 }
-                            });
+                            })
+                            .map(updatedRows -> AppliedUpdate.builder()
+                                    .previous(optimization)
+                                    .updatedRows(updatedRows)
+                                    .build())
+                            .defaultIfEmpty(AppliedUpdate.builder().previous(optimization).build());
                 }));
+    }
+
+    /**
+     * The row an update was applied to, as it was before the write. {@code updatedRows} is null when ClickHouse
+     * reports no count for the write.
+     */
+    @Builder(toBuilder = true)
+    private record AppliedUpdate(@NonNull Optimization previous, @Nullable Long updatedRows) {
+
+        /** Only the transition into a terminal status counts, not a repeated one. */
+        private boolean isCompletion(OptimizationUpdate update) {
+            return update.status() != null && update.status().isTerminal() && !previous.status().isTerminal();
+        }
+    }
+
+    /**
+     * Sends the completion event with the run's aggregates, which only the full read over its experiments, traces
+     * and scores gives. That read can be slow, so callers run it after the status write and outside the lock. If it
+     * fails or finds nothing, the event carries the row's null aggregates. A stop during the read loses the event.
+     */
+    private Mono<Void> trackCompletion(Optimization row, OptimizationStatus status) {
+        return Mono.deferContextual(ctx -> {
+            String workspaceId = ctx.get(RequestContext.WORKSPACE_ID);
+            // Internal paths (markOptimizationFailedToStart, the stalled-run reaper) seed USER_NAME
+            // with SYSTEM_USER; getOrDefault keeps the analytics identity resolution tolerant.
+            String userName = ctx.getOrDefault(RequestContext.USER_NAME, null);
+            return optimizationDAO.getById(row.id())
+                    .onErrorResume(error -> {
+                        log.warn("Failed to read the aggregates for the completion event of optimization '{}'",
+                                row.id(), error);
+                        return Mono.empty();
+                    })
+                    .defaultIfEmpty(row)
+                    .doOnNext(run -> Schedulers.boundedElastic().schedule(() -> analyticsService.trackEvent(
+                            "opik_optimization_completed",
+                            Map.of(
+                                    "optimization_id", run.id().toString(),
+                                    "status", status.getValue(),
+                                    "workspace_id", workspaceId,
+                                    "num_trials", String.valueOf(run.numTrials()),
+                                    "baseline_objective_score", String.valueOf(run.baselineObjectiveScore()),
+                                    "best_objective_score", String.valueOf(run.bestObjectiveScore())),
+                            userName)))
+                    .then();
+        });
     }
 
     /**
