@@ -135,6 +135,7 @@ import static com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient.
 import static com.comet.opik.api.resources.v1.events.webhooks.pagerduty.PagerDutyWebhookPayloadMapper.ROUTING_KEY_METADATA_KEY;
 import static com.comet.opik.api.resources.v1.events.webhooks.slack.SlackWebhookPayloadMapper.BASE_URL_METADATA_KEY;
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
+import static com.comet.opik.infrastructure.EncryptionUtils.maskApiKey;
 import static com.comet.opik.utils.NumberUtils.formatDecimal;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -144,6 +145,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -1660,6 +1662,125 @@ class AlertResourceTest {
             // Verify HTTP call was made
             externalWebhookServer.verify(postRequestedFor(urlEqualTo(WEBHOOK_PATH))
                     .withHeader(HttpHeader.CONTENT_TYPE.toString(), equalTo(MediaType.APPLICATION_JSON)));
+        }
+
+        private static final String LONG_HEADER = "X-Long-Header";
+        private static final String SHORT_HEADER = "X-Short-Header";
+
+        private Stream<Arguments> updateAlert__whenHeaderValuesAreReadBackMasked__thenStoredValuesAreSent() {
+            var newValue = RandomStringUtils.secure().nextAlphanumeric(24);
+            Function<Map<String, String>, Map<String, String>> unchanged = read -> read;
+            Function<Map<String, String>, Map<String, String>> oneChanged = read -> Map.of(
+                    LONG_HEADER, newValue, SHORT_HEADER, read.get(SHORT_HEADER));
+            Function<Map<String, String>, Map<String, String>> added = read -> Map.of(
+                    LONG_HEADER, read.get(LONG_HEADER), SHORT_HEADER, read.get(SHORT_HEADER), "X-New", newValue);
+            Function<Map<String, String>, Map<String, String>> removed = read -> Map.of(
+                    LONG_HEADER, read.get(LONG_HEADER));
+            Function<Map<String, String>, Map<String, String>> omitted = read -> null;
+            return Stream.of(
+                    arguments(named("unchanged", unchanged),
+                            (Function<Map<String, String>, Map<String, String>>) stored -> stored),
+                    arguments(named("one value changed", oneChanged),
+                            (Function<Map<String, String>, Map<String, String>>) stored -> Map.of(
+                                    LONG_HEADER, newValue, SHORT_HEADER, stored.get(SHORT_HEADER))),
+                    arguments(named("header added", added),
+                            (Function<Map<String, String>, Map<String, String>>) stored -> Map.of(
+                                    LONG_HEADER, stored.get(LONG_HEADER), SHORT_HEADER, stored.get(SHORT_HEADER),
+                                    "X-New", newValue)),
+                    arguments(named("header removed", removed),
+                            (Function<Map<String, String>, Map<String, String>>) stored -> Map.of(
+                                    LONG_HEADER, stored.get(LONG_HEADER))),
+                    arguments(named("headers omitted", omitted),
+                            (Function<Map<String, String>, Map<String, String>>) stored -> Map.of()));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when an alert read with masked header values is saved and tested, then the listener receives the stored values")
+        void updateAlert__whenHeaderValuesAreReadBackMasked__thenStoredValuesAreSent(
+                Function<Map<String, String>, Map<String, String>> edit,
+                Function<Map<String, String>, Map<String, String>> expected) {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedHeaders = Map.of(
+                    LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32),
+                    SHORT_HEADER, RandomStringUtils.secure().nextAlphanumeric(8));
+            var alertId = createAlertWithHeaders(storedHeaders, mock);
+
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            assertThat(read.webhook().headers()).isEqualTo(Map.of(
+                    LONG_HEADER, maskApiKey(storedHeaders.get(LONG_HEADER)),
+                    SHORT_HEADER, "********"));
+
+            alertResourceClient.updateAlert(alertId, withHeaders(read, edit.apply(read.webhook().headers())),
+                    mock.getLeft(), mock.getRight(), HttpStatus.SC_NO_CONTENT);
+
+            var updated = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_OK);
+            alertResourceClient.testWebhook(updated, mock.getLeft(), mock.getRight());
+
+            var request = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH))).getFirst();
+            var expectedHeaders = expected.apply(storedHeaders);
+            expectedHeaders.forEach((name, value) -> assertThat(request.getHeader(name)).isEqualTo(value));
+            Stream.of(LONG_HEADER, SHORT_HEADER, "X-New")
+                    .filter(name -> !expectedHeaders.containsKey(name))
+                    .forEach(name -> assertThat(request.containsHeader(name)).isFalse());
+        }
+
+        private Stream<Arguments> updateAlert__whenMaskedHeaderValueCannotBeResolved__thenRejected() {
+            Function<Alert, Alert> renamed = read -> withHeaders(read, Map.of(
+                    LONG_HEADER + "-Renamed", read.webhook().headers().get(LONG_HEADER),
+                    SHORT_HEADER, read.webhook().headers().get(SHORT_HEADER)));
+            Function<Alert, Alert> urlChanged = read -> {
+                var alert = withHeaders(read, read.webhook().headers());
+                return alert.toBuilder()
+                        .webhook(alert.webhook().toBuilder().url(alert.webhook().url() + "/changed").build())
+                        .build();
+            };
+            return Stream.of(arguments(named("header renamed", renamed)), arguments(named("url changed", urlChanged)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when a masked header value can't be resolved to a stored one, then update and test are rejected")
+        void updateAlert__whenMaskedHeaderValueCannotBeResolved__thenRejected(Function<Alert, Alert> edit) {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedHeaders = Map.of(
+                    LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32),
+                    SHORT_HEADER, RandomStringUtils.secure().nextAlphanumeric(8));
+            var alertId = createAlertWithHeaders(storedHeaders, mock);
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            var edited = edit.apply(read);
+
+            alertResourceClient.updateAlert(alertId, edited, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_BAD_REQUEST);
+            try (var response = alertResourceClient.testWebhookWithResponse(edited, mock.getLeft(),
+                    mock.getRight())) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            }
+
+            alertResourceClient.testWebhook(read, mock.getLeft(), mock.getRight());
+            var requests = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)));
+            assertThat(requests).hasSize(1);
+            storedHeaders.forEach((name, value) -> assertThat(requests.getFirst().getHeader(name)).isEqualTo(value));
+        }
+
+        private UUID createAlertWithHeaders(Map<String, String> headers, Pair<String, String> mock) {
+            var alert = generateAlert();
+            return alertResourceClient.createAlert(alert.toBuilder()
+                    .alertType(AlertType.GENERAL)
+                    .webhook(alert.webhook().toBuilder()
+                            .url("http://localhost:" + externalWebhookServer.port() + WEBHOOK_PATH)
+                            .headers(headers)
+                            .build())
+                    .build(), mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+        }
+
+        private Alert withHeaders(Alert read, Map<String, String> headers) {
+            return read.toBuilder()
+                    .webhook(read.webhook().toBuilder().secretToken(null).headers(headers).build())
+                    .build();
         }
 
         private void assertWebhookTestResultRequest(Alert alert, String requestBodyJson) {

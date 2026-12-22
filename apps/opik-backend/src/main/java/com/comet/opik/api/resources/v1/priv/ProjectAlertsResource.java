@@ -73,6 +73,6 @@ public class ProjectAlertsResource {
         log.info("Found alerts by project '{}', count '{}', workspaceId '{}'", projectId, alertPage.size(),
                 workspaceId);
 
-        return Response.ok(alertPage).build();
+        return Response.ok(alertPage.withMaskedHeaderValues()).build();
     }
 }

@@ -18,6 +18,7 @@ import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterRegion;
 import com.comet.opik.infrastructure.net.DestinationGuardException;
+import com.comet.opik.utils.MaskedHeaderValues;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -230,7 +231,13 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
                     .orElseThrow(this::createNotFoundError);
 
             validateCredentialsResubmittedOnUrlChange(providerApiKeyUpdate, providerApiKey);
-            var authConfigUpdate = resolveAuthConfigUpdate(providerApiKeyUpdate, providerApiKey);
+            boolean sameBaseUrl = providerApiKeyUpdate.baseUrl() == null
+                    || Objects.equals(providerApiKeyUpdate.baseUrl(), providerApiKey.baseUrl());
+            var update = providerApiKeyUpdate.toBuilder()
+                    .headers(MaskedHeaderValues.unmask(
+                            providerApiKeyUpdate.headers(), providerApiKey.headers(), sameBaseUrl))
+                    .build();
+            var authConfigUpdate = resolveAuthConfigUpdate(update, providerApiKey);
 
             repository.update(providerApiKey.id(),
                     workspaceId,

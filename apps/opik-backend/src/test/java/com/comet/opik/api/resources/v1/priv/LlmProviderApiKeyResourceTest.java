@@ -24,6 +24,7 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.MaskedHeaderValues;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -58,6 +59,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
@@ -78,7 +80,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class LlmProviderApiKeyResourceTest {
     private static final String USER = UUID.randomUUID().toString();
-    public static final String[] IGNORED_FIELDS = {"createdAt", "lastUpdatedAt", "apiKey"};
+    public static final String[] IGNORED_FIELDS = {"createdAt", "lastUpdatedAt", "apiKey", "headers"};
 
     private final RedisContainer REDIS = RedisContainerUtils.newRedisContainer();
     private final GenericContainer<?> ZOOKEEPER_CONTAINER = ClickHouseContainerUtils.newZookeeperContainer();
@@ -424,6 +426,107 @@ class LlmProviderApiKeyResourceTest {
                 HttpStatus.SC_NO_CONTENT);
 
         getAndAssertProviderApiKey(expectedProviderApiKey, apiKey, workspaceName);
+    }
+
+    private static final String LONG_HEADER = "X-Long-Header";
+    private static final String SHORT_HEADER = "X-Short-Header";
+
+    private Stream<Arguments> updateWithHeaderValuesReadBackMasked() {
+        var newValue = RandomStringUtils.secure().nextAlphanumeric(24);
+        UnaryOperator<Map<String, String>> unchanged = read -> read;
+        UnaryOperator<Map<String, String>> oneChanged = read -> Map.of(
+                LONG_HEADER, newValue, SHORT_HEADER, read.get(SHORT_HEADER));
+        UnaryOperator<Map<String, String>> added = read -> Map.of(
+                LONG_HEADER, read.get(LONG_HEADER), SHORT_HEADER, read.get(SHORT_HEADER), "X-New", newValue);
+        UnaryOperator<Map<String, String>> removed = read -> Map.of(LONG_HEADER, read.get(LONG_HEADER));
+        UnaryOperator<Map<String, String>> omitted = read -> null;
+        UnaryOperator<Map<String, String>> keep = stored -> stored;
+        return Stream.of(
+                arguments(named("unchanged", unchanged), keep),
+                arguments(named("one value changed", oneChanged), (UnaryOperator<Map<String, String>>) stored -> Map
+                        .of(LONG_HEADER, newValue, SHORT_HEADER, stored.get(SHORT_HEADER))),
+                arguments(named("header added", added), (UnaryOperator<Map<String, String>>) stored -> Map.of(
+                        LONG_HEADER, stored.get(LONG_HEADER), SHORT_HEADER, stored.get(SHORT_HEADER),
+                        "X-New", newValue)),
+                arguments(named("header removed", removed),
+                        (UnaryOperator<Map<String, String>>) stored -> Map.of(LONG_HEADER, stored.get(LONG_HEADER))),
+                arguments(named("headers omitted", omitted), keep));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Update provider Api Key - header values read back masked keep the stored values")
+    void updateWithHeaderValuesReadBackMasked(UnaryOperator<Map<String, String>> edit,
+            UnaryOperator<Map<String, String>> expected) {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var storedHeaders = Map.of(
+                LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32),
+                SHORT_HEADER, RandomStringUtils.secure().nextAlphanumeric(8));
+        var created = llmProviderApiKeyResourceClient.createProviderApiKey(
+                createProviderApiKey().toBuilder().headers(storedHeaders).build(), apiKey, workspaceName,
+                HttpStatus.SC_CREATED);
+
+        var read = llmProviderApiKeyResourceClient.getById(created.id(), workspaceName, apiKey, HttpStatus.SC_OK);
+        assertThat(read.headers()).isEqualTo(Map.of(
+                LONG_HEADER, maskApiKey(storedHeaders.get(LONG_HEADER)),
+                SHORT_HEADER, "********"));
+
+        var update = ProviderApiKeyUpdate.builder()
+                .name(RandomStringUtils.secure().nextAlphanumeric(20))
+                .baseUrl(read.baseUrl())
+                .headers(edit.apply(read.headers()))
+                .build();
+        llmProviderApiKeyResourceClient.updateProviderApiKey(created.id(), update, apiKey, workspaceName,
+                HttpStatus.SC_NO_CONTENT);
+
+        assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(expected.apply(storedHeaders));
+    }
+
+    private Stream<Arguments> updateWithMaskedHeaderValueThatCannotBeResolved() {
+        UnaryOperator<ProviderApiKeyUpdate> renamed = update -> update.toBuilder()
+                .headers(Map.of(LONG_HEADER + "-Renamed", update.headers().get(LONG_HEADER),
+                        SHORT_HEADER, update.headers().get(SHORT_HEADER)))
+                .build();
+        UnaryOperator<ProviderApiKeyUpdate> baseUrlChanged = update -> update.toBuilder()
+                .baseUrl(update.baseUrl() + "/changed")
+                .apiKey(UUID.randomUUID().toString())
+                .build();
+        return Stream.of(arguments(named("header renamed", renamed)),
+                arguments(named("base url changed", baseUrlChanged)));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Update provider Api Key - a masked header value that can't be resolved is rejected")
+    void updateWithMaskedHeaderValueThatCannotBeResolved(UnaryOperator<ProviderApiKeyUpdate> edit) {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var storedHeaders = Map.of(
+                LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32),
+                SHORT_HEADER, RandomStringUtils.secure().nextAlphanumeric(8));
+        var created = llmProviderApiKeyResourceClient.createProviderApiKey(
+                createProviderApiKey().toBuilder().headers(storedHeaders).build(), apiKey, workspaceName,
+                HttpStatus.SC_CREATED);
+        var read = llmProviderApiKeyResourceClient.getById(created.id(), workspaceName, apiKey, HttpStatus.SC_OK);
+
+        var update = edit.apply(ProviderApiKeyUpdate.builder()
+                .baseUrl(read.baseUrl())
+                .headers(read.headers())
+                .build());
+        llmProviderApiKeyResourceClient.updateProviderApiKey(created.id(), update, apiKey, workspaceName,
+                HttpStatus.SC_BAD_REQUEST);
+
+        assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(storedHeaders);
+    }
+
+    private Map<String, String> storedHeaders(UUID id, String workspaceId) {
+        return mySqlTemplate.inTransaction(READ_ONLY,
+                handle -> handle.attach(LlmProviderApiKeyDAO.class).findById(id, workspaceId).headers());
     }
 
     @Test
@@ -1335,6 +1438,7 @@ class LlmProviderApiKeyResourceTest {
 
         // We should decrypt api key in order to compare, since it encrypts on deserialization
         assertThat(decrypt(actualEntity.apiKey())).isEqualTo(maskApiKey(expected.apiKey()));
+        assertThat(actualEntity.headers()).isEqualTo(MaskedHeaderValues.mask(expected.headers()));
         assertThat(actualEntity.createdAt()).isAfter(expected.createdAt());
         assertThat(actualEntity.createdBy()).isEqualTo(expected.createdBy());
         assertThat(actualEntity.lastUpdatedAt()).isAfter(expected.lastUpdatedAt());
@@ -1366,6 +1470,7 @@ class LlmProviderApiKeyResourceTest {
 
             // We should decrypt api key in order to compare, since it encrypts on deserialization
             assertThat(decrypt(actualEntity.apiKey())).isEqualTo(maskApiKey(expectedEntity.apiKey()));
+            assertThat(actualEntity.headers()).isEqualTo(MaskedHeaderValues.mask(expectedEntity.headers()));
             assertThat(actualEntity.createdAt()).isAfter(expectedEntity.createdAt());
             assertThat(actualEntity.createdBy()).isEqualTo(expectedEntity.createdBy());
             assertThat(actualEntity.lastUpdatedAt()).isAfter(expectedEntity.lastUpdatedAt());

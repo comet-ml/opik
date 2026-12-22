@@ -23,6 +23,7 @@ import com.comet.opik.domain.sorting.SortingQueryBuilder;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.net.LoggableUrl;
+import com.comet.opik.utils.MaskedHeaderValues;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.uuid.Generators;
 import com.google.inject.ImplementedBy;
@@ -50,6 +51,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -297,7 +299,7 @@ class AlertServiceImpl implements AlertService {
         validateThresholdConfigs(alert);
         validateCustomFields(alert);
 
-        alert = alert.toBuilder()
+        alert = withStoredHeaderValues(alert, existingAlert).toBuilder()
                 .createdBy(existingAlert.createdBy())
                 .createdAt(existingAlert.createdAt())
                 .build();
@@ -404,6 +406,15 @@ class AlertServiceImpl implements AlertService {
         String workspaceId = requestContext.get().getWorkspaceId();
         String userName = requestContext.get().getUserName();
 
+        UUID alertId = alert.id();
+        if (alertId != null) {
+            Alert stored = transactionTemplate.inTransaction(READ_ONLY,
+                    handle -> handle.attach(AlertDAO.class).findById(alertId, workspaceId));
+            if (stored != null) {
+                alert = withStoredHeaderValues(alert, stored);
+            }
+        }
+
         var event = prepareWebhookPayload(mapAlertToWebhookEvent(alert, workspaceId));
 
         return Mono.defer(() -> webhookHttpClient.sendWebhook(event))
@@ -444,6 +455,13 @@ class AlertServiceImpl implements AlertService {
     @Override
     public WebhookExamples getWebhookExamples(@NonNull AlertType alertType) {
         return WEBHOOK_EXAMPLES.get(alertType);
+    }
+
+    private static Alert withStoredHeaderValues(Alert alert, Alert stored) {
+        var webhook = alert.webhook();
+        var headers = MaskedHeaderValues.unmask(webhook.headers(), stored.webhook().headers(),
+                Objects.equals(webhook.url(), stored.webhook().url()));
+        return alert.toBuilder().webhook(webhook.toBuilder().headers(headers).build()).build();
     }
 
     private static WebhookEvent<Map<String, Object>> mapAlertToWebhookEvent(Alert alert, String workspaceId) {
