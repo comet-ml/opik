@@ -149,6 +149,21 @@ export function parseProviderResponse(
       weightedScoreSum += linearProb * score;
     }
 
+    // A logprob of Infinity or NaN, or one large enough for Math.exp to
+    // overflow, makes the weighted mean NaN or Infinity. Name the logprobs
+    // here rather than let the [0, 1] range check blame the score.
+    if (
+      !Number.isFinite(linearProbsSum) ||
+      !Number.isFinite(weightedScoreSum)
+    ) {
+      const candidates = topLogprobs
+        .map((candidate) => `${candidate.token}: ${candidate.logprob}`)
+        .join(", ");
+      throw new Error(
+        `Failed to compute final score from log_probs, the score token's logprobs are not finite or overflow: ${candidates}`
+      );
+    }
+
     let finalScore: number;
 
     if (linearProbsSum !== 0.0) {

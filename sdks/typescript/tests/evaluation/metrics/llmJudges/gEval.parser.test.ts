@@ -676,16 +676,49 @@ describe("GEval Parser", () => {
         expect(failures).toEqual([]);
       });
 
-      it("should throw on a NaN logprob", () => {
+      // NaN and Infinity cannot come from JSON, but a provider object built
+      // in code can carry them. 1000 overflows Math.exp; exp(709) is finite,
+      // but times 10 it overflows the weighted sum.
+      it.each([
+        ["NaN", NaN],
+        ["Infinity", Infinity],
+        ["1000", 1000],
+        ["709", 709],
+      ])("should blame the logprobs for a logprob of %s", (_label, logprob) => {
         const response = openAILogprobResponse(
           JSON.stringify({ score: 10, reason: "Perfect" }),
           "10",
-          [["10", NaN]]
+          [["10", logprob]]
         );
 
-        expect(() => parseProviderResponse(response, metricName)).toThrow(
-          MetricComputationError
+        let thrown: unknown;
+        try {
+          parseProviderResponse(response, metricName);
+        } catch (error) {
+          thrown = error;
+        }
+
+        expect(thrown).toBeInstanceOf(MetricComputationError);
+        expect((thrown as MetricComputationError).cause?.message).toMatch(
+          /logprobs are not finite or overflow: 10: /
         );
+      });
+
+      it("should use the token candidate when every logprob is -Infinity", () => {
+        // exp(-Infinity) is 0, so no candidate carries any probability mass:
+        // the same fallback as when no candidate is a digit.
+        const response = openAILogprobResponse(
+          JSON.stringify({ score: 8, reason: "Good" }),
+          "8",
+          [
+            ["8", -Infinity],
+            ["9", -Infinity],
+          ]
+        );
+
+        const result = parseProviderResponse(response, metricName);
+
+        expect(result.value).toBe(0.8);
       });
     });
 
