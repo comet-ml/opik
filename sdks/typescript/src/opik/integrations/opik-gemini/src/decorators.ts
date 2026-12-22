@@ -136,12 +136,9 @@ export const withTracing = <T extends GenericMethod>(
             return result;
           })
           .catch((err) => {
-            handleError(
-              err,
-              rootTracer,
+            handleError(err, rootTracer, observationData, {
               hasUserProvidedParent,
-              observationData
-            );
+            });
             throw err;
           });
 
@@ -195,12 +192,9 @@ export const withTracing = <T extends GenericMethod>(
 
       return res as ReturnType<T>;
     } catch (error) {
-      handleError(
-        error as Error,
-        rootTracer,
+      handleError(error as Error, rootTracer, observationData, {
         hasUserProvidedParent,
-        observationData
-      );
+      });
       throw error;
     }
   };
@@ -242,12 +236,9 @@ function wrapAsyncIterable<T>(
       );
     } catch (error) {
       finished = true;
-      handleError(
-        error as Error,
-        rootTracer,
+      handleError(error as Error, rootTracer, initialObservationData, {
         hasUserProvidedParent,
-        initialObservationData
-      );
+      });
       throw error;
     } finally {
       // The caller stopped reading early (`break`, or an error thrown in its
@@ -263,12 +254,9 @@ function wrapAsyncIterable<T>(
             initialObservationData
           );
         } catch (error) {
-          handleError(
-            error as Error,
-            rootTracer,
+          handleError(error as Error, rootTracer, initialObservationData, {
             hasUserProvidedParent,
-            initialObservationData
-          );
+          });
         }
       }
     }
@@ -372,8 +360,8 @@ function logStreamedSpan(
 const handleError = (
   error: Error,
   rootTracer: OpikParent,
-  hasUserProvidedParent: boolean,
-  observationData: ObservationData
+  observationData: ObservationData,
+  { hasUserProvidedParent }: { hasUserProvidedParent: boolean }
 ): void => {
   rootTracer.span({
     ...observationData,

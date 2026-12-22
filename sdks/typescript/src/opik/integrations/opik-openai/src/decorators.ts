@@ -20,8 +20,8 @@ import { Opik, OpikSpanType } from "opik";
 const handleError = (
   error: Error,
   rootTracer: OpikParent,
-  hasUserProvidedParent: boolean | undefined,
-  observationData: ObservationData
+  observationData: ObservationData,
+  { hasUserProvidedParent }: { hasUserProvidedParent: boolean | undefined }
 ): void => {
   rootTracer.span({
     ...observationData,
@@ -153,7 +153,9 @@ const wrapMethod = <T extends GenericMethod>(
           return result;
         })
         .catch((err) => {
-          handleError(err, rootTracer, hasUserProvidedParent, observationData);
+          handleError(err, rootTracer, observationData, {
+            hasUserProvidedParent,
+          });
           throw err;
         });
 
@@ -162,12 +164,9 @@ const wrapMethod = <T extends GenericMethod>(
 
     return res as ReturnType<T>;
   } catch (error) {
-    handleError(
-      error as Error,
-      rootTracer,
+    handleError(error as Error, rootTracer, observationData, {
       hasUserProvidedParent,
-      observationData
-    );
+    });
     throw error;
   }
 };
@@ -323,7 +322,9 @@ const createStreamTracer = (
       }
     },
     fail: (error) =>
-      handleError(error, rootTracer, hasUserProvidedParent, observationData),
+      handleError(error, rootTracer, observationData, {
+        hasUserProvidedParent,
+      }),
     finish: () => {
       const finalOutput =
         outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
