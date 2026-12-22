@@ -14,6 +14,8 @@ _JSON_LIST_BRACKETS_MB = 2 / _BYTES_PER_MB
 _JSON_LIST_SEPARATOR_MB = 1 / _BYTES_PER_MB
 # JSON writes these characters as a two-character escape (`\"`, `\n`, ...) and the
 # remaining control characters as a six-character `\u00XX`.
+# Sizes assume the payload is serialized as raw UTF-8 (`ensure_ascii=False`, as pydantic's `model_dump_json`
+# does): non-ASCII characters are counted as their UTF-8 bytes, not as `\uXXXX` escapes.
 _JSON_TWO_CHARACTER_ESCAPES = b'"\\\b\f\n\r\t'
 _JSON_SIX_CHARACTER_ESCAPES = bytes(
     byte for byte in range(0x20) if byte not in _JSON_TWO_CHARACTER_ESCAPES
