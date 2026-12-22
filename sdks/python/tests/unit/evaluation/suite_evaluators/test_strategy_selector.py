@@ -63,6 +63,15 @@ class TestHeuristicSelector:
             ("openai/gpt-5-nano", "one_shot", 198_500),
             ("openai/unknown", "one_shot", 6_500),
             ("unrelated/gpt-5", "one_shot", 6_500),
+            ("bedrock/anthropic.claude-sonnet-4-6", "agentic", 498_500),
+            ("bedrock/us.anthropic.claude-sonnet-4-6-v1:0", "agentic", 498_500),
+            ("bedrock/converse/global.anthropic.claude-haiku-4-5", "agentic", 98_500),
+            ("vertex_ai/claude-sonnet-4-6", "agentic", 498_500),
+            ("vertex_ai/anthropic/claude-haiku-4-5", "agentic", 98_500),
+            ("bedrock/us.openai.gpt-5.6-sol", "agentic", 198_500),
+            ("bedrock_mantle/openai.gpt-6-luna", "one_shot", 498_500),
+            ("bedrock/anthropic.claude-unknown", "one_shot", 6_500),
+            ("vertex_ai/unknown-model", "one_shot", 6_500),
         ],
     )
     def test_prefixed_model__strategy_and_budget(
@@ -75,6 +84,18 @@ class TestHeuristicSelector:
             == expected_strategy
         )
         assert strategy_selector.compute_budget_tokens(model_name) == expected_budget
+
+    def test_custom_empty_prefix__does_not_block_vendor_candidate(self):
+        empty = model_capabilities.ModelCapability("", 16_000, False)
+        table = [empty, *model_capabilities.MODEL_CAPABILITIES]
+        capability = strategy_selector._capability_for(
+            "bedrock/us.anthropic.claude-sonnet-4-6", table
+        )
+        assert capability.model_name_prefix == "claude-sonnet-4-6"
+        assert (
+            strategy_selector._capability_for("totally-unknown-model", [empty])
+            is model_capabilities.DEFAULT_CAPABILITY
+        )
 
     def test_no_context__returns_one_shot(self):
         sel = strategy_selector.HeuristicSelector()
