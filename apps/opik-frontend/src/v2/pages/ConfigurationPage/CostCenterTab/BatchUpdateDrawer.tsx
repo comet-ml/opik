@@ -56,11 +56,7 @@ type BatchUpdateDrawerProps = {
   builtIns: BuiltInPrice[];
 };
 
-const EXAMPLE_RATES = `,
-    "custom_rates": { "clip_seconds": 0.002 },
-    "custom_rate_units": { "clip_seconds": "second" }`;
-
-const exampleOf = (customRatesEnabled: boolean) => `{
+const EXAMPLE = `{
   "gpt-5": {
     "litellm_provider": "openai",
     "input_cost_per_token": 0.000001,
@@ -70,7 +66,9 @@ const exampleOf = (customRatesEnabled: boolean) => `{
   "acme-finetune-v3": {
     "litellm_provider": "acme",
     "input_cost_per_token": 0.000002,
-    "output_cost_per_token": 0.000008${customRatesEnabled ? EXAMPLE_RATES : ""}
+    "output_cost_per_token": 0.000008,
+    "custom_rates": { "clip_seconds": 0.002 },
+    "custom_rate_units": { "clip_seconds": "second" }
   }
 }`;
 
@@ -159,7 +157,6 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const hasText = Boolean(text.trim());
-  const customRatesEnabled = Boolean(list.custom_rates_enabled);
 
   const described = preview
     ? describeReplaceResult(
@@ -247,11 +244,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
     setParseErrors([]);
     setServerErrors([]);
     setPreview(undefined);
-    const upload = parsePriceUpload(
-      textRef.current,
-      customRatesEnabled ? fieldsOf(list) : undefined,
-      list.rows,
-    );
+    const upload = parsePriceUpload(textRef.current, fieldsOf(list), list.rows);
     const batch = upsertMany(list, upload.rows);
     const { positions, changedPositions, duplicates } = batch;
     // A rate on a usage key with no field yet comes with that field; the request's fields are the whole list.
@@ -394,7 +387,7 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                   onChange={changeText}
                   minHeight="200px"
                   extensions={extensions}
-                  placeholder={exampleOf(customRatesEnabled)}
+                  placeholder={EXAMPLE}
                   basicSetup={EDITOR_BASIC_SETUP}
                 />
               </div>
@@ -476,26 +469,16 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       JSON: LiteLLM format, keyed by model name, prices per
                       token
                     </p>
-                    <FormatKeys
-                      keys={
-                        customRatesEnabled
-                          ? [...JSON_KEYS, ...JSON_RATE_KEYS]
-                          : JSON_KEYS
-                      }
-                    />
+                    <FormatKeys keys={[...JSON_KEYS, ...JSON_RATE_KEYS]} />
                   </div>
                   <div className="space-y-1">
                     <p>CSV: one row per model, prices per 1M tokens</p>
                     <FormatKeys
-                      keys={
-                        customRatesEnabled
-                          ? [
-                              ...CSV_COLUMNS,
-                              CUSTOM_RATES_KEY,
-                              CUSTOM_RATE_UNITS_KEY,
-                            ]
-                          : CSV_COLUMNS
-                      }
+                      keys={[
+                        ...CSV_COLUMNS,
+                        CUSTOM_RATES_KEY,
+                        CUSTOM_RATE_UNITS_KEY,
+                      ]}
                     />
                   </div>
                   <ul className="list-disc space-y-1 pl-4">
@@ -509,27 +492,22 @@ const BatchUpdateDrawer: React.FC<BatchUpdateDrawerProps> = ({
                       In a CSV, an empty cell clears that value and a missing
                       column keeps it. Default rows are skipped.
                     </li>
-                    {customRatesEnabled && (
-                      <li>
-                        Custom rates are keyed by usage key. In a LiteLLM file
-                        they&apos;re per one unit, like its token prices:{" "}
-                        <code>
-                          &quot;custom_rates&quot;: {"{"}
-                          &quot;web_search_requests&quot;: 0.01{"}"}
-                        </code>{" "}
-                        is $0.01 per request. In a CSV, a cell like{" "}
-                        <code>
-                          web_search_requests=10/1000; image_count=0.04
-                        </code>{" "}
-                        is in dollars per the number after the slash (
-                        <code>rate_per</code> in Export&apos;s JSON), or per the
-                        unit its field is quoted in. A key with no field yet
-                        adds one, counted in the unit{" "}
-                        <code>custom_rate_units</code> gives it, like{" "}
-                        <code>clip_seconds=second</code>, or else in one read
-                        from its name.
-                      </li>
-                    )}
+                    <li>
+                      Custom rates are keyed by usage key. In a LiteLLM file
+                      they&apos;re per one unit, like its token prices:{" "}
+                      <code>
+                        &quot;custom_rates&quot;: {"{"}
+                        &quot;web_search_requests&quot;: 0.01{"}"}
+                      </code>{" "}
+                      is $0.01 per request. In a CSV, a cell like{" "}
+                      <code>web_search_requests=10/1000; image_count=0.04</code>{" "}
+                      is in dollars per the number after the slash (
+                      <code>rate_per</code> in Export&apos;s JSON), or per the
+                      unit its field is quoted in. A key with no field yet adds
+                      one, counted in the unit <code>custom_rate_units</code>{" "}
+                      gives it, like <code>clip_seconds=second</code>, or else
+                      in one read from its name.
+                    </li>
                   </ul>
                 </div>
               </ExpandableHint>

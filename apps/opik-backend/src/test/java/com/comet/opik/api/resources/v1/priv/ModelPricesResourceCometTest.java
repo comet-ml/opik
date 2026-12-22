@@ -24,6 +24,7 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.domain.cost.BuiltInPricesVersion;
 import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPrice;
+import com.comet.opik.domain.cost.ModelPriceMapper;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.bi.BiEvent;
@@ -119,8 +120,7 @@ class ModelPricesResourceCometTest {
                         .redisUrl(REDIS.getRedisURI())
                         .usageReportEnabled(true)
                         .usageReportUrl(wireMock.runtimeInfo().getHttpBaseUrl() + EVENTS_PATH)
-                        .customConfigs(List.of(new CustomConfig("serviceToggles.modelPricesEnabled", "true"),
-                                new CustomConfig("analytics.enabled", "true")))
+                        .customConfigs(List.of(new CustomConfig("analytics.enabled", "true")))
                         .build());
     }
 
@@ -359,6 +359,9 @@ class ModelPricesResourceCometTest {
                                     .kind(CustomModelPrice.Kind.FIXED)
                                     .inputPrice("2")
                                     .build()))
+                            .fields(List.of())
+                            .builtInFields(ModelPriceMapper.INSTANCE.builtInFields())
+                            .customRatesEnabled(true)
                             .build());
         }
     }
@@ -439,7 +442,10 @@ class ModelPricesResourceCometTest {
     void organizationWithoutRowsHasAnEmptyListAtVersionZero() {
         var workspace = workspaceWhoseOrganizationLookupAnswers(adminOf(UUID.randomUUID().toString()));
 
-        assertThat(find(workspace)).isEqualTo(CustomModelPriceList.EMPTY);
+        assertThat(find(workspace)).isEqualTo(CustomModelPriceList.EMPTY.toBuilder()
+                .fields(List.of())
+                .builtInFields(ModelPriceMapper.INSTANCE.builtInFields())
+                .build());
     }
 
     @Test

@@ -76,23 +76,18 @@ const ratesOf = (entry: CatalogEntry): ModelPriceRate[] =>
 // scale and in the same unit.
 export const toExportRows = (
   entries: CatalogEntry[],
-  customRatesEnabled: boolean,
   fields: ModelPriceFieldDef[] = [],
 ): Record<string, string | ExportedRate[]>[] => {
   const fieldOfRate = fieldOf(fields);
-  return entries.map((entry) =>
-    customRatesEnabled
-      ? {
-          ...columnsOf(entry),
-          custom_rates: ratesOf(entry).map((rate) => {
-            const field = fieldOfRate(rate);
-            return field
-              ? { ...rate, rate_per: field.rate_per, unit: field.unit }
-              : rate;
-          }),
-        }
-      : columnsOf(entry),
-  );
+  return entries.map((entry) => ({
+    ...columnsOf(entry),
+    custom_rates: ratesOf(entry).map((rate) => {
+      const field = fieldOfRate(rate);
+      return field
+        ? { ...rate, rate_per: field.rate_per, unit: field.unit }
+        : rate;
+    }),
+  }));
 };
 
 // One cell per row, like "web_search_requests=10/1000; image_count=0.04/1": USD per the units after the slash, and one
@@ -100,30 +95,27 @@ export const toExportRows = (
 export const toCsvExportRows = (
   entries: CatalogEntry[],
   fields: ModelPriceFieldDef[],
-  customRatesEnabled: boolean,
 ): Record<string, string>[] => {
   const fieldOfRate = fieldOf(fields);
-  const rows = customRatesEnabled
-    ? entries.map((entry) => {
-        const rates = ratesOf(entry);
-        return {
-          ...columnsOf(entry),
-          custom_rates: rates
-            .map((rate) => {
-              const per = fieldOfRate(rate)?.rate_per;
-              return `${rate.field_key}=${canonicalPrice(rate.rate)}${
-                per === undefined ? "" : `/${per}`
-              }`;
-            })
-            .join("; "),
-          [CUSTOM_RATE_UNITS_KEY]: rates
-            .flatMap((rate) => {
-              const unit = fieldOfRate(rate)?.unit;
-              return unit ? [`${rate.field_key}=${unit}`] : [];
-            })
-            .join("; "),
-        };
-      })
-    : entries.map(columnsOf);
-  return rows.map((row) => mapValues(row, escapeCsvFormula));
+  return entries.map((entry) => {
+    const rates = ratesOf(entry);
+    const row = {
+      ...columnsOf(entry),
+      custom_rates: rates
+        .map((rate) => {
+          const per = fieldOfRate(rate)?.rate_per;
+          return `${rate.field_key}=${canonicalPrice(rate.rate)}${
+            per === undefined ? "" : `/${per}`
+          }`;
+        })
+        .join("; "),
+      [CUSTOM_RATE_UNITS_KEY]: rates
+        .flatMap((rate) => {
+          const unit = fieldOfRate(rate)?.unit;
+          return unit ? [`${rate.field_key}=${unit}`] : [];
+        })
+        .join("; "),
+    };
+    return mapValues(row, escapeCsvFormula);
+  });
 };

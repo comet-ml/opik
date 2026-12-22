@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.BooleanSupplier;
 
 // Attributes carry only the caller, the source and the matched name form, never a model or organization, so the
 // counter has at most 45 series per pod.
@@ -28,7 +27,6 @@ class PriceLookupMetrics {
     static final String DURATION = "opik.cost.price_lookup.duration";
     static final String LOOKUPS = "opik.cost.price_lookups";
     static final String BUILT_IN_ROWS = "opik.cost.model_prices.built_in.rows";
-    static final String ENABLED = "opik.cost.model_prices.enabled";
     static final AttributeKey<String> CALLER = AttributeKey.stringKey("caller");
     static final AttributeKey<String> SOURCE = AttributeKey.stringKey("source");
     static final AttributeKey<String> NAME_FORM = AttributeKey.stringKey("name_form");
@@ -104,16 +102,11 @@ class PriceLookupMetrics {
     private record MatchAttributes(@NonNull Attributes source, @NonNull Attributes lookup) {
     }
 
-    static void publishGauges(@NonNull Meter meter, @NonNull BooleanSupplier modelPricesEnabled) {
+    static void publishGauges(@NonNull Meter meter) {
         meter.gaugeBuilder(BUILT_IN_ROWS)
                 .ofLongs()
                 .setDescription("Rows in the built-in model price table, loaded once at start-up")
                 .buildWithCallback(measurement -> measurement.record(ModelPriceTable.builtInPrices().size()));
-        // The toggle is read from config, so this is how a dashboard marks when it went on.
-        meter.gaugeBuilder(ENABLED)
-                .ofLongs()
-                .setDescription("1 while custom model prices (serviceToggles.modelPricesEnabled) are on, else 0")
-                .buildWithCallback(measurement -> measurement.record(modelPricesEnabled.getAsBoolean() ? 1 : 0));
     }
 
     // Built once per caller at start-up, so a lookup builds no attribute sets.

@@ -4,7 +4,6 @@ import com.comet.opik.domain.LocalWorkspacePermissionsService;
 import com.comet.opik.domain.RemoteWorkspacePermissionsService;
 import com.comet.opik.domain.WorkspacePermissionsService;
 import com.comet.opik.infrastructure.AuthenticationConfig;
-import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.RetriableHttpClient;
 import com.comet.opik.infrastructure.redaction.RedactionService;
@@ -107,7 +106,6 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
     @Singleton
     public OrganizationResolver organizationResolver(
             @NonNull @Config("authentication") AuthenticationConfig config,
-            @NonNull FeatureFlags featureFlags,
             @NonNull RetriableHttpClient retriableHttpClient,
             @NonNull RedissonReactiveClient redissonClient) {
 
@@ -124,8 +122,7 @@ public class AuthModule extends DropwizardAwareModule<OpikConfiguration> {
                 config.getOrganizationCacheStaleTTL().toJavaDuration(),
                 config.getOrganizationCacheRetryAfterFailure().toJavaDuration(),
                 config.getOrganizationLookupPollInterval().toJavaDuration(), Clock.systemUTC());
-        return new RemoteOrganizationResolver(client, cache,
-                featureFlags.isModelPricesEnabled());
+        return new RemoteOrganizationResolver(client, cache);
     }
 
 }
