@@ -6,7 +6,6 @@ og:title: External Validation Receipts - Opik
 title: External Validation Receipts
 ---
 
-# External validation receipts
 
 A validation receipt records why an AI-generated result passed or failed an external, deterministic or policy-based gate. Opik can store a compact reference to that receipt on the trace and span, while the complete evidence artifact remains in your application's controlled evidence store.
 
@@ -22,7 +21,7 @@ Use it when your application performs checks outside the model call—for exampl
 pip install --upgrade opik
 ```
 
-Configure the SDK for your hosted or local Opik deployment using the [Python SDK quickstart](/docs/opik/integrations/python-sdk).
+Configure the SDK for your hosted or local Opik deployment using the [Python SDK quickstart](/integrations/python-sdk).
 
 ## Attach a compact receipt reference
 
@@ -55,7 +54,7 @@ def validate_output(raw_output: str) -> dict:
 
     return {"verdict": "PASS" if not issues else "FAIL", "issue_codes": issues}
 
-@opik.track(name="validated-output-pipeline")
+@opik.track(name="validated-output-pipeline", capture_input=False)
 def run_pipeline(raw_output: str):
     result = validate_output(raw_output)
     receipt = {
@@ -116,3 +115,9 @@ A SHA-256 digest can detect a changed payload only if the expected digest is ret
 Keep raw prompts, raw model outputs, secrets, and sensitive human-review notes out of trace metadata. Opik is the trace and discovery layer in this pattern; your controlled evidence store remains the authoritative location for the complete receipt.
 
 This integration pattern helps make validation outcomes observable. It does not by itself certify compliance with ISO/IEC 42001, the EU AI Act, or any other framework.
+
+## Next steps
+
+- Follow the [Python SDK quickstart](/integrations/python-sdk) to configure Opik tracing.
+- Run the [external validation receipts cookbook](https://github.com/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/external_validation_receipts.ipynb) for a complete invoice-validation example.
+- See [Tracing concepts](/tracing/concepts) to learn more about trace and span metadata.
