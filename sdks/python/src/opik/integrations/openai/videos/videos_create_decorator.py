@@ -22,6 +22,7 @@ from typing_extensions import override
 import opik.dict_utils as dict_utils
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _credential_arguments
 
 if TYPE_CHECKING:
     from openai.types.video import Video
@@ -88,6 +89,7 @@ class VideosCreateTrackDecorator(base_track_decorator.BaseTrackDecorator):
         input_data, new_metadata = dict_utils.split_dict_by_keys(
             kwargs, keys=keys_to_log
         )
+        new_metadata = _credential_arguments.remove_credentials(new_metadata)
         metadata = dict_utils.deepmerge(metadata, new_metadata)
         metadata.update(
             {

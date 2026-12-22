@@ -10,6 +10,7 @@ import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
+from opik.integrations import _credential_arguments
 
 from . import stream_patchers
 
@@ -46,7 +47,7 @@ class AnthropicMessagesCreateDecorator(base_track_decorator.BaseTrackDecorator):
         input, metadata_from_kwargs = dict_utils.split_dict_by_keys(
             kwargs, KWARGS_KEYS_TO_LOG_AS_INPUTS
         )
-        metadata.update(metadata_from_kwargs)
+        metadata.update(_credential_arguments.remove_credentials(metadata_from_kwargs))
         metadata["created_from"] = "anthropic"
         tags = ["anthropic"]
 

@@ -8,6 +8,7 @@ from opik.llm_usage import litellm_provider_mapping
 from opik.types import SpanType, LLMProvider
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
+from opik.integrations import _credential_arguments
 
 from .. import web_search_usage
 
@@ -111,7 +112,7 @@ def parse_spandata(openai_span_data: tracing.SpanData) -> ParsedSpanData:
     if output_data is not None and not isinstance(output_data, dict):
         output_data = {"output": output_data}
 
-    metadata = content
+    metadata = _credential_arguments.remove_credentials(content)
 
     return ParsedSpanData(
         input=input_data,
@@ -157,11 +158,13 @@ _GENERATION_SPAN_HANDLED_KEYS = {"input", "output", "usage", "model"}
 def _parse_generation_span_content(
     span_data: tracing.GenerationSpanData,
 ) -> ParsedSpanData:
-    metadata = {
-        key: value
-        for key, value in span_data.export().items()
-        if key not in _GENERATION_SPAN_HANDLED_KEYS
-    }
+    metadata = _credential_arguments.remove_credentials(
+        {
+            key: value
+            for key, value in span_data.export().items()
+            if key not in _GENERATION_SPAN_HANDLED_KEYS
+        }
+    )
     return ParsedSpanData(
         name="Generation",
         type="llm",
@@ -187,6 +190,7 @@ def _parse_response_span_content(span_data: tracing.ResponseSpanData) -> ParsedS
         input_dict=response_dict,
         keys=["input", "output"],
     )
+    metadata = _credential_arguments.remove_credentials(metadata)
     usage = (
         web_search_usage.with_web_search_requests(
             response.usage.model_dump(), response_dict
