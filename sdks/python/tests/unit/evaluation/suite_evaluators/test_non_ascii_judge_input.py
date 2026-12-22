@@ -6,7 +6,9 @@ from unittest import mock
 
 import pytest
 
+from opik.evaluation import multi_turn
 from opik.evaluation.suite_evaluators import llm_judge, prompt_json
+from opik.evaluation.suite_evaluators.agentic import judge as agentic_judge
 from opik.evaluation.suite_evaluators.agentic.compression import span_tree_serializer
 from opik.evaluation.suite_evaluators.agentic.tools import read, scan
 from opik.message_processing.emulation import models
@@ -65,6 +67,33 @@ def test_read_and_scan__non_ascii_trace__text_is_readable(text):
 
     assert text in read_result
     assert text in scan_result
+
+
+@pytest.mark.parametrize("text", NON_ASCII_TEXTS)
+def test_agentic_judge_prompt__non_ascii_trace__text_is_readable(text):
+    model = mock.Mock(model_name="gpt-4o-mini")
+    judge = agentic_judge.AgenticLLMJudge(assertions=["is polite"], model=model)
+    with mock.patch.object(
+        agentic_judge.loop, "run_agentic_judge", side_effect=KeyboardInterrupt
+    ) as run:
+        with pytest.raises(KeyboardInterrupt):
+            judge.score(_seeding.build_ctx(_trace(text), [], None))
+    prompt = run.call_args.kwargs["user_prompt"]
+
+    assert prompt.count(text) == 4  # input and output, each inline and in the overview
+    assert "\\u" not in prompt
+
+
+@pytest.mark.parametrize("text", NON_ASCII_TEXTS)
+def test_multi_turn_message__non_ascii_dict__text_is_readable(text):
+    turn = mock.Mock(
+        input={"question": text, "language": "x", "thread_id": "t"}, output=[text]
+    )
+
+    user, assistant = multi_turn._turn_messages(turn)
+
+    assert user["content"] == f'{{"question": "{text}", "language": "x"}}'
+    assert assistant["content"] == f'["{text}"]'
 
 
 @pytest.mark.parametrize("text", NON_ASCII_TEXTS)
