@@ -105,9 +105,13 @@ def _anonymize_error_info(
         if not isinstance(anonymized.get(key), str):
             continue
         for anonymizer_instance in anonymizers:
-            anonymized[key] = anonymizer_instance.anonymize(
+            masked = anonymizer_instance.anonymize(
                 anonymized[key],
                 field_name=f"error_info.{key}",
                 object_type=object_type,
             )
+            # A custom anonymizer may return something else than text, which the
+            # backend would reject and drop the whole span or trace over.
+            if isinstance(masked, str):
+                anonymized[key] = masked
     obj["error_info"] = anonymized

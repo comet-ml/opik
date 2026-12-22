@@ -6,7 +6,8 @@ from unittest import mock
 import pytest
 
 import opik.hooks
-from opik.anonymizer import create_anonymizer
+from opik.anonymizer import anonymizer, factory
+from opik.decorator import tracker
 from opik.message_processing import messages
 from opik.message_processing.batching import batchers
 from opik.message_processing.processors import online_message_processor
@@ -19,7 +20,7 @@ SECRET = "sk-abc123secret"
 def key_anonymizer():
     opik.hooks.clear_anonymizers()
     # Deliberately broad: it would also match "Error" inside the exception type.
-    opik.hooks.add_anonymizer(create_anonymizer((r"sk-[a-z0-9]+|Error", "[X]")))
+    opik.hooks.add_anonymizer(factory.create_anonymizer((r"sk-[a-z0-9]+|Error", "[X]")))
     yield
     opik.hooks.clear_anonymizers()
 
@@ -74,7 +75,7 @@ TRACE = dict(trace_id="t", project_name="p", start_time=NOW)
         ),
     ],
 )
-def test_batched_create_redacts_error_info(
+def test_batched_create__error_info_has_secrets__message_and_traceback_redacted(
     message_class, fields, write_class, batch_class, object_type
 ):
     original = error_info()
@@ -113,7 +114,9 @@ def test_batched_create_redacts_error_info(
         ),
     ],
 )
-def test_single_request_redacts_error_info(message_class, handler, client_call):
+def test_single_request__error_info_has_secrets__message_and_traceback_redacted(
+    message_class, handler, client_call
+):
     client = mock.MagicMock()
     processor = online_message_processor.OpikMessageProcessor.__new__(
         online_message_processor.OpikMessageProcessor
@@ -130,3 +133,45 @@ def test_single_request_redacts_error_info(message_class, handler, client_call):
     for part in client_call.split("."):
         method = getattr(method, part)
     assert_redacted(method.call_args.kwargs["error_info"])
+
+
+def test_track__function_raises_with_secret__error_info_redacted_on_trace_and_span(
+    fake_backend,
+):
+    @tracker.track
+    def f():
+        raise ValueError(f"Invalid API key {SECRET}")
+
+    with pytest.raises(ValueError):
+        f()
+    tracker.flush_tracker()
+
+    trace = fake_backend.trace_trees[0]
+    for error in (trace.error_info, trace.spans[0].error_info):
+        assert error["message"] == "Invalid API key [X]"
+        assert SECRET not in error["traceback"]
+        assert error["exception_type"] == "ValueError"
+
+
+class _ReturnsDict(anonymizer.Anonymizer):
+    def anonymize(self, data, **kwargs):
+        return (
+            {"not": "text"}
+            if kwargs.get("field_name", "").startswith("error_info")
+            else data
+        )
+
+
+def test_batched_create__anonymizer_returns_non_text__error_text_kept_and_span_not_dropped():
+    opik.hooks.clear_anonymizers()
+    opik.hooks.add_anonymizer(_ReturnsDict())
+    message = message_of(messages.CreateSpanMessage, error_info=error_info(), **SPAN)
+
+    written = batchers._to_write(
+        message,
+        span_write.SpanWrite,
+        messages.CreateSpansBatchMessage.fields_to_anonymize(),
+        "span",
+    )
+
+    assert written.error_info.message == error_info()["message"]

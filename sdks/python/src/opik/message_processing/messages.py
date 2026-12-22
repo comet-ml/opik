@@ -18,6 +18,8 @@ from ..types import (
 
 T = TypeVar("T", bound="BaseMessage")
 
+_FIELDS_TO_ANONYMIZE = frozenset({"input", "output", "metadata", "error_info"})
+
 
 def _as_str(value: Any) -> Any:
     if value is None or isinstance(value, str):
@@ -129,7 +131,7 @@ class CreateTraceMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
@@ -165,7 +167,7 @@ class UpdateTraceMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
@@ -209,7 +211,7 @@ class CreateSpanMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
@@ -249,7 +251,7 @@ class UpdateSpanMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
@@ -337,7 +339,7 @@ class CreateSpansBatchMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
@@ -354,7 +356,7 @@ class CreateTraceBatchMessage(BaseMessage):
 
     @staticmethod
     def fields_to_anonymize() -> Set[str]:
-        return {"input", "output", "metadata", "error_info"}
+        return set(_FIELDS_TO_ANONYMIZE)
 
 
 @dataclasses.dataclass
