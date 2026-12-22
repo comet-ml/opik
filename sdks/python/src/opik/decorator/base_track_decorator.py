@@ -377,7 +377,7 @@ class BaseTrackDecorator(abc.ABC):
                 if tracked_generator is not None:
                     return tracked_generator
 
-                if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
                     return self._wrap_awaitable_result(
                         awaitable=result,
                         func=func,

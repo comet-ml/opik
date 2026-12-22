@@ -4182,3 +4182,51 @@ async def test_track__sync_passthrough_wrapper_over_async_function__closed_befor
     root_span = fake_backend.trace_trees[0].spans[0]
     assert root_span.error_info is not None
     assert root_span.error_info["exception_type"] == "CancelledError"
+
+
+@pytest.mark.asyncio
+async def test_track__sync_function_returning_ensure_future__returns_task_without_cancelled_error(
+    fake_backend,
+):
+    import gc
+
+    async def inner(x):
+        await asyncio.sleep(0)
+        return x * 2
+
+    @tracker.track
+    def start_background_job(x):
+        return asyncio.ensure_future(inner(x))
+
+    done_event = asyncio.Event()
+    callback_results = []
+    task = start_background_job(21)
+
+    assert isinstance(task, asyncio.Task)
+    assert not task.done()
+    task.add_done_callback(
+        lambda done_task: (
+            callback_results.append(done_task.result()),
+            done_event.set(),
+        )
+    )
+    await done_event.wait()
+    assert task.done()
+    assert callback_results == [42]
+
+    # Fire-and-forget call: drop the returned Task without awaiting it and ensure
+    # GC + loop ticks never log CancelledError on the tracked span.
+    bg_done = asyncio.Event()
+    bg_task = start_background_job(5)
+    bg_task.add_done_callback(lambda _t: bg_done.set())
+    del bg_task
+    gc.collect()
+    await bg_done.wait()
+
+    tracker.flush_tracker()
+
+    assert len(fake_backend.trace_trees) == 2
+    for tree in fake_backend.trace_trees:
+        root_span = tree.spans[0]
+        assert root_span.name == "start_background_job"
+        assert root_span.error_info is None
