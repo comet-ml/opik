@@ -5,6 +5,7 @@ import com.comet.opik.api.Project;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.attachment.Attachment;
+import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.DeleteAttachmentsRequest;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.attachment.StartMultipartUploadRequest;
@@ -26,6 +27,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.AttachmentPayloadUtilsTest;
 import com.comet.opik.utils.AttachmentUtilsTest;
@@ -35,6 +37,7 @@ import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.redis.testcontainers.RedisContainer;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.IOUtils;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.tuple.Pair;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -54,8 +57,10 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
@@ -63,6 +68,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -123,10 +129,12 @@ class AttachmentResourceMinIOTest {
     private String baseURI;
     private String baseURIEncoded;
     private ProjectService projectService;
+    private long maxRequestSizeBytes;
     private final TimeBasedEpochGenerator generator = Generators.timeBasedEpochGenerator();
 
     @BeforeAll
-    void setUpAll(ClientSupport client, ProjectService projectService) {
+    void setUpAll(ClientSupport client, ProjectService projectService, OpikConfiguration config) {
+        this.maxRequestSizeBytes = config.getJacksonConfig().getMaxRequestSizeBytes();
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE, WORKSPACE_ID);
 
@@ -292,6 +300,76 @@ class AttachmentResourceMinIOTest {
                 .isEqualTo(Attachment.AttachmentPage.empty(1)));
         assertThat(attachmentResourceClient.attachmentList(projectId2, EntityType.TRACE, sharedTraceId, baseURIEncoded,
                 API_KEY, TEST_WORKSPACE, 200).total()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Direct upload stores a body up to the size limit, plain or gzip-encoded")
+    void directUploadStoresBodyUpToSizeLimit(int size, boolean gzipEncoded) throws IOException {
+        var trace = createTrace();
+        var traceId = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(trace.projectName())).getFirst().id();
+        // Letters, so that the gzip body at the limit compresses under it.
+        var fileData = RandomStringUtils.insecure().nextAlphabetic(size).getBytes(StandardCharsets.US_ASCII);
+        var attachmentInfo = attachmentInfo(trace.projectName(), traceId);
+
+        if (gzipEncoded) {
+            attachmentResourceClient.uploadAttachmentGzip(attachmentInfo, gzip(fileData), API_KEY, TEST_WORKSPACE,
+                    204);
+        } else {
+            attachmentResourceClient.uploadAttachment(attachmentInfo, fileData, API_KEY, TEST_WORKSPACE, 204);
+        }
+
+        var page = attachmentResourceClient.attachmentList(projectId, EntityType.TRACE, traceId, baseURIEncoded,
+                API_KEY, TEST_WORKSPACE, 200);
+        assertThat(page.content()).singleElement()
+                .satisfies(attachment -> assertThat(attachment.fileSize()).isEqualTo(size));
+        assertThat(attachmentResourceClient.downloadFile(page.content().getFirst().link(), API_KEY, 200))
+                .isEqualTo(fileData);
+    }
+
+    Stream<Arguments> directUploadStoresBodyUpToSizeLimit() {
+        int limit = (int) maxRequestSizeBytes;
+        return Stream.of(
+                Arguments.of(1024, false),
+                Arguments.of(1024, true),
+                Arguments.of(limit, false),
+                Arguments.of(limit, true));
+    }
+
+    @Test
+    @DisplayName("Direct upload rejects a gzip-encoded body that inflates past the size limit")
+    void directUploadRejectsGzipBodyInflatingPastSizeLimit() throws IOException {
+        var trace = createTrace();
+        var traceId = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
+        var projectId = projectService.findByNames(WORKSPACE_ID, List.of(trace.projectName())).getFirst().id();
+        var body = gzip(new byte[(int) maxRequestSizeBytes + 1]);
+        assertThat((long) body.length).isLessThan(maxRequestSizeBytes);
+
+        attachmentResourceClient.uploadAttachmentGzip(attachmentInfo(trace.projectName(), traceId), body, API_KEY,
+                TEST_WORKSPACE, 413);
+
+        var page = attachmentResourceClient.attachmentList(projectId, EntityType.TRACE, traceId, baseURIEncoded,
+                API_KEY, TEST_WORKSPACE, 200);
+        assertThat(page.content()).isEmpty();
+    }
+
+    private AttachmentInfo attachmentInfo(String projectName, UUID traceId) {
+        return AttachmentInfo.builder()
+                .fileName("upload.bin")
+                .projectName(projectName)
+                .mimeType("application/octet-stream")
+                .entityType(EntityType.TRACE)
+                .entityId(traceId)
+                .build();
+    }
+
+    private static byte[] gzip(byte[] data) throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(out)) {
+            gzip.write(data);
+        }
+        return out.toByteArray();
     }
 
     Pair<StartMultipartUploadRequest, byte[]> uploadFile(String projectName, EntityType type, UUID entityId)

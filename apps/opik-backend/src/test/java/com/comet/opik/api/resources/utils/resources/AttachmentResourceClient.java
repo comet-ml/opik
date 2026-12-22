@@ -19,6 +19,10 @@ import ru.vyarus.dropwizard.guice.test.ClientSupport;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.UUID;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
@@ -95,6 +99,37 @@ public class AttachmentResourceClient {
             }
 
             return null;
+        }
+    }
+
+    /**
+     * Sends a body already gzip-encoded with the JDK client: the shared Jersey client would encode it a second time.
+     */
+    public void uploadAttachmentGzip(AttachmentInfo attachmentInfo, byte[] gzipBody,
+            String apiKey, String workspaceName, int expectedStatus) {
+        var uri = client.target(RESOURCE_PATH.formatted(baseURI))
+                .path("upload")
+                .queryParam("file_name", attachmentInfo.fileName())
+                .queryParam("project_name", attachmentInfo.projectName())
+                .queryParam("mime_type", attachmentInfo.mimeType())
+                .queryParam("entity_type", attachmentInfo.entityType().getValue())
+                .queryParam("entity_id", attachmentInfo.entityId())
+                .getUri();
+        var request = HttpRequest.newBuilder(uri)
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CONTENT_ENCODING, "gzip")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(gzipBody))
+                .build();
+        try (var httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            assertThat(response.statusCode()).isEqualTo(expectedStatus);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
         }
     }
 
