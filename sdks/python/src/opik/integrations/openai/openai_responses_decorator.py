@@ -145,7 +145,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         # The stream is patched in place, so returning `output` gives the caller the
         # patched stream, or the raw response that holds it.
-        stream = raw_response.get_stream(output)
+        stream = raw_response.try_parse(output)
 
         if isinstance(stream, openai.Stream):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()

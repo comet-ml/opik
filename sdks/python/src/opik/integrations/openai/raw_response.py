@@ -21,15 +21,16 @@ def parse(output: Any) -> Any:
     return output
 
 
-def get_stream(output: Any) -> Any:
+def try_parse(output: Any) -> Any:
     """
-    With `stream=True`, `with_raw_response` returns a raw response that holds the
-    stream. `parse()` returns that stream without reading from it.
+    Like `parse()`, but returns a raw response as it is when it can't be parsed, for
+    example because its text doesn't match the requested format. The caller must get
+    that error from its own `parse()` call, not from the API call.
+
+    With `stream=True`, a raw response holds the stream, and parsing it doesn't read
+    from the stream.
     """
     try:
         return parse(output)
     except Exception:
-        # Not a stream: a response that can't be parsed, for example because its text
-        # doesn't match the requested format. The caller must get this error from its
-        # own `parse()` call, not from the API call.
         return output
