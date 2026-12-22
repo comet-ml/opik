@@ -8,8 +8,5 @@ opentelemetry-api
 opentelemetry-sdk
 botocore
 mistralai>=1.3.0,<2.0.0
-groq
-together
-cerebras_cloud_sdk
 jsonschema[format-nongpl]
 google-genai

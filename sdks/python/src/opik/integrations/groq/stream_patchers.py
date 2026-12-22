@@ -17,6 +17,9 @@ original_async_stream_anext_method = groq.AsyncStream.__anext__
 original_stream_close_method = groq.Stream.close
 original_async_stream_close_method = groq.AsyncStream.close
 
+_sync_stream_patched = False
+_async_stream_patched = False
+
 StreamItem = TypeVar("StreamItem")
 AggregatedResult = TypeVar("AggregatedResult")
 
@@ -78,18 +81,20 @@ async def _AsyncStream_close(self: groq.AsyncStream) -> None:
         await original_async_stream_close_method(self)
 
 
-def patch_sync_stream(
-    stream: groq.Stream,
-    span_to_end: span.SpanData,
-    trace_to_end: Optional[trace.TraceData],
-    generations_aggregator: Callable[[List[StreamItem]], Optional[AggregatedResult]],
-    finally_callback: generator_wrappers.FinishGeneratorCallback,
-) -> groq.Stream:
-    """Patch a ``groq.Stream`` so iterating over it ends the Opik span.
+def _patch_sync_stream_class() -> None:
+    # Install once and wrap whatever is on the class now, so a later tracked
+    # client cannot restore an import-time snapshot over another wrapper.
+    global original_stream_iter_method
+    global original_stream_next_method
+    global original_stream_close_method
+    global _sync_stream_patched
 
-    Used when the caller does ``stream = client.chat.completions.create(stream=True)``
-    and iterates over ``stream``.
-    """
+    if _sync_stream_patched:
+        return
+
+    original_stream_iter_method = groq.Stream.__iter__
+    original_stream_next_method = groq.Stream.__next__
+    original_stream_close_method = groq.Stream.close
 
     def Stream__iter__decorator(dunder_iter_func: Callable) -> Callable:
         @functools.wraps(dunder_iter_func)
@@ -112,11 +117,11 @@ def patch_sync_stream(
                 if hasattr(self, "opik_tracked_instance"):
                     delattr(self, "opik_tracked_instance")
                     output = (
-                        generations_aggregator(accumulated_items)
+                        self.opik_generations_aggregator(accumulated_items)
                         if error_info is None
                         else None
                     )
-                    finally_callback(
+                    self.opik_finally_callback(
                         output=output,
                         error_info=error_info,
                         capture_output=True,
@@ -131,22 +136,21 @@ def patch_sync_stream(
     )
     groq.Stream.__next__ = _Stream__next__
     groq.Stream.close = _Stream_close
-
-    stream.opik_tracked_instance = True
-    stream.span_to_end = span_to_end
-    stream.trace_to_end = trace_to_end
-
-    return stream
+    _sync_stream_patched = True
 
 
-def patch_async_stream(
-    stream: groq.AsyncStream,
-    span_to_end: span.SpanData,
-    trace_to_end: Optional[trace.TraceData],
-    generations_aggregator: Callable[[List[StreamItem]], Optional[AggregatedResult]],
-    finally_callback: generator_wrappers.FinishGeneratorCallback,
-) -> groq.AsyncStream:
-    """Patch a ``groq.AsyncStream`` so iterating over it ends the Opik span."""
+def _patch_async_stream_class() -> None:
+    global original_async_stream_aiter_method
+    global original_async_stream_anext_method
+    global original_async_stream_close_method
+    global _async_stream_patched
+
+    if _async_stream_patched:
+        return
+
+    original_async_stream_aiter_method = groq.AsyncStream.__aiter__
+    original_async_stream_anext_method = groq.AsyncStream.__anext__
+    original_async_stream_close_method = groq.AsyncStream.close
 
     def AsyncStream__aiter__decorator(dunder_aiter_func: Callable) -> Callable:
         @functools.wraps(dunder_aiter_func)
@@ -169,11 +173,11 @@ def patch_async_stream(
                 if hasattr(self, "opik_tracked_instance"):
                     delattr(self, "opik_tracked_instance")
                     output = (
-                        generations_aggregator(accumulated_items)
+                        self.opik_generations_aggregator(accumulated_items)
                         if error_info is None
                         else None
                     )
-                    finally_callback(
+                    self.opik_finally_callback(
                         output=output,
                         error_info=error_info,
                         capture_output=True,
@@ -188,9 +192,48 @@ def patch_async_stream(
     )
     groq.AsyncStream.__anext__ = _AsyncStream__anext__
     groq.AsyncStream.close = _AsyncStream_close
+    _async_stream_patched = True
+
+
+def patch_sync_stream(
+    stream: groq.Stream,
+    span_to_end: span.SpanData,
+    trace_to_end: Optional[trace.TraceData],
+    generations_aggregator: Callable[[List[StreamItem]], Optional[AggregatedResult]],
+    finally_callback: generator_wrappers.FinishGeneratorCallback,
+) -> groq.Stream:
+    """Patch a ``groq.Stream`` so iterating over it ends the Opik span.
+
+    Used when the caller does ``stream = client.chat.completions.create(stream=True)``
+    and iterates over ``stream``.
+    """
+    _patch_sync_stream_class()
 
     stream.opik_tracked_instance = True
     stream.span_to_end = span_to_end
     stream.trace_to_end = trace_to_end
+    # Kept on the instance: the class wrapper is installed once and shared by
+    # every later stream, including ones from a client with another provider.
+    stream.opik_generations_aggregator = generations_aggregator
+    stream.opik_finally_callback = finally_callback
+
+    return stream
+
+
+def patch_async_stream(
+    stream: groq.AsyncStream,
+    span_to_end: span.SpanData,
+    trace_to_end: Optional[trace.TraceData],
+    generations_aggregator: Callable[[List[StreamItem]], Optional[AggregatedResult]],
+    finally_callback: generator_wrappers.FinishGeneratorCallback,
+) -> groq.AsyncStream:
+    """Patch a ``groq.AsyncStream`` so iterating over it ends the Opik span."""
+    _patch_async_stream_class()
+
+    stream.opik_tracked_instance = True
+    stream.span_to_end = span_to_end
+    stream.trace_to_end = trace_to_end
+    stream.opik_generations_aggregator = generations_aggregator
+    stream.opik_finally_callback = finally_callback
 
     return stream
