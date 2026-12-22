@@ -6,20 +6,15 @@ import { TooltipProvider } from "@/ui/tooltip";
 import { SPANS_REST_ENDPOINT, TRACES_REST_ENDPOINT } from "@/api/api";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
 
-const { get, post, isEnabled } = vi.hoisted(() => ({
+const { get, post } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
-  isEnabled: vi.fn(),
 }));
 
 vi.mock("@/api/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/api")>();
   return { ...actual, default: { get, post } };
 });
-
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
-}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
@@ -68,22 +63,9 @@ describe("thread cost card requests", () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
-    isEnabled.mockReset();
-  });
-
-  it("sends no request when model prices are off", async () => {
-    isEnabled.mockReturnValue(false);
-    renderThreadCost();
-
-    hoverCost();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-
-    expect(get).not.toHaveBeenCalled();
-    expect(post).not.toHaveBeenCalled();
   });
 
   it("loads the thread's traces and their spans only once the card opens", async () => {
-    isEnabled.mockReturnValue(true);
     get.mockImplementation(respond);
     renderThreadCost();
 
@@ -105,7 +87,6 @@ describe("thread cost card requests", () => {
   });
 
   it("cancels a request still running when the card closes", async () => {
-    isEnabled.mockReturnValue(true);
     get.mockImplementation(() => new Promise(() => {}));
     renderThreadCost();
 

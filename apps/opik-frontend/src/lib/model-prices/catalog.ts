@@ -236,13 +236,11 @@ export const organizationListOf = ({
   entries,
   fields,
   built_in_fields,
-  custom_rates_enabled,
 }: ModelPriceCatalog): ModelPriceList => ({
   version,
   rows: entries.flatMap(({ row }) => (row ? [row] : [])),
   fields,
   built_in_fields,
-  custom_rates_enabled,
 });
 
 export interface AppliedRate {

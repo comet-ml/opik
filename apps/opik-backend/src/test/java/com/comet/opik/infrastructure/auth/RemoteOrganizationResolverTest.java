@@ -134,7 +134,7 @@ class RemoteOrganizationResolverTest {
         organizationName = RandomStringUtils.secure().nextAlphanumeric(10);
         apiKey = UUID.randomUUID().toString();
         requestContext = request(CometCredentials.apiKey(apiKey));
-        resolver = new RemoteOrganizationResolver(client, cache, true);
+        resolver = new RemoteOrganizationResolver(client, cache);
     }
 
     @Nested
@@ -143,7 +143,7 @@ class RemoteOrganizationResolverTest {
         @Test
         void requestThatNeverAsksTouchesNeitherCometNorTheCache() {
             var untouchedCache = mock(WorkspaceOrganizationCache.class);
-            resolver = new RemoteOrganizationResolver(client, untouchedCache, true);
+            resolver = new RemoteOrganizationResolver(client, untouchedCache);
             stubApiKey(organization(organizationId, false));
 
             Mono.just("span").contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext)).block();
@@ -360,7 +360,7 @@ class RemoteOrganizationResolverTest {
             var failingCache = spy(cache);
             var redisError = "ERR on key opik:workspace-organization:%s".formatted(workspaceId);
             doReturn(Mono.error(new RedisException(redisError))).when(failingCache).retryLater(workspaceId);
-            resolver = new RemoteOrganizationResolver(client, failingCache, true);
+            resolver = new RemoteOrganizationResolver(client, failingCache);
             stubApiKey(organization(organizationId, false));
             ask();
             wireMock.server().resetAll();
@@ -629,8 +629,7 @@ class RemoteOrganizationResolverTest {
         void isNeverKeptLongerThanAnAnswer() {
             var keptForLessThanTheRetryWindow = new WorkspaceOrganizationCache(redissonClient.reactive(), FRESH_FOR,
                     FRESH_FOR, FRESH_FOR.multipliedBy(2), LOOKUP_POLL_INTERVAL, clock);
-            resolver = new RemoteOrganizationResolver(client, keptForLessThanTheRetryWindow,
-                    true);
+            resolver = new RemoteOrganizationResolver(client, keptForLessThanTheRetryWindow);
             stubApiKey(serverError());
 
             ask();
@@ -834,44 +833,6 @@ class RemoteOrganizationResolverTest {
             assertThat(logs)
                     .contains(
                             "Organization admin check without a caller in the context, so there is no caller to check");
-        }
-    }
-
-    @Nested
-    class ModelPricesOff {
-
-        private final WorkspaceOrganizationCache untouchedCache = mock(WorkspaceOrganizationCache.class);
-
-        private RemoteOrganizationResolver offResolver() {
-            return new RemoteOrganizationResolver(client, untouchedCache, false);
-        }
-
-        @Test
-        void requestMakesNoCometCallAndGetsNoOrganization() {
-            stubApiKey(organization(organizationId, false));
-
-            var found = offResolver().organizationId()
-                    .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext))
-                    .block();
-
-            assertThat(found).isNull();
-            assertCometCalls(API_KEY_PATH, 0);
-            verifyNoInteractions(untouchedCache);
-        }
-
-        @Test
-        void jobGetsTheOrganizationItCarries() {
-            StepVerifier.create(offResolver().organizationId().contextWrite(job(organizationId)))
-                    .expectNext(organizationId)
-                    .verifyComplete();
-            verifyNoInteractions(untouchedCache);
-        }
-
-        @Test
-        void jobWithoutAnOrganizationGetsNone() {
-            StepVerifier.create(offResolver().organizationId().contextWrite(job(null)))
-                    .verifyComplete();
-            verifyNoInteractions(untouchedCache);
         }
     }
 

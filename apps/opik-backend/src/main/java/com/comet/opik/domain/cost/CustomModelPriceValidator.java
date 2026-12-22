@@ -100,7 +100,6 @@ public class CustomModelPriceValidator {
         PRICE_OUT_OF_RANGE,
         FAR_FROM_SAVED,
         NOT_A_LIST,
-        CUSTOM_RATES_DISABLED,
         TOO_MANY_RATES,
         TOO_MANY_FIELDS,
         DUPLICATE_FIELD,
@@ -148,13 +147,8 @@ public class CustomModelPriceValidator {
     private record RowKey(@NonNull String modelName, @NonNull String provider) {
     }
 
-    /**
-     * {@code fields} null leaves the saved fields as they are. With custom rates off, a request that sends fields or
-     * sets a rate on any row is rejected; an empty {@code custom_rates} is accepted, as it is what a listed row reads
-     * back as.
-     */
-    public Result validate(@NonNull List<JsonNode> rows, @Nullable List<JsonNode> fields,
-            boolean customRatesEnabled) {
+    /** {@code fields} null leaves the saved fields as they are. */
+    public Result validate(@NonNull List<JsonNode> rows, @Nullable List<JsonNode> fields) {
         // Nothing else is checked past the limit, so a rejected request costs the same whatever its size.
         if (rows.size() > MAX_ROWS) {
             return Result.builder()
@@ -167,12 +161,12 @@ public class CustomModelPriceValidator {
         var errors = new ArrayList<Problem>();
         List<ModelPriceField> parsedFields = fields == null
                 ? null
-                : PricedFieldChecks.parseFields(fields, customRatesEnabled, errors);
+                : PricedFieldChecks.parseFields(fields, errors);
         var parsedRows = new ArrayList<ParsedRow>();
         Set<String> invalidRowNames = new HashSet<>();
         Map<RowKey, ParsedRow> firstRowByKey = new HashMap<>();
         for (int index = 0; index < rows.size(); index++) {
-            Optional<ParsedRow> parsed = parse(index, rows.get(index), customRatesEnabled, invalidRowNames, errors);
+            Optional<ParsedRow> parsed = parse(index, rows.get(index), invalidRowNames, errors);
             if (parsed.isEmpty()) {
                 continue;
             }
@@ -324,8 +318,8 @@ public class CustomModelPriceValidator {
                 first.index() + 1, first.price().modelName(), describeProvider(key.provider()), clashReason));
     }
 
-    private Optional<ParsedRow> parse(int index, JsonNode node, boolean customRatesEnabled,
-            Set<String> invalidRowNames, List<Problem> errors) {
+    private Optional<ParsedRow> parse(int index, JsonNode node, Set<String> invalidRowNames,
+            List<Problem> errors) {
         if (node == null || !node.isObject()) {
             errors.add(problem(index, null, Code.NOT_AN_OBJECT, "Each row must be a JSON object"));
             return Optional.empty();
@@ -358,7 +352,7 @@ public class CustomModelPriceValidator {
                 .filter(field -> !INPUT_PRICE.equals(field))
                 .forEach(field -> price(index, node, field, freeInput, errors)
                         .ifPresent(price -> prices.put(field, price)));
-        PricedFieldChecks.ParsedRates rates = PricedFieldChecks.parseRates(index, node, customRatesEnabled, errors);
+        PricedFieldChecks.ParsedRates rates = PricedFieldChecks.parseRates(index, node, errors);
         Optional<String> note = text(index, node, NOTE, NOTE, errors);
         note.filter(text -> text.length() > MAX_NOTE_LENGTH).ifPresent(text -> errors.add(problem(index, NOTE,
                 Code.NOTE_TOO_LONG, "The note is %d characters, at most %d".formatted(text.length(),
