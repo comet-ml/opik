@@ -13,6 +13,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RandomTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -20,13 +21,16 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.DashboardResourceClient;
 import com.comet.opik.api.resources.utils.resources.DashboardTestDataFactory;
+import com.comet.opik.api.resources.utils.resources.InsightsViewResourceClient;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortingField;
+import com.comet.opik.domain.DashboardService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.JsonUtils;
 import com.redis.testcontainers.RedisContainer;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
@@ -73,7 +77,7 @@ import static org.assertj.core.api.Assertions.within;
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class DashboardsResourceTest {
 
-    public static final String[] DASHBOARD_IGNORED_FIELDS = {"id", "workspaceId", "slug", "projectName", "createdAt",
+    public static final String[] DASHBOARD_IGNORED_FIELDS = {"id", "workspaceId", "projectName", "createdAt",
             "lastUpdatedAt", "createdBy", "lastUpdatedBy"};
 
     private static final String API_KEY = UUID.randomUUID().toString();
@@ -120,6 +124,7 @@ class DashboardsResourceTest {
     private String baseURI;
     private ClientSupport client;
     private DashboardResourceClient dashboardResourceClient;
+    private InsightsViewResourceClient insightsViewClient;
     private ProjectResourceClient projectResourceClient;
 
     @BeforeAll
@@ -130,6 +135,7 @@ class DashboardsResourceTest {
         ClientSupportUtils.config(client);
 
         this.dashboardResourceClient = new DashboardResourceClient(this.client, baseURI);
+        this.insightsViewClient = new InsightsViewResourceClient(this.client, baseURI);
         this.projectResourceClient = new ProjectResourceClient(this.client, baseURI, podamFactory);
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE_NAME, WORKSPACE_ID);
@@ -309,7 +315,6 @@ class DashboardsResourceTest {
                     .build();
             assertDashboard(expectedDashboard, createdDashboard);
             assertThat(createdDashboard.id()).isNotNull();
-            assertThat(createdDashboard.slug()).isNotNull();
             assertThat(createdDashboard.workspaceId()).isEqualTo(WORKSPACE_ID);
             assertThat(createdDashboard.createdBy()).isEqualTo(USER);
             assertThat(createdDashboard.lastUpdatedBy()).isEqualTo(USER);
@@ -347,7 +352,6 @@ class DashboardsResourceTest {
             var createdDashboard = dashboardResourceClient.createAndGet(dashboard, API_KEY, TEST_WORKSPACE_NAME);
 
             assertDashboard(dashboard, createdDashboard);
-            assertThat(createdDashboard.slug()).isEqualTo("test-dashboard-special-characters-symbols");
         }
 
         @Test
@@ -372,7 +376,27 @@ class DashboardsResourceTest {
             assertThat(created1.name()).isEqualTo(dashboardName);
             assertThat(created2.name()).isEqualTo(dashboardName);
             assertThat(created1.id()).isNotEqualTo(created2.id());
-            assertThat(created1.slug()).isNotEqualTo(created2.slug());
+        }
+
+        @Test
+        @DisplayName("Create dashboard whose name is a prefix of an existing one succeeds")
+        void createDashboardWithNamePrefixOfExistingSucceeds() {
+            var baseName = "Report " + RandomStringUtils.secure().nextAlphanumeric(10);
+
+            dashboardResourceClient.create(
+                    dashboardResourceClient.createPartialDashboard().name(baseName + " 2").build(),
+                    API_KEY, TEST_WORKSPACE_NAME);
+            var baseId = dashboardResourceClient.create(
+                    dashboardResourceClient.createPartialDashboard().name(baseName).build(),
+                    API_KEY, TEST_WORKSPACE_NAME);
+            dashboardResourceClient.update(baseId, DashboardUpdate.builder().name(baseName).build(),
+                    API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_OK);
+            var duplicateId = dashboardResourceClient.create(
+                    dashboardResourceClient.createPartialDashboard().name(baseName).build(),
+                    API_KEY, TEST_WORKSPACE_NAME);
+
+            assertThat(dashboardResourceClient.get(duplicateId, API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_OK)
+                    .name()).isEqualTo(baseName);
         }
 
         @Test
@@ -505,6 +529,75 @@ class DashboardsResourceTest {
                     HttpStatus.SC_OK);
 
             assertDashboardPage(page, 1, 1, List.of(dashboard1));
+        }
+
+        @Test
+        @DisplayName("Find dashboards by ids returns only the requested dashboards of the caller's workspace and scope")
+        void findDashboardsByIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            String otherApiKey = UUID.randomUUID().toString();
+            String otherWorkspaceName = "test-workspace-" + UUID.randomUUID();
+            mockTargetWorkspace(otherApiKey, otherWorkspaceName, UUID.randomUUID().toString());
+
+            var firstId = dashboardResourceClient.create(apiKey, workspaceName);
+            dashboardResourceClient.create(apiKey, workspaceName);
+            var thirdId = dashboardResourceClient.create(apiKey, workspaceName);
+            var insightsViewId = insightsViewClient.create(apiKey, workspaceName);
+            var otherWorkspaceDashboardId = dashboardResourceClient.create(otherApiKey, otherWorkspaceName);
+
+            var expected = List.of(
+                    dashboardResourceClient.get(thirdId, apiKey, workspaceName, HttpStatus.SC_OK),
+                    dashboardResourceClient.get(firstId, apiKey, workspaceName, HttpStatus.SC_OK));
+
+            var page = dashboardResourceClient.find(apiKey, workspaceName, 1, 10, null, null,
+                    Set.of(firstId, thirdId, insightsViewId, otherWorkspaceDashboardId, UUID.randomUUID()), null,
+                    null, HttpStatus.SC_OK);
+
+            assertThat(page.total()).isEqualTo(2);
+            assertDashboardPage(page, 1, 2, expected);
+        }
+
+        @Test
+        @DisplayName("Find dashboards by an empty ids list returns no dashboards")
+        void findDashboardsByEmptyIds() {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            dashboardResourceClient.create(apiKey, workspaceName);
+
+            var page = dashboardResourceClient.find(apiKey, workspaceName, 1, 10, null, null, Set.of(), null, null,
+                    HttpStatus.SC_OK);
+
+            assertThat(page.total()).isZero();
+            assertDashboardPage(page, 1, 0, List.of());
+        }
+
+        @ParameterizedTest(name = "dashboard_ids={0}")
+        @MethodSource
+        @DisplayName("Find dashboards rejects a malformed or too long ids list")
+        void findDashboardsByInvalidIds(String idsQueryParam) {
+            String apiKey = UUID.randomUUID().toString();
+            String workspaceName = "test-workspace-" + UUID.randomUUID();
+            String workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            assertThat(dashboardResourceClient.callFindWithIds(apiKey, workspaceName, idsQueryParam))
+                    .isEqualTo(HttpStatus.SC_BAD_REQUEST);
+        }
+
+        static Stream<String> findDashboardsByInvalidIds() {
+            return Stream.of(
+                    "not-json",
+                    "[\"not-a-uuid\"]",
+                    JsonUtils.writeValueAsString(IntStream.rangeClosed(0, DashboardService.FIND_IDS_MAX_SIZE)
+                            .mapToObj(i -> UUID.randomUUID())
+                            .toList()));
         }
 
         @Test
@@ -815,7 +908,7 @@ class DashboardsResourceTest {
                     .toList();
 
             List<Dashboard> sortedByName = created.stream()
-                    .sorted(Comparator.comparing(Dashboard::name, String.CASE_INSENSITIVE_ORDER))
+                    .sorted(Comparator.comparing(Dashboard::name, MySQLTextOrder.TEXT))
                     .toList();
 
             var sorting = SortingField.builder().field("name").direction(Direction.ASC).build();
@@ -899,7 +992,6 @@ class DashboardsResourceTest {
             var updatedDashboard = dashboardResourceClient.updateAndGet(id, update, API_KEY, TEST_WORKSPACE_NAME);
 
             assertThat(updatedDashboard.name()).isEqualTo("Updated Dashboard Name");
-            assertThat(updatedDashboard.slug()).isEqualTo("updated-dashboard-name");
             assertThat(updatedDashboard.lastUpdatedAt()).isAfter(createdDashboard.lastUpdatedAt());
             assertThat(updatedDashboard.lastUpdatedBy()).isEqualTo(USER);
         }
@@ -980,7 +1072,6 @@ class DashboardsResourceTest {
 
             assertThat(updated.name()).isEqualTo("Dashboard One");
             assertThat(original.name()).isEqualTo("Dashboard One");
-            assertThat(updated.slug()).isNotEqualTo(original.slug());
         }
 
         @Test

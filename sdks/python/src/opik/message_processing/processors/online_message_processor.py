@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import Any, Callable, Dict, List, Optional, Type
 
 import httpx
@@ -10,6 +11,7 @@ from opik.file_upload import base_upload_manager, types as upload_types
 from opik.file_upload.s3_multipart_upload import s3_upload_error
 from opik.rate_limit import rate_limit
 from opik.rest_api import client as rest_api_client, core as rest_api_core
+from opik.rest_client_configurator import retry_decorator
 from opik.rest_api.types import (
     feedback_score_batch_item,
     feedback_score_batch_item_thread,
@@ -28,6 +30,15 @@ LOGGER = logging.getLogger(__name__)
 
 
 MessageProcessingHandler = Callable[[messages.BaseMessage], None]
+
+# Unlike Opik's own RateLimit-Reset, a Retry-After-only 429 may come from a
+# gateway enforcing a quota that lasts hours. Re-queueing forever would keep
+# flush() and end() from ever returning, so messages are dropped once 429s have
+# kept coming for this long.
+_RETRY_AFTER_ONLY_GIVE_UP_SECONDS = 60.0
+# Retries during a rate limit are at most MAX_RETRY_AFTER_SECONDS apart, so a
+# longer gap means nothing was rate limited in between and a new window starts.
+_RETRY_AFTER_ONLY_WINDOW_GAP_SECONDS = 2 * rate_limit.MAX_RETRY_AFTER_SECONDS
 
 
 class OpikMessageProcessor(message_processors.BaseMessageProcessor):
@@ -52,6 +63,8 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         self._replay_manager = fallback_replay_manager
         self._unauthorized_message_types_registry = unauthorized_message_types_registry
         self._data_loss_tracker = data_loss_tracker
+        self._retry_after_only_since: Optional[float] = None
+        self._last_retry_after_only_429 = 0.0
 
         self._assertion_results_processor = (
             assertion_results_processor.AssertionResultsMessageProcessor(
@@ -123,13 +136,24 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
             should_unregister_message = False
 
         try:
+            if isinstance(message, messages.AnonymizableMessage):
+                # before the message is stored for replay, which keeps it on disk
+                encoder_helpers.anonymize_message_in_place(message)
+
             if should_register_message:
                 # handle replayable messages
                 if self._replay_manager.has_server_connection:
                     # register a message with the replay manager and process it
                     self._replay_manager.register_message(message)
 
-                    handler(message)
+                    # A 429 that says when to retry is re-queued below, so the
+                    # REST client must not also retry it on the consumer thread.
+                    with retry_decorator.rate_limits_handled_by_caller():
+                        handler(message)
+                    # Attachments are only handed to the upload manager here,
+                    # so they say nothing about whether the server accepts requests.
+                    if not isinstance(message, messages.CreateAttachmentMessage):
+                        self._retry_after_only_since = None
                 else:
                     # register a message as failed and skip sending it to the backend
                     self._replay_manager.register_message(
@@ -147,13 +171,49 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
                     self._replay_manager.unregister_message(message.message_id)  # type: ignore
                 return
             elif exception.status_code == 429:
-                if exception.headers is not None:
-                    rate_limiter = rate_limit.parse_rate_limit(exception.headers)
-                    if rate_limiter is not None:
+                headers = exception.headers or {}
+                rate_limiter = rate_limit.parse_rate_limit(headers)
+                if rate_limiter is not None:
+                    raise exceptions.OpikCloudRequestsRateLimited(
+                        headers=headers,
+                        retry_after=rate_limiter.retry_after(),
+                    )
+
+                retry_after = rate_limit.parse_retry_after(headers)
+                if retry_after is not None:
+                    now = time.monotonic()
+                    since = self._retry_after_only_since
+                    if (
+                        since is None
+                        or now - self._last_retry_after_only_429
+                        > _RETRY_AFTER_ONLY_WINDOW_GAP_SECONDS
+                    ):
+                        since = now
+                        self._retry_after_only_since = since
+                    self._last_retry_after_only_429 = now
+                    if now - since < _RETRY_AFTER_ONLY_GIVE_UP_SECONDS:
                         raise exceptions.OpikCloudRequestsRateLimited(
-                            headers=exception.headers,
-                            retry_after=rate_limiter.retry_after(),
+                            headers=headers,
+                            retry_after=retry_after,
                         )
+                    LOGGER.error(
+                        "Failed to process message: '%s' - rate limited (429) with "
+                        "Retry-After for over %d seconds, the message is dropped.",
+                        message_type.__name__,
+                        _RETRY_AFTER_ONLY_GIVE_UP_SECONDS,
+                    )
+                else:
+                    LOGGER.error(
+                        "Failed to process message: '%s' - rate limited (429) without a "
+                        "usable RateLimit-Reset or Retry-After header, the message is dropped.",
+                        message_type.__name__,
+                    )
+                self._record_data_loss(
+                    message,
+                    data_loss.FailureReason.HTTP_CLIENT_ERROR,
+                    status_code=429,
+                    detail=str(exception),
+                )
             elif exception.status_code == 401:
                 LOGGER.error(
                     "Unauthorized message type '%s' processing request: %s",
@@ -224,11 +284,18 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
                 "Failed to process message: '%s' due to connection error. Will be retried later when connection is restored.",
                 message_type.__name__,
             )
-            # mark a message as failed with replay manager due to a connection error
-            self._replay_manager.message_sent_failed(
-                message.message_id,  # type: ignore
-                failure_reason=str(ex),
-            )
+            if should_register_message and message.message_id is None:
+                # failed before it was registered, e.g. in an anonymizer that calls
+                # a service: keep it for replay, where it is anonymized again
+                self._replay_manager.register_message(
+                    message, status=db_manager.MessageStatus.failed
+                )
+            else:
+                # mark a message as failed with replay manager due to a connection error
+                self._replay_manager.message_sent_failed(
+                    message.message_id,  # type: ignore
+                    failure_reason=str(ex),
+                )
         except Exception as exception:
             error_tracking_extra = _generate_error_tracking_extra(exception, message)
             LOGGER.error(
@@ -275,6 +342,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -299,6 +367,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 
@@ -324,6 +393,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -350,6 +420,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 

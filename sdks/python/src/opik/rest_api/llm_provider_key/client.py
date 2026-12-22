@@ -4,6 +4,7 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.open_router_region_response import OpenRouterRegionResponse
 from ..types.provider_api_key_page_public import ProviderApiKeyPagePublic
 from ..types.provider_api_key_public import ProviderApiKeyPublic
 from ..types.provider_auth_config import ProviderAuthConfig
@@ -229,6 +230,31 @@ class LlmProviderKeyClient:
             auth_config=auth_config,
             request_options=request_options,
         )
+        return _response.data
+
+    def get_open_router_region(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> OpenRouterRegionResponse:
+        """
+        Get the OpenRouter region the workspace's OpenRouter requests go to, from its OpenRouter provider's base_url or the server's default OpenRouter URL
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        OpenRouterRegionResponse
+            OpenRouter region
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.llm_provider_key.get_open_router_region()
+        """
+        _response = self._raw_client.get_open_router_region(request_options=request_options)
         return _response.data
 
     def test_llm_provider_auth_config(
@@ -496,6 +522,34 @@ class AsyncLlmProviderKeyClient:
             auth_config=auth_config,
             request_options=request_options,
         )
+        return _response.data
+
+    async def get_open_router_region(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> OpenRouterRegionResponse:
+        """
+        Get the OpenRouter region the workspace's OpenRouter requests go to, from its OpenRouter provider's base_url or the server's default OpenRouter URL
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        OpenRouterRegionResponse
+            OpenRouter region
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.llm_provider_key.get_open_router_region()
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_open_router_region(request_options=request_options)
         return _response.data
 
     async def test_llm_provider_auth_config(

@@ -30,6 +30,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,17 @@ import static com.comet.opik.utils.template.TemplateUtils.getQueryItemPlaceHolde
 public interface TraceThreadDAO {
 
     Mono<Long> save(List<TraceThreadModel> traceThreads);
+
+    /**
+     * Writes a new version of threads that already have a row, with the status and last update time of the given
+     * models and the user of the request. Every other field (tags, sampling, source, environment, creation) is read
+     * from the latest stored row by the same statement, not taken from the models, so a write that landed after the
+     * caller read the thread, such as added tags, is kept. The tags of a model are added to the stored ones: the
+     * caller keeps them under the limit.
+     *
+     * @param traceThreads the threads to write, all in {@code projectId}; a thread with no stored row is skipped
+     */
+    Mono<Long> saveExisting(UUID projectId, List<TraceThreadModel> traceThreads);
 
     Mono<List<TraceThreadModel>> findThreadsByProject(int page, int size, TraceThreadCriteria criteria);
 
@@ -111,6 +123,50 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
                         ,
                      <endif>
                 }>
+            ;
+            """;
+
+    private static final String SAVE_EXISTING_THREADS_SQL = """
+            INSERT INTO trace_threads(workspace_id, project_id, thread_id, id, status, created_by, last_updated_by, created_at, last_updated_at, tags, sampling_per_rule, source, environment)
+            SELECT
+                tt.workspace_id,
+                tt.project_id,
+                tt.thread_id,
+                tt.id,
+                new_tt.status,
+                tt.created_by,
+                :user_name,
+                tt.created_at,
+                new_tt.last_updated_at,
+                arrayDistinct(arrayConcat(tt.tags, new_tags.tags)),
+                tt.sampling_per_rule,
+                tt.source,
+                tt.environment
+            FROM (
+                SELECT *
+                FROM trace_threads
+                WHERE workspace_id = :workspace_id
+                AND project_id = :project_id
+                AND thread_id IN :thread_ids
+                AND id IN :ids
+                ORDER BY (workspace_id, project_id, thread_id, id) DESC, last_updated_at DESC
+                LIMIT 1 BY id
+            ) AS tt
+            INNER JOIN (
+                SELECT
+                    tupleElement(item, 1) AS id,
+                    tupleElement(item, 2) AS status,
+                    parseDateTime64BestEffort(tupleElement(item, 3), 6) AS last_updated_at
+                FROM (SELECT arrayJoin(arrayZip(:ids, :statuses, :last_updated_ats)) AS item)
+            ) AS new_tt ON tt.id = new_tt.id
+            LEFT JOIN (
+                SELECT
+                    tupleElement(item, 1) AS id,
+                    groupArray(tupleElement(item, 2)) AS tags
+                FROM (SELECT arrayJoin(arrayZip(CAST(:tag_ids AS Array(String)), CAST(:tags AS Array(String)))) AS item)
+                GROUP BY id
+            ) AS new_tags ON tt.id = new_tags.id
+            SETTINGS log_comment = '<log_comment>'
             ;
             """;
 
@@ -330,9 +386,6 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             ;
             """;
 
-    /** The sources an SDK logs under: {@link Source#isLoggingSource} as a bound list, legacy rows included. */
-    private static final String[] LOGGING_SOURCES = {Source.SDK.getValue(), Source.UNKNOWN_VALUE};
-
     // A thread's source is carried forward by every write that follows the first, so the latest row is
     // the authoritative one — taken with argMax, as the other thread reads here do.
     private static final String SELECT_LOGGING_SOURCE_IDS = """
@@ -359,6 +412,48 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
             return Mono.just(0L);
         }
         return asyncTemplate.nonTransaction(connection -> mapAndInsert(traceThreads, connection, INSERT_THREADS_SQL));
+    }
+
+    @Override
+    public Mono<Long> saveExisting(@NonNull UUID projectId, @NonNull List<TraceThreadModel> traceThreads) {
+        if (traceThreads.isEmpty()) {
+            return Mono.just(0L);
+        }
+        var tagIds = new ArrayList<String>();
+        var tags = new ArrayList<String>();
+        traceThreads.stream()
+                .filter(thread -> thread.tags() != null)
+                .forEach(thread -> thread.tags().forEach(tag -> {
+                    tagIds.add(thread.id().toString());
+                    tags.add(tag);
+                }));
+        return asyncTemplate.nonTransaction(connection -> makeMonoContextAware((userName, workspaceId) -> {
+            var template = getSTWithLogComment(SAVE_EXISTING_THREADS_SQL, "save_existing_trace_threads",
+                    workspaceId, userName, "threads_size=%s".formatted(traceThreads.size()));
+
+            var statement = connection.createStatement(template.render())
+                    .bind("workspace_id", workspaceId)
+                    .bind("user_name", userName)
+                    .bind("project_id", projectId)
+                    .bind("thread_ids", traceThreads.stream().map(TraceThreadModel::threadId)
+                            .distinct().toArray(String[]::new))
+                    .bind("ids", traceThreads.stream().map(thread -> thread.id().toString())
+                            .toArray(String[]::new))
+                    .bind("statuses", traceThreads.stream().map(thread -> thread.status().getValue())
+                            .toArray(String[]::new))
+                    .bind("last_updated_ats", traceThreads.stream()
+                            .map(thread -> thread.lastUpdatedAt().truncatedTo(ChronoUnit.MICROS).toString())
+                            .toArray(String[]::new))
+                    .bind("tag_ids", tagIds.toArray(String[]::new))
+                    .bind("tags", tags.toArray(String[]::new));
+
+            Segment segment = startSegment("Trace Threads", "Clickhouse", "save_existing_trace_threads");
+
+            return Flux.from(statement.execute())
+                    .flatMap(Result::getRowsUpdated)
+                    .reduce(0L, Long::sum)
+                    .doFinally(signalType -> endSegment(segment));
+        }));
     }
 
     private Mono<Long> mapAndInsert(List<TraceThreadModel> items, Connection connection, String sqlTemplate) {
@@ -751,12 +846,12 @@ class TraceThreadDAOImpl implements TraceThreadDAO {
                     .bind("workspace_id", workspaceId)
                     .bind("project_ids", projectIds.toArray(UUID[]::new))
                     .bind("ids", threadModelIds.toArray(UUID[]::new))
-                    .bind("sources", LOGGING_SOURCES);
+                    .bind("sources", Source.loggingSourceDbValues());
 
             Segment segment = startSegment("trace_threads", "Clickhouse", "get_logging_source_ids");
 
             return Flux.from(statement.execute())
-                    .flatMap(result -> result.map((row, metadata) -> row.get("id", UUID.class)))
+                    .flatMap(result -> result.map((row, metadata) -> UUID.fromString(row.get("id", String.class))))
                     .collect(Collectors.toSet())
                     .doFinally(signalType -> endSegment(segment));
         }));

@@ -6,7 +6,9 @@ import usePluginsStore from "@/store/PluginsStore";
 import FeedbackDefinitionsTab from "@/v2/pages/ConfigurationPage/FeedbackDefinitionsTab/FeedbackDefinitionsTab";
 import EnvironmentsTab from "@/v2/pages/ConfigurationPage/EnvironmentsTab/EnvironmentsTab";
 import WorkspacePreferencesTab from "./WorkspacePreferencesTab/WorkspacePreferencesTab";
+import CostCenterTab from "./CostCenterTab/CostCenterTab";
 import { CONFIGURATION_TABS } from "@/v2/constants/configuration";
+import { Tag } from "@/ui/tag";
 
 const DEFAULT_TAB = CONFIGURATION_TABS.FEEDBACK_DEFINITIONS;
 
@@ -17,6 +19,9 @@ const ConfigurationPage = () => {
     (state) => state.CollaboratorsTabTrigger,
   );
   const CollaboratorsTab = usePluginsStore((state) => state.CollaboratorsTab);
+  // Only the Comet plugin installs the Members tab. Inside Comet, prices are set on EM's admin page, so this tab is
+  // for self-hosted Opik only.
+  const isCostCenterShown = !CollaboratorsTab;
 
   useEffect(() => {
     if (!tab) {
@@ -24,16 +29,17 @@ const ConfigurationPage = () => {
     }
   }, [tab, setTab]);
 
+  const visibleTab =
+    tab === CONFIGURATION_TABS.COST_CENTER && !isCostCenterShown
+      ? DEFAULT_TAB
+      : tab;
+
   return (
     <div className="pt-5">
       <h1 className="comet-body-accented">Configuration</h1>
 
       <div className="mt-6">
-        <Tabs
-          defaultValue="feedback-definitions"
-          value={tab as string}
-          onValueChange={setTab}
-        >
+        <Tabs value={visibleTab ?? DEFAULT_TAB} onValueChange={setTab}>
           <TabsList variant="underline">
             <TabsTrigger
               variant="underline"
@@ -53,6 +59,18 @@ const ConfigurationPage = () => {
             >
               AI Providers
             </TabsTrigger>
+            {isCostCenterShown && (
+              <TabsTrigger
+                variant="underline"
+                value={CONFIGURATION_TABS.COST_CENTER}
+                className="gap-1.5"
+              >
+                Cost center
+                <Tag size="sm" variant="gray">
+                  Organization
+                </Tag>
+              </TabsTrigger>
+            )}
             <TabsTrigger
               variant="underline"
               value={CONFIGURATION_TABS.WORKSPACE_PREFERENCES}
@@ -75,6 +93,12 @@ const ConfigurationPage = () => {
           <TabsContent value={CONFIGURATION_TABS.AI_PROVIDER}>
             <AIProvidersTab />
           </TabsContent>
+
+          {isCostCenterShown && (
+            <TabsContent value={CONFIGURATION_TABS.COST_CENTER}>
+              <CostCenterTab />
+            </TabsContent>
+          )}
 
           <TabsContent value={CONFIGURATION_TABS.WORKSPACE_PREFERENCES}>
             <WorkspacePreferencesTab />

@@ -315,7 +315,7 @@ def sign_in_command(
     """
     if target_key != "claude-code":
         return None
-    if not isinstance(server_spec, mcp_spec.RemoteServerSpec):
+    if not server_spec.needs_sign_in:
         return None
     claude_executable = shutil.which("claude")
     if claude_executable is None or not _claude_supports_mcp_login(claude_executable):
@@ -396,6 +396,7 @@ def _install_codex(server_spec: mcp_spec.McpServerSpec) -> InstallResult:
         # registered and `codex mcp login` completes it: not a failed install.
         if (
             isinstance(error, _CliTimedOut)
+            and server_spec.needs_sign_in
             and isinstance(server_spec, mcp_spec.RemoteServerSpec)
             and (_read_codex_block() or {}).get("url") == server_spec.url
         ):
@@ -415,7 +416,7 @@ def _install_codex(server_spec: mcp_spec.McpServerSpec) -> InstallResult:
             target_display_name="Codex",
             succeeded=True,
             # The sign-in is part of `codex mcp add`, for the hosted server only.
-            sign_in_attempted=isinstance(server_spec, mcp_spec.RemoteServerSpec),
+            sign_in_attempted=server_spec.needs_sign_in,
             detail=(
                 f"{'Updated' if was_registered else 'Added'} '{SERVER_NAME}' via "
                 f"`codex mcp add`"

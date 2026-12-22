@@ -25,7 +25,7 @@ jobs:
 
     steps:
       - name: Run Scout
-        uses: comet-ml/scout-repo-agent@main
+        uses: comet-ml/scout-repo-agent@a6291c7c9aa79f55967ad6d395443c091299d1a5 # main
         with:
           anthropic_api_key: ${{ secrets.SCOUT_ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}

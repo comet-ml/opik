@@ -36,12 +36,13 @@ import { ORGANIZATION_ROLE_TYPE } from "./types";
 import useOrganizations from "./useOrganizations";
 import useUser from "./useUser";
 import useUserPermissions from "./useUserPermissions";
-import { buildUrl } from "./utils";
+import { buildUrl, getLogoutRedirectUrl } from "./utils";
 
 import useAllWorkspaces from "@/plugins/comet/useAllWorkspaces";
 import InviteUsersPopover from "@/plugins/comet/InviteUsersPopover";
 import useUserPermission from "@/plugins/comet/useUserPermission";
 import UserMenuAppLinks from "@/plugins/comet/UserMenuAppLinks";
+import PendingInvites from "@/plugins/comet/PendingInvites";
 
 const UserMenu = () => {
   const { toast } = useToast();
@@ -80,15 +81,13 @@ const UserMenu = () => {
     setInviteSearchQuery("");
   };
 
-  if (
-    !user ||
-    !user.loggedIn ||
-    isLoading ||
-    !organizations ||
-    !userPermissions ||
-    !allWorkspaces
-  ) {
+  if (!user || !user.loggedIn) {
     return null;
+  }
+
+  // invites only need a logged-in user: they show before, and without, the rest of the menu
+  if (isLoading || !organizations || !userPermissions || !allWorkspaces) {
+    return <PendingInvites />;
   }
 
   const organization = organizations.find((org) => {
@@ -251,13 +250,13 @@ const UserMenu = () => {
           <DropdownMenuItem
             className="cursor-pointer"
             onClick={async () => {
-              await api.get("auth/logout");
+              const { data } = await api.get<unknown>("auth/logout");
               const randomCacheNumber = Math.floor(1e8 * Math.random());
-              window.location.href = buildUrl(
-                "",
-                "",
-                `&cache=${randomCacheNumber}`,
-              );
+              // logoutRedirectUrl ends the identity provider session too; loggedOut keeps
+              // an SSO-only deployment from signing the user straight back in
+              window.location.href =
+                getLogoutRedirectUrl(data) ||
+                buildUrl("", "", `&loggedOut=true&cache=${randomCacheNumber}`);
             }}
           >
             <LogOut className="mr-2 size-4" />
@@ -273,7 +272,7 @@ const UserMenu = () => {
                   toast({ description: "Successfully copied version" });
                 }}
               >
-                <span className="comet-body-xs-accented truncate ">
+                <span className="comet-body-xs-accented truncate">
                   VERSION {APP_VERSION}
                 </span>
                 <Copy className="ml-2 size-3 shrink-0" />
@@ -285,7 +284,12 @@ const UserMenu = () => {
     );
   };
 
-  return renderUserMenu();
+  return (
+    <>
+      <PendingInvites />
+      {renderUserMenu()}
+    </>
+  );
 };
 
 export default UserMenu;

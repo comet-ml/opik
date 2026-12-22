@@ -8,9 +8,10 @@ import com.comet.opik.api.Trace;
 import com.comet.opik.api.VisibilityMode;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.SpanType;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.ResponseFormattingConfig;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsRequest;
-import com.comet.opik.infrastructure.llm.openrouter.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
+import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -27,6 +28,7 @@ import jakarta.inject.Singleton;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
@@ -59,7 +61,10 @@ class EvaluationEntityFactory {
     private final @NonNull IdGenerator idGenerator;
     private final @NonNull @Config("responseFormatting") ResponseFormattingConfig responseFormattingConfig;
 
-    /** One {@code llm} span per LLM round-trip; carries usage + resolved model/provider for costing. */
+    /**
+     * One {@code llm} span per LLM round-trip; carries usage + resolved model/provider for costing. The model reported
+     * by the response, when there is one, wins over the configured one, as in {@link #decisionSpan}.
+     */
     Span llmSpan(EvaluationContext eval, ChatRequest request, ChatResponse response, Throwable error, Instant start) {
         var spanBuilder = Span.builder()
                 .id(idGenerator.generateId())
@@ -77,6 +82,9 @@ class EvaluationEntityFactory {
         if (response != null) {
             spanBuilder.output(buildResponseOutput(response))
                     .usage(LlmUsageExtractor.toUsageMap(response));
+            if (StringUtils.isNotBlank(response.modelName())) {
+                spanBuilder.model(response.modelName());
+            }
         }
         if (error != null) {
             spanBuilder.errorInfo(toErrorInfo(error));
@@ -87,8 +95,9 @@ class EvaluationEntityFactory {
 
     /**
      * One {@code llm} span per Decisions API call. The model reported by the response (the dated slug that
-     * answered) wins over the configured alias, and the cost is the one OpenRouter reports: decisions models
-     * aren't in the price table under their OpenRouter slugs.
+     * answered) wins over the configured alias. The cost is the one OpenRouter reports for Jev, which isn't in the
+     * price table under its OpenRouter slug; OpenAI reports none, so gpt-6-luna is priced from the price table
+     * when the span is stored.
      */
     Span decisionSpan(EvaluationContext eval, DecisionsRequest request, DecisionsResponse response,
             Throwable error, Instant start) {
@@ -133,6 +142,9 @@ class EvaluationEntityFactory {
         }
         if (usage.inputTokens() != null && usage.outputTokens() != null) {
             usageMap.put("total_tokens", usage.inputTokens() + usage.outputTokens());
+        }
+        if (usage.cachedInputTokens() != null && usage.cachedInputTokens() > 0) {
+            usageMap.put("cache_read_input_tokens", usage.cachedInputTokens());
         }
         return usageMap.isEmpty() ? null : usageMap;
     }
@@ -314,7 +326,7 @@ class EvaluationEntityFactory {
         var cause = rootCause != null ? rootCause : error;
         var message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
         return ErrorInfo.builder()
-                .exceptionType(cause.getClass().getSimpleName())
+                .exceptionType(ProviderFailures.rootType(error))
                 .message(message)
                 .traceback(ExceptionUtils.getStackTrace(error))
                 .build();

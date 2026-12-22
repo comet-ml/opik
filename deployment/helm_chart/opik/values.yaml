@@ -31,7 +31,7 @@ chartMigration:
   # Enable this for the first upgrade that includes a migration from Bitnami charts and images
   # After successful migration, set this back to false
   enabled: true
-  image: "alpine/kubectl:1.35.0"
+  image: "alpine/kubectl:1.38.0"
   # Service account name (must have permissions to delete StatefulSets and Deployments)
   serviceAccountName: ""
   # Node selector for the migration job pod (falls back to global nodeSelector if not specified)
@@ -83,6 +83,44 @@ mcpOAuth:
   enabled: false
 
 
+# -- MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp
+# with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run
+# their own OAuth-protected server and keep this off.
+opik-mcp:
+  enabled: false
+  image:
+    # Bump together with the opik-mcp dependency in Chart.yaml and OPIK_MCP_VERSION in docker compose.
+    tag: "3.0.16"
+  env:
+    OPIK_MCP_AUTH: "none"
+    # The backend service; change it if you set nameOverride.
+    OPIK_URL: "http://opik-backend:8080"
+    OPIK_MCP_HTTP_PATH: "/api/v1/mcp"
+    OPIK_MCP_DEPLOYMENT: "oss-hosted"
+    # Set to the host users open Opik at (for example "opik.example.com,opik.example.com:*")
+    # to reject requests for any other host, which a web page could send through DNS
+    # rebinding. Unset, the server checks no host.
+    # OPIK_MCP_ALLOWED_HOSTS: ""
+    OPIK_MCP_ANALYTICS_SOURCE: ""
+    # Set both to "false" when the backend has OPIK_USAGE_REPORT_ENABLED=false; the chart
+    # refuses to render if they disagree.
+    OPIK_MCP_ANALYTICS_ENABLED: "true"
+    OPIK_MCP_SENTRY_ENABLED: "true"
+    # The address users open Opik at, for the links in answers. Empty: taken from
+    # each request's host.
+    OPIK_MCP_PUBLIC_UI_URL: ""
+  # The default path waits for the Opik backend, whose first start outlasts the probe.
+  startupProbe:
+    httpGet:
+      path: /health
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
 component:
   backend:
     enabled: true
@@ -128,7 +166,7 @@ component:
       image:
         registry: docker.io
         repository: curlimages/curl
-        tag: 8.12.1
+        tag: 8.24.0
       # Resource requests/limits for the `wait-for-clickhouse-service` init container.
       # Empty ({}) by default — no resources set.
       resources: {}
@@ -140,7 +178,7 @@ component:
       image:
         registry: docker.io
         repository: busybox
-        tag: 1.36
+        tag: 1.38
       # Resource requests/limits for the `wait-for-mysql-service` init container.
       # Empty ({}) by default — no resources set.
       resources: {}
@@ -177,16 +215,18 @@ component:
       ANALYTICS_DB_USERNAME: "opik"
       ANALYTICS_DB_DATABASE_NAME: "opik"
       JAVA_OPTS: "-Dliquibase.propertySubstitutionEnabled=true -XX:+UseG1GC -XX:MaxRAMPercentage=80.0 -XX:MinRAMPercentage=75"
-      REDIS_URL: redis://:wFSuJX9nDBdCa25sKZG7bh@opik-redis-master:6379/ # betterleaks:allow — bundled Redis default
-      # Self-hosted deployments legitimately point custom-provider token auth at internal gateways;
-      # the application default is "strict" (SSRF guard) for non-self-hosted deployments.
-      LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD: "relaxed"
-      # Same for provider base URLs (e.g. a local Ollama or vLLM server)
-      LLM_PROVIDER_DESTINATION_GUARD: "relaxed"
-      # And for detecting the type of videos served from internal hosts
-      LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD: "relaxed"
-      # And for alert webhooks pointed at internal services; also the application default
-      WEBHOOK_DESTINATION_GUARD: "relaxed"
+      # "strict" stops anyone who can configure a provider, a webhook or send media from making the backend call
+      # internal services. When that provider, token URL, media host or webhook is on your private network, list its
+      # addresses in the matching *_ALLOWED_CIDRS (comma-separated, e.g. "10.20.30.40/32,10.20.30.41/32") to keep
+      # "strict" for everything else, or set the guard to "relaxed".
+      LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS: ""
+      LLM_PROVIDER_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS: ""
+      LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS: ""
+      WEBHOOK_DESTINATION_GUARD: "strict"
+      WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS: ""
       ANALYTICS_DB_MIGRATIONS_PASS: opik
       ANALYTICS_DB_PASS: opik
       STATE_DB_PASS: opik
@@ -198,6 +238,14 @@ component:
       OTEL_EXPERIMENTAL_RESOURCE_DISABLED_KEYS: process.command_args
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
       PYTHON_EVALUATOR_URL: http://opik-python-backend:8000
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY encrypts the Opik API key in Optimization
+      # Studio jobs: padded base64 of 32 random bytes, the same value as
+      # python-backend's. Needed only with authentication: without it, an
+      # optimization that carries an API key fails to start. Never reuse
+      # OPIK_ENCRYPTION_KEY. Provide it from a Secret through secretRefs, never
+      # here: env is a ConfigMap. To rotate, give python-backend the new key
+      # first, keeping the old one as its PREVIOUS_KEY, then switch this one,
+      # and drop the previous key once the queue has drained.
       UI_DEFAULT_PAGE_SIZE: "100"
       # CIPX device-token auth (see apps/opik-backend/config.yml `cipxTokenValidation`).
       # Off by default: validation is delegated to a cost-api service that
@@ -223,6 +271,7 @@ component:
       # credential as AI_LABELS_INFERENCE_CREDENTIAL from a secret (secretRefs). Requires the cut-over
       # traces table. See apps/opik-backend/docs/ai-labels-runbook.md.
       AI_LABELS_ENABLED: "false"
+      AI_LABELS_ENABLED_WORKSPACES: ""
       AI_LABELS_INFERENCE_URL: ""
     envFrom:
       - configMapRef:
@@ -255,6 +304,9 @@ component:
     serviceAccount:
       create: true
       name: opik-python-backend
+    # false keeps the Kubernetes API token out of the pod that runs user metric code; python-backend
+    # does not call the Kubernetes API. Workload identity tokens (e.g. IRSA) use a separate volume.
+    automountServiceAccountToken: false
     metrics:
       enabled: false
     image:
@@ -352,7 +404,7 @@ component:
       image:
         registry: docker.io
         repository: busybox
-        tag: "1.36"
+        tag: "1.38"
       # Resource requests/limits for the `wait-for-redis-service` init container.
       # Empty ({}) by default — no resources set.
       resources: {}
@@ -369,8 +421,8 @@ component:
       # minimal template (started with an allowlisted environment) so it does not start from the backend's
       # memory or environment. Needs Linux and Python 3.14 (as in the image), python-backend running as
       # root (CAP_SETUID/CAP_SETGID, default for root), no privileged mode; works under a RuntimeDefault
-      # seccomp profile. If it can't be applied no worker starts. Off by default.
-      PYTHON_CODE_EXECUTOR_PROCESS_NETWORK_ISOLATION: "false"
+      # seccomp profile. If it can't be applied no worker starts; set "false" where python-backend can't run as root.
+      PYTHON_CODE_EXECUTOR_PROCESS_NETWORK_ISOLATION: "true"
       # Seconds a new process-strategy worker may take to report ready before it is stopped and left out
       # of the pool. A positive number; any other value fails startup.
       PYTHON_CODE_EXECUTOR_READY_TIMEOUT_SECONDS: "10"
@@ -379,6 +431,14 @@ component:
       PYTHON_CODE_EXECUTOR_MAX_RESULT_SIZE_IN_BYTES: "67108864"
       PYTHON_CODE_EXECUTOR_CPU_SHARES: "512"
       PYTHON_CODE_EXECUTOR_MEM_LIMIT: "256m"
+      # Docker strategy only. "true" starts executor containers with no capabilities, a read-only root
+      # filesystem with a small /tmp and a process limit, and, while PYTHON_CODE_EXECUTOR_ALLOW_NETWORK is
+      # "false", runs the in-container Docker daemon without a bridge network or iptables rules. Metrics
+      # that write outside /tmp or start many processes fail; set "false" for them.
+      PYTHON_CODE_EXECUTOR_DOCKER_HARDENING: "true"
+      # Process limit and /tmp size per executor container when hardening is on.
+      PYTHON_CODE_EXECUTOR_DOCKER_PIDS_LIMIT: "64"
+      PYTHON_CODE_EXECUTOR_DOCKER_TMPFS_SIZE: "16m"
       # PYTHON_CODE_EXECUTOR_CPU_LIMIT: "0.5"  # Hard CPU limit per executor container (in CPUs, e.g. "0.5" = half a core). Unset by default — no hard limit.
       PYTHON_CODE_EXECUTOR_METRICS_INTERVAL_IN_SECONDS: "60"
       OPIK_REVERSE_PROXY_URL: "http://opik-frontend:5173/api"
@@ -389,8 +449,6 @@ component:
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: cumulative
       # Opik SDK URL for optimizer to reach Java backend
       OPIK_URL_OVERRIDE: "http://opik-backend:8080"
-      # Redis URL for Optimization Studio log streaming
-      REDIS_URL: redis://:wFSuJX9nDBdCa25sKZG7bh@opik-redis-master:6379/ # betterleaks:allow — bundled Redis default
 
       # ============================================================
       # Optimization Studio Configuration (optional)
@@ -415,8 +473,15 @@ component:
       # Default max output tokens for optimizer LLM calls (default: 8192)
       # Prevents truncation of structured JSON outputs from LLM
       # OPTSTUDIO_LLM_MAX_TOKENS: "8192"
-      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day)
+      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day).
+      # Jobs from opik-backend carry their own failure_ttl (its queues config),
+      # which takes precedence over this setting.
       # RQ_WORKER_TTL_FAILURE: "86400"
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY decrypts the Opik API key in Optimization
+      # Studio jobs: base64 of 32 random bytes, shared with the backend only, and
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY holds the previous key while
+      # rotating. Needed only when the backend runs with authentication. Provide
+      # them from a Secret through secretRefs, never here: env is a ConfigMap.
 
     # LLM provider API keys are no longer injected via environment variables.
     # Configure them per workspace in the Opik UI under "AI Providers" — the
@@ -444,8 +509,13 @@ component:
       - configMapRef:
           name: opik-python-backend
 
+    # -- securityContext of the python-backend containers. The `RuntimeDefault` seccomp profile blocks system calls
+    # that code metrics have no use for. With `env.PYTHON_CODE_EXECUTOR_STRATEGY: "docker"` the chart adds
+    # `privileged: true`, which the Docker daemon inside the container needs; the default process strategy runs
+    # unprivileged. If the strategy comes from `envFrom` or `secretRefs` instead, set `privileged: true` here yourself.
     securityContext:
-      privileged: true
+      seccompProfile:
+        type: RuntimeDefault
     networkPolicy:
       enabled: false
       annotations: {}
@@ -558,6 +628,10 @@ component:
     throttling: {}
     # map variables for use with throttling and other places
     maps: []
+    # -- Custom nginx access log formats (name: format) for NGINX_ACCESS_LOG_FORMAT. They replace the image's
+    # logger-json and main. Use $log_request, $log_uri and $log_referer, which mask secret query parameters,
+    # rather than $request, $request_uri and $http_referer.
+    logFormats: {}
     # use internal aws resolvr on vpc
     awsResolver: false
     # nginx -> opik-backend upstream keepalive connection recycling (OPIK-7327).
@@ -599,6 +673,10 @@ component:
       X-Content-Type-Options: "nosniff"
       X-Frame-Options: "DENY"
       X-XSS-Protection: "0"
+      Referrer-Policy: "strict-origin-when-cross-origin"
+      # Opik does not use any of these browser features. clipboard-write (used by the
+      # assistant iframe) is intentionally not restricted.
+      Permissions-Policy: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
       # Add custom headers or override defaults:
       # X-Custom-Header: "custom-value"
       # Strict-Transport-Security: "max-age=31536000; includeSubDomains; preload"
@@ -789,7 +867,7 @@ altinity-clickhouse-operator:
   crdHook:
     image:
       repository: alpine/kubectl
-      tag: "1.35.0"
+      tag: "1.38.0"
   metrics:
     enabled: false
   serviceMonitor:
@@ -844,14 +922,11 @@ databaseAnalyticsDataModel:
   # disagrees with the actual `spans` engine in either direction, the backend fails readiness at startup with a
   # message naming the flag and the observed engine, and clears on the next probe once the two are back in step.
   spansDistributedWrapEnabled: false
-  # Register each written span's weekly partition in the span_weeks index. Turn true before the span weeks
-  # backfill starts.
-  spanWeeksWriteEnabled: false
-  # Run the span weeks backfill job. Turn true only once spanWeeksWriteEnabled is live on every backend instance.
+  # Run the span weeks backfill job, which indexes the spans written before span_weeks_mv.
   spanWeeksBackfillEnabled: false
-  # Bound span reads by trace id with the span_weeks index. Effective only with spanWeeksWriteEnabled and
-  # spanColumnsNonNullable; turn true
-  # once the span weeks backfill logs that it is complete.
+  # Bound span reads by trace or project with the span_weeks index. Effective only with spanColumnsNonNullable; turn
+  # true once the span weeks backfill has planned its chunks and done them all and, in the spans cutover, only after
+  # its EXCHANGE; revert it with a rollback that restores the legacy spans table.
   spanWeeksReadEnabled: false
 
 # ClickHouse partition-health observability (OPIK-6904). Polls system.parts plus the
@@ -863,6 +938,12 @@ partitionMetrics:
   interval: 5m
   # Comma-separated tables scanned for lightweight-deleted (masked) rows.
   lwdTables: "traces,spans"
+  # Also publish opik.clickhouse.tiered_table.* gauges (cold-tier reads, read latency, failed reads, failed
+  # moves) from system.query_log and system.part_log. Reads every replica with clusterAllReplicas, so it
+  # needs the `cluster` macro and the backend user's REMOTE grant.
+  tieredStorageEnabled: false
+  # How far behind now the tiered-storage window ends, so rows still buffered for the system logs aren't skipped.
+  tieredStorageLogFlushLag: 15s
 
 # Publish Opik alerts to an Amazon EventBridge event bus (best-effort, no durable retry). Off by
 # default; while off nothing is rendered. When enabled, sets ALERTS_EVENTBRIDGE_* on the backend; an
@@ -902,6 +983,10 @@ clickhouse:
   # shardsCount is.
   sharding:
     enabled: false
+  # -- (object) Interserver secret for the cluster, rendered as `clusters[].secret`. With one, a replica
+  # runs a forwarded query as the user who sent it. `{auto: "true"}` lets the operator generate and
+  # store it; `{valueFrom: {secretKeyRef: {name, key}}}` uses your own. Changing it restarts ClickHouse.
+  clusterSecret: {}
   # Rendered into the ClickHouseInstallation's `spec.configuration.profiles`. The Altinity
   # operator turns these into `users.d/chop-generated-profiles.xml`, the last file the server
   # reads, so a value here wins over both the chart's `conf.d/profiles.xml` below and the
@@ -950,7 +1035,7 @@ clickhouse:
   # clones the schema to the new replicas. Installing directly on >= 2 replicas prevents the analytics
   # migrations from completing on a fresh cluster. See the self-host/scaling docs.
   replicasCount: 1
-  image: clickhouse/clickhouse-server:26.3.62.3
+  image: clickhouse/clickhouse-server:26.8.72.6
   storage: 50Gi
   logsLevel: information
   # -- Rotation cap for the ClickHouse file logs. No volume is mounted for them, so they land on the node's root disk
@@ -1116,7 +1201,9 @@ clickhouse:
   # policy is attached to a table (see `ttl`), so `enabled: false` (default) is
   # a no-op. The S3 <endpoint> is rendered by Helm — ClickHouse macros
   # ({shard}/{replica}) cannot be used because the S3 disk is read at server
-  # start, before macros bind.
+  # start, before macros bind. With `backupServer` on, set
+  # `backupServer.env.S3_OBJECT_DISK_PATH` (outside `S3_PATH`) before any part
+  # reaches cold, or every backup after that fails.
   tieredStorage:
     enabled: false
     hot:
@@ -1160,7 +1247,7 @@ clickhouse:
       # nameOverride or fullnameOverride: the job is namespace-scoped and finds the
       # operator by its default app.kubernetes.io/name, so it could not bounce it.
       enabled: true
-      image: "alpine/kubectl:1.35.0"
+      image: "alpine/kubectl:1.38.0"
       # Total budget for the whole run (all replicas: operator bounce + rebuild +
       # reschedule + wait Ready), shared across migration and readiness.
       pollTimeoutSeconds: 1200
@@ -1228,7 +1315,7 @@ clickhouse:
       # Backups written by the SQL-based CronJob above cannot be restored by it.
       backupName: ""
       # Override with any image that has bash and curl — the job needs nothing else.
-      image: "amazon/aws-cli:2.27.49"
+      image: "amazon/aws-cli:2.44.6"
       # Hard cap on the job runtime (seconds) so a stuck restore whose status
       # never resolves cannot run forever. Default: 24h.
       activeDeadlineSeconds: 86400
@@ -1245,7 +1332,7 @@ clickhouse:
       tolerations: []  # Defaults to .Values.clickhouse.tolerations if not specified
   backupServer:
     enabled: false
-    image: altinity/clickhouse-backup:2.7.4
+    image: altinity/clickhouse-backup:2.8.5
     port: 7171
     # -- (object) securityContext of the clickhouse-backup sidecar; it inherits the pod's uid 101,
     # so it needs the same explicit allowPrivilegeEscalation as `clickhouse.securityContext`.
@@ -1302,12 +1389,72 @@ clickhouse:
       ALLOW_EMPTY_BACKUPS: true
       API_LISTEN: 0.0.0.0:7171
       API_CREATE_INTEGRATION_TABLES: true
+    # -- (object) A ClickHouse user of its own for the clickhouse-backup sidecar, passed to it as
+    # CLICKHOUSE_USERNAME/PASSWORD. Disabled, the sidecar logs in as its `env` says.
+    # The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key`
+    # (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`).
+    # Create the key before enabling: without it the sidecar can't start, so the ClickHouse pod never becomes Ready.
+    dedicatedUser:
+      enabled: false
+      username: opikbackup
+      password: ""
+      secretname: ""
+      password_key: ""
+      # -- (list) IPs the user may log in from; the sidecar uses the pod's loopback. The operator also adds
+      # its `host_regexp`, which admits this installation's ClickHouse pods.
+      networks:
+        - '127.0.0.1'
+        - '::1'
+      # -- (list) GRANT statements a backup needs; rendered with `tpl`, like `additionalGrants`
+      grants:
+        - GRANT SELECT ON system.*
+        - GRANT SHOW ON *.*
+        - GRANT ALTER FREEZE PARTITION ON *.*
+      # -- (list) Extra GRANT statements, e.g. `GRANT SYSTEM SYNC REPLICA ON *.*` with `CLICKHOUSE_SYNC_REPLICATED_TABLES`
+      additionalGrants: []
+      # -- (list) Added while `env.API_CREATE_INTEGRATION_TABLES` is true, for the sidecar's `system.backup_*` tables
+      integrationTablesGrants:
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_actions
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_list
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_version
+        - GRANT URL ON *.*
+      # -- (list) Added while `clickhouse.backup.restore.createJob` is true: the restore job drives this sidecar,
+      # and a restore creates and fills every table. They load without a restart; set `createJob` back to false
+      # after the restore. The REVOKEs leave out what a users.xml user without `grants` doesn't get either.
+      restoreGrants:
+        - GRANT ALL ON *.*
+        - REVOKE ACCESS MANAGEMENT ON *.*
+        - REVOKE NAMED COLLECTION ADMIN ON *.*
+        - REVOKE SHOW NAMED COLLECTIONS SECRETS ON *.*
   monitoring:
     enabled: false
     username: opikmon # readonly user
     password: opikmon
     useSecret:
       enabled: false
+    # -- (list) Networks the monitoring user may log in from
+    networks:
+      - '0.0.0.0/0'
+    # -- (object) Profile settings; readonly 2 because Grafana sends per-query settings (log_comment)
+    settings:
+      readonly: 2
+      read_overflow_mode: throw
+      constraints/read_overflow_mode/const: 1
+    # -- (object) Read caps; a query may lower them but not raise them or set 0 (unlimited)
+    limits:
+      max_execution_time: 60
+      max_memory_usage: 10000000000
+      max_bytes_to_read: 250000000000
+      max_rows_to_read: 1500000000
+      max_concurrent_queries_for_user: 20
+    # -- (list) GRANT statements for the monitoring user; REMOTE is for cluster()
+    grants:
+      - GRANT SELECT ON system.*
+      - GRANT REMOTE ON *.*
+    # -- (list) Extra GRANT statements, e.g. column-level SELECT on tables a dashboard reads. Both lists are
+    # rendered with `tpl`, so one list can name each install's database:
+    # `ON {{ .Values.component.backend.env.ANALYTICS_DB_DATABASE_NAME }}.traces`
+    additionalGrants: []
     # resources:
     #   requests:
     #     cpu: 300m
@@ -1346,7 +1493,7 @@ zookeeper:
   image:
     registry: docker.io
     repository: zookeeper
-    tag: "3.9.4"
+    tag: "3.10.0"
     imagePullPolicy: IfNotPresent
   replicaCount: 1
   podDisruptionBudget:

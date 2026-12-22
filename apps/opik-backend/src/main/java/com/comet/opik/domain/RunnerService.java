@@ -5,6 +5,7 @@ import com.comet.opik.api.runner.LocalRunner;
 import com.comet.opik.api.runner.LocalRunnerHeartbeatResponse;
 import com.comet.opik.api.runner.LocalRunnerStatus;
 import com.comet.opik.api.runner.RunnerType;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.LocalRunnerConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
@@ -62,6 +63,9 @@ public interface RunnerService {
     boolean isRunnerOwnedByUser(UUID runnerId, String workspaceId, String userName);
 
     boolean hasCapability(UUID runnerId, String capability);
+
+    // A runner with no stored type predates the field and is an endpoint runner.
+    RunnerType getRunnerType(UUID runnerId);
 
     String getActiveRunnerId(String workspaceId, UUID projectId, String userName, RunnerType type);
 
@@ -130,6 +134,7 @@ class RunnerServiceImpl implements RunnerService {
     private final @NonNull Provider<ConnectBridgeService> connectBridgeService;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull AnalyticsService analyticsService;
+    private final @NonNull FeatureFlags featureFlags;
 
     @Inject
     RunnerServiceImpl(@NonNull StringRedisClient redisClient, @NonNull IdGenerator idGenerator,
@@ -137,7 +142,8 @@ class RunnerServiceImpl implements RunnerService {
             @NonNull Provider<EndpointJobService> endpointJobService,
             @NonNull Provider<ConnectBridgeService> connectBridgeService,
             @NonNull Provider<RequestContext> requestContext,
-            @NonNull AnalyticsService analyticsService) {
+            @NonNull AnalyticsService analyticsService,
+            @NonNull FeatureFlags featureFlags) {
         this.redisClient = redisClient;
         this.idGenerator = idGenerator;
         this.projectService = projectService;
@@ -146,6 +152,7 @@ class RunnerServiceImpl implements RunnerService {
         this.connectBridgeService = connectBridgeService;
         this.requestContext = requestContext;
         this.analyticsService = analyticsService;
+        this.featureFlags = featureFlags;
     }
 
     @Override
@@ -170,9 +177,14 @@ class RunnerServiceImpl implements RunnerService {
                 workspaceUserRunnersKey(workspaceId, userName));
         var allUserIds = userRunnerIds.valueRangeReversed(0, -1);
 
+        boolean hideConnectRunners = !featureFlags.isOpikConnectEnabled();
         List<String> matchedIds = new ArrayList<>();
         for (String runnerIdStr : allUserIds) {
             if (!projectIds.contains(runnerIdStr)) {
+                continue;
+            }
+            // Filtered before paging so total and pages count only the runners the caller can see.
+            if (hideConnectRunners && getRunnerType(UUID.fromString(runnerIdStr)) == RunnerType.CONNECT) {
                 continue;
             }
             if (status != null) {
@@ -206,7 +218,8 @@ class RunnerServiceImpl implements RunnerService {
     public LocalRunner getRunner(@NonNull String workspaceId, @NonNull String userName, @NonNull UUID runnerId) {
         validateRunnerOwnership(runnerId, workspaceId, userName);
         LocalRunner runner = loadRunner(runnerId, workspaceId);
-        if (runner == null) {
+        // A connect runner is hidden here too while Opik Connect is off, as in the list.
+        if (runner == null || (runner.type() == RunnerType.CONNECT && !featureFlags.isOpikConnectEnabled())) {
             throw new NotFoundException("Runner not found: " + runnerId);
         }
         return runner;
@@ -230,6 +243,12 @@ class RunnerServiceImpl implements RunnerService {
         UUID projectId = UUID.fromString(projectIdStr);
         String typeStr = runnerMap.get(FIELD_TYPE);
         RunnerType type = typeStr != null ? RunnerType.fromValue(typeStr) : RunnerType.ENDPOINT;
+
+        if (type == RunnerType.CONNECT && !featureFlags.isOpikConnectEnabled()) {
+            retireConnectRunner(runnerId, workspaceId, userName);
+            // The daemon stops on 410 and nothing else.
+            throw FeatureFlags.opikConnectUnavailable(Response.Status.GONE);
+        }
 
         RBucket<String> currentRunnerBucket = redisClient.getBucket(
                 projectUserRunnerKey(workspaceId, projectId, userName, type));
@@ -348,6 +367,12 @@ class RunnerServiceImpl implements RunnerService {
     }
 
     @Override
+    public RunnerType getRunnerType(@NonNull UUID runnerId) {
+        String typeStr = redisClient.<String, String>getMap(runnerKey(runnerId)).get(FIELD_TYPE);
+        return typeStr != null ? RunnerType.fromValue(typeStr) : RunnerType.ENDPOINT;
+    }
+
+    @Override
     public String getActiveRunnerId(String workspaceId, UUID projectId, String userName, RunnerType type) {
         return redisClient.<String>getBucket(
                 projectUserRunnerKey(workspaceId, projectId, userName, type)).get();
@@ -390,6 +415,14 @@ class RunnerServiceImpl implements RunnerService {
     }
 
     // --- Private methods ---
+
+    // Used while Opik Connect is off: times out the runner's pending and active bridge commands and removes the
+    // runner at once, rather than after the dead-runner purge delay.
+    private void retireConnectRunner(UUID runnerId, String workspaceId, String userName) {
+        connectBridgeService.get().failOrphanedBridgeCommands(runnerId);
+        purgeRunner(runnerId, workspaceId, userName);
+        log.info("Removed connect runner '{}' in workspace '{}': Opik Connect is off", runnerId, workspaceId);
+    }
 
     private void evictExistingRunner(String workspaceId, UUID projectId, String userName,
             UUID newRunnerId, RunnerType type) {
@@ -589,6 +622,19 @@ class RunnerServiceImpl implements RunnerService {
                 break;
             }
             UUID runnerId = UUID.fromString(runnerIdStr);
+
+            // Covers connect runners whose daemon no longer heartbeats, so the heartbeat never removes them.
+            if (!featureFlags.isOpikConnectEnabled() && getRunnerType(runnerId) == RunnerType.CONNECT) {
+                try {
+                    String userName = redisClient.<String, String>getMap(runnerKey(runnerId)).get(FIELD_USER_NAME);
+                    retireConnectRunner(runnerId, workspaceId, userName);
+                } catch (Exception e) {
+                    log.error("Failed to remove connect runner '{}' in workspace '{}'", runnerId, workspaceId, e);
+                }
+                remaining--;
+                continue;
+            }
+
             try {
                 reapRunner(runnerId, workspaceId);
             } catch (Exception e) {
@@ -693,10 +739,8 @@ class RunnerServiceImpl implements RunnerService {
         if (projectIdStr != null) {
             UUID projectId = UUID.fromString(projectIdStr);
             RSet<String> projectRunners = redisClient.getSet(projectRunnersKey(workspaceId, projectId));
+            // Redis drops an empty set itself; a separate delete could drop a runner added meanwhile.
             projectRunners.remove(runnerId.toString());
-            if (projectRunners.isEmpty()) {
-                projectRunners.delete();
-            }
 
             RBucket<String> userRunnerBucket = redisClient.getBucket(
                     projectUserRunnerKey(workspaceId, projectId, userName, type));

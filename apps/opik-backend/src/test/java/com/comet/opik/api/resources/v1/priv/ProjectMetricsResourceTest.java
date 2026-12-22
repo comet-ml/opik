@@ -16,6 +16,7 @@ import com.comet.opik.api.TraceThread;
 import com.comet.opik.api.TraceThreadUpdate;
 import com.comet.opik.api.Visibility;
 import com.comet.opik.api.VisibilityMode;
+import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.SpanField;
 import com.comet.opik.api.filter.SpanFilter;
 import com.comet.opik.api.filter.TraceField;
@@ -56,7 +57,6 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.redis.testcontainers.RedisContainer;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -128,7 +128,8 @@ import static com.comet.opik.api.filter.Operator.IS_NOT_EMPTY;
 import static com.comet.opik.api.filter.Operator.NOT_EQUAL;
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
+import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
+import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -245,14 +246,15 @@ class ProjectMetricsResourceTest {
 
         private final String fakeApikey = UUID.randomUUID().toString();
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its metrics readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(API_KEY, PRIVATE, 200),
-                    arguments(API_KEY, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200));
+                    arguments(API_KEY, PRIVATE, true, null),
+                    arguments(API_KEY, PUBLIC, true, null),
+                    arguments("", PRIVATE, false, NO_API_KEY_RESPONSE),
+                    arguments("", PUBLIC, false, NO_API_KEY_RESPONSE),
+                    arguments(fakeApikey, PRIVATE, false, UNAUTHORIZED_RESPONSE),
+                    arguments(fakeApikey, PUBLIC, false, UNAUTHORIZED_RESPONSE));
         }
 
         @BeforeEach
@@ -269,16 +271,15 @@ class ProjectMetricsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         @DisplayName("get project metrics: when api key is present, then return proper response")
         void getProjectMetrics__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             mockTargetWorkspace();
 
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             try (var actualResponse = client.target(URL_TEMPLATE.formatted(baseURI, projectId))
                     .request()
@@ -291,14 +292,14 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.TRACE_COUNT)
                             .interval(TimeInterval.HOURLY).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var actualEntity = actualResponse.readEntity(ProjectMetricResponse.class);
                     assertThat(actualEntity.projectId()).isEqualTo(projectId);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -312,12 +313,13 @@ class ProjectMetricsResourceTest {
         private final String sessionToken = UUID.randomUUID().toString();
         private final String fakeSessionToken = UUID.randomUUID().toString();
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its metrics readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
+                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), true),
+                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), true),
+                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), false),
+                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), false));
         }
 
         @BeforeAll
@@ -339,17 +341,16 @@ class ProjectMetricsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         @DisplayName("get project metrics: when session token is present, then return proper response")
         void getProjectMetrics__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             mockTargetWorkspace(API_KEY, workspaceName, WORKSPACE_ID);
 
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build(), API_KEY,
                     workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             try (var actualResponse = client.target(URL_TEMPLATE.formatted(baseURI, projectId))
                     .request()
@@ -362,14 +363,14 @@ class ProjectMetricsResourceTest {
                             .metricType(MetricType.TRACE_COUNT)
                             .interval(TimeInterval.HOURLY).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var actualEntity = actualResponse.readEntity(ProjectMetricResponse.class);
                     assertThat(actualEntity.projectId()).isEqualTo(projectId);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -454,6 +455,53 @@ class ProjectMetricsResourceTest {
 
         Stream<Arguments> happyPathWithFilter() {
             return ProjectMetricsResourceTest.happyPathWithFilterArguments();
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void filterOnMetadataKeyStartingWithDigits(String key, Function<String, Object> metadataWithValue) {
+            mockTargetWorkspace();
+            TimeInterval interval = TimeInterval.HOURLY;
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+            var value = RandomStringUtils.secure().nextAlphanumeric(10);
+            var matchingTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker))
+                    .projectName(projectName)
+                    .startTime(marker)
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply(value)))
+                    .build();
+            var otherTrace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker.plusSeconds(1)))
+                    .projectName(projectName)
+                    .startTime(marker.plusSeconds(1))
+                    .metadata(JsonUtils.valueToTree(metadataWithValue.apply("other-" + value)))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(matchingTrace, otherTrace), API_KEY, WORKSPACE_NAME);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(MetricType.TRACE_COUNT)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .traceFilters(List.of(TraceFilter.builder()
+                            .field(TraceField.METADATA)
+                            .operator(EQUAL)
+                            .key(key)
+                            .value(value)
+                            .build()))
+                    .build(), marker, List.of(ProjectMetricsDAO.NAME_TRACES), Integer.class,
+                    null, null, Map.of(ProjectMetricsDAO.NAME_TRACES, 1));
+        }
+
+        Stream<Arguments> filterOnMetadataKeyStartingWithDigits() {
+            return Stream.of(
+                    Arguments.of("1e5", (Function<String, Object>) value -> Map.of("1e5", value)),
+                    Arguments.of("0EGy", (Function<String, Object>) value -> Map.of("0EGy", value)),
+                    Arguments.of("parent.1_000",
+                            (Function<String, Object>) value -> Map.of("parent", Map.of("1_000", value))));
         }
 
         @ParameterizedTest
@@ -1432,8 +1480,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 1,
                     startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTraces(projectName, subtract(marker, TIME_BUCKET_3, interval), 5, null,
-                    endTime.plusMillis(RANDOM.nextInt(50)));
+                    endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             List<BigDecimal> durationsTraceForFilter = calculateQuantiles(traceForFilter);
             List<BigDecimal> durationsMinus3 = calculateQuantiles(tracesMinus3);
@@ -1923,7 +1972,6 @@ class ProjectMetricsResourceTest {
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().name(projectName).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             Instant marker = getIntervalStart(interval);
 
@@ -1941,7 +1989,6 @@ class ProjectMetricsResourceTest {
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().name(projectName).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             Instant marker = getIntervalStart(interval);
 
@@ -1961,7 +2008,6 @@ class ProjectMetricsResourceTest {
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().name(projectName).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             Instant marker = getIntervalStart(interval);
             Instant windowEnd = subtract(marker, TIME_BUCKET_1, interval);
@@ -2104,7 +2150,11 @@ class ProjectMetricsResourceTest {
                 return traces;
             }).toList();
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesPerThread != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block();
 
@@ -2163,7 +2213,6 @@ class ProjectMetricsResourceTest {
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().name(projectName).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             Instant marker = getIntervalStart(interval);
 
@@ -2514,7 +2563,6 @@ class ProjectMetricsResourceTest {
             var projectId = projectResourceClient.createProject(
                     factory.manufacturePojo(Project.class).toBuilder().name(projectName).build(), API_KEY,
                     WORKSPACE_NAME);
-            mockGetWorkspaceIdByName(WORKSPACE_NAME, WORKSPACE_ID);
 
             Instant marker = getIntervalStart(interval);
 
@@ -2548,7 +2596,7 @@ class ProjectMetricsResourceTest {
                 String threadId = threadIds.get(i);
 
                 // Different thread duration patterns: increasing durations
-                int baseDurationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int baseDurationMs = randomThreadDurationMs(i, tracesCount != null && i == 0);
                 int numTraces = 2 + i; // Variable number of traces per thread
 
                 Instant threadStartTime = marker.plusMillis(i * 100L); // Space threads apart
@@ -2578,7 +2626,11 @@ class ProjectMetricsResourceTest {
                 threadDurations.add(threadStartTime.until(threadEndTime, ChronoUnit.MICROS) / 1000.0);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (tracesCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
 
             Mono.delay(Duration.ofMillis(100)).block(); // wait for threads to be indexed
 
@@ -2615,6 +2667,24 @@ class ProjectMetricsResourceTest {
                 WORKSPACE_NAME));
 
         return threadIds;
+    }
+
+    // Threads created by one batch can get the same created_at, so the thread a filter test looks for goes in alone,
+    // and its row is awaited before any other thread is created.
+    private void batchCreateTracesStartingWithThread(String projectName, List<Trace> traces, String threadId) {
+        Map<Boolean, List<Trace>> tracesByIsTarget = traces.stream()
+                .collect(Collectors.partitioningBy(trace -> trace.threadId().equals(threadId)));
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(true), API_KEY, WORKSPACE_NAME);
+
+        UUID projectId = projectResourceClient.getByName(projectName, API_KEY, WORKSPACE_NAME).id();
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> assertThat(traceResourceClient
+                        .getTraceThread(threadId, projectId, API_KEY, WORKSPACE_NAME).threadModelId()).isNotNull());
+
+        traceResourceClient.batchCreateTraces(tracesByIsTarget.get(false), API_KEY, WORKSPACE_NAME);
     }
 
     private Instant getThreadRowMintedAt(String threadId, UUID projectId) {
@@ -2748,10 +2818,6 @@ class ProjectMetricsResourceTest {
         }
 
         return today.minusDays(today.getDayOfWeek().getValue() - DayOfWeek.MONDAY.getValue());
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     private List<FeedbackScore> feedbackScoresMapper(List<FeedbackScoreBatchItem> items) {
@@ -3003,6 +3069,12 @@ class ProjectMetricsResourceTest {
                         Arrays.asList(1, 2, 3)));
     }
 
+    // Thread i of a bucket lasts (i + 1) * 300 ms plus up to 199 ms, so the first threads of two buckets can tie.
+    // The thread a filter test looks for takes the gap above that band: a duration no other thread of the project has.
+    private static int randomThreadDurationMs(int threadIndex, boolean filterTarget) {
+        return (threadIndex + 1) * 300 + (filterTarget ? 200 + RANDOM.nextInt(100) : RANDOM.nextInt(200));
+    }
+
     private static final BigDecimal SDK_THREAD_COST = BigDecimal.valueOf(1);
     private static final BigDecimal OTHER_SOURCE_THREAD_COST = BigDecimal.valueOf(3);
     private static final BigDecimal MIXED_THREAD_SDK_TRACE_COST = BigDecimal.valueOf(5);
@@ -3148,7 +3220,15 @@ class ProjectMetricsResourceTest {
                                 .key("score2")
                                 .value("")
                                 .build(),
-                        Arrays.asList(1, 3, 4)));
+                        Arrays.asList(1, 3, 4)),
+                // No trace is logged for these spans, so every span is an orphan
+                Arguments.of(
+                        (Function<Span, SpanFilter>) span -> SpanFilter.builder()
+                                .field(SpanField.TRACE)
+                                .operator(IS_EMPTY)
+                                .value("")
+                                .build(),
+                        List.of(2, 3, 4)));
     }
 
     @Nested
@@ -3235,6 +3315,66 @@ class ProjectMetricsResourceTest {
 
         Stream<Arguments> happyPathWithFilter() {
             return ProjectMetricsResourceTest.spanHappyPathWithFilterArguments();
+        }
+
+        Stream<Arguments> happyPathWithTraceFilter() {
+            return Stream.of(TimeInterval.HOURLY, TimeInterval.DAILY, TimeInterval.WEEKLY)
+                    .flatMap(interval -> Stream.of(
+                            Arguments.of(interval, IS_EMPTY, List.of(2, 1, 1)),
+                            Arguments.of(interval, IS_NOT_EMPTY, List.of(1, 1, 1))));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void happyPathWithTraceFilter(TimeInterval interval, Operator operator, List<Integer> expected) {
+            // setup
+            mockTargetWorkspace();
+
+            Instant marker = getIntervalStart(interval);
+            String projectName = RandomStringUtils.secure().nextAlphabetic(10);
+            var projectId = projectResourceClient.createProject(projectName, API_KEY, WORKSPACE_NAME);
+
+            // In each bucket, the first span is logged with its trace and the others are orphans
+            createSpansWithOneTrace(projectName, subtract(marker, TIME_BUCKET_3, interval), 3);
+            createSpansWithOneTrace(projectName, subtract(marker, TIME_BUCKET_1, interval), 2);
+            createSpansWithOneTrace(projectName, marker, 2);
+
+            getMetricsAndAssert(projectId, ProjectMetricRequest.builder()
+                    .metricType(MetricType.SPAN_COUNT)
+                    .interval(interval)
+                    .intervalStart(subtract(marker, TIME_BUCKET_4, interval))
+                    .intervalEnd(Instant.now())
+                    .spanFilters(List.of(SpanFilter.builder()
+                            .field(SpanField.TRACE)
+                            .operator(operator)
+                            .value("")
+                            .build()))
+                    .build(), marker, List.of("spans"), Integer.class,
+                    Map.of("spans", expected.getFirst()),
+                    Map.of("spans", expected.get(1)),
+                    Map.of("spans", expected.getLast()));
+        }
+
+        private void createSpansWithOneTrace(String projectName, Instant marker, int count) {
+            var trace = factory.manufacturePojo(Trace.class).toBuilder()
+                    .id(idGenerator.generateId(marker))
+                    .projectName(projectName)
+                    .startTime(marker)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, WORKSPACE_NAME);
+
+            var spans = IntStream.range(0, count)
+                    .mapToObj(i -> {
+                        Instant spanStartTime = marker.plus(i, ChronoUnit.SECONDS);
+                        return factory.manufacturePojo(Span.class).toBuilder()
+                                .id(idGenerator.generateId(spanStartTime))
+                                .traceId(i == 0 ? trace.id() : idGenerator.generateId(spanStartTime))
+                                .projectName(projectName)
+                                .startTime(spanStartTime)
+                                .build();
+                    })
+                    .toList();
+            spanResourceClient.batchCreateSpans(spans, API_KEY, WORKSPACE_NAME);
         }
 
         @ParameterizedTest
@@ -4094,8 +4234,9 @@ class ProjectMetricsResourceTest {
 
             List<Trace> traceForFilter = createTracesWithDuration(projectName,
                     subtract(marker, TIME_BUCKET_3, interval), 1, startTime, endTime);
+            // At least 1 ms past the filter trace's end: with 0 the END_TIME EQUAL case would match these 5 too.
             List<Trace> tracesMinus3 = createTracesWithDuration(projectName,
-                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(50)));
+                    subtract(marker, TIME_BUCKET_3, interval), 5, null, endTime.plusMillis(RANDOM.nextInt(1, 50)));
 
             BigDecimal avgFiltered = calcAvgDuration(traceForFilter);
             BigDecimal avgOthers = calcAvgDuration(tracesMinus3);
@@ -4913,7 +5054,7 @@ class ProjectMetricsResourceTest {
                 String threadId = RandomStringUtils.secure().nextAlphabetic(10);
                 threadIds.add(threadId);
                 int numTraces = firstThreadTraceCount != null && i == 0 ? firstThreadTraceCount : 2 + i;
-                int durationMs = (i + 1) * 300 + RANDOM.nextInt(200);
+                int durationMs = randomThreadDurationMs(i, firstThreadTraceCount != null && i == 0);
                 Instant threadStartTime = marker.plusMillis(i * 100L);
                 Instant threadEndTime = threadStartTime.plusMillis(durationMs);
 
@@ -5128,7 +5269,11 @@ class ProjectMetricsResourceTest {
                 threadCosts.add(threadCost);
             }
 
-            traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            if (firstThreadTraceCount != null) {
+                batchCreateTracesStartingWithThread(projectName, allTraces, threadIds.getFirst());
+            } else {
+                traceResourceClient.batchCreateTraces(allTraces, API_KEY, WORKSPACE_NAME);
+            }
             spanResourceClient.batchCreateSpans(allSpans, API_KEY, WORKSPACE_NAME);
             Mono.delay(Duration.ofMillis(100)).block();
             traceResourceClient.closeTraceThreads(Set.copyOf(threadIds), null, projectName, API_KEY, WORKSPACE_NAME);

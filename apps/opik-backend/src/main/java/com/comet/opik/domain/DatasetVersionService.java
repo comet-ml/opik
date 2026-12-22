@@ -603,11 +603,11 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
 
         String workspaceId = requestContext.get().getWorkspaceId();
 
-        // Resolve 'from' and to 'to' version IDs
         UUID fromVersionId = resolveVersionId(workspaceId, datasetId, fromHashOrTag);
+        // Versioned datasets have no separate draft: every write commits a version, so the draft is the latest one
         UUID toVersionId = Optional.ofNullable(toHashOrTag)
                 .map(hashOrTag -> resolveVersionId(workspaceId, datasetId, hashOrTag))
-                .orElse(null);
+                .orElseGet(() -> resolveVersionId(workspaceId, datasetId, LATEST_TAG));
         var stats = calculateDiffStatistics(datasetId, fromVersionId, toVersionId);
 
         String toVersionLabel = toHashOrTag != null ? toHashOrTag : "draft";

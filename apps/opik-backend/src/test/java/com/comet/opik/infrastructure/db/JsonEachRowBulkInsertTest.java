@@ -24,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,10 +43,9 @@ import static org.mockito.Mockito.when;
  *
  * <p>What is worth testing here is the framing, because JSONEachRow is newline-delimited and a
  * missing separator or an unflushed buffer would merge two rows into one malformed document — a
- * failure that shows up as a server-side parse error far from its cause. That hazard is live in this
- * implementation rather than hypothetical: rows go through the generator's buffer while the row
- * separator is written straight to the {@code BufferedWriter}, so the two have to be ordered against
- * each other, and only the byte-level assertions below can see when they are not. The row content itself is
+ * failure that shows up as a server-side parse error far from its cause. Rows and their separators share
+ * the generator's buffer and are flushed only once, at the end of the batch, so only the byte-level
+ * assertions below can see a separator out of place or a buffer left unflushed. The row content itself is
  * the caller's business, and the type-level questions (quoted decimals, NaN, omitted defaults) can
  * only be answered by a real server, so they live in the integration tests instead.
  */
@@ -102,7 +103,8 @@ class JsonEachRowBulkInsertTest {
                 .orElseGet(() -> "ABSENT, settings were " + settings.getAllSettings().keySet());
     }
 
-    private Client clientReturning(long rowsWritten) {
+    /** A client whose insert succeeds with the given row count; shared with {@code JsonRowValuesTest}. */
+    static Client clientReturning(long rowsWritten) {
         var metric = mock(Metric.class);
         when(metric.getLong()).thenReturn(rowsWritten);
 
@@ -113,7 +115,7 @@ class JsonEachRowBulkInsertTest {
         when(response.getMetrics()).thenReturn(metrics);
 
         var client = mock(Client.class);
-        when(client.insert(any(String.class), any(DataStreamWriter.class), any(ClickHouseFormat.class),
+        when(client.insert(any(String.class), any(DataStreamWriter.class), eq(ClickHouseFormat.JSONEachRow),
                 any(InsertSettings.class)))
                 .thenReturn(CompletableFuture.completedFuture(response));
 
@@ -133,8 +135,8 @@ class JsonEachRowBulkInsertTest {
                 .insert("feedback_scores", "log-comment", List.of(randomValue()), ROW_MAPPER)
                 .subscribe();
 
-        // The body is serialized on boundedElastic, so wait for the call to reach the client before
-        // cancelling - otherwise this races the serialization and cancels before there is a future at all.
+        // Wait for the call to reach the client before cancelling, or this could cancel before there is a
+        // future at all.
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> verify(client).insert(eq("feedback_scores"),
                 any(DataStreamWriter.class), eq(ClickHouseFormat.JSONEachRow), any(InsertSettings.class)));
         subscription.dispose();
@@ -197,6 +199,40 @@ class JsonEachRowBulkInsertTest {
     }
 
     @Test
+    @DisplayName("rows are mapped only when the client writes the body, which stays open for the client to close")
+    void writesRowsIntoTheBodyWithoutClosingIt() throws Exception {
+        var client = clientReturning(1L);
+        var writerCaptor = ArgumentCaptor.forClass(DataStreamWriter.class);
+        var mapped = new AtomicInteger();
+        var only = randomValue();
+
+        new JsonEachRowBulkInsert(client, MAPPER)
+                .insert("feedback_scores", "log-comment", List.of(only), value -> {
+                    mapped.incrementAndGet();
+                    return ROW_MAPPER.apply(value);
+                })
+                .block();
+
+        // No batch is built up front: the mock client never asked for the body.
+        assertThat(mapped).hasValue(0);
+
+        verify(client).insert(eq("feedback_scores"), writerCaptor.capture(), eq(ClickHouseFormat.JSONEachRow),
+                any(InsertSettings.class));
+        var closed = new AtomicBoolean();
+        var body = new ByteArrayOutputStream() {
+            @Override
+            public void close() {
+                closed.set(true);
+            }
+        };
+        writerCaptor.getValue().onOutput(body);
+
+        assertThat(mapped).hasValue(1);
+        assertThat(closed).isFalse();
+        assertThat(body.toString(StandardCharsets.UTF_8)).isEqualTo("{\"name\":\"%s\"}\n".formatted(only));
+    }
+
+    @Test
     @DisplayName("the per-request server settings the row encoding depends on are set")
     void setsTheServerSettingsTheEncodingDependsOn() throws Exception {
         var captured = insertAndCapture(clientReturning(1L), List.of("a"));
@@ -206,6 +242,8 @@ class JsonEachRowBulkInsertTest {
         assertThat(settingValue(captured.settings(), "date_time_input_format")).isEqualTo("best_effort");
         assertThat(settingValue(captured.settings(), "input_format_defaults_for_omitted_fields")).isEqualTo("1");
         assertThat(settingValue(captured.settings(), "input_format_json_read_numbers_as_strings")).isEqualTo("1");
+        assertThat(settingValue(captured.settings(), "input_format_json_read_objects_as_strings")).isEqualTo("1");
+        assertThat(settingValue(captured.settings(), "input_format_json_read_arrays_as_strings")).isEqualTo("1");
     }
 
     @Test

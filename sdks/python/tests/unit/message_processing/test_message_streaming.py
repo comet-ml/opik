@@ -4,7 +4,9 @@ from unittest.mock import sentinel
 
 import pytest
 
-from opik.message_processing import messages
+import opik
+from opik.anonymizer import anonymizer
+from opik.message_processing import data_loss, messages
 from opik.message_processing import streamer_constructors
 from ...testlib import fake_message_factory
 
@@ -120,7 +122,7 @@ def test_streamer__batching_disabled__messages_that_support_batching_are_process
             use_attachment_extraction=False,
             file_uploader=fake_file_upload_manager,
             max_queue_size=None,
-            fallback_replay_manager=mock.Mock(),
+            fallback_replay_manager=mock.Mock(flush=mock.Mock(return_value=True)),
         )
 
         for obj in objects:
@@ -274,4 +276,111 @@ def test_streamer__flush_budget__is_shared_by_waits_and_uploads(
         assert budgets == [1.0, 0.75]
         assert fake_file_upload_manager.flush.call_args.kwargs["timeout"] == 0.5
     finally:
+        tested.close(flush=False)
+
+
+def test_streamer__bounded_queue_overflows__evicted_messages_recorded_as_dropped(
+    fake_file_upload_manager, fake_replay_manager
+):
+    tracker = data_loss.DataLossTracker()
+    # No consumers, so nothing drains the 2-slot queue and every put past the
+    # second one evicts a message.
+    tested = streamer_constructors.construct_streamer(
+        message_processor=mock.Mock(),
+        n_consumers=0,
+        use_batching=False,
+        use_attachment_extraction=False,
+        file_uploader=fake_file_upload_manager,
+        max_queue_size=2,
+        fallback_replay_manager=fake_replay_manager,
+        data_loss_tracker=tracker,
+    )
+    try:
+        for message in fake_message_factory.fake_create_trace_message_batch(
+            count=5, approximate_trace_size=fake_message_factory.ONE_KILOBYTE
+        ):
+            tested.put(message)
+
+        dropped_messages, dropped_items, failures = tracker.drops_since((0, 0))
+
+        assert dropped_messages == 3
+        assert dropped_items == 3
+        assert {failure.reason for failure in failures} == {
+            data_loss.FailureReason.QUEUE_OVERFLOW
+        }
+        assert tested.queue_size() == 2
+    finally:
+        tested.close(flush=False)
+
+
+def test_streamer__batched_span_fails_validation__recorded_as_dropped_and_others_sent(
+    fake_file_upload_manager, fake_replay_manager
+):
+    tracker = data_loss.DataLossTracker()
+    mock_message_processor = mock.Mock()
+    tested = streamer_constructors.construct_streamer(
+        message_processor=mock_message_processor,
+        n_consumers=1,
+        use_batching=True,
+        use_attachment_extraction=False,
+        file_uploader=fake_file_upload_manager,
+        max_queue_size=None,
+        fallback_replay_manager=fake_replay_manager,
+        data_loss_tracker=tracker,
+    )
+    try:
+        invalid_span, valid_span = fake_message_factory.fake_span_create_message_batch(
+            count=2, approximate_span_size=fake_message_factory.ONE_KILOBYTE
+        )
+        invalid_span.model = 123
+        tested.put(invalid_span)
+        tested.put(valid_span)
+
+        assert tested.flush(timeout=5) is True
+
+        dropped_messages, dropped_items, failures = tracker.drops_since((0, 0))
+        assert (dropped_messages, dropped_items) == (1, 1)
+        assert failures[0].message_type == "CreateSpanMessage"
+        assert failures[0].reason == data_loss.FailureReason.SERIALIZATION
+
+        sent_batch = mock_message_processor.process.call_args.args[0]
+        assert [span.id for span in sent_batch.batch] == [valid_span.span_id]
+    finally:
+        tested.close(flush=False)
+
+
+class _FailingAnonymizer(anonymizer.Anonymizer):
+    def anonymize(self, data, **kwargs):
+        raise RuntimeError("anonymizer failed")
+
+
+def test_streamer__batched_span_anonymizer_raises__recorded_as_dropped_with_unknown_reason(
+    fake_file_upload_manager, fake_replay_manager
+):
+    tracker = data_loss.DataLossTracker()
+    tested = streamer_constructors.construct_streamer(
+        message_processor=mock.Mock(),
+        n_consumers=1,
+        use_batching=True,
+        use_attachment_extraction=False,
+        file_uploader=fake_file_upload_manager,
+        max_queue_size=None,
+        fallback_replay_manager=fake_replay_manager,
+        data_loss_tracker=tracker,
+    )
+    opik.hooks.add_anonymizer(_FailingAnonymizer())
+    try:
+        for span in fake_message_factory.fake_span_create_message_batch(
+            count=1, approximate_span_size=fake_message_factory.ONE_KILOBYTE
+        ):
+            tested.put(span)
+
+        assert tested.flush(timeout=5) is True
+
+        dropped_messages, dropped_items, failures = tracker.drops_since((0, 0))
+        assert (dropped_messages, dropped_items) == (1, 1)
+        assert failures[0].message_type == "CreateSpanMessage"
+        assert failures[0].reason == data_loss.FailureReason.UNKNOWN
+    finally:
+        opik.hooks.clear_anonymizers()
         tested.close(flush=False)

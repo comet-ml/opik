@@ -259,6 +259,19 @@ class FindTraceThreadsResourceTest {
         return spans;
     }
 
+    // Thread rows are written asynchronously after a trace batch. Closing a thread whose row is not written yet
+    // writes it with an id of about now, not of its first trace.
+    private void awaitThreadRowsExist(UUID projectId, Collection<String> threadIds, String apiKey,
+            String workspaceName) {
+        Awaitility.await()
+                .pollDelay(Duration.ZERO)
+                .atMost(10, TimeUnit.SECONDS)
+                .pollInterval(100, TimeUnit.MILLISECONDS)
+                .untilAsserted(() -> assertThat(threadIds).allSatisfy(threadId -> assertThat(traceResourceClient
+                        .getTraceThread(threadId, projectId, apiKey, workspaceName).threadModelId())
+                        .isNotNull()));
+    }
+
     private UUID getProjectId(String projectName, String workspaceName, String apiKey) {
         return projectResourceClient.getByName(projectName, apiKey, workspaceName).id();
     }
@@ -735,13 +748,13 @@ class FindTraceThreadsResourceTest {
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
+            var projectId = getProjectId(projectName, workspaceName, apiKey);
+
             // Close the thread if needed to set its status to INACTIVE
             if (shouldCloseThread) {
-                Mono.delay(Duration.ofMillis(500)).block();
+                awaitThreadRowsExist(projectId, List.of(threadId), apiKey, workspaceName);
                 traceResourceClient.closeTraceThread(threadId, null, projectName, apiKey, workspaceName);
             }
-
-            var projectId = getProjectId(projectName, workspaceName, apiKey);
 
             // Create expected threads with the appropriate status
             TraceThreadStatus expectedStatus = shouldCloseThread
@@ -800,7 +813,7 @@ class FindTraceThreadsResourceTest {
             var projectId = getProjectId(projectName, workspaceName, apiKey);
 
             // Wait for thread to be created
-            Mono.delay(Duration.ofMillis(250)).block();
+            awaitThreadRowsExist(projectId, List.of(threadId), apiKey, workspaceName);
 
             var createdThread = traceResourceClient.getTraceThread(threadId, projectId, apiKey, workspaceName);
 
@@ -845,13 +858,7 @@ class FindTraceThreadsResourceTest {
                     .toList();
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Thread rows are created asynchronously from the trace batch; the retrieve call asserts 200
-            Awaitility.await()
-                    .atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> threadIds.forEach(
-                            threadId -> traceResourceClient.getTraceThread(threadId, projectId, apiKey,
-                                    workspaceName)));
+            awaitThreadRowsExist(projectId, threadIds, apiKey, workspaceName);
 
             var inBoth = traceResourceClient.getTraceThread(threadIds.get(0), projectId, apiKey, workspaceName);
             var inOne = traceResourceClient.getTraceThread(threadIds.get(1), projectId, apiKey, workspaceName);
@@ -956,13 +963,7 @@ class FindTraceThreadsResourceTest {
                                 .endTime(now.plus(it + 1, ChronoUnit.MILLIS))
                                 .build())
                         .toList(), apiKey, workspaceName);
-                // Thread rows are created asynchronously from the trace batch
-                Awaitility.await()
-                        .atMost(10, TimeUnit.SECONDS)
-                        .pollInterval(100, TimeUnit.MILLISECONDS)
-                        .untilAsserted(() -> assertThat(traceResourceClient
-                                .getTraceThread(threadId, projectId, apiKey, workspaceName)
-                                .threadModelId()).isNotNull());
+                awaitThreadRowsExist(projectId, List.of(threadId), apiKey, workspaceName);
                 threads.add(traceResourceClient.getTraceThread(threadId, projectId, apiKey, workspaceName));
             }
 
@@ -1118,14 +1119,7 @@ class FindTraceThreadsResourceTest {
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Thread rows are created asynchronously from the trace batch
-            Awaitility.await()
-                    .atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> Stream.of(commentedThreadId, otherThreadId)
-                            .forEach(threadId -> assertThat(traceResourceClient
-                                    .getTraceThread(threadId, projectId, apiKey, workspaceName)
-                                    .threadModelId()).isNotNull()));
+            awaitThreadRowsExist(projectId, List.of(commentedThreadId, otherThreadId), apiKey, workspaceName);
 
             var commentedThreadModelId = traceResourceClient
                     .getTraceThread(commentedThreadId, projectId, apiKey, workspaceName)
@@ -1461,6 +1455,96 @@ class FindTraceThreadsResourceTest {
                     List.of(traceResourceClient.getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE)));
         }
 
+        /**
+         * Both traces start at the epoch sentinel: the first message is the input of the lowest trace id, the last
+         * message the output of the trace that ends last, and start, end and duration stay unset.
+         */
+        @Test
+        void whenAllThreadTracesHaveSentinelStart__thenMessagesBreakTiesOnTraceId() {
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var threadId = UUID.randomUUID().toString();
+            var ranAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+            var firstTrace = createTrace().toBuilder()
+                    .id(idGenerator.generateId(ranAt))
+                    .projectName(projectName)
+                    .usage(null)
+                    .threadId(threadId)
+                    .startTime(Instant.EPOCH)
+                    .endTime(ranAt.plus(1000, ChronoUnit.MILLIS))
+                    .build();
+            var lastTrace = createTrace().toBuilder()
+                    .id(idGenerator.generateId(ranAt.plusMillis(1)))
+                    .projectName(projectName)
+                    .usage(null)
+                    .threadId(threadId)
+                    .environment(firstTrace.environment())
+                    .startTime(Instant.EPOCH)
+                    .endTime(ranAt.plus(2000, ChronoUnit.MILLIS))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(lastTrace, firstTrace), API_KEY, TEST_WORKSPACE);
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+
+            var expectedThread = getExpectedThreads(List.of(firstTrace, lastTrace), projectId, threadId, List.of(),
+                    TraceThreadStatus.ACTIVE).getFirst().toBuilder()
+                    .startTime(Instant.EPOCH)
+                    .endTime(null)
+                    .duration(null)
+                    .firstMessage(firstTrace.input())
+                    .lastMessage(lastTrace.output())
+                    .build();
+
+            assertThreadPage(projectName, null, List.of(expectedThread), List.of(), Map.of(), API_KEY,
+                    TEST_WORKSPACE);
+        }
+
+        /**
+         * The two last traces end at the same time: the last message is the output of the higher trace id of the two.
+         */
+        @Test
+        void whenLastTracesTieOnEndTime__thenLastMessageBreaksTheTieOnTraceId() {
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var threadId = UUID.randomUUID().toString();
+            var ranAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+            var endedAt = ranAt.plus(1000, ChronoUnit.MILLIS);
+            var firstTrace = createTrace().toBuilder()
+                    .id(idGenerator.generateId(ranAt))
+                    .projectName(projectName)
+                    .usage(null)
+                    .threadId(threadId)
+                    .startTime(ranAt)
+                    .endTime(ranAt.plus(100, ChronoUnit.MILLIS))
+                    .build();
+            var lowerTiedTrace = createTrace().toBuilder()
+                    .id(idGenerator.generateId(ranAt.plusMillis(1)))
+                    .projectName(projectName)
+                    .usage(null)
+                    .threadId(threadId)
+                    .environment(firstTrace.environment())
+                    .startTime(ranAt.plus(200, ChronoUnit.MILLIS))
+                    .endTime(endedAt)
+                    .build();
+            var higherTiedTrace = createTrace().toBuilder()
+                    .id(idGenerator.generateId(ranAt.plusMillis(2)))
+                    .projectName(projectName)
+                    .usage(null)
+                    .threadId(threadId)
+                    .environment(firstTrace.environment())
+                    .startTime(ranAt.plus(300, ChronoUnit.MILLIS))
+                    .endTime(endedAt)
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(higherTiedTrace, firstTrace, lowerTiedTrace), API_KEY,
+                    TEST_WORKSPACE);
+            var projectId = getProjectId(projectName, TEST_WORKSPACE, API_KEY);
+
+            var expectedThread = getExpectedThreads(List.of(firstTrace, lowerTiedTrace, higherTiedTrace), projectId,
+                    threadId, List.of(), TraceThreadStatus.ACTIVE).getFirst().toBuilder()
+                    .lastMessage(higherTiedTrace.output())
+                    .build();
+
+            assertThreadPage(projectName, null, List.of(expectedThread), List.of(), Map.of(), API_KEY,
+                    TEST_WORKSPACE);
+        }
+
         @ParameterizedTest(name = "truncate={0}")
         @ValueSource(booleans = {false, true})
         @DisplayName("When an update-before-create placeholder trace joins a thread after a real trace, then the first message is the real trace's input")
@@ -1537,7 +1621,8 @@ class FindTraceThreadsResourceTest {
 
             // The windowed list inner-joins the thread row, which the update event registers asynchronously
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> {
                         var page = traceResourceClient.getTraceThreads(projectId, null, API_KEY, TEST_WORKSPACE,
@@ -1577,7 +1662,8 @@ class FindTraceThreadsResourceTest {
             // Registered from the placeholder, the thread row keeps a blank environment, so the thread falls back
             // to its traces' environment
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> assertThat(traceResourceClient
                             .getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE).threadModelId())
@@ -1652,8 +1738,8 @@ class FindTraceThreadsResourceTest {
 
             traceResourceClient.batchCreateTraces(List.of(trace1, trace2, trace3), apiKey, workspaceName);
 
-            // Ensure traces are created with a delay
-            Mono.delay(Duration.ofMillis(500)).block();
+            // Ensure the thread rows exist before closing
+            awaitThreadRowsExist(projectId, List.of(threadId1, threadId2, threadId3), apiKey, workspaceName);
 
             // Close the threads to set their status to INACTIVE
             traceResourceClient.closeTraceThread(threadId1, null, projectName, apiKey, workspaceName);
@@ -1872,7 +1958,8 @@ class FindTraceThreadsResourceTest {
             // Add feedback scores with different values
             Map<String, Instant> threadIdAndLastUpdateAts = new HashMap<>();
 
-            Mono.delay(Duration.ofMillis(500)).block();
+            awaitThreadRowsExist(projectId, allThreadIds.stream().map(UUID::toString).toList(), apiKey,
+                    workspaceName);
             allThreadIds.forEach(threadId -> {
                 threadIdAndLastUpdateAts.put(threadId.toString(), Instant.now());
                 traceResourceClient.closeTraceThread(threadId.toString(), null, projectName, apiKey, workspaceName);
@@ -2278,15 +2365,12 @@ class FindTraceThreadsResourceTest {
         private void createAndCloseThreads(List<Trace> traces, String projectName, String apiKey,
                 String workspaceName) {
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
-            Mono.delay(Duration.ofMillis(1000)).block();
+            var projectId = getProjectId(projectName, workspaceName, apiKey);
+            var threadIds = traces.stream().map(Trace::threadId).distinct().toList();
+            awaitThreadRowsExist(projectId, threadIds, apiKey, workspaceName);
 
-            traces.stream()
-                    .map(Trace::threadId)
-                    .distinct()
-                    .forEach(threadId -> traceResourceClient.closeTraceThread(threadId, null, projectName, apiKey,
-                            workspaceName));
-
-            Mono.delay(Duration.ofMillis(1000)).block();
+            threadIds.forEach(threadId -> traceResourceClient.closeTraceThread(threadId, null, projectName, apiKey,
+                    workspaceName));
         }
 
         private void assertTimeFilteredThreads(boolean stream, List<TraceThread> expectedThreads, String projectName,
@@ -2555,6 +2639,7 @@ class FindTraceThreadsResourceTest {
             awaitThreadRows(threadIds, projectId);
             traceResourceClient.closeTraceThreads(threadIds, null, projectName, API_KEY, TEST_WORKSPACE);
             Awaitility.await()
+                    .pollDelay(Duration.ZERO)
                     .atMost(10, TimeUnit.SECONDS)
                     .pollInterval(100, TimeUnit.MILLISECONDS)
                     .untilAsserted(() -> assertThat(threadIds).allSatisfy(threadId -> assertThat(traceResourceClient
@@ -2650,11 +2735,13 @@ class FindTraceThreadsResourceTest {
                         .build(), threadModelId, API_KEY, TEST_WORKSPACE, HttpStatus.SC_NO_CONTENT);
             }
             Awaitility.await()
+                    .pollDelay(Duration.ZERO)
                     .atMost(10, TimeUnit.SECONDS)
                     .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(traceResourceClient
-                            .getTraceThread(threadIds.get(0), projectId, API_KEY, TEST_WORKSPACE).status())
-                            .isEqualTo(TraceThreadStatus.INACTIVE));
+                    .untilAsserted(() -> assertThat(List.of(threadIds.get(0), threadIds.get(4)))
+                            .allSatisfy(threadId -> assertThat(traceResourceClient
+                                    .getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE).status())
+                                    .isEqualTo(TraceThreadStatus.INACTIVE)));
 
             var window = Map.of("from_time", now.minus(60, ChronoUnit.SECONDS).toString());
             for (String field : List.of(SortableFields.ID, SortableFields.START_TIME, SortableFields.END_TIME,
@@ -2872,14 +2959,8 @@ class FindTraceThreadsResourceTest {
             assertThreadPage(null, projectId, expectedThreads, List.of(), window, API_KEY, TEST_WORKSPACE);
         }
 
-        // Closing a thread whose row is not written yet writes it with an id of about now, not of its first trace.
         private void awaitThreadRows(Collection<String> threadIds, UUID projectId) {
-            Awaitility.await()
-                    .atMost(10, TimeUnit.SECONDS)
-                    .pollInterval(100, TimeUnit.MILLISECONDS)
-                    .untilAsserted(() -> assertThat(threadIds).allSatisfy(threadId -> assertThat(traceResourceClient
-                            .getTraceThread(threadId, projectId, API_KEY, TEST_WORKSPACE).threadModelId())
-                            .isNotNull()));
+            awaitThreadRowsExist(projectId, threadIds, API_KEY, TEST_WORKSPACE);
         }
 
         private Trace threadTrace(String projectName, String threadId, Instant startTime) {
@@ -3182,8 +3263,9 @@ class FindTraceThreadsResourceTest {
                     Stream.concat(tracesInRange.stream(), Stream.of(traceOutOfRange)).toList(),
                     apiKey, workspaceName);
 
-            // Wait for traces to be created and indexed
-            Mono.delay(Duration.ofMillis(500)).block();
+            // Wait for the thread rows to be created
+            awaitThreadRowsExist(getProjectId(projectName, workspaceName, apiKey),
+                    List.of(threadInRange1, threadInRange2, threadOutOfRange), apiKey, workspaceName);
 
             var queryParams = Map.of(
                     "from_time", lowerBound.toString(),
@@ -3234,7 +3316,7 @@ class FindTraceThreadsResourceTest {
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
             // Wait for threads to be created
-            Mono.delay(Duration.ofMillis(500)).block();
+            awaitThreadRowsExist(projectId, List.of(threadId1, threadId2), apiKey, workspaceName);
 
             // Close threads
             traceResourceClient.closeTraceThread(threadId1, null, projectName, apiKey, workspaceName);
@@ -3253,9 +3335,6 @@ class FindTraceThreadsResourceTest {
                     .collect(toList());
 
             traceResourceClient.threadFeedbackScores(scoreItems, apiKey, workspaceName);
-
-            // Wait for feedback scores to be processed
-            Mono.delay(Duration.ofMillis(500)).block();
 
             var stats = traceResourceClient.getTraceThreadStats(projectName, null, apiKey, workspaceName, List.of(),
                     Map.of());
@@ -3441,14 +3520,12 @@ class FindTraceThreadsResourceTest {
 
             traceResourceClient.batchCreateTraces(allTraces, apiKey, workspaceName);
 
-            // Wait for async trace thread processing to complete (longer wait for CI/CD environments)
-            Mono.delay(Duration.ofMillis(1000)).block();
+            // Wait for async trace thread processing to complete
+            var projectId = getProjectId(projectName, workspaceName, apiKey);
+            awaitThreadRowsExist(projectId, List.of(thread1Id, thread2Id), apiKey, workspaceName);
             if (shouldCloseSecondThread) {
                 traceResourceClient.closeTraceThread(thread2Id, null, projectName, apiKey, workspaceName);
             }
-
-            // Additional wait to ensure thread status updates are processed
-            Mono.delay(Duration.ofMillis(500)).block();
 
             // Create filter based on first thread characteristics
             var filter = filterFunction.apply(thread1Traces);
@@ -3542,7 +3619,8 @@ class FindTraceThreadsResourceTest {
                     Stream.concat(thread1Traces.stream(), thread2Traces.stream()).toList(),
                     apiKey, workspaceName);
 
-            Mono.delay(Duration.ofMillis(1000)).block();
+            awaitThreadRowsExist(getProjectId(projectName, workspaceName, apiKey), List.of(thread1Id, thread2Id),
+                    apiKey, workspaceName);
 
             var filter = TraceThreadFilter.builder()
                     .field(TraceThreadField.SOURCE)
@@ -3596,7 +3674,8 @@ class FindTraceThreadsResourceTest {
 
             // The thread registration runs asynchronously off the trace update event
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> {
                         var queryParams = Map.of(
@@ -3641,7 +3720,8 @@ class FindTraceThreadsResourceTest {
             var projectId = projectResourceClient.getByName(projectName, apiKey, workspaceName).id();
 
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> {
                         var queryParams = Map.of(
@@ -3683,7 +3763,8 @@ class FindTraceThreadsResourceTest {
             traceResourceClient.closeTraceThread(closedThreadId, null, projectName, apiKey, workspaceName);
 
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> assertThat(traceResourceClient
                             .getTraceThread(closedThreadId, projectId, apiKey, workspaceName).status())
@@ -3695,7 +3776,8 @@ class FindTraceThreadsResourceTest {
                     .build(), apiKey, workspaceName);
 
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> assertThat(traceResourceClient
                             .getTraceThread(closedThreadId, projectId, apiKey, workspaceName).status())
@@ -3745,7 +3827,8 @@ class FindTraceThreadsResourceTest {
                     : Map.of();
 
             Awaitility.await()
-                    .pollInterval(500, TimeUnit.MILLISECONDS)
+                    .pollDelay(Duration.ZERO)
+                    .pollInterval(100, TimeUnit.MILLISECONDS)
                     .atMost(30, TimeUnit.SECONDS)
                     .untilAsserted(() -> assertThat(traceResourceClient
                             .getTraceThreads(projectId, null, apiKey, workspaceName, List.of(), List.of(), queryParams)

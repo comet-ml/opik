@@ -74,6 +74,31 @@ class SemanticVersion:
         _SEMVER_REGEX_TEMPLATE.format(opt_patch="?", opt_minor="?"),
         re.VERBOSE,
     )
+    # Python packages report PEP 440 versions (importlib.metadata.version(),
+    # __version__), whose pre-, post- and dev-release suffixes are not SemVer:
+    # "2.0.0b1", "3.6.0rc0", "1.15.7.dev20260727", "1.67.0.post1", and an
+    # optional epoch prefix: "1!1.104.0rc1".
+    _PEP440_REGEX_TEMPLATE = r"""
+                ^
+                (?:(?P<epoch>\d+)!)?
+                (?P<major>0|[1-9]\d*)
+                (?:\.(?P<minor>0|[1-9]\d*)
+                    (?:\.(?P<patch>0|[1-9]\d*)){opt_patch}
+                ){opt_minor}
+                (?:[-_.]?(?P<pre>(?:a|b|c|rc|alpha|beta|pre|preview)[-_.]?\d*))?
+                (?:[-_.]?(?P<post>(?:post|rev|r)[-_.]?\d*))?
+                (?:[-_.]?(?P<dev>dev[-_.]?\d*))?
+                (?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?
+                $
+            """
+    _PEP440_REGEX = re.compile(
+        _PEP440_REGEX_TEMPLATE.format(opt_patch="", opt_minor=""),
+        re.VERBOSE | re.IGNORECASE,
+    )
+    _PEP440_REGEX_OPTIONAL_MINOR_AND_PATCH = re.compile(
+        _PEP440_REGEX_TEMPLATE.format(opt_patch="?", opt_minor="?"),
+        re.VERBOSE | re.IGNORECASE,
+    )
 
     def __init__(
         self,
@@ -214,10 +239,10 @@ class SemanticVersion:
             match = cls._SEMVER_REGEX_OPTIONAL_MINOR_AND_PATCH.match(version)
         else:
             match = cls._SEMVER_REGEX.match(version)
-        if match is None:
-            raise ValueError("%r is not valid SemVer string" % version)
-
-        version_parts = match.groupdict()
+        if match is not None:
+            version_parts = match.groupdict()
+        else:
+            version_parts = cls._parse_pep440_parts(version, optional_minor_and_patch)
         if not version_parts["minor"]:
             version_parts["minor"] = 0
         if not version_parts["patch"]:
@@ -238,3 +263,47 @@ class SemanticVersion:
             pre_release=pre_release,
             build=build,
         )
+
+    @classmethod
+    def _parse_pep440_parts(
+        cls, version: str, optional_minor_and_patch: bool
+    ) -> Dict[str, Optional[str]]:
+        if optional_minor_and_patch:
+            match = cls._PEP440_REGEX_OPTIONAL_MINOR_AND_PATCH.match(version)
+        else:
+            match = cls._PEP440_REGEX.match(version)
+        if match is None:
+            raise ValueError("%r is not valid SemVer string" % version)
+
+        def normalize(segment: Optional[str]) -> Optional[str]:
+            if segment is None:
+                return None
+            return re.sub(r"[-_.]", "", segment).lower()
+
+        pre_release = ".".join(
+            part
+            for part in (normalize(match["pre"]), normalize(match["dev"]))
+            if part is not None
+        )
+        # An epoch and a post-release have no SemVer equivalent; they are kept
+        # with the local label as build metadata, which does not take part in
+        # comparisons. Epoch 0 is the implicit default and is dropped.
+        epoch = match["epoch"]
+        local = match["local"]
+        build = ".".join(
+            part
+            for part in (
+                None if epoch is None or int(epoch) == 0 else "epoch%d" % int(epoch),
+                normalize(match["post"]),
+                None if local is None else re.sub(r"[-_]", ".", local).lower(),
+            )
+            if part is not None
+        )
+        return {
+            "major": match["major"],
+            "minor": match["minor"],
+            "patch": match["patch"],
+            "feature_branch": None,
+            "pre_release": pre_release or None,
+            "build": build or None,
+        }

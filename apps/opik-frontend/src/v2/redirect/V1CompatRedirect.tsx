@@ -28,9 +28,12 @@ const V1CompatRedirect = ({ toPath, projectId }: V1CompatRedirectProps) => {
 
     if (targetProjectId) {
       const suffix = splat ? `/${splat}` : "";
-      const target = `/${workspaceName}/projects/${targetProjectId}${toPath}${suffix}`;
+      // Workspace and project go in as params: TanStack strips the basepath
+      // from `to` with an unbounded prefix replace, so a literal
+      // "/opik-testing/..." under basepath "/opik" would become "/-testing/...".
       navigate({
-        to: target,
+        to: `/$workspaceName/projects/$projectId${toPath}${suffix}`,
+        params: { workspaceName, projectId: targetProjectId },
         search: location.search as Record<string, unknown>,
         replace: true,
       });

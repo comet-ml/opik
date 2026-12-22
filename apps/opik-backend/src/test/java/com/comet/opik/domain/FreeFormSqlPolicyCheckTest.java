@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,6 +20,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 class FreeFormSqlPolicyCheckTest {
 
     private static final String USER = "comet_readonly_freeform_sql_user";
+    private static final String WORKSPACE = UUID.randomUUID().toString();
+    private static final String PROJECT = UUID.randomUUID().toString();
+    private static final String ALL_PROJECTS = FreeFormSqlQueryDAO.PROJECT_ID_ALL;
     private static final FreeFormSqlSubqueries.SubqueryReads NONE = FreeFormSqlSubqueries.SubqueryReads.UNKNOWN;
 
     private static FreeFormSqlSubqueries.SubqueryReads scalar(String table) {
@@ -32,7 +36,12 @@ class FreeFormSqlPolicyCheckTest {
     private static FreeFormSqlQueryLogEntry entry(boolean initial, String user, List<String> tables,
             List<String> policies) {
         return FreeFormSqlQueryLogEntry.builder().initial(initial).user(user).tables(tables)
-                .policyCoveredTables(policies).build();
+                .policyCoveredTables(policies).workspaceId(WORKSPACE).projectId(PROJECT).build();
+    }
+
+    private static FreeFormSqlQueryLogEntry scoped(boolean initial, String workspaceId, String projectId) {
+        return entry(initial, initial ? USER : "default", List.of("opik.traces"), List.of("opik.traces")).toBuilder()
+                .workspaceId(workspaceId).projectId(projectId).build();
     }
 
     /** An EXPLAIN json plan with the given read nodes, each {@code type|description|filtered}. */
@@ -136,6 +145,61 @@ class FreeFormSqlPolicyCheckTest {
             FreeFormSqlSubqueries.SubqueryReads subqueryReads, String table, String reason) {
         assertThat(FreeFormSqlPolicyCheck.violation("opik", USER, entries, plan, subqueryReads))
                 .contains(FreeFormSqlPolicyViolation.builder().table(table).reason(reason).build());
+    }
+
+    static Stream<Arguments> scopeMatches() {
+        return Stream.of(
+                arguments("the query and its shard reads ran with the requested scope", PROJECT,
+                        List.of(scoped(true, WORKSPACE, PROJECT), scoped(false, WORKSPACE, PROJECT))),
+                arguments("every project of the workspace, as requested", ALL_PROJECTS,
+                        List.of(scoped(true, WORKSPACE, ALL_PROJECTS), scoped(false, WORKSPACE, ALL_PROJECTS))),
+                arguments("no entries: left to the missing log check", PROJECT, List.of()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("entries that ran with the requested workspace and project match")
+    void scopeMatches(String name, String projectId, List<FreeFormSqlQueryLogEntry> entries) {
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(WORKSPACE, projectId, entries)).isEmpty();
+    }
+
+    static Stream<Arguments> scopeMismatches() {
+        String other = UUID.randomUUID().toString();
+        return Stream.of(
+                arguments("another workspace", PROJECT, List.of(scoped(true, other, PROJECT)), "query", other,
+                        PROJECT),
+                arguments("another project", PROJECT, List.of(scoped(true, WORKSPACE, other)), "query",
+                        WORKSPACE, other),
+                arguments("every project when one was requested", PROJECT,
+                        List.of(scoped(true, WORKSPACE, ALL_PROJECTS)), "query", WORKSPACE, ALL_PROJECTS),
+                arguments("one project when every project was requested", ALL_PROJECTS,
+                        List.of(scoped(true, WORKSPACE, PROJECT)), "query", WORKSPACE, PROJECT),
+                arguments("no scope logged", PROJECT, List.of(scoped(true, "", "")), "query", "", ""),
+                arguments("a shard read in another workspace than the query's", PROJECT,
+                        List.of(scoped(true, WORKSPACE, PROJECT), scoped(false, other, PROJECT)), "shard read",
+                        other, PROJECT));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource
+    @DisplayName("an entry that ran with any other scope is a mismatch, naming the entry, its scope and the expected one")
+    void scopeMismatches(String name, String projectId, List<FreeFormSqlQueryLogEntry> entries, String ran,
+            String ranWorkspace, String ranProject) {
+        assertThat(FreeFormSqlPolicyCheck.scopeMismatch(WORKSPACE, projectId, entries))
+                .contains("entry '%s', workspace '%s', project '%s', expected workspace '%s', expected project '%s'"
+                        .formatted(ran, ranWorkspace, ranProject, WORKSPACE, projectId));
+    }
+
+    static Stream<Arguments> unquote() {
+        return Stream.of(arguments("'abc'", "abc"), arguments("'*'", "*"), arguments("''", ""),
+                arguments("abc", "abc"), arguments("'", "'"), arguments("", ""));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("a logged string setting loses its quotes; anything else is kept as logged")
+    void unquote(String logged, String expected) {
+        assertThat(FreeFormSqlQueryDAOImpl.unquote(logged)).isEqualTo(expected);
     }
 
     static Stream<Arguments> invalidViolations() {

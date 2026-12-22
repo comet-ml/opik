@@ -13,11 +13,17 @@ import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import org.apache.commons.io.IOUtils;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.UUID;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
@@ -57,16 +63,20 @@ public class AttachmentResourceClient {
 
     public void completeMultiPartUpload(
             CompleteMultipartUploadRequest request, String apiKey, String workspaceName, int expectedStatus) {
-        try (var actualResponse = client.target(RESOURCE_PATH.formatted(baseURI))
+        try (var actualResponse = completeMultiPartUploadWithResponse(request, apiKey, workspaceName)) {
+            assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedStatus);
+        }
+    }
+
+    public Response completeMultiPartUploadWithResponse(
+            CompleteMultipartUploadRequest request, String apiKey, String workspaceName) {
+        return client.target(RESOURCE_PATH.formatted(baseURI))
                 .path("upload-complete")
                 .request()
                 .accept(MediaType.APPLICATION_JSON_TYPE)
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
-                .post(Entity.json(request))) {
-
-            assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedStatus);
-        }
+                .post(Entity.json(request));
     }
 
     public Attachment.AttachmentPage attachmentList(UUID projectId, EntityType entityType, UUID entityId, String path,
@@ -90,6 +100,49 @@ public class AttachmentResourceClient {
             }
 
             return null;
+        }
+    }
+
+    // The shared Jersey client would gzip an already encoded body a second time.
+    public void uploadAttachmentGzip(AttachmentInfo attachmentInfo, byte[] gzipBody,
+            String apiKey, String workspaceName, int expectedStatus) {
+        uploadAttachment(attachmentInfo, HttpRequest.BodyPublishers.ofByteArray(gzipBody), "gzip", apiKey,
+                workspaceName, expectedStatus);
+    }
+
+    // A stream has no known length, so it goes out chunked, without Content-Length.
+    public void uploadAttachmentChunked(AttachmentInfo attachmentInfo, byte[] data,
+            String apiKey, String workspaceName, int expectedStatus) {
+        uploadAttachment(attachmentInfo,
+                HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(data)), "identity", apiKey,
+                workspaceName, expectedStatus);
+    }
+
+    private void uploadAttachment(AttachmentInfo attachmentInfo, HttpRequest.BodyPublisher body,
+            String contentEncoding, String apiKey, String workspaceName, int expectedStatus) {
+        var uri = client.target(RESOURCE_PATH.formatted(baseURI))
+                .path("upload")
+                .queryParam("file_name", attachmentInfo.fileName())
+                .queryParam("project_name", attachmentInfo.projectName())
+                .queryParam("mime_type", attachmentInfo.mimeType())
+                .queryParam("entity_type", attachmentInfo.entityType().getValue())
+                .queryParam("entity_id", attachmentInfo.entityId())
+                .getUri();
+        var request = HttpRequest.newBuilder(uri)
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_OCTET_STREAM)
+                .header(HttpHeaders.CONTENT_ENCODING, contentEncoding)
+                .PUT(body)
+                .build();
+        try (var httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            assertThat(response.statusCode()).isEqualTo(expectedStatus);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
         }
     }
 

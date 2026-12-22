@@ -29,7 +29,7 @@ import TrialSidebar from "./TrialSidebar/TrialSidebar";
 import TrialSidebarContent from "./TrialSidebar/TrialSidebarContent";
 import { computeCandidateStatuses } from "@/v2/pages-shared/experiments/OptimizationProgressChart/optimizationChartUtils";
 import { OPTIMIZATION_STATUS } from "@/types/optimizations";
-import { usePermissions } from "@/contexts/PermissionsContext";
+import useCanUseOptimizationStudio from "@/v2/pages-shared/optimizations/useCanUseOptimizationStudio";
 
 enum OPTIMIZATION_TAB {
   OVERVIEW = "overview",
@@ -37,9 +37,7 @@ enum OPTIMIZATION_TAB {
 }
 
 const OptimizationPage: React.FC = () => {
-  const {
-    permissions: { canUseOptimizationStudio },
-  } = usePermissions();
+  const canUseOptimizationStudio = useCanUseOptimizationStudio();
 
   const {
     optimizationId,
@@ -137,7 +135,7 @@ const OptimizationPage: React.FC = () => {
     optimization?.status === OPTIMIZATION_STATUS.COMPLETED &&
     improvedOverBaseline === false;
   const resultCandidate = noImprovement
-    ? baselineCandidate ?? bestCandidate
+    ? (baselineCandidate ?? bestCandidate)
     : bestCandidate;
 
   // Drives the panel copy, its severity, and the KPI score-card caption.

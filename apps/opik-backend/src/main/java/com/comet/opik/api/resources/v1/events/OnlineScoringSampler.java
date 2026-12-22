@@ -8,6 +8,7 @@ import com.comet.opik.api.evaluators.AutomationRuleEvaluatorLlmAsJudge;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorType;
 import com.comet.opik.api.evaluators.AutomationRuleEvaluatorUserDefinedMetricPython;
 import com.comet.opik.api.evaluators.EvalTriggerScope;
+import com.comet.opik.api.evaluators.OnlineScoringStatus.Reason;
 import com.comet.opik.api.events.TraceToScoreLlmAsJudge;
 import com.comet.opik.api.events.TraceToScoreUserDefinedMetricPython;
 import com.comet.opik.api.events.TracesCreated;
@@ -16,6 +17,7 @@ import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.evaluators.AutomationRuleEvaluatorService;
 import com.comet.opik.domain.evaluators.OnlineScorePublisher;
+import com.comet.opik.domain.evaluators.OnlineScoringStatusService;
 import com.comet.opik.domain.evaluators.TraceFilterEvaluationService;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
@@ -35,6 +37,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
@@ -73,6 +77,9 @@ public class OnlineScoringSampler {
     private static final String DECISION_SKIPPED_DISABLED = "skipped_disabled";
     private static final String DECISION_SKIPPED_FILTER = "skipped_filter";
     private static final String DECISION_SKIPPED_SAMPLING = "skipped_sampling";
+    private static final String DECISION_SKIPPED_NOT_ALLOWED = "skipped_not_allowed";
+    // Status writes of one refused batch that run at once: the batch size follows traffic.
+    private static final int REFUSED_STATUS_CONCURRENCY = 4;
 
     private final AutomationRuleEvaluatorService ruleEvaluatorService;
     private final TraceFilterEvaluationService filterEvaluationService;
@@ -83,6 +90,7 @@ public class OnlineScoringSampler {
     private final ServiceTogglesConfig serviceTogglesConfig;
     private final OnlineScorePublisher onlineScorePublisher;
     private final LongCounter samplingDecisions;
+    private final OnlineScoringStatusService scoringStatusService;
 
     @Inject
     public OnlineScoringSampler(@NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
@@ -90,8 +98,10 @@ public class OnlineScoringSampler {
             @NonNull TraceFilterEvaluationService filterEvaluationService,
             @NonNull OnlineScorePublisher onlineScorePublisher,
             @NonNull TraceService traceService,
-            @NonNull ProjectService projectService) throws NoSuchAlgorithmException {
+            @NonNull ProjectService projectService,
+            @NonNull OnlineScoringStatusService scoringStatusService) throws NoSuchAlgorithmException {
         this.ruleEvaluatorService = ruleEvaluatorService;
+        this.scoringStatusService = scoringStatusService;
         this.filterEvaluationService = filterEvaluationService;
         this.onlineScorePublisher = onlineScorePublisher;
         this.serviceTogglesConfig = serviceTogglesConfig;
@@ -103,7 +113,7 @@ public class OnlineScoringSampler {
         Meter meter = GlobalOpenTelemetry.getMeter(ONLINE_SCORING_NAMESPACE);
         this.samplingDecisions = meter.counterBuilder("online_scoring_sampler_decisions_total")
                 .setDescription("Online-scoring sampling decisions, by workspace, evaluator type and outcome "
-                        + "(sampled / skipped_disabled / skipped_filter / skipped_sampling)")
+                        + "(sampled / skipped_disabled / skipped_filter / skipped_sampling / skipped_not_allowed)")
                 .build();
     }
 
@@ -161,7 +171,7 @@ public class OnlineScoringSampler {
                 completeTraces.size(), tracesBatch.traces().size(), tracesBatch.workspaceId());
 
         sampleAndScore(completeTraces, tracesBatch.workspaceId(), tracesBatch.userName(),
-                tracesBatch.workspaceName());
+                tracesBatch.workspaceName(), tracesBatch.organizationId());
     }
 
     /**
@@ -191,10 +201,12 @@ public class OnlineScoringSampler {
                         .put(RequestContext.USER_NAME, event.userName()))
                 .block();
 
-        sampleAndScore(traces, event.workspaceId(), event.userName(), event.workspaceName());
+        sampleAndScore(traces, event.workspaceId(), event.userName(), event.workspaceName(),
+                event.organizationId());
     }
 
-    private void sampleAndScore(List<Trace> traces, String workspaceId, String userName, String workspaceName) {
+    private void sampleAndScore(List<Trace> traces, String workspaceId, String userName, String workspaceName,
+            Mono<String> organizationId) {
         if (CollectionUtils.isEmpty(traces)) {
             log.info("No traces to score for workspace '{}'", workspaceId);
             return;
@@ -246,6 +258,8 @@ public class OnlineScoringSampler {
             List<? extends AutomationRuleEvaluator<?, ?>> evaluators = ruleEvaluatorService.findAll(
                     projectId, workspaceId);
 
+            refreshOrganizationForThreadJudges(evaluators, scorableTraces, workspaceId, organizationId);
+
             //When using the MDC with multiple threads, we must ensure that the context is propagated. For this reason, we must use the wrapWithMdc method.
             evaluators.parallelStream().forEach(evaluator -> {
                 // Samples traces for this rule.
@@ -262,11 +276,15 @@ public class OnlineScoringSampler {
                         if (!messages.isEmpty()) {
                             recordDecision(workspaceId, workspaceName, evaluator, DECISION_SAMPLED, messages.size());
                             OnlineScoringSamplerSupport.publishSampled(onlineScorePublisher, log, messages,
-                                    AutomationRuleEvaluatorType.LLM_AS_JUDGE, workspaceId, workspaceName);
+                                    AutomationRuleEvaluatorType.LLM_AS_JUDGE, workspaceId, workspaceName,
+                                    organizationId);
                         }
                     }
                     case USER_DEFINED_METRIC_PYTHON -> {
-                        if (serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                        if (!serviceTogglesConfig.isPythonEvaluatorAllowed(evaluator.getLastUpdatedBy())) {
+                            // After the usual checks, so a disabled or unmatched rule keeps its own skip reason.
+                            refuseNotAllowedPythonRule(samples.toList(), workspaceId, workspaceName, evaluator);
+                        } else {
                             var messages = samples
                                     .map(trace -> toScoreUserDefinedMetricPython(workspaceId, userName, workspaceName,
                                             (AutomationRuleEvaluatorUserDefinedMetricPython) evaluator, trace))
@@ -279,15 +297,29 @@ public class OnlineScoringSampler {
                                         AutomationRuleEvaluatorType.USER_DEFINED_METRIC_PYTHON, workspaceId,
                                         workspaceName);
                             }
-                        } else {
-                            log.warn("Python evaluator is disabled. Skipping sampling for evaluator type '{}'",
-                                    evaluator.getType());
                         }
                     }
                     default -> log.warn("No process defined for evaluator type '{}'", evaluator.getType());
                 }
             });
         });
+    }
+
+    /**
+     * Thread judges are enqueued later by the closing-thread job, which has no Comet credentials and can only read the
+     * cached organization. Running the event's lookup now, with the request's credentials, keeps that cache warm.
+     */
+    private void refreshOrganizationForThreadJudges(List<? extends AutomationRuleEvaluator<?, ?>> evaluators,
+            List<Trace> traces, String workspaceId, Mono<String> organizationId) {
+        boolean hasThreadJudge = evaluators.stream()
+                .anyMatch(evaluator -> evaluator.isEnabled()
+                        && evaluator.getType() == AutomationRuleEvaluatorType.TRACE_THREAD_LLM_AS_JUDGE);
+        if (!hasThreadJudge || traces.stream().allMatch(trace -> StringUtils.isBlank(trace.threadId()))) {
+            return;
+        }
+        organizationId.subscribe(unused -> {
+        }, error -> log.warn("Could not look the organization up for thread judges, workspace '{}'", workspaceId,
+                error));
     }
 
     /**
@@ -341,6 +373,25 @@ public class OnlineScoringSampler {
         }
         return matchesTriggerScope(evaluator, trace)
                 && shouldSampleTrace(evaluator, workspaceId, workspaceName, trace);
+    }
+
+    /**
+     * Once per batch, and only for traces the rule would have scored. An experiment waits for each rule's status, so it
+     * gets one for every refused trace; production traces record none.
+     */
+    private void refuseNotAllowedPythonRule(List<Trace> sampled, String workspaceId, String workspaceName,
+            AutomationRuleEvaluator<?, ?> evaluator) {
+        if (sampled.isEmpty()) {
+            return;
+        }
+        recordDecision(workspaceId, workspaceName, evaluator, DECISION_SKIPPED_NOT_ALLOWED, sampled.size());
+        UserLog.logPythonEvaluatorNotAllowed(userFacingLogger, log, workspaceId, evaluator.getId());
+        Flux.fromIterable(sampled)
+                .flatMap(trace -> scoringStatusService.recordSkipped(trace, workspaceId, evaluator.getId(), false,
+                        Reason.REFUSED), REFUSED_STATUS_CONCURRENCY)
+                .subscribe(unused -> {
+                }, error -> log.error("Failed to record refused Python rule statuses, workspaceId '{}', ruleId '{}'",
+                        workspaceId, evaluator.getId(), error));
     }
 
     private boolean isPickedForTrace(AutomationRuleEvaluator<?, ?> evaluator, Trace trace,
@@ -419,6 +470,7 @@ public class OnlineScoringSampler {
                 .workspaceId(workspaceId)
                 .userName(userName)
                 .workspaceName(workspaceName)
+                .ruleLastUpdatedBy(evaluator.getLastUpdatedBy())
                 .build();
     }
 

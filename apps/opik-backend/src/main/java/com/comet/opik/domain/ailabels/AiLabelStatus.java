@@ -33,7 +33,9 @@ public record AiLabelStatus(
     @RequiredArgsConstructor
     public enum Status {
         DONE("done"),
-        FAILED("failed");
+        FAILED("failed"),
+        /** Never sent to opik-inference: the trace has nothing to label. {@code errorCode} is the reason. */
+        SKIPPED("skipped");
 
         @JsonValue
         private final String value;

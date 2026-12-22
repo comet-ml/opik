@@ -35,7 +35,7 @@ single-turn interactions or when you need to generate a single piece of text.
     prompt = client.create_prompt(
         name="prompt-summary",
         prompt="Write a summary of the following text: {{text}}",
-        metadata={"environment": "development"},
+        metadata={"category": "summarization"},
         project_name="my-agent",
     )
 
@@ -52,7 +52,7 @@ single-turn interactions or when you need to generate a single piece of text.
     const prompt = await client.createPrompt({
       name: "prompt-summary",
       prompt: "Write a summary of the following text: {{text}}",
-      metadata: { environment: "development" },
+      metadata: { category: "summarization" },
       projectName: "my-agent",
     });
 
@@ -61,19 +61,19 @@ single-turn interactions or when you need to generate a single piece of text.
     ```
   </Tab>
   <Tab value="Using the UI" title="Using the UI">
-    You can create a prompt in the UI by navigating to the Prompt library and clicking
-    **Create new prompt**. This opens a dialog where you can enter the prompt name, the prompt
-    text, and an optional description:
+    To create a text prompt in the UI, open the Prompt library, click **+ Prompt** and select
+    **Text prompt**. Enter a **Name** and the prompt template, and optionally add **Metadata**
+    (as JSON) and a **Description**, then click **Create prompt**:
 
     <Frame>
       <img src="/img/v2/prompt-library/create-prompt-text.png" />
     </Frame>
 
-    You can edit a prompt later by clicking on its name in the library and choosing **Edit prompt**.
+    To edit a prompt later, click its name in the library and click **Edit**.
   </Tab>
 </Tabs>
 
-Each call with new content creates a new version, which is visible in the library:
+Each call that changes the template, metadata or type creates a new version, which is visible in the library:
 
 <Frame>
   <img src="/img/v2/prompt-library/prompt-versions.png" />
@@ -199,9 +199,9 @@ when your agent has a multi-turn message structure.
     ```
   </Tab>
   <Tab value="Using the UI" title="Using the UI">
-    To create a chat prompt in the UI, navigate to the Prompt Library and click **Create new
-    prompt**. Select **Chat prompt** as the prompt type, then add your messages with their
-    roles (system, user, assistant):
+    To create a chat prompt in the UI, open the Prompt library, click **+ Prompt** and select
+    **Chat prompt**. Enter a **Name**, then add your messages with their roles (system, user,
+    assistant), and click **Create prompt**:
 
     <Frame>
       <img src="/img/v2/prompt-library/create-prompt-chat.png" />
@@ -468,7 +468,7 @@ Chat prompts can include images and videos alongside text — useful for vision-
             "description": "traffic analysis",
             "video_url": "https://example.com/traffic.mp4",
         },
-        supported_modalities={"vision": True},
+        supported_modalities={"vision": True, "video": True},
     )
     ```
   </Tab>
@@ -796,8 +796,8 @@ To discover prompts by name substring or filter expression, use `search_prompts`
   </Tab>
 </Tabs>
 
-`search_prompts` returns the **latest** version for each matching prompt. To explore the full
-version history of a single prompt, see [Version control](/development/prompt-library/version-control).
+`search_prompts` returns the **latest** version for each matching prompt. To list every version
+of a single prompt, see [Listing version history](/development/prompt-library/version-control#listing-version-history).
 
 ### Filter syntax
 

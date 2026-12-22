@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { filterFunction } from "./helpers";
+import {
+  buildTraceTree,
+  constructDataMapAndSearchIds,
+  filterFunction,
+  MISSING_TRACE_NAME,
+} from "./helpers";
 import { Span, Trace, TraceFeedbackScore, SPAN_TYPE } from "@/types/traces";
 import { Filters } from "@/types/filters";
 import { COLUMN_TYPE, COLUMN_CUSTOM_ID } from "@/types/shared";
@@ -1072,5 +1077,118 @@ describe("helpers.ts", () => {
         });
       });
     });
+  });
+});
+
+describe("buildTraceTree", () => {
+  const TRACE_ID = "trace-1";
+  const trace = {
+    id: TRACE_ID,
+    name: "agent",
+    start_time: "2023-01-01T00:00:00Z",
+    end_time: "2023-01-01T00:00:10Z",
+    duration: 10000,
+  } as Trace;
+  const span = (id: string, parentId: string, start: string, end: string) =>
+    ({
+      id,
+      name: id,
+      trace_id: TRACE_ID,
+      parent_span_id: parentId,
+      type: SPAN_TYPE.general,
+      start_time: start,
+      end_time: end,
+      duration: new Date(end).getTime() - new Date(start).getTime(),
+    }) as Span;
+  const root = span("root", "", "2023-01-01T00:00:02Z", "2023-01-01T00:00:06Z");
+  const child = span(
+    "child",
+    "root",
+    "2023-01-01T00:00:03Z",
+    "2023-01-01T00:00:04Z",
+  );
+  const unparented = span(
+    "unparented",
+    "never-exported",
+    "2023-01-01T00:00:07Z",
+    "2023-01-01T00:00:08Z",
+  );
+  const spans = [unparented, child, root];
+
+  it("roots the spans under the trace", () => {
+    const [tree] = buildTraceTree(trace, TRACE_ID, spans, new Set());
+
+    expect(tree.id).toBe(TRACE_ID);
+    expect(tree.name).toBe("agent");
+    expect(tree.children?.map((node) => node.id)).toEqual([
+      "root",
+      "unparented",
+    ]);
+    expect(tree.children?.[0].children?.map((node) => node.id)).toEqual([
+      "child",
+    ]);
+    expect(tree.data.maxDuration).toBe(10000);
+  });
+
+  it("roots the spans under a Missing trace placeholder without a trace", () => {
+    const [tree] = buildTraceTree(undefined, TRACE_ID, spans, new Set());
+
+    expect(tree.id).toBe(TRACE_ID);
+    expect(tree.name).toBe(MISSING_TRACE_NAME);
+    expect(tree.data.maxDuration).toBe(0);
+    expect(tree.children?.map((node) => node.id)).toEqual([
+      "root",
+      "unparented",
+    ]);
+    // The timeline spans the spans' own range
+    expect(tree.children?.[0].data.maxStartTime).toBe(
+      new Date("2023-01-01T00:00:02Z").getTime(),
+    );
+    expect(tree.children?.[0].data.maxDuration).toBe(6000);
+  });
+
+  it("builds a bare placeholder when no span matches", () => {
+    const [tree] = buildTraceTree(undefined, TRACE_ID, [], new Set());
+
+    expect(tree.name).toBe(MISSING_TRACE_NAME);
+    expect(tree.children).toEqual([]);
+  });
+
+  it("keeps the placeholder out of search results", () => {
+    const [tree] = buildTraceTree(
+      undefined,
+      TRACE_ID,
+      [root],
+      new Set(["root"]),
+    );
+
+    expect(tree.data.isInSearch).toBe(false);
+    expect(tree.children?.[0].data.isInSearch).toBe(true);
+  });
+
+  it("builds a whole tree while the previous trace is placeholder data", () => {
+    const tree = buildTraceTree(trace, "next-trace-id", spans, new Set());
+
+    expect(tree).toHaveLength(1);
+    expect(tree[0].id).toBe(TRACE_ID);
+    expect(tree[0].children).toHaveLength(2);
+  });
+});
+
+describe("constructDataMapAndSearchIds", () => {
+  it("maps and searches the spans without a trace", () => {
+    const spans = [
+      { id: "a", name: "match", parent_span_id: "" },
+      { id: "b", name: "other", parent_span_id: "a" },
+    ] as Span[];
+
+    const [dataMap, searchIds] = constructDataMapAndSearchIds(
+      undefined,
+      spans,
+      (data) => data.name === "match",
+    );
+
+    expect([...searchIds]).toEqual(["a"]);
+    expect([...dataMap.keys()].sort()).toEqual(["a", "b"]);
   });
 });

@@ -47,6 +47,7 @@ import static com.comet.opik.domain.AsyncContextUtils.bindUserNameAndWorkspaceCo
 import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToFlux;
 import static com.comet.opik.domain.AsyncContextUtils.bindWorkspaceIdToMono;
 import static com.comet.opik.domain.ExperimentDAO.getFeedbackScores;
+import static com.comet.opik.infrastructure.FilterUtils.getLogComment;
 import static com.comet.opik.utils.AsyncUtils.makeFluxContextAware;
 import static com.comet.opik.utils.AsyncUtils.makeMonoContextAware;
 import static com.comet.opik.utils.template.TemplateUtils.getQueryItemPlaceHolder;
@@ -297,6 +298,8 @@ class AnnotationQueueDAOImpl implements AnnotationQueueDAO {
             LIMIT 1 BY id
             """;
 
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     private static final String FIND = """
             WITH queues_final AS
             (
@@ -493,6 +496,7 @@ class AnnotationQueueDAOImpl implements AnnotationQueueDAO {
             ORDER BY <if(sort_fields)><sort_fields>,<endif> q.id DESC
             <if(limit)> LIMIT :limit <endif>
             <if(offset)> OFFSET :offset <endif>
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'
             """;
 
     private static final String COUNT = """
@@ -670,14 +674,18 @@ class AnnotationQueueDAOImpl implements AnnotationQueueDAO {
     }
 
     private Flux<? extends Result> findById(UUID id, Connection connection) {
-        var template = TemplateUtils.newST(FIND);
-        template.add("id", id.toString());
+        return makeFluxContextAware((userName, workspaceId) -> {
+            var template = TemplateUtils.newST(FIND);
+            template.add("id", id.toString());
+            template.add("log_comment", getLogComment("find_annotation_queue_by_id", workspaceId, userName, id));
 
-        var statement = connection
-                .createStatement(template.render())
-                .bind("id", id);
+            var statement = connection
+                    .createStatement(template.render())
+                    .bind("id", id)
+                    .bind("workspace_id", workspaceId);
 
-        return makeFluxContextAware(bindWorkspaceIdToFlux(statement));
+            return Flux.from(statement.execute());
+        });
     }
 
     private Flux<? extends Result> findQueueInfoById(UUID id, Connection connection) {
@@ -824,18 +832,22 @@ class AnnotationQueueDAOImpl implements AnnotationQueueDAO {
 
         int offset = (page - 1) * size;
 
-        var template = newFindTemplate(FIND, searchCriteria);
+        return makeFluxContextAware((userName, workspaceId) -> {
+            var template = newFindTemplate(FIND, searchCriteria);
 
-        template.add("sort_fields", sorting);
-        template.add("limit", size);
-        template.add("offset", offset);
+            template.add("sort_fields", sorting);
+            template.add("limit", size);
+            template.add("offset", offset);
+            template.add("log_comment", getLogComment("find_annotation_queues", workspaceId, userName, size));
 
-        var statement = connection.createStatement(template.render())
-                .bind("limit", size)
-                .bind("offset", offset);
+            var statement = connection.createStatement(template.render())
+                    .bind("limit", size)
+                    .bind("offset", offset)
+                    .bind("workspace_id", workspaceId);
 
-        bindSearchCriteria(statement, searchCriteria);
-        return makeFluxContextAware(bindWorkspaceIdToFlux(statement));
+            bindSearchCriteria(statement, searchCriteria);
+            return Flux.from(statement.execute());
+        });
     }
 
     private Mono<Long> countTotal(AnnotationQueueSearchCriteria searchCriteria) {

@@ -33,6 +33,7 @@ import useQueryParamAndLocalStorageState from "@/hooks/useQueryParamAndLocalStor
 import {
   generateActionsColumDef,
   generateSelectColumDef,
+  PAGE_BODY_SELECT_COLUMN_SIZE,
   getRowId,
 } from "@/shared/DataTable/utils";
 import SearchInput from "@/shared/SearchInput/SearchInput";
@@ -360,22 +361,20 @@ const ThreadQueueItemsTab: React.FunctionComponent<
   }, [annotationQueue.feedback_definition_names]);
 
   const scoresColumnsData = useMemo(() => {
-    return [
-      ...dynamicScoresColumns.map(
-        ({ label, id, columnType }) =>
-          ({
-            id,
-            label,
-            type: columnType,
-            header: FeedbackScoreHeader as never,
-            cell: FeedbackScoreCell as never,
-            accessorFn: (row) =>
-              row.feedback_scores?.find((f) => f.name === label),
-            statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
-            statisticDataFormater: formatScoreDisplay,
-          }) as ColumnData<Thread>,
-      ),
-    ];
+    return dynamicScoresColumns.map(
+      ({ label, id, columnType }) =>
+        ({
+          id,
+          label,
+          type: columnType,
+          header: FeedbackScoreHeader as never,
+          cell: FeedbackScoreCell as never,
+          accessorFn: (row) =>
+            row.feedback_scores?.find((f) => f.name === label),
+          statisticKey: `${COLUMN_FEEDBACK_SCORES_ID}.${label}`,
+          statisticDataFormater: formatScoreDisplay,
+        }) as ColumnData<Thread>,
+    );
   }, [dynamicScoresColumns]);
 
   const rows: Thread[] = useMemo(() => data?.content ?? [], [data]);
@@ -460,7 +459,7 @@ const ThreadQueueItemsTab: React.FunctionComponent<
     );
 
     return [
-      generateSelectColumDef<Thread>(),
+      generateSelectColumDef<Thread>(undefined, PAGE_BODY_SELECT_COLUMN_SIZE),
       ...convertedColumns,
       ...convertColumnDataToColumn<Thread, Thread>(scoresColumnsData, {
         columnsOrder: scoresColumnsOrder,

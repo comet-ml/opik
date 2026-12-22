@@ -6,12 +6,17 @@ import {
   COLUMN_TYPE,
   ColumnData,
 } from "@/types/shared";
-import { EVALUATORS_RULE_SCOPE, PythonCodeObject } from "@/types/automations";
+import {
+  EVALUATORS_RULE_SCOPE,
+  PythonCodeObject,
+  UI_EVALUATORS_RULE_TYPE,
+} from "@/types/automations";
 import {
   LLM_JUDGE,
   LLM_MESSAGE_ROLE,
   LLM_SCHEMA_TYPE,
   LLMMessage,
+  MessageContent,
 } from "@/types/llm";
 import { DECISION_MODELS } from "@/constants/decisionModels";
 import { PROVIDER_MODEL_TYPE, PROVIDER_TYPE } from "@/types/providers";
@@ -60,12 +65,61 @@ const EMPTY_JUDGE_DATA = {
   maxCostUsd: null,
 };
 
+export const createRulePrompt = (content = ""): LLMMessage[] => [
+  { id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content },
+];
+
+// A judge's instructions go in the system prompt and only the data in the user prompt: gateways that screen
+// user messages for prompt injection block instruction text sent as a user.
+export const createJudgePrompt = (
+  systemContent: string,
+  userContent: MessageContent,
+): LLMMessage[] => [
+  {
+    id: "rule-system-prompt",
+    role: LLM_MESSAGE_ROLE.system,
+    content: systemContent,
+  },
+  { id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content: userContent },
+];
+
+export const EXAMPLE_VARIABLE: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: "{{input}}",
+  [EVALUATORS_RULE_SCOPE.span]: "{{input}}",
+  [EVALUATORS_RULE_SCOPE.thread]: "{{context}}",
+};
+
+export const WHOLE_OBJECT_VARIABLE: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: "{{trace}}",
+  [EVALUATORS_RULE_SCOPE.span]: "{{span}}",
+  [EVALUATORS_RULE_SCOPE.thread]: "{{context}}",
+};
+
+const INPUT_OUTPUT_DATA = "INPUT:\n{{input}}\n\nOUTPUT:\n{{output}}";
+
+export const DECISION_MODEL_DEFAULT_PROMPT = INPUT_OUTPUT_DATA;
+
+const JUDGE_DEFAULT_USER_PROMPT: Record<EVALUATORS_RULE_SCOPE, string> = {
+  [EVALUATORS_RULE_SCOPE.trace]: INPUT_OUTPUT_DATA,
+  [EVALUATORS_RULE_SCOPE.span]: INPUT_OUTPUT_DATA,
+  [EVALUATORS_RULE_SCOPE.thread]: "CONVERSATION:\n{{context}}",
+};
+
+export const createInitialRulePrompt = (
+  uiType: UI_EVALUATORS_RULE_TYPE,
+  scope: EVALUATORS_RULE_SCOPE,
+) =>
+  uiType === UI_EVALUATORS_RULE_TYPE.decision_model
+    ? createRulePrompt(DECISION_MODEL_DEFAULT_PROMPT)
+    : createJudgePrompt("", JUDGE_DEFAULT_USER_PROMPT[scope]);
+
 const getTaskCompletionData = (
-  content: string,
+  instructions: string,
+  data: string,
   variables: Record<string, string>,
 ) => ({
   ...EMPTY_JUDGE_DATA,
-  messages: [{ id: "rule-prompt", role: LLM_MESSAGE_ROLE.user, content }],
+  messages: createJudgePrompt(instructions, data),
   variables,
 });
 
@@ -83,10 +137,8 @@ export const TASK_COMPLETION_DATA = {
       "- false: the task is incomplete, wrong or not attempted, or the agent claims success without doing the work.",
       "",
       "Explain the score in one sentence.",
-      "",
-      "## Trace",
-      "{{trace}}",
     ].join("\n"),
+    "## Trace\n{{trace}}",
     { trace: "trace" },
   ),
   [EVALUATORS_RULE_SCOPE.thread]: getTaskCompletionData(
@@ -102,10 +154,8 @@ export const TASK_COMPLETION_DATA = {
       "- false: a request is incomplete, answered wrongly or ignored.",
       "",
       "Explain the score in one sentence that points to a specific message.",
-      "",
-      "## Conversation",
-      "{{context}}",
     ].join("\n"),
+    "## Conversation\n{{context}}",
     { context: "" },
   ),
   [EVALUATORS_RULE_SCOPE.span]: getTaskCompletionData(
@@ -121,15 +171,13 @@ export const TASK_COMPLETION_DATA = {
       "- false: the output is incomplete, wrong, an error, or does not match the input.",
       "",
       "Explain the score in one sentence.",
-      "",
-      "## Span",
-      "{{span}}",
     ].join("\n"),
+    "## Span\n{{span}}",
     { span: "span" },
   ),
 };
 
-export const DEFAULT_LLM_AS_JUDGE_DATA = {
+const DEFAULT_LLM_AS_JUDGE_DATA = {
   [EVALUATORS_RULE_SCOPE.trace]: EMPTY_JUDGE_DATA,
   [EVALUATORS_RULE_SCOPE.thread]: EMPTY_JUDGE_DATA,
   [EVALUATORS_RULE_SCOPE.span]: EMPTY_JUDGE_DATA,
@@ -138,13 +186,31 @@ export const DEFAULT_LLM_AS_JUDGE_DATA = {
 const DECISION_MODEL_DEFAULT_DATA = {
   ...EMPTY_JUDGE_DATA,
   model: DECISION_MODELS[0].value,
+  api: "decisions" as const,
 };
 
-export const DEFAULT_DECISION_MODEL_DATA = {
+const DEFAULT_DECISION_MODEL_DATA = {
   [EVALUATORS_RULE_SCOPE.trace]: DECISION_MODEL_DEFAULT_DATA,
   [EVALUATORS_RULE_SCOPE.thread]: DECISION_MODEL_DEFAULT_DATA,
   [EVALUATORS_RULE_SCOPE.span]: DECISION_MODEL_DEFAULT_DATA,
 };
+
+export const getDefaultJudgeData = (uiType: UI_EVALUATORS_RULE_TYPE) =>
+  uiType === UI_EVALUATORS_RULE_TYPE.decision_model
+    ? DEFAULT_DECISION_MODEL_DATA
+    : DEFAULT_LLM_AS_JUDGE_DATA;
+
+export const DERIVED_FIELDS = [
+  "llmJudgeDetails.variables",
+  "llmJudgeDetails.parsingVariablesError",
+  "pythonCodeDetails.arguments",
+  "pythonCodeDetails.parsingArgumentsError",
+];
+
+export const isDerivedField = (name: string) =>
+  DERIVED_FIELDS.some(
+    (field) => name === field || name.startsWith(`${field}.`),
+  );
 
 export const DEFAULT_PYTHON_CODE_DATA: Record<
   EVALUATORS_RULE_SCOPE,

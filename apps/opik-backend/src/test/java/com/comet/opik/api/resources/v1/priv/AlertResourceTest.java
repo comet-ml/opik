@@ -32,6 +32,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -48,6 +49,7 @@ import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
 import com.comet.opik.api.resources.v1.events.webhooks.pagerduty.PagerDutyWebhookPayload;
 import com.comet.opik.api.resources.v1.events.webhooks.slack.SlackBlock;
 import com.comet.opik.api.resources.v1.events.webhooks.slack.SlackWebhookPayload;
+import com.comet.opik.api.resources.v1.jobs.AlertJob;
 import com.comet.opik.api.resources.v1.jobs.MetricsAlertJob;
 import com.comet.opik.api.sorting.Direction;
 import com.comet.opik.api.sorting.SortableFields;
@@ -55,14 +57,17 @@ import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.domain.GuardrailResult;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
+import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.redis.testcontainers.RedisContainer;
+import io.dropwizard.jobs.GuiceJobManager;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -84,12 +89,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.SimpleTrigger;
+import org.quartz.impl.matchers.GroupMatcher;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.mysql.MySQLContainer;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
+import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
@@ -123,6 +134,7 @@ import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABA
 import static com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient.BEARER_PREFIX;
 import static com.comet.opik.api.resources.v1.events.webhooks.pagerduty.PagerDutyWebhookPayloadMapper.ROUTING_KEY_METADATA_KEY;
 import static com.comet.opik.api.resources.v1.events.webhooks.slack.SlackWebhookPayloadMapper.BASE_URL_METADATA_KEY;
+import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.utils.NumberUtils.formatDecimal;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -184,9 +196,13 @@ class AlertResourceTest {
     private GuardrailsResourceClient guardrailsResourceClient;
     private DatasetResourceClient datasetResourceClient;
     private ExperimentResourceClient experimentResourceClient;
+    private GuiceJobManager jobManager;
+    private AlertBucketService bucketService;
 
     @BeforeAll
-    void setUpAll(ClientSupport client) {
+    void setUpAll(ClientSupport client, GuiceJobManager jobManager, @Jit AlertBucketService bucketService) {
+        this.jobManager = jobManager;
+        this.bucketService = bucketService;
         String baseUrl = TestUtils.getBaseUrl(client);
         this.alertResourceClient = new AlertResourceClient(client);
         promptResourceClient = new PromptResourceClient(client, baseUrl, factory);
@@ -209,6 +225,54 @@ class AlertResourceTest {
     @AfterAll
     void tearDownAll() {
         wireMock.server().stop();
+    }
+
+    @Test
+    @DisplayName("the alert job is scheduled once, at the interval set in the config")
+    void alertJobIsScheduledAtTheConfiguredInterval(OpikConfiguration config) throws SchedulerException {
+        var scheduler = jobManager.getScheduler();
+        var interval = config.getWebhook().getDebouncing().getAlertJobInterval().toMilliseconds();
+
+        assertThat(scheduler.getTriggersOfJob(alertJobKey(scheduler)))
+                .singleElement()
+                .isInstanceOfSatisfying(SimpleTrigger.class,
+                        trigger -> assertThat(trigger.getRepeatInterval()).isEqualTo(interval));
+    }
+
+    private JobKey alertJobKey(Scheduler scheduler) throws SchedulerException {
+        var alertJobKeys = new ArrayList<JobKey>();
+        for (var key : scheduler.getJobKeys(GroupMatcher.anyGroup())) {
+            if (scheduler.getJobDetail(key).getJobClass() == AlertJob.class) {
+                alertJobKeys.add(key);
+            }
+        }
+        assertThat(alertJobKeys).hasSize(1);
+        return alertJobKeys.getFirst();
+    }
+
+    /**
+     * Sends the events with the alert job paused, and resumes it once all of them are in the alert's bucket and the
+     * bucket is ready to process. The job then sends them in one webhook, however long the sending took.
+     */
+    private void sendInOneBucket(UUID alertId, int eventCount, Runnable sendEvents) throws SchedulerException {
+        var scheduler = jobManager.getScheduler();
+        var alertJobKey = alertJobKey(scheduler);
+        scheduler.pauseJob(alertJobKey);
+        try {
+            sendEvents.run();
+            Awaitility.await().untilAsserted(() -> assertThat(eventsReadyToProcess(alertId)).isEqualTo(eventCount));
+        } finally {
+            scheduler.resumeJob(alertJobKey);
+        }
+    }
+
+    private int eventsReadyToProcess(UUID alertId) {
+        return bucketService.getBucketsReadyToProcess()
+                .filter(bucketKey -> bucketService.parseBucketKey(bucketKey)[0].equals(alertId.toString()))
+                .flatMap(bucketService::getBucketData)
+                .map(bucketData -> bucketData.eventIds().size())
+                .reduce(0, Integer::sum)
+                .block();
     }
 
     @Nested
@@ -1147,7 +1211,7 @@ class AlertResourceTest {
         private Stream<Arguments> findAlerts__whenSortingByValidFields__thenReturnAlertsSorted() {
             // Comparators for all sortable fields
             Comparator<Alert> idComparator = Comparator.comparing(Alert::id);
-            Comparator<Alert> nameComparator = Comparator.comparing(Alert::name, String.CASE_INSENSITIVE_ORDER);
+            Comparator<Alert> nameComparator = Comparator.comparing(Alert::name, MySQLTextOrder.TEXT);
             Comparator<Alert> createdAtComparator = Comparator.comparing(Alert::createdAt);
             Comparator<Alert> lastUpdatedAtComparator = Comparator.comparing(Alert::lastUpdatedAt);
             Comparator<Alert> createdByComparator = Comparator.comparing(Alert::createdBy,
@@ -1155,7 +1219,7 @@ class AlertResourceTest {
             Comparator<Alert> lastUpdatedByComparator = Comparator.comparing(Alert::lastUpdatedBy,
                     String.CASE_INSENSITIVE_ORDER);
             Comparator<Alert> webhookUrlComparator = Comparator
-                    .comparing(alert -> alert.webhook().url(), String.CASE_INSENSITIVE_ORDER);
+                    .comparing(alert -> alert.webhook().url(), MySQLTextOrder.TEXT);
             Comparator<Alert> webhookSecretTokenComparator = Comparator
                     .comparing(alert -> alert.webhook().secretToken(), String.CASE_INSENSITIVE_ORDER);
 
@@ -1738,6 +1802,8 @@ class AlertResourceTest {
                     .lastUpdatedBy(USER)
                     .build();
             promptResourceClient.createPrompt(expectedPrompt, mock.getLeft(), mock.getRight());
+            var defaultProjectId = projectResourceClient.getByName(DEFAULT_PROJECT, mock.getLeft(), mock.getRight())
+                    .id();
 
             var payload = verifyWebhookCalledAndGetPayload(alert);
             Prompt prompt = JsonUtils.readValue(payload, Prompt.class);
@@ -1750,7 +1816,7 @@ class AlertResourceTest {
                                             PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
                                             Instant.class)
                                     .build())
-                    .isEqualTo(expectedPrompt);
+                    .isEqualTo(expectedPrompt.toBuilder().projectId(defaultProjectId).build());
         }
 
         @ParameterizedTest
@@ -3404,7 +3470,7 @@ class AlertResourceTest {
 
         @Test
         @DisplayName("Success: should send webhook with fallback block when prompts created exceed Slack text limit")
-        void testPromptCreatedEventWithFallback() {
+        void testPromptCreatedEventWithFallback() throws SchedulerException {
             // Given
             var mock = prepareMockWorkspace();
 
@@ -3413,21 +3479,24 @@ class AlertResourceTest {
                     .eventType(PROMPT_CREATED)
                     .build(), AlertType.SLACK);
 
-            alertResourceClient.createAlert(alert, mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+            var alertId = alertResourceClient.createAlert(alert, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_CREATED);
 
             // Create many prompts to exceed Slack's 3000 character limit
             // Each prompt URL is ~120 characters, so we need ~25 prompts to exceed the limit
             int promptsCnt = 30;
-            for (int i = 0; i < promptsCnt; i++) {
-                var prompt = buildPrompt()
-                        .toBuilder()
-                        .versionCount(0L)
-                        .projectId(null)
-                        .createdBy(USER)
-                        .lastUpdatedBy(USER)
-                        .build();
-                promptResourceClient.createPrompt(prompt, mock.getLeft(), mock.getRight());
-            }
+            sendInOneBucket(alertId, promptsCnt, () -> {
+                for (int i = 0; i < promptsCnt; i++) {
+                    var prompt = buildPrompt()
+                            .toBuilder()
+                            .versionCount(0L)
+                            .projectId(null)
+                            .createdBy(USER)
+                            .lastUpdatedBy(USER)
+                            .build();
+                    promptResourceClient.createPrompt(prompt, mock.getLeft(), mock.getRight());
+                }
+            });
 
             // Verify webhook was called
             var slackPayload = verifyWebhookCalledAndGetPayload(SlackWebhookPayload.class);
@@ -3441,7 +3510,7 @@ class AlertResourceTest {
 
         @Test
         @DisplayName("Success: should send webhook with fallback block when prompt commits exceed Slack text limit")
-        void testPromptCommittedEventWithFallback() {
+        void testPromptCommittedEventWithFallback() throws SchedulerException {
             // Given
             var mock = prepareMockWorkspace();
 
@@ -3450,15 +3519,18 @@ class AlertResourceTest {
                     .eventType(PROMPT_COMMITTED)
                     .build(), AlertType.SLACK);
 
-            alertResourceClient.createAlert(alert, mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+            var alertId = alertResourceClient.createAlert(alert, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_CREATED);
 
             // Create many prompt commits to exceed Slack's 3000 character limit
             // Each commit URL is ~140 characters, so we need ~25 commits to exceed the limit
             int commitsCnt = 30;
-            for (int i = 0; i < commitsCnt; i++) {
-                var prompt = buildPrompt();
-                promptResourceClient.createPromptVersion(prompt, mock.getLeft(), mock.getRight());
-            }
+            sendInOneBucket(alertId, commitsCnt, () -> {
+                for (int i = 0; i < commitsCnt; i++) {
+                    var prompt = buildPrompt();
+                    promptResourceClient.createPromptVersion(prompt, mock.getLeft(), mock.getRight());
+                }
+            });
 
             // Verify webhook was called
             var slackPayload = verifyWebhookCalledAndGetPayload(SlackWebhookPayload.class);

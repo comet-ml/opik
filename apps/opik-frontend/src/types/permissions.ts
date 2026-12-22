@@ -8,6 +8,7 @@ export interface Permissions {
   canViewDatasets: boolean;
   canCreateDatasets: boolean;
   canEditDatasets: boolean;
+  canViewProjectData: boolean;
   canDeleteDatasets: boolean;
   canDeleteProjects: boolean;
   canCreateAnnotationQueues: boolean;
@@ -24,6 +25,8 @@ export interface Permissions {
   canCreateProjects: boolean;
   canViewOnlineEvaluationRules: boolean;
   canUpdateOnlineEvaluationRules: boolean;
+  canViewGuardrailPolicies: boolean;
+  canUpdateGuardrailPolicies: boolean;
   canViewAlerts: boolean;
   canUpdateAlerts: boolean;
   canAnnotateTraceSpanThread: boolean;
@@ -50,6 +53,7 @@ export const DEFAULT_PERMISSIONS: PermissionsContextValue = {
     canViewDatasets: true,
     canCreateDatasets: true,
     canEditDatasets: true,
+    canViewProjectData: true,
     canDeleteDatasets: true,
     canDeleteProjects: true,
     canCreateAnnotationQueues: true,
@@ -66,6 +70,8 @@ export const DEFAULT_PERMISSIONS: PermissionsContextValue = {
     canCreateProjects: true,
     canViewOnlineEvaluationRules: true,
     canUpdateOnlineEvaluationRules: true,
+    canViewGuardrailPolicies: true,
+    canUpdateGuardrailPolicies: true,
     canViewAlerts: true,
     canUpdateAlerts: true,
     canAnnotateTraceSpanThread: true,

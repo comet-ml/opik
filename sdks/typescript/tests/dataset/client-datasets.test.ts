@@ -208,6 +208,21 @@ describe("Opik dataset operations", () => {
     expect(loggerErrorSpy).toHaveBeenCalled();
   });
 
+  it("should still create the next dataset when one already exists", async () => {
+    createDatasetSpy.mockRejectedValueOnce(
+      new OpikApiError({ statusCode: 409 })
+    );
+
+    await client.createDataset("existing-dataset");
+    await client.createDataset("new-dataset");
+    await client.flush();
+
+    expect(createDatasetSpy.mock.calls.map(([body]) => body.name)).toEqual([
+      "existing-dataset",
+      "new-dataset",
+    ]);
+  });
+
   it("should return an existing dataset if it exists", async () => {
     const mockDataset = {
       id: "dataset-123",
@@ -343,6 +358,26 @@ describe("Opik dataset operations", () => {
     });
 
     expect(results).toHaveLength(1);
+  });
+
+  it("should return no datasets when the project does not exist", async () => {
+    vi.spyOn(client.api.projects, "retrieveProject").mockRejectedValue(
+      new OpikApiError({ message: "Not found", statusCode: 404 })
+    );
+
+    const results = await client.getDatasets();
+
+    expect(results).toEqual([]);
+    expect(findDatasetsSpy).not.toHaveBeenCalled();
+  });
+
+  it("should fail when the project lookup fails for a reason other than not found", async () => {
+    vi.spyOn(client.api.projects, "retrieveProject").mockRejectedValue(
+      new OpikApiError({ message: "Server error", statusCode: 500 })
+    );
+
+    await expect(client.getDatasets()).rejects.toThrow();
+    expect(findDatasetsSpy).not.toHaveBeenCalled();
   });
 
   it("should handle empty dataset list", async () => {
