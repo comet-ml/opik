@@ -14,10 +14,16 @@ import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.exception.TimeoutException;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.UserMessage;
+import io.dropwizard.util.Duration;
 import jakarta.ws.rs.BadRequestException;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +36,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -60,6 +67,15 @@ class CustomLlmProviderTest {
              "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
              "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
             """;
+    private static final String COMPLETION_TEMPLATE = """
+            {"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "llama3.2",
+             "choices": [{"index": 0, "message": {"role": "assistant", "content": "%s"}, "finish_reason": "stop"}],
+             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+            """;
+    private static final ProviderBaseUrlGuard RELAXED_GUARD = ProviderBaseUrlGuard.builder()
+            .mode(DestinationGuard.Mode.RELAXED)
+            .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .build();
     private static final String COMPLETION_STREAM = """
             data: {"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 0, "model": "llama3.2", \
             "choices": [{"index": 0, "delta": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}]}
@@ -81,11 +97,7 @@ class CustomLlmProviderTest {
         clientConfig.setJudgeMaxRetries(0);
         clientConfig.setLogRequests(false);
         clientConfig.setLogResponses(false);
-        var relaxedGuard = ProviderBaseUrlGuard.builder()
-                .mode(DestinationGuard.Mode.RELAXED)
-                .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
-                .build();
-        clientGenerator = new CustomLlmClientGenerator(clientConfig, relaxedGuard, authTokenProvider,
+        clientGenerator = new CustomLlmClientGenerator(clientConfig, RELAXED_GUARD, authTokenProvider,
                 LlmTestClients.LLM_HTTP_CLIENT_BUILDERS);
     }
 
@@ -425,6 +437,65 @@ class CustomLlmProviderTest {
                 .extracting(sent -> sent.getHeaders().getHeader("Authorization").values())
                 .containsExactly(List.of("Bearer fetched-token"), List.of("Bearer fetched-token"));
         assertThat(events).noneMatch(event -> event.contains("Dropping pre-configured"));
+    }
+
+    @Test
+    void judgeUsesReadTimeoutInsteadOfConnectTimeout() {
+        var expectedContent = "answer-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        var prompt = "prompt-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        stubDelayedCompletion(expectedContent, 400);
+
+        var model = buildJudgeModel(Duration.milliseconds(150), Duration.seconds(3));
+        var expectedMessage = AiMessage.from(expectedContent);
+
+        var actualResponse = model.chat(
+                ChatRequest.builder().messages(dev.langchain4j.data.message.UserMessage.from(prompt)).build());
+
+        assertThat(actualResponse.aiMessage()).isEqualTo(expectedMessage);
+    }
+
+    @Test
+    void judgeEnforcesReadTimeout() {
+        var content = "answer-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        var prompt = "prompt-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32));
+        stubDelayedCompletion(content, 400);
+
+        var model = buildJudgeModel(Duration.seconds(3), Duration.milliseconds(150));
+
+        assertThatThrownBy(() -> model.chat(
+                ChatRequest.builder().messages(dev.langchain4j.data.message.UserMessage.from(prompt)).build()))
+                .isExactlyInstanceOf(TimeoutException.class)
+                .hasCauseInstanceOf(SocketTimeoutException.class)
+                .hasMessageContaining("timeout");
+    }
+
+    private ChatModel buildJudgeModel(Duration connectTimeout, Duration readTimeout) {
+        var clientConfig = LlmProviderClientConfig.builder()
+                .judgeMaxRetries(0)
+                .connectTimeout(connectTimeout)
+                .readTimeout(readTimeout)
+                .build();
+
+        var generator = new CustomLlmClientGenerator(clientConfig, RELAXED_GUARD,
+                mock(AuthTokenProvider.class), LlmTestClients.LLM_HTTP_CLIENT_BUILDERS);
+        var config = LlmProviderClientApiConfig.builder()
+                .apiKey("key-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)))
+                .baseUrl(wireMock.baseUrl() + "/v1")
+                .build();
+        var parameters = LlmAsJudgeModelParameters.builder()
+                .name("custom-llm/model-%s".formatted(RandomStringUtils.secure().nextAlphanumeric(32)))
+                .build();
+
+        return generator.generateChat(config, parameters);
+    }
+
+    private void stubDelayedCompletion(String content, int delayMs) {
+        wireMock.stubFor(post(urlEqualTo(COMPLETIONS_PATH))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withFixedDelay(delayMs)
+                        .withBody(COMPLETION_TEMPLATE.formatted(content))));
     }
 
     private CustomLlmProvider newProvider(LlmProvider provider) {

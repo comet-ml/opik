@@ -255,7 +255,7 @@ class OpikTracer(BaseTracer):
                 # Don't set error_info - this is not an error
             elif not self._should_skip_error(error_str):
                 error_info = ErrorInfoDict(
-                    exception_type="Exception",
+                    exception_type=run_parse_helpers.get_exception_type(error_str),
                     traceback=error_str,
                 )
             else:
@@ -266,6 +266,11 @@ class OpikTracer(BaseTracer):
 
         if not self._opik_context_read_only_mode:
             self._ensure_no_hanging_opik_tracer_spans()
+            if self._run_state.is_batched_root_run(run.id):
+                # Once one prompt of the batch has finished, all of them have run,
+                # and a prompt that raised stops the rest before their end
+                # callbacks, so nothing of the batch may stay in the context.
+                self._detach_batched_root_runs_from_context()
 
         # LangChain calls _persist_run once per tree, only for the root run, so
         # this finalizes each trace exactly once. We finalize only traces we own:
@@ -362,6 +367,8 @@ class OpikTracer(BaseTracer):
             parent_span_id_when_langgraph_started
         )
         detected_thread_id = run_metadata.get("thread_id")
+        if detected_thread_id is not None:
+            detected_thread_id = str(detected_thread_id)
         thread_id = self._thread_id or detected_thread_id
 
         start_span_arguments = arguments_helpers.StartSpanParameters(
@@ -442,6 +449,10 @@ class OpikTracer(BaseTracer):
         or distributed headers. If a new trace is created, the span is skipped and only the
         trace data is recorded for future reference.
         """
+        is_batched_run = run_parse_helpers.is_batched_llm_run(run_dict)
+        if is_batched_run and not self._opik_context_read_only_mode:
+            self._detach_batched_root_runs_from_context()
+
         # This is the first run for the chain.
         root_run_result = self._track_root_run(run_dict, allow_duplicating_root_span)
         if root_run_result.new_trace_data is not None:
@@ -468,6 +479,38 @@ class OpikTracer(BaseTracer):
                 self._opik_context_storage.add_span_data(root_run_result.new_span_data)
 
             self._emit_start_span(root_run_result.new_span_data)
+
+        if is_batched_run:
+            self._run_state.mark_batched_root_run(run_id)
+
+    def _detach_batched_root_runs_from_context(self) -> None:
+        # A synchronous generate() over several prompts (and batch() of a
+        # completion-style LLM), and a chat model's agenerate(), start a root run
+        # per prompt before running any of them, all in this context, so whatever
+        # an earlier prompt pushed would become the next one's parent. LangChain marks those runs with their
+        # batch size, so only their spans, and the traces created for them, are
+        # taken off the context; anything the caller pushed (a chain or @track
+        # span, an enclosing trace) stays.
+        while (top_span_data := self._opik_context_storage.top_span_data()) is not None:
+            run_id = self._run_state.find_run_id_by_span_id(top_span_data.id)
+            if run_id is None or not self._run_state.is_batched_root_run(run_id):
+                break
+
+            self._opik_context_storage.pop_span_data(ensure_id=top_span_data.id)
+
+        # A span left on the stack that belongs to the trace (a caller's span inside
+        # a batched prompt) still needs it.
+        trace_data = self._opik_context_storage.get_trace_data()
+        remaining_span_data = self._opik_context_storage.top_span_data()
+        if (
+            trace_data is not None
+            and (
+                remaining_span_data is None
+                or remaining_span_data.trace_id != trace_data.id
+            )
+            and self._run_state.is_trace_of_batched_root_run(trace_data.id)
+        ):
+            self._opik_context_storage.pop_trace_data(ensure_id=trace_data.id)
 
     def _should_log_start_events(self) -> bool:
         return (
@@ -757,7 +800,7 @@ class OpikTracer(BaseTracer):
                 span_data.init_end_time().update(output=ERROR_SKIPPED_OUTPUTS)
             else:
                 error_info = ErrorInfoDict(
-                    exception_type="Exception",
+                    exception_type=run_parse_helpers.get_exception_type(error_str),
                     traceback=error_str,
                 )
                 span_data.init_end_time().update(

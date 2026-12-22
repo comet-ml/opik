@@ -67,14 +67,18 @@ public enum OpenaiModelName implements StructuredOutputSupported {
     GPT_6_ASTRA("gpt-6-astra", false),
     GPT_6_ASTRA_HEALTHCARE("gpt-6-astra-healthcare", false),
     GPT_6_LUNA("gpt-6-luna", false),
+    GPT_6_LUNA_HEALTHCARE("gpt-6-luna-healthcare", false),
     GPT_6_SOL("gpt-6-sol", false),
     GPT_6_1_SOL("gpt-6.1-sol", false),
     GPT_6_1_SOL_HEALTHCARE("gpt-6.1-sol-healthcare", false),
     GPT_6_1_TERRA("gpt-6.1-terra", false),
+    GPT_6_1_TERRA_HEALTHCARE("gpt-6.1-terra-healthcare", false),
     GPT_6_2_ASTRA("gpt-6.2-astra", false),
     GPT_6_2_ASTRA_HEALTHCARE("gpt-6.2-astra-healthcare", false),
     GPT_6_2_SOL("gpt-6.2-sol", false),
     GPT_6_2_SOL_HEALTHCARE("gpt-6.2-sol-healthcare", false),
+    GPT_6_3_ASTRA("gpt-6.3-astra", true),
+    GPT_6_3_ASTRA_HEALTHCARE("gpt-6.3-astra-healthcare", false),
     GPT_IMAGE_1("gpt-image-1", false),
     GPT_IMAGE_1_MINI("gpt-image-1-mini", false),
     GPT_IMAGE_1_5("gpt-image-1.5", false),
@@ -98,10 +102,7 @@ public enum OpenaiModelName implements StructuredOutputSupported {
     GPT_O3_PRO("o3-pro", true),
     GPT_O4_MINI("o4-mini", true),
     GPT_O4_MINI_DEEP_RESEARCH("o4-mini-deep-research", true),
-    GPT_6_LUNA_HEALTHCARE("gpt-6-luna-healthcare", false),
-    GPT_6_1_TERRA_HEALTHCARE("gpt-6.1-terra-healthcare", false),
-    GPT_6_3_ASTRA("gpt-6.3-astra", true),
-    GPT_6_3_ASTRA_HEALTHCARE("gpt-6.3-astra-healthcare", false);
+    GPT_LIVE_1_2("gpt-live-1.2", false);
 
     private static final String WARNING_UNKNOWN_MODEL = "could not find OpenaiModelName with value '{}'";
 

@@ -24,6 +24,11 @@ class CustomModelPriceResolution(UniversalBaseModel):
     The organization's list version it was priced with; 0 for the built-in list only
     """
 
+    cost_version: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The total_estimated_cost_version a span priced this way gets; blank for no cost
+    """
+
     match: typing.Optional[CustomModelPriceMatch] = None
     lines: typing.Optional[typing.List[CustomModelPriceLine]] = pydantic.Field(default=None)
     """
@@ -32,7 +37,12 @@ class CustomModelPriceResolution(UniversalBaseModel):
 
     unit_lines: typing.Optional[typing.List[CustomModelPriceUnitLine]] = pydantic.Field(default=None)
     """
-    What each custom rate added; absent when none applied
+    What each custom rate billed; absent when none applied
+    """
+
+    row_providers: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    For a model with no provider and no price: the providers of the organization's rows for it, which only spans with that provider use; absent otherwise
     """
 
     if IS_PYDANTIC_V2:

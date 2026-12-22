@@ -11,6 +11,7 @@ export const CustomModelPriceResolveRequest: core.serialization.ObjectSchema<
     model: core.serialization.string(),
     provider: core.serialization.string().optional(),
     usage: core.serialization.record(core.serialization.string(), core.serialization.number()).optional(),
+    listVersion: core.serialization.property("list_version", core.serialization.number().optional()),
 });
 
 export declare namespace CustomModelPriceResolveRequest {
@@ -18,5 +19,6 @@ export declare namespace CustomModelPriceResolveRequest {
         model: string;
         provider?: string | null;
         usage?: Record<string, number> | null;
+        list_version?: number | null;
     }
 }

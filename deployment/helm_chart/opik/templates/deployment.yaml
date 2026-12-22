@@ -32,9 +32,17 @@ spec:
       component: {{ include "opik.name" $ }}-{{ $key | lower }}
   template:
     metadata:
-      {{- with $.Values.podAnnotations }}
+      {{- /* nginx reads its config only at start, so adding or removing the MCP route needs new pods. */}}
+      {{- $mcpEnabled := index $.Values "opik-mcp" "enabled" }}
+      {{- $mcpRoute := and (eq $key "frontend") (kindIs "bool" $mcpEnabled) $mcpEnabled }}
+      {{- if or $.Values.podAnnotations $mcpRoute }}
       annotations:
+        {{- with $.Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $mcpRoute }}
+        opik.comet.com/mcp-route: "true"
+        {{- end }}
       {{- end }}
       labels:
         {{- include "opik.labels" $  | nindent 8 }}

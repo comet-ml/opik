@@ -56,7 +56,6 @@ import {
   setLatestProviderModelsSnapshot,
 } from "@/lib/modelRegistryStore";
 import { getProviderFromModel } from "@/lib/provider";
-import { addRetiredModelsToSnapshot } from "@/testing/retiredModels";
 
 const ANTHROPIC = PROVIDER_TYPE.ANTHROPIC as COMPOSED_PROVIDER_TYPE;
 const OPEN_AI = PROVIDER_TYPE.OPEN_AI as COMPOSED_PROVIDER_TYPE;
@@ -2662,7 +2661,6 @@ describe("an OpenAI or Gemini model reached through OpenRouter", () => {
         })),
       ],
     });
-    addRetiredModelsToSnapshot();
   });
 
   afterEach(() => {
@@ -3406,12 +3404,6 @@ describe("OpenRouter request contract", () => {
     },
   };
 
-  beforeEach(addRetiredModelsToSnapshot);
-
-  afterEach(() => {
-    resetModelRegistryStoreForTesting();
-  });
-
   describe.each<{
     model: PROVIDER_MODEL_TYPE;
     maxTokens: number;
@@ -3619,7 +3611,6 @@ describe("OpenRouter parameters follow the model's OpenRouter lists", () => {
   };
 
   beforeEach(() => {
-    addRetiredModelsToSnapshot();
     setLatestModelFlags(
       new Map(
         Object.entries(LISTS).map(([model, lists]) => [

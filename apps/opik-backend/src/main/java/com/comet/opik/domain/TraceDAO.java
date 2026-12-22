@@ -1054,6 +1054,8 @@ class TraceDAOImpl implements TraceDAO {
      * On partitioned spans, with a page, a prefilter or a time window, {@code target_spans} and {@code spans_deduped}
      * are bounded to {@code trace_span_weeks}, sourced as described in {@link #SELECT_TRACES_SPANS_STATS}.
      */
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     private static final String SELECT_BY_PROJECT_ID = """
             WITH <if(annotation_queue_filters || annotation_queue_id)>annotation_queue_memberships AS (
                 SELECT item_id AS trace_id, groupUniqArray(queue_id) AS annotation_queue_ids
@@ -1738,7 +1740,7 @@ class TraceDAOImpl implements TraceDAO {
              <if(sort_has_experiment || !exclude_experiment)>LEFT JOIN experiments_agg eaag ON eaag.trace_id = t.id<endif>
              <if(!exclude_annotation_queues)>LEFT JOIN trace_annotation_queue_ids taqi ON taqi.trace_id = t.id<endif>
              ORDER BY <if(sort_fields)> <sort_fields>, <endif>(workspace_id, project_id, id) DESC, last_updated_at DESC
-            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 

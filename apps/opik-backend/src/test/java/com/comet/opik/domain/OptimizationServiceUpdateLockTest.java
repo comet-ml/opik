@@ -74,6 +74,8 @@ class OptimizationServiceUpdateLockTest {
     private AnalyticsService analyticsService;
     @Mock
     private LockService lockService;
+    @Mock
+    private OptimizationJobCredentialEncryptor jobCredentialEncryptor;
 
     private OptimizationServiceImpl optimizationService;
 
@@ -81,7 +83,8 @@ class OptimizationServiceUpdateLockTest {
     void setUp() {
         optimizationService = new OptimizationServiceImpl(optimizationDAO, datasetService, projectService,
                 idGenerator, nameGenerator, eventBus, preSignerService, queueProducer, workspaceNameService,
-                new OpikConfiguration(), logSyncService, redisClient, analyticsService, lockService);
+                new OpikConfiguration(), logSyncService, redisClient, analyticsService, lockService,
+                jobCredentialEncryptor);
     }
 
     private Mono<Long> update(UUID id, OptimizationUpdate update) {

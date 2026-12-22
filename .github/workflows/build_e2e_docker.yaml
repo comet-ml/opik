@@ -85,7 +85,12 @@ jobs:
           CACHE_TO=""
           for REF in "$BUILD_REF" "$DEPS_REF"; do
             if docker buildx imagetools inspect "$REF" > /dev/null 2>&1; then
-              CACHE_FROM="${CACHE_FROM}        - type=registry,ref=${REF}"$'\n'
+              # Import one cache only, the first that exists. The build cache already holds the
+              # dependency layer, and with both imported BuildKit often matches the dependency
+              # layer but not the sources layer after it, so the Maven package step runs again.
+              if [ -z "$CACHE_FROM" ]; then
+                CACHE_FROM="        - type=registry,ref=${REF}"$'\n'
+              fi
             elif [ "$SAVE_BUILD_CACHE" = "true" ]; then
               # Only a tag that does not exist is written: writing a tag again leaves the old
               # manifest in GHCR without a tag. A failed save does not fail the build.

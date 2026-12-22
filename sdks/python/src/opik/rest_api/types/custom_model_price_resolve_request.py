@@ -18,6 +18,11 @@ class CustomModelPriceResolveRequest(UniversalBaseModel):
     A span's usage, with the keys an SDK sends; empty prices nothing
     """
 
+    list_version: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

@@ -2,6 +2,7 @@ import {
   costsMatch,
   describeMismatch,
   describePriceType,
+  describePriceTypeSource,
   describeVersionChange,
   freshnessOf,
   groupSpanCosts,
@@ -351,7 +352,7 @@ describe("priceTypeOf", () => {
     ).toEqual({ kind: "none" });
   });
 
-  it("names an alias's target", () => {
+  it("calls an alias Custom, as the Cost center does", () => {
     const alias = {
       ...OVERRIDE,
       match: {
@@ -367,12 +368,39 @@ describe("priceTypeOf", () => {
     };
 
     expect(needsBuiltInPrices(alias)).toBe(false);
-    expect(describePriceType(priceTypeOf(alias)!)).toBe("Same as custom");
+    expect(priceTypeOf(alias)).toEqual({ kind: "alias", target: "custom" });
+    expect(describePriceType(priceTypeOf(alias)!)).toBe("Custom");
+    expect(describePriceTypeSource(priceTypeOf(alias)!)).toBe(
+      "Uses custom's prices",
+    );
+    expect(
+      describePriceTypeSource({ kind: "catalog", type: "custom" }),
+    ).toBeUndefined();
   });
 
   it("waits for the built-in prices before telling an override from a custom price", () => {
     expect(needsBuiltInPrices(OVERRIDE)).toBe(true);
     expect(priceTypeOf(OVERRIDE)).toBeUndefined();
+  });
+
+  it("takes the type the backend sends, which knows models the bundled price files miss", () => {
+    const sora: ModelPriceResolution = {
+      ...OVERRIDE,
+      model: "sora-2",
+      match: {
+        provider: "openai",
+        name_form: "exact",
+        row: { model: "sora-2", provider: "openai", kind: "fixed" },
+        type: "override",
+      },
+    };
+
+    expect(needsBuiltInPrices(sora)).toBe(false);
+    expect(priceTypeOf(sora)).toEqual({ kind: "catalog", type: "override" });
+    expect(priceTypeOf(sora, [])).toEqual({
+      kind: "catalog",
+      type: "override",
+    });
   });
 });
 
@@ -380,6 +408,9 @@ describe("describeMismatch", () => {
   it("names the tokens that may bill at other rates", () => {
     expect(describeMismatch(["audio", "reasoning", "audio"])).toBe(
       "The breakdown may not add up exactly: this model may bill audio tokens or reasoning tokens at rates not shown here.",
+    );
+    expect(describeMismatch(["audio", "image"])).toBe(
+      "The breakdown may not add up exactly: this model may bill audio tokens or image tokens at rates not shown here.",
     );
     expect(describeMismatch([])).toBe(
       "The breakdown may not add up exactly: this model may bill some tokens at rates not shown here.",

@@ -413,6 +413,12 @@ openTelemetry:
   # Default: 3h
   # Description: how long it takes to expire non-used keys
   ttl: 3h
+  # Default: 3
+  # Description: retries of a trace or span batch insert on a transient ClickHouse error, such as a timeout. 0 to 5
+  insertRetries: 3
+  # Default: 100ms
+  # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
+  insertBackoff: 10ms
 
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
@@ -682,6 +688,24 @@ encryption:
   # Default: GiTHubiLoVeYouAA
   # Description: Encryption key to use when storing sensitive information
   key: 'GiTHubiLoVeYouAA'
+
+# Optimization Studio job credential
+optimizerJobCredential:
+  # Default: empty
+  # Description: Key that encrypts the user's Opik API key in Optimization Studio jobs: the base64 of 32 random bytes,
+  # given to opik-python-backend under the same variable and to no other service. Needed only with authentication:
+  # without it, an optimization that carries an API key fails to start. Never reuse OPIK_ENCRYPTION_KEY.
+  # Rotate in this order: give opik-python-backend the new key, keeping the old one as
+  # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
+  key: ""
+
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: 4000000
 
 # Configuration for Online Scoring
 onlineScoring:
@@ -1090,6 +1114,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # For tests, use 5KB (same as local dev default)
   stripMinSize: 5000
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: 2
 
 workspaceFeatures:
   # Off in tests, like the auth cache: a test that needs it turns it on.
@@ -1122,6 +1151,10 @@ inference:
 
 aiLabels:
   # Same values as config.yml's aiLabels block; see it for what each key means. Only the keys without a Java default.
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included; *
+  #  is for single-tenant deployments. Set in Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
+  enabledWorkspaces: ""
   #  Default: 8589934592 (8 GiB)
   #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
   #  granule, so this must cover the largest granule's input column
@@ -1229,7 +1262,7 @@ topics:
     authorMaxExamples: 10
     assignMinCosine: 0.75
     otherGate: 0.95
-    mergeCosine: 0.96
+    mergeCosine: 2.0
     maxTopics: 10
     provisionalBelow: 1000
     nightlyMinCandidate: 20
@@ -1332,8 +1365,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: false for testing. It should be enabled for test scenarios when it's relevant.
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: "false"
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: ""
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: "false"
@@ -1344,15 +1384,9 @@ serviceToggles:
   # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
   # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
   guardrailsFineTuningEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: "false"
   # Default: true
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: "false"
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: "false"
@@ -1418,6 +1452,13 @@ serviceToggles:
   # Default: false
   # Description: Whether Agent Insights project guidance is enabled, effective only while Agent Insights is active.
   agentInsightsGuidanceEnabled: "false"
+  # Default: false
+  # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
+  evaluationStartersEnabled: "false"
+  # Default: false
+  # Description: Whether Opik Connect is available. On here so the runner and bridge tests exercise the feature;
+  #   the disabled behaviour is covered by tests that switch it off.
+  opikConnectEnabled: "true"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be
@@ -1427,6 +1468,9 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: "true"
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, starting a Studio run answers 503.
+  optimizationStudioRunsEnabled: "true"
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   eventBridgeAlertsEnabled: "false"
@@ -1580,12 +1624,31 @@ queues:
   # Default: 14 days
   # Description: Default TTL for jobs in queues (how long job data is kept in Redis)
   defaultJobTtl: 14 days
+  # Default: 10 minutes
+  # Description: Default time RQ keeps a finished job (its result_ttl)
+  defaultResultTtl: 10 minutes
+  # Default: 1 day
+  # Description: Default time RQ keeps a failed job, an orphaned one included (its failure_ttl). RQ can mark a job
+  # failed while it still runs, so keep it at least the job timeout. For jobs opik-backend writes, it replaces
+  # opik-python-backend's RQ_WORKER_TTL_FAILURE, which applies only to jobs without a failure_ttl.
+  defaultFailureTtl: 1 day
+  # Default: 6 hours
+  # Description: Default job timeout: the longest run RQ allows a job
+  defaultJobTimeout: 6 hours
   # Per-queue specific configurations
   queues:
     # Optimizer cloud queue configuration
     opik:optimizer-cloud:
       # Job TTL for optimizer jobs
       jobTTl: 1 day
+      # Time RQ keeps a finished optimizer job
+      resultTtl: 10 minutes
+      # Time RQ keeps a failed optimizer job, an orphaned one included. At least jobTimeout: RQ can mark a
+      # running job failed, so a shorter value expires its hash mid-run.
+      failureTtl: 1 day
+      # Optimization run timeout (OPTSTUDIO_EXECUTION_TIMEOUT in opik-python-backend, 6 hours) plus a margin.
+      # The longest run RQ allows: keep it above that timeout.
+      jobTimeout: 390 minutes
 
 # Webhook configuration
 webhook:
@@ -1685,6 +1748,28 @@ optimizationStalledReaper:
   lockDuration: 4m
   batchSize: 100
   candidateScanFactor: 10
+
+# Evaluation starters: ready-made dataset and test suite definitions offered per project
+evaluationStarters:
+  # Default: 10
+  # Description: Traces a project needs before starters are built from its traces; below it cases come from the code
+  minTraces: 10
+  # Default: 7d
+  # Description: How far back traces and spans are counted to decide which starters to suggest
+  signalWindow: 7d
+  # Default: 3
+  # Description: Starters suggested first; the rest are offered on request
+  maxSuggested: 3
+  # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
+  # Description: Platform endpoint that starts a starter build on the Ollie pod. Tests have no Platform, so
+  #   this points nowhere; a test that starts a build sets it to its own stub.
+  triggerUrl: http://localhost:0/opik/ollie/generate-evaluation-starter
+  # Default: 15m
+  # Description: How long a build may stay in progress before it reads as failed
+  buildTimeout: 15m
+  # Default: 15
+  # Description: Cases a build may propose
+  maxCases: 15
 
 # Environment CRUD configuration
 environment:
@@ -1845,16 +1930,26 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: S3_URI
+  # Description: How a training run's labelled rows reach opik-inference. INLINE sends them in the submit, so
+  #   opik-inference needs no access to this deployment's storage and no training_s3_prefixes for it; the rows go in
+  #   the request body, which has to fit the cell's max_training_body_bytes, 32 MiB by default, so
+  #   guardrailsTrainingDataset.maxFileSizeMb must stay within that. S3_URI names the stored file instead, which
+  #   opik-inference reads, so the cell's credentials must reach the bucket below and one of this deployment's
+  #   training_s3_prefixes must cover the key. Either way the rows are stored here first: that is what a retrain
+  #   reads and what a member downloads
+  datasetTransport: S3_URI
   # Default: s3Config's bucket
-  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
-  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
-  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
-  #   either leaves the datasets of existing runs behind
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's. Same region and credentials
+  #   as s3Config. With datasetTransport S3_URI it is the one this deployment's opik-inference admits through its
+  #   training_s3_prefixes; with INLINE nothing outside this deployment reads it. Fixed for the deployment's
+  #   lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing either leaves
+  #   the datasets of existing runs behind
   bucket: ''
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. The adapter a run trains is
+  #   opik-inference's own
   storagePrefix: guardrails/
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

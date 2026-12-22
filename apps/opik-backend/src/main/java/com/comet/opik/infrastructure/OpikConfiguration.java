@@ -96,6 +96,11 @@ public class OpikConfiguration extends JobConfiguration {
     private EncryptionConfig encryption = new EncryptionConfig();
 
     @Valid @NotNull @JsonProperty
+    @ToString.Exclude
+    private OptimizerJobCredentialConfig optimizerJobCredential = OptimizerJobCredentialConfig.builder().key("")
+            .build();
+
+    @Valid @NotNull @JsonProperty
     private LlmProviderClientConfig llmProviderClient = new LlmProviderClientConfig();
 
     @Valid @NotNull @JsonProperty
@@ -103,6 +108,9 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     private CacheConfiguration cacheManager = new CacheConfiguration();
+
+    @Valid @NotNull @JsonProperty
+    private TemplateConfig templates = TemplateConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private OnlineScoringConfig onlineScoring = new OnlineScoringConfig();
@@ -230,6 +238,9 @@ public class OpikConfiguration extends JobConfiguration {
 
     @Valid @NotNull @JsonProperty
     private EnvironmentConfig environment = EnvironmentConfig.builder().build();
+
+    @Valid @NotNull @JsonProperty
+    private EvaluationStartersConfig evaluationStarters = EvaluationStartersConfig.builder().build();
 
     @Valid @NotNull @JsonProperty
     private ReportGenerationConfig reportGeneration = new ReportGenerationConfig();

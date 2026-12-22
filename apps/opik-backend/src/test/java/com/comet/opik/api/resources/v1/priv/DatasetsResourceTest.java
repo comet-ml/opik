@@ -194,6 +194,7 @@ import static com.comet.opik.api.resources.utils.TestUtils.getIdFromLocation;
 import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryParam;
 import static com.comet.opik.api.resources.utils.WireMockUtils.WireMockRuntime;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItem;
+import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInAnyOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.assertDatasetItemsInOrder;
 import static com.comet.opik.api.resources.utils.datasets.DatasetItemAssertions.ignoredFieldsPlus;
 import static com.comet.opik.api.resources.v1.priv.OptimizationsResourceTest.OPTIMIZATION_IGNORED_FIELDS;
@@ -537,8 +538,8 @@ class DatasetsResourceTest {
             var itemId = UUID.randomUUID();
             var jobId = UUID.randomUUID();
             return Stream.of(
-                    ProtectedEndpoint.get(base, DATASET_VIEW).withPublicFallback(),
-                    ProtectedEndpoint.get(base + "/" + datasetId, DATASET_VIEW).withPublicFallback(),
+                    ProtectedEndpoint.get(base, DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/" + datasetId, DATASET_VIEW),
                     ProtectedEndpoint.post(base, DATASET_CREATE),
                     ProtectedEndpoint.put(base + "/" + datasetId, DATASET_EDIT),
                     ProtectedEndpoint.delete(base + "/" + datasetId, DATASET_DELETE),
@@ -556,10 +557,10 @@ class DatasetsResourceTest {
                             PROJECT_DATA_VIEW),
                     ProtectedEndpoint.post(base + "/" + datasetId + "/items/from-spans", DATASET_EDIT,
                             PROJECT_DATA_VIEW),
-                    ProtectedEndpoint.post(base + "/retrieve", DATASET_VIEW).withPublicFallback(),
-                    ProtectedEndpoint.post(base + "/items/stream", DATASET_VIEW).withPublicFallback(),
-                    ProtectedEndpoint.get(base + "/items/" + itemId, DATASET_VIEW).withPublicFallback(),
-                    ProtectedEndpoint.get(base + "/" + datasetId + "/items", DATASET_VIEW).withPublicFallback(),
+                    ProtectedEndpoint.post(base + "/retrieve", DATASET_VIEW),
+                    ProtectedEndpoint.post(base + "/items/stream", DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/items/" + itemId, DATASET_VIEW),
+                    ProtectedEndpoint.get(base + "/" + datasetId + "/items", DATASET_VIEW),
                     ProtectedEndpoint.post(base + "/" + datasetId + "/export", DATASET_VIEW),
                     ProtectedEndpoint.put(base + "/export-jobs/" + jobId + "/mark-viewed", DATASET_VIEW),
                     ProtectedEndpoint.get(base + "/export-jobs/" + jobId, DATASET_VIEW),
@@ -593,18 +594,6 @@ class DatasetsResourceTest {
         static Stream<Arguments> permissionDenials() {
             return ProtectedEndpoint.permissionDenials(protectedEndpoints());
         }
-
-        @ParameterizedTest
-        @MethodSource("publicFallbackDenials")
-        @DisplayName("Public dataset reads fall back to the public-visitor lookup when a required permission is denied")
-        void publicFallbackEndpointRetriesAsPublicVisitorWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
-                WorkspaceUserPermission deniedPermission) {
-            endpoint.assertPublicFallbackRejectedWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
-        }
-
-        static Stream<Arguments> publicFallbackDenials() {
-            return ProtectedEndpoint.publicFallbackDenials(protectedEndpoints());
-        }
     }
 
     @Nested
@@ -616,6 +605,7 @@ class DatasetsResourceTest {
         private final String okApikey = UUID.randomUUID().toString();
         // A workspace member whose role lacks dataset view; the auth service answers it with 401, as in production.
         private final String datasetViewDeniedApikey = UUID.randomUUID().toString();
+        private final String datasetViewDeniedMessage = RandomStringUtils.secure().nextAlphanumeric(32);
 
         Stream<Arguments> credentials() {
             return Stream.of(
@@ -624,23 +614,14 @@ class DatasetsResourceTest {
                     arguments("", false, NO_API_KEY_RESPONSE));
         }
 
-        Stream<Arguments> publicCredentials() {
-            return Stream.of(
-                    arguments(okApikey, PRIVATE),
-                    arguments(fakeApikey, PUBLIC),
-                    arguments("", PUBLIC));
-        }
-
-        Stream<Arguments> getDatasetPublicCredentials() {
-            return Stream.of(
-                    arguments(okApikey, PRIVATE, 200),
-                    arguments(okApikey, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200),
-                    arguments(datasetViewDeniedApikey, PRIVATE, 404),
-                    arguments(datasetViewDeniedApikey, PUBLIC, 200));
+        // A PUBLIC dataset must be rejected exactly like a PRIVATE one when the caller is not authorized to read it.
+        Stream<Arguments> visibilityCredentials() {
+            var datasetViewDenied = new io.dropwizard.jersey.errors.ErrorMessage(401, datasetViewDeniedMessage);
+            return Stream.of(PRIVATE, PUBLIC).flatMap(visibility -> Stream.of(
+                    arguments(okApikey, visibility, true, null),
+                    arguments(fakeApikey, visibility, false, UNAUTHORIZED_RESPONSE),
+                    arguments("", visibility, false, NO_API_KEY_RESPONSE),
+                    arguments(datasetViewDeniedApikey, visibility, false, datasetViewDenied)));
         }
 
         @BeforeEach
@@ -663,8 +644,7 @@ class DatasetsResourceTest {
                                     equalToJson(JsonUtils.valueToTree(List.of(DATASET_VIEW.getValue())).toString())))
                             .willReturn(WireMock.unauthorized().withHeader("Content-Type", "application/json")
                                     .withJsonBody(JsonUtils.readTree(
-                                            new ReactServiceErrorResponse(
-                                                    RandomStringUtils.secure().nextAlphanumeric(32), 401)))));
+                                            new ReactServiceErrorResponse(datasetViewDeniedMessage, 401)))));
         }
 
         @ParameterizedTest
@@ -698,10 +678,10 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset by id: when api key is present, then return proper response")
         void getDatasetById__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility,
-                int expectedCode) {
+                boolean shouldSucceed, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             Dataset dataset = buildDataset().toBuilder()
                     .id(null)
@@ -711,7 +691,6 @@ class DatasetsResourceTest {
             var id = createAndAssert(dataset);
 
             mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
 
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
                     .path(id.toString())
@@ -721,85 +700,22 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, TEST_WORKSPACE)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(Dataset.class);
                     assertThat(actualEntity.id()).isEqualTo(id);
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
         }
 
-        @Test
-        @DisplayName("Get dataset by name: when public access and a private dataset shares the name, then return the public one")
-        void getDatasetByName__whenPublicAccessAndPrivateDatasetSharesName__thenReturnPublicDataset() {
-            String name = "dataset-" + UUID.randomUUID();
-            var privateProjectId = projectResourceClient.createProject("project-" + UUID.randomUUID(), okApikey,
-                    TEST_WORKSPACE);
-            var publicProjectId = projectResourceClient.createProject("project-" + UUID.randomUUID(), okApikey,
-                    TEST_WORKSPACE);
-            createAndAssert(buildDataset().toBuilder().id(null).name(name).projectId(privateProjectId)
-                    .visibility(PRIVATE).build());
-            var publicDataset = buildDataset().toBuilder().id(null).name(name).projectId(publicProjectId)
-                    .visibility(PUBLIC).build();
-            createAndAssert(publicDataset);
-
-            mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
-
-            try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
-                    .path("retrieve")
-                    .request()
-                    .header(HttpHeaders.AUTHORIZATION, "")
-                    .header(WORKSPACE_HEADER, TEST_WORKSPACE)
-                    .accept(MediaType.APPLICATION_JSON_TYPE)
-                    .post(Entity.json(DatasetIdentifier.builder().datasetName(name).build()))) {
-
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                assertThat(actualResponse.readEntity(Dataset.class))
-                        .usingRecursiveComparison()
-                        .ignoringFields(DATASET_IGNORED_FIELDS)
-                        .isEqualTo(publicDataset);
-            }
-        }
-
-        @Test
-        @DisplayName("Get dataset by name: when public access names a project whose dataset is private, then return not found")
-        void getDatasetByName__whenPublicAccessAndNamedProjectDatasetIsPrivate__thenReturnNotFound() {
-            String name = "dataset-" + UUID.randomUUID();
-            String privateProjectName = "project-" + UUID.randomUUID();
-            var privateProjectId = projectResourceClient.createProject(privateProjectName, okApikey, TEST_WORKSPACE);
-            var publicProjectId = projectResourceClient.createProject("project-" + UUID.randomUUID(), okApikey,
-                    TEST_WORKSPACE);
-            createAndAssert(buildDataset().toBuilder().id(null).name(name).projectId(privateProjectId)
-                    .visibility(PRIVATE).build());
-            createAndAssert(buildDataset().toBuilder().id(null).name(name).projectId(publicProjectId)
-                    .visibility(PUBLIC).build());
-
-            mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
-
-            try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
-                    .path("retrieve")
-                    .request()
-                    .header(HttpHeaders.AUTHORIZATION, "")
-                    .header(WORKSPACE_HEADER, TEST_WORKSPACE)
-                    .accept(MediaType.APPLICATION_JSON_TYPE)
-                    .post(Entity.json(DatasetIdentifier.builder().datasetName(name).projectName(privateProjectName)
-                            .build()))) {
-
-                DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_NOT_FOUND,
-                        new ErrorMessage(List.of("Dataset not found")));
-            }
-        }
-
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset by name: when api key is present, then return proper response")
         void getDatasetByName__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility,
-                int expectedCode) {
+                boolean shouldSucceed, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var dataset = buildDataset().toBuilder()
                     .id(null)
@@ -809,7 +725,6 @@ class DatasetsResourceTest {
             var id = createAndAssert(dataset);
 
             mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
 
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
                     .path("retrieve")
@@ -819,27 +734,27 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_JSON_TYPE)
                     .post(Entity.json(DatasetIdentifier.builder().datasetName(dataset.name()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(Dataset.class);
                     assertThat(actualEntity.id()).isEqualTo(id);
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentials")
         @DisplayName("Get datasets: when api key is present, then return proper response")
-        void getDatasets__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility) {
+        void getDatasets__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, boolean shouldSucceed,
+                io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             List<Dataset> expected = prepareDatasetsListWithOnePublic();
 
@@ -851,13 +766,13 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                var actualEntity = actualResponse.readEntity(Dataset.DatasetPage.class);
-                if (visibility == PRIVATE) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    var actualEntity = actualResponse.readEntity(Dataset.DatasetPage.class);
                     assertThat(actualEntity.content()).hasSize(expected.size());
                 } else {
-                    assertThat(actualEntity.content()).hasSize(1);
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
         }
@@ -975,11 +890,11 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset items by dataset id: when api key is present, then return proper response")
         void getDatasetItemsByDatasetId__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
                 Visibility visibility,
-                int expectedCode) {
+                boolean shouldSucceed, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
 
             var datasetId = createAndAssert(buildDataset().toBuilder()
                     .id(null)
@@ -1001,7 +916,6 @@ class DatasetsResourceTest {
             putAndAssert(batch, TEST_WORKSPACE, API_KEY);
 
             mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
 
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
                     .path(datasetId.toString())
@@ -1012,22 +926,22 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, TEST_WORKSPACE)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(DatasetItemPage.class);
                     assertThat(actualEntity.content().size()).isEqualTo(items.size());
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Stream dataset items: when api key is present, then return proper response")
         void streamDatasetItems__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey, Visibility visibility,
-                int expectedCode) {
+                boolean shouldSucceed, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String name = UUID.randomUUID().toString();
 
             var datasetId = createAndAssert(buildDataset().toBuilder()
@@ -1051,7 +965,6 @@ class DatasetsResourceTest {
             putAndAssert(batch, TEST_WORKSPACE, API_KEY);
 
             mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
 
             var request = DatasetItemStreamRequest.builder().datasetName(name).build();
 
@@ -1064,14 +977,13 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_OCTET_STREAM)
                     .post(Entity.json(request))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                if (expectedCode == 200) {
-                    assertThat(actualResponse.hasEntity()).isTrue();
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     List<DatasetItem> actualItems = getStreamedItems(actualResponse);
                     assertThat(actualItems.size()).isEqualTo(items.size());
-
                 } else {
-                    assertThat(actualResponse.hasEntity()).isFalse();
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
         }
@@ -1125,11 +1037,11 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset item by id: when api key is present, then return proper response")
         void getDatasetItemById__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
                 Visibility visibility,
-                int expectedCode) {
+                boolean shouldSucceed, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String name = UUID.randomUUID().toString();
 
             var datasetId = createAndAssert(buildDataset().toBuilder()
@@ -1149,7 +1061,6 @@ class DatasetsResourceTest {
             putAndAssert(batch, TEST_WORKSPACE, API_KEY);
 
             mockTargetWorkspace(okApikey, TEST_WORKSPACE, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(TEST_WORKSPACE, WORKSPACE_ID);
 
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
                     .path("items")
@@ -1160,13 +1071,13 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, TEST_WORKSPACE)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(DatasetItem.class);
                     assertThat(actualEntity.id()).isEqualTo(item.id());
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            errorMessage);
                 }
             }
 
@@ -1206,18 +1117,11 @@ class DatasetsResourceTest {
                     arguments(fakeSessionToken, false, UUID.randomUUID().toString()));
         }
 
-        Stream<Arguments> publicCredentials() {
-            return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID()),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString()));
-        }
-
-        Stream<Arguments> getDatasetPublicCredentials() {
-            return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
+        // A PUBLIC dataset must be rejected exactly like a PRIVATE one when the caller is not authorized to read it.
+        Stream<Arguments> visibilityCredentials() {
+            return Stream.of(PRIVATE, PUBLIC).flatMap(visibility -> Stream.of(
+                    arguments(sessionToken, visibility, true, "OK_" + UUID.randomUUID()),
+                    arguments(fakeSessionToken, visibility, false, UUID.randomUUID().toString())));
         }
 
         @ParameterizedTest
@@ -1252,18 +1156,16 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset by id: when session token is present, then return proper response")
         void getDatasetById__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean shouldSucceed, String workspaceName) {
 
             Dataset dataset = buildDataset().toBuilder()
                     .id(null)
                     .visibility(visibility)
                     .build();
-
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             var id = createAndAssert(dataset);
 
@@ -1275,23 +1177,23 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(Dataset.class);
                     assertThat(actualEntity.id()).isEqualTo(id);
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset by name: when session token is present, then return proper response")
         void getDatasetByName__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean shouldSucceed, String workspaceName) {
 
             var dataset = buildDataset().toBuilder()
                     .id(null)
@@ -1301,7 +1203,6 @@ class DatasetsResourceTest {
             var id = createAndAssert(dataset);
 
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
                     .path("retrieve")
@@ -1311,29 +1212,27 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_JSON_TYPE)
                     .post(Entity.json(DatasetIdentifier.builder().datasetName(dataset.name()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(Dataset.class);
                     assertThat(actualEntity.id()).isEqualTo(id);
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentials")
         @DisplayName("Get datasets: when session token is present, then return proper response")
         void getDatasets__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
-                Visibility visibility, String workspaceName) {
+                boolean shouldSucceed, String workspaceName) {
 
             String workspaceId = UUID.randomUUID().toString();
             String apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
 
             List<Dataset> expected = prepareDatasetsListWithOnePublic();
@@ -1346,13 +1245,13 @@ class DatasetsResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                var actualEntity = actualResponse.readEntity(Dataset.DatasetPage.class);
-                if (visibility == PRIVATE) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
+                    var actualEntity = actualResponse.readEntity(Dataset.DatasetPage.class);
                     assertThat(actualEntity.content()).hasSize(expected.size());
                 } else {
-                    assertThat(actualEntity.content()).hasSize(1);
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -1465,12 +1364,11 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset items by dataset id: when session token is present, then return proper response")
         void getDatasetItemsByDatasetId__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
+                boolean shouldSucceed, String workspaceName) {
 
             var datasetId = createAndAssert(buildDataset().toBuilder()
                     .id(null)
@@ -1500,24 +1398,23 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_JSON_TYPE)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(DatasetItemPage.class);
                     assertThat(actualEntity.content().size()).isEqualTo(items.size());
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Stream dataset items: when session token is present, then return proper response")
         void getDatasetItemsStream__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                boolean shouldSucceed, String workspaceName) {
             String name = UUID.randomUUID().toString();
 
             var datasetId = createAndAssert(buildDataset().toBuilder()
@@ -1536,7 +1433,6 @@ class DatasetsResourceTest {
             putAndAssert(batch, TEST_WORKSPACE, API_KEY);
 
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             var request = DatasetItemStreamRequest.builder().datasetName(name).build();
 
@@ -1549,15 +1445,13 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_OCTET_STREAM)
                     .post(Entity.json(request))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
-
-                if (expectedCode == 200) {
-                    assertThat(actualResponse.hasEntity()).isTrue();
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     List<DatasetItem> actualItems = getStreamedItems(actualResponse);
                     assertThat(actualItems.size()).isEqualTo(items.size());
-
                 } else {
-                    assertThat(actualResponse.hasEntity()).isFalse();
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -1611,13 +1505,11 @@ class DatasetsResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("getDatasetPublicCredentials")
+        @MethodSource("visibilityCredentials")
         @DisplayName("Get dataset item by id: when session token is present, then return proper response")
         void getDatasetItemById__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
-
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
+                boolean shouldSucceed, String workspaceName) {
 
             String name = UUID.randomUUID().toString();
 
@@ -1646,13 +1538,13 @@ class DatasetsResourceTest {
                     .accept(MediaType.APPLICATION_JSON_TYPE)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                assertThat(actualResponse.hasEntity()).isTrue();
-                if (expectedCode == 200) {
+                if (shouldSucceed) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(200);
                     var actualEntity = actualResponse.readEntity(DatasetItem.class);
                     assertThat(actualEntity.id()).isEqualTo(item.id());
                 } else {
-                    assertThat(actualResponse.readEntity(ErrorMessage.class).errors()).contains("Dataset not found");
+                    DatasetResourceClient.assertErrorResponse(actualResponse, HttpStatus.SC_UNAUTHORIZED,
+                            UNAUTHORIZED_RESPONSE);
                 }
             }
 
@@ -5993,6 +5885,75 @@ class DatasetsResourceTest {
                                 filter.field().getQueryParamField(),
                                 filter.field().getType()));
             }
+        }
+
+        private enum SpecialCharDeleteField {
+            DATA,
+            TAGS
+        }
+
+        @ParameterizedTest
+        @MethodSource("specialCharacterDeleteFilterCases")
+        @DisplayName("Success: delete by filter does not URL-decode filter values")
+        void deleteDatasetItems__whenFilterValueHasSpecialCharacters__thenDeletesOnlyTarget(
+                SpecialCharDeleteField field, String targetValue, String decoyValue) {
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
+            var targetItem = buildItemForSpecialCharFilter(field, key, targetValue);
+            var decoyItem = buildItemForSpecialCharFilter(field, key, decoyValue);
+
+            var batch = DatasetResourceClient.buildDatasetItemBatch(factory).toBuilder()
+                    .items(List.of(targetItem, decoyItem))
+                    .datasetId(null)
+                    .build();
+            putAndAssert(batch, TEST_WORKSPACE, API_KEY);
+
+            var storedDecoy = datasetResourceClient.getDatasetItem(decoyItem.id(), API_KEY, TEST_WORKSPACE);
+            var datasetId = storedDecoy.datasetId();
+
+            var filter = switch (field) {
+                case DATA -> new DatasetItemFilter(DatasetItemField.DATA, Operator.EQUAL, key, targetValue);
+                case TAGS -> new DatasetItemFilter(DatasetItemField.TAGS, Operator.CONTAINS, null, targetValue);
+            };
+
+            var deleteRequest = DatasetItemsDelete.builder()
+                    .datasetId(datasetId)
+                    .filters(List.of(filter))
+                    .build();
+
+            try (var actualResponse = client.target(BASE_RESOURCE_URI.formatted(baseURI))
+                    .path("items")
+                    .path("delete")
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, API_KEY)
+                    .header(WORKSPACE_HEADER, TEST_WORKSPACE)
+                    .post(Entity.json(deleteRequest))) {
+
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NO_CONTENT);
+            }
+
+            var remaining = datasetResourceClient.getDatasetItems(datasetId, Map.of("size", 100), API_KEY,
+                    TEST_WORKSPACE);
+            assertDatasetItemsInAnyOrder(remaining.content(), storedDecoy);
+        }
+
+        private DatasetItem buildItemForSpecialCharFilter(SpecialCharDeleteField field, String key, String value) {
+            var builder = DatasetResourceClient.buildDatasetItem(factory).toBuilder();
+            return switch (field) {
+                case DATA -> builder.data(Map.of(key, TextNode.valueOf(value))).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterDeleteFilterCases() {
+            return Stream.of(SpecialCharDeleteField.values())
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), unrelatedDecoy));
+                    });
         }
 
         @Test
@@ -10946,10 +10907,6 @@ class DatasetsResourceTest {
                 .createdAt(null)
                 .lastUpdatedAt(null)
                 .build();
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     private List<Dataset> prepareDatasetsListWithOnePublic() {
