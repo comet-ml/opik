@@ -136,6 +136,10 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
             should_unregister_message = False
 
         try:
+            if isinstance(message, messages.AnonymizableMessage):
+                # before the message is stored for replay, which keeps it on disk
+                encoder_helpers.anonymize_message_in_place(message)
+
             if should_register_message:
                 # handle replayable messages
                 if self._replay_manager.has_server_connection:
@@ -280,11 +284,18 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
                 "Failed to process message: '%s' due to connection error. Will be retried later when connection is restored.",
                 message_type.__name__,
             )
-            # mark a message as failed with replay manager due to a connection error
-            self._replay_manager.message_sent_failed(
-                message.message_id,  # type: ignore
-                failure_reason=str(ex),
-            )
+            if should_register_message and message.message_id is None:
+                # failed before it was registered, e.g. in an anonymizer that calls
+                # a service: keep it for replay, where it is anonymized again
+                self._replay_manager.register_message(
+                    message, status=db_manager.MessageStatus.failed
+                )
+            else:
+                # mark a message as failed with replay manager due to a connection error
+                self._replay_manager.message_sent_failed(
+                    message.message_id,  # type: ignore
+                    failure_reason=str(ex),
+                )
         except Exception as exception:
             error_tracking_extra = _generate_error_tracking_extra(exception, message)
             LOGGER.error(
@@ -331,6 +342,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -355,6 +367,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_create_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_create_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 
@@ -380,6 +393,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_span_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_span_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="span",
         )
 
@@ -406,6 +420,7 @@ class OpikMessageProcessor(message_processors.BaseMessageProcessor):
         cleaned_update_trace_kwargs = encoder_helpers.encode_and_anonymize(
             cleaned_update_trace_kwargs,
             fields_to_anonymize=message.fields_to_anonymize(),
+            encoded_fields=message.encoded_fields(),
             object_type="trace",
         )
 
