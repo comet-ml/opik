@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Mapping
 from typing import Any, Dict, Optional, Union
 import logging
 
@@ -201,17 +202,28 @@ def _parse_response_span_content(span_data: tracing.ResponseSpanData) -> ParsedS
 def parse_span_error(
     error: Optional[tracing.SpanError],
 ) -> Optional[ErrorInfoDict]:
-    if error is None:
+    if not isinstance(error, Mapping):
         return None
 
     raw_message = error.get("message")
     message = raw_message.strip() if isinstance(raw_message, str) else ""
 
+    data = error.get("data")
+    raw_detail = data.get("error") if isinstance(data, Mapping) else None
+    detail = raw_detail.strip() if isinstance(raw_detail, str) else ""
+
+    if message and detail and detail != message:
+        full_message = f"{message}: {detail}"
+    else:
+        full_message = message or detail
+
+    # SpanError carries no stack trace, while Opik's ErrorInfo requires a
+    # non-blank traceback (@NotBlank / minLength: 1).
     error_info: ErrorInfoDict = {
         "exception_type": "SpanError",
-        "traceback": message or "SpanError",
+        "traceback": full_message or "SpanError",
     }
-    if message:
-        error_info["message"] = message
+    if full_message:
+        error_info["message"] = full_message
 
     return error_info

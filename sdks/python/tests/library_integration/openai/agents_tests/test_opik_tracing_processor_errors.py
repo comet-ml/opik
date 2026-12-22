@@ -27,8 +27,9 @@ def fresh_default_openai_client():
     yield
 
 
-def test_parse_span_error__none_returns_none():
-    assert span_data_parsers.parse_span_error(None) is None
+@pytest.mark.parametrize("error", [None, "not-a-mapping", 123, ["list"]])
+def test_parse_span_error__none_or_non_mapping_returns_none(error):
+    assert span_data_parsers.parse_span_error(error) is None  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -43,6 +44,36 @@ def test_parse_span_error__none_returns_none():
             },
         ),
         (
+            {
+                "message": "Error getting response",
+                "data": {"error": "Rate limit exceeded"},
+            },
+            {
+                "exception_type": "SpanError",
+                "message": "Error getting response: Rate limit exceeded",
+                "traceback": "Error getting response: Rate limit exceeded",
+            },
+        ),
+        (
+            {
+                "message": "Error getting response",
+                "data": {"error": "Error getting response"},
+            },
+            {
+                "exception_type": "SpanError",
+                "message": "Error getting response",
+                "traceback": "Error getting response",
+            },
+        ),
+        (
+            {"message": "", "data": {"error": "Upstream timeout"}},
+            {
+                "exception_type": "SpanError",
+                "message": "Upstream timeout",
+                "traceback": "Upstream timeout",
+            },
+        ),
+        (
             {"message": "  Handoff invocation failed  ", "data": {}},
             {
                 "exception_type": "SpanError",
@@ -53,7 +84,11 @@ def test_parse_span_error__none_returns_none():
         (
             {
                 "message": "Error running tool (non-fatal)",
-                "data": {"secret_token": "sk-do-not-leak", "tool_name": "broken"},
+                "data": {
+                    "secret_token": "sk-do-not-leak",
+                    "tool_name": "broken",
+                    "error": {"nested": "non-string-ignored"},
+                },
             },
             {
                 "exception_type": "SpanError",
@@ -62,7 +97,7 @@ def test_parse_span_error__none_returns_none():
             },
         ),
         (
-            {"message": "", "data": {"error": "ignored"}},
+            {"message": "", "data": {"error": "   "}},
             {
                 "exception_type": "SpanError",
                 "traceback": "SpanError",
@@ -84,7 +119,7 @@ def test_parse_span_error__none_returns_none():
         ),
     ],
 )
-def test_parse_span_error__maps_to_non_blank_error_info_without_leaking_data(
+def test_parse_span_error__maps_to_non_blank_error_info_without_leaking_extra_data(
     error, expected
 ):
     result = span_data_parsers.parse_span_error(error)
@@ -123,6 +158,10 @@ def test_opik_tracing_processor__failing_function_tool__logs_error_on_tool_span_
 
     assert result.final_output == "Recovered after tool failure."
 
+    expected_tool_error = (
+        "Error running tool (non-fatal): "
+        "Tool execution failed. Error details are redacted."
+    )
     EXPECTED_TRACE_TREE = TraceModel(
         id=ANY_BUT_NONE,
         start_time=ANY_BUT_NONE,
@@ -194,8 +233,8 @@ def test_opik_tracing_processor__failing_function_tool__logs_error_on_tool_span_
                                         last_updated_at=ANY_BUT_NONE,
                                         error_info={
                                             "exception_type": "SpanError",
-                                            "message": "Error running tool (non-fatal)",
-                                            "traceback": "Error running tool (non-fatal)",
+                                            "message": expected_tool_error,
+                                            "traceback": expected_tool_error,
                                         },
                                         metadata=ANY_DICT,
                                     ),
@@ -247,7 +286,12 @@ def test_opik_tracing_processor__response_handoff_and_turn_span_errors__propagat
         with tracing.turn_span(turn=1, agent_name="AgentA") as turn_sp:
             turn_sp.set_error({"message": "Invalid tool call", "data": {}})
         with tracing.response_span() as resp_sp:
-            resp_sp.set_error({"message": "Error getting response", "data": None})
+            resp_sp.set_error(
+                {
+                    "message": "Error getting response",
+                    "data": {"error": "Rate limit exceeded"},
+                }
+            )
         with tracing.handoff_span(from_agent="A", to_agent="B") as handoff_sp:
             handoff_sp.set_error({"message": "Handoff invocation failed", "data": {}})
         with tracing.function_span("healthy_tool", input="{}"):
@@ -293,8 +337,8 @@ def test_opik_tracing_processor__response_handoff_and_turn_span_errors__propagat
                 last_updated_at=ANY_BUT_NONE,
                 error_info={
                     "exception_type": "SpanError",
-                    "message": "Error getting response",
-                    "traceback": "Error getting response",
+                    "message": "Error getting response: Rate limit exceeded",
+                    "traceback": "Error getting response: Rate limit exceeded",
                 },
             ),
             SpanModel(
