@@ -309,7 +309,7 @@ def test_cohere_chat_stream__never_read_then_dropped__span_still_ends(
         return_value=httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            content=_sse(*_stream_events()),
+            content=_sse(*_stream_events("Blue.")),
         )
     )
     client = track_cohere(cohere.ClientV2(api_key="fake-api-key"))
@@ -341,7 +341,7 @@ def test_cohere_chat_stream__break_after_first_text__span_keeps_what_was_read(
         return_value=httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            content=_sse(*_stream_events()),
+            content=_sse(*_stream_events("Blue.")),
         )
     )
     client = track_cohere(cohere.ClientV2(api_key="fake-api-key"))
