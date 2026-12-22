@@ -207,6 +207,36 @@ class TestExportExperimentByIdPropagatesErrors:
         assert had_errors is True, "a failed experiment must set had_errors=True"
 
 
+class TestExportExperimentRejectsInvalidFilter:
+    @pytest.mark.parametrize(
+        "entry_point", ["export_experiment_by_name", "export_experiment_by_name_or_id"]
+    )
+    def test_export_experiment__invalid_filter__exits_before_fetching(
+        self, tmp_path, entry_point
+    ):
+        """matches_trace_filter keeps every trace when the filter does not parse,
+        so an invalid filter must stop the export instead of exporting all traces."""
+        from opik.cli.exports import experiment
+
+        with patch(f"{_EXPERIMENT_MODULE}.opik.Opik") as opik_client:
+            with pytest.raises(SystemExit) as exit_info:
+                getattr(experiment, entry_point)(
+                    "exp",
+                    workspace="ws",
+                    project_name="proj",
+                    output_path=str(tmp_path),
+                    dataset=None,
+                    max_traces=None,
+                    force=True,
+                    debug=False,
+                    format="json",
+                    filter_string="name = unquoted",
+                )
+
+        assert exit_info.value.code == 1
+        opik_client.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # HIGH-3: _fetch_experiments_page_raw retries 429 instead of returning [], 0
 # ---------------------------------------------------------------------------
