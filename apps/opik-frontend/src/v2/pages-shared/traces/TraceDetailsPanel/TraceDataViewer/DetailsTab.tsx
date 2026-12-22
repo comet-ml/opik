@@ -64,6 +64,7 @@ const DetailsTab: React.FunctionComponent<DetailsTabProps> = ({
         {hasMetadata && (
           <CodeBlock
             title="Metadata"
+            preserveKey="syntax-highlighter-trace-sidebar-metadata"
             withSearch
             withHideNulls
             data={data.metadata}

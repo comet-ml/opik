@@ -4,7 +4,6 @@ import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
 
 type CodeBlockHideNullsProps = {
   hidden: boolean;
-  /** How many null keys are hidden right now: 0 while they are shown. */
   hiddenCount: number;
   isSearching: boolean;
   onChange: (hidden: boolean) => void;
