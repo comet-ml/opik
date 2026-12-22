@@ -21,7 +21,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -111,18 +110,12 @@ class PriceLookupMetricsTest {
     }
 
     @Test
-    void publishGaugesReportsTheBuiltInRowsAndTheToggle() {
-        var enabled = new AtomicBoolean(false);
-        PriceLookupMetrics.publishGauges(meter, enabled::get);
+    void publishGaugesReportsTheBuiltInRows() {
+        PriceLookupMetrics.publishGauges(meter);
 
         assertThat(gauge("opik.cost.model_prices.built_in.rows"))
                 .isEqualTo(ModelPriceTable.builtInPrices().size())
                 .isPositive();
-        assertThat(gauge("opik.cost.model_prices.enabled")).isZero();
-
-        enabled.set(true);
-
-        assertThat(gauge("opik.cost.model_prices.enabled")).isEqualTo(1);
     }
 
     @Test

@@ -1,24 +1,19 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/ui/tooltip";
 import { ORGANIZATION_ROLE_TYPE } from "@/plugins/comet/types";
 import OpikCostCenterLink from "@/plugins/comet/OpikCostCenterLink";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
 import { CostBreakdownTarget } from "./types";
 
-const { isEnabled, plugin, organization, navigate } = vi.hoisted(() => ({
-  isEnabled: vi.fn(),
+const { plugin, organization, navigate } = vi.hoisted(() => ({
   plugin: {
     CollaboratorsTab: null as unknown,
     OpikCostCenterLink: null as unknown,
   },
   organization: { role: "" },
   navigate: vi.fn(),
-}));
-
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
 }));
 
 vi.mock("@/store/PluginsStore", () => ({
@@ -119,12 +114,7 @@ const hoverCost = () =>
   fireEvent.pointerEnter(screen.getByText("$0.42"), { pointerType: "mouse" });
 
 describe("CostBreakdownContent Cost center footer", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   beforeEach(() => {
-    isEnabled.mockReturnValue(true);
     plugin.CollaboratorsTab = null;
     plugin.OpikCostCenterLink = null;
     organization.role = ORGANIZATION_ROLE_TYPE.admin;
@@ -202,20 +192,5 @@ describe("CostBreakdownContent Cost center footer", () => {
 
     expect(await screen.findByText(ADMIN_TEXT)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
-  });
-
-  it("shows no link when model prices are off and the breakdown never opens", () => {
-    vi.useFakeTimers();
-    isEnabled.mockReturnValue(false);
-    renderCost();
-
-    hoverCost();
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
-
-    expect(screen.queryByText("span breakdown")).toBeNull();
-    expect(screen.queryByTestId("link")).toBeNull();
-    expect(screen.queryByText(ADMIN_TEXT)).toBeNull();
   });
 });

@@ -197,13 +197,6 @@ export const isFreeCache = (row: RowPrices, field: PriceField) =>
   ["", "0"].includes(canonicalPrice(row[field])) &&
   isFreeInput(row.input_price);
 
-// A fixed row needs a token price or a custom rate, so one that shows neither has rates the list leaves out while
-// custom rates are off, and pricing skips it until they're back on.
-export const isSetAside = (row: ModelPriceRow) =>
-  row.kind === "fixed" &&
-  !row.custom_rates?.length &&
-  PRICE_FIELDS.every((field) => !canonicalPrice(row[field]));
-
 export const inheritedPrice = (
   builtIn: BuiltInPrice | undefined,
   row: RowPrices,
@@ -212,13 +205,3 @@ export const inheritedPrice = (
   const price = builtIn?.[field];
   return price && isFreeCache(row, field) ? "0" : price;
 };
-
-// With custom rates off the server leaves them out, so a fixed row with no token price is one its rates alone price:
-// saving or deleting it as shown would drop rates it still has.
-export const isSetAsideRow = (
-  row: ModelPriceRow | undefined,
-  customRatesEnabled: boolean | undefined,
-) =>
-  !customRatesEnabled &&
-  row?.kind === "fixed" &&
-  PRICE_FIELDS.every((field) => !canonicalPrice(row[field]));

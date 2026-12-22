@@ -64,15 +64,6 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean costIntelligenceEnabled;
     @JsonProperty
-    @NotNull boolean modelPricesEnabled;
-    // Needs modelPricesEnabled.
-    @JsonProperty
-    @NotNull boolean customRatesEnabled;
-    // Comma-separated organization ids custom rates are limited to; blank means every organization. Not sent to the
-    // frontend, which reads whether its own organization has custom rates from the model prices list.
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-    String customRatesOrganizations;
-    @JsonProperty
     @NotNull boolean datasetVersioningEnabled;
     @JsonProperty
     @NotNull boolean datasetExportEnabled;

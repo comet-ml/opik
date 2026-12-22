@@ -73,7 +73,6 @@ const list = (overrides: Partial<ModelPriceList> = {}): ModelPriceList => ({
   rows: [ROW],
   fields: [WEB_SEARCH],
   built_in_fields: [AUDIO],
-  custom_rates_enabled: true,
   ...overrides,
 });
 

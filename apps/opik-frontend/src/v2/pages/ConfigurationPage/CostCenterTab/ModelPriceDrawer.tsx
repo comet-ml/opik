@@ -68,11 +68,9 @@ import {
   knownFieldOf,
   followInheritedCache,
   identityOf,
-  isSetAsideRow,
   inheritedPrice,
   isInformational,
   isSameSavedRow,
-  isSetAside,
   matchingNames,
   newFieldOf,
   overrideFields,
@@ -227,7 +225,7 @@ const typeOf = (
 ): CatalogType => {
   if (loadedRow?.kind === "alias") return "alias";
   if (!builtIn) return "custom";
-  return loadedRow && !isSetAside(loadedRow) ? "override" : "default";
+  return loadedRow ? "override" : "default";
 };
 
 const RATE_PROBLEM_INDEX = /^custom_rates\[(\d+)\]/;
@@ -339,7 +337,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     openedFieldEditors.current.add(opened);
     setFieldEditorId(id);
   };
-  const customRatesEnabled = Boolean(list.custom_rates_enabled);
   const fields = useMemo(() => fieldsOf(list), [list]);
   const ownFieldCount = list.fields?.length ?? 0;
   const [fieldEdits, setFieldEdits] = useState<Record<string, FieldEdit>>({});
@@ -624,9 +621,8 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       kind: rowKind,
       note: note.trim() || undefined,
     };
-    // Sent whole, even empty, which clears the saved rates. With custom rates off the backend refuses any, so
-    // none are sent and it keeps what is saved.
-    if (customRatesEnabled && rowKind === "fixed") {
+    // Sent whole, even empty, which clears the saved rates.
+    if (rowKind === "fixed") {
       base.custom_rates = sentRates.map((sent) => ({
         field_key: sent.key,
         rate: sent.rate.trim(),
@@ -866,16 +862,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     return groups;
   };
 
-  const addLine = () => {
-    if (!freeFields.length) return;
-    resetFeedback();
-    nextId.current += 1;
-    setLines((current) => [
-      ...current,
-      { id: nextId.current, field: freeFields[0], value: "", locked: false },
-    ]);
-  };
-
   const removeLine = (id: number) => {
     resetFeedback();
     setLines((current) =>
@@ -913,18 +899,11 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
       (line) =>
         line.field === warning.field && kept[line.id]?.warning === line.value,
     );
-  const isSetAside = isSetAsideRow(loaded.row, list.custom_rates_enabled);
-  // A row sent without custom_rates keeps its saved ones, so a set-aside row can be saved once it has a token price;
-  // without one it would go out with no price at all.
-  const isSetAsideUnpriced =
-    isSetAside &&
-    PRICE_FIELDS.every((field) => !canonicalPrice(buildRow()[field]));
   const isUnchanged =
     !isNew &&
-    (isSetAsideUnpriced ||
-      (!hasOwnFieldEdit &&
-        ((Boolean(pricedBy) && !isDirty) ||
-          isSameSavedRow(rowToSaveOf(false), loaded.row))));
+    !hasOwnFieldEdit &&
+    ((Boolean(pricedBy) && !isDirty) ||
+      isSameSavedRow(rowToSaveOf(false), loaded.row));
 
   // The backend and validateRates number rates in the order they're sent, a stable sort by usage key. A problem is
   // matched to the line at its place in that order, not by key, as new lines with no field picked share the key "".
@@ -1089,15 +1068,14 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
     if (field === "model" || field === "provider") return isNew;
     if (field.startsWith("alias_of")) return kind === "alias";
     if (field === "custom_rates" || field.startsWith("custom_rates[")) {
-      return customRatesEnabled && showsPrices;
+      return showsPrices;
     }
     if (field.startsWith("fields[")) {
-      return customRatesEnabled && showsPrices && Boolean(newFieldAt(field));
+      return showsPrices && Boolean(newFieldAt(field));
     }
     return isPriceShownByItsField(field);
   };
   const isRateWarning = (warning: ModelPriceProblem) =>
-    customRatesEnabled &&
     showsPrices &&
     Boolean(
       warning.field === "custom_rates" ||
@@ -1124,14 +1102,12 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
 
   const title = entry ? entry.model : "New model";
   const pinLabel = isPinned ? "Unpin" : "Pin to the top";
-  const hasRates = customRatesEnabled && showsPrices;
   const linePrices = Object.fromEntries(
     lines.map((line) => [line.field, line.value]),
   );
   const chargedPrices = chargedPriceFieldsOf(linePrices, builtIn, loaded.row);
-  const showsAddPrice = canEdit && (freeFields.length > 0 || hasRates);
   const isAtRateLimit =
-    hasRates && !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
+    !freeFields.length && rateLines.length >= MAX_RATES_PER_ROW;
   const lastUpdated =
     loaded.row?.last_updated_at ??
     loaded.row?.created_at ??
@@ -1597,55 +1573,53 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 {problem.message}
               </p>
             ))}
-            {hasRates &&
-              rateLines.map((line) => {
-                const { field, isNew: isNewField } = resolveRate(line);
-                return (
-                  <RatePriceLine
-                    key={line.id}
-                    line={line}
-                    field={field}
-                    isNewField={isNewField}
-                    groups={line.isTyped ? rateGroupsOf(line) : []}
-                    readOnly={readOnly}
-                    problems={rateProblemsOf(line)}
-                    warnings={rateWarningsOf(line).map((warning) =>
-                      describeFarFromSavedRate(warning, fields),
-                    )}
-                    autoFocus={line.id === autoFocusId}
-                    focusRate={line.id === focusRateId}
-                    onKeyChange={(fieldKey) =>
-                      changeRate(line.id, { fieldKey, pickedAsNew: false })
-                    }
-                    onPick={(option) => pickRate(line, option)}
-                    onCommit={() => commitRate(line)}
-                    onRateChange={(rate) => changeRate(line.id, { rate })}
-                    onRemove={() => removeRate(line.id)}
-                    fieldEditor={
-                      !readOnly && field && !field.built_in
-                        ? {
-                            usedBy: usedByOf(field.field_key, line),
-                            onDone: (edit) => editField(field.field_key, edit),
-                            autoOpen: line.id === fieldEditorId,
-                            onAutoOpened: () => setFieldEditorId(undefined),
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            {hasRates &&
-              problems
-                .filter(
-                  (problem) =>
-                    problem.field === "custom_rates" &&
-                    rateLineIdOf(problem) === undefined,
-                )
-                .map((problem, i) => (
-                  <p key={i} className="comet-body-xs text-destructive">
-                    {problem.message}
-                  </p>
-                ))}
+            {rateLines.map((line) => {
+              const { field, isNew: isNewField } = resolveRate(line);
+              return (
+                <RatePriceLine
+                  key={line.id}
+                  line={line}
+                  field={field}
+                  isNewField={isNewField}
+                  groups={line.isTyped ? rateGroupsOf(line) : []}
+                  readOnly={readOnly}
+                  problems={rateProblemsOf(line)}
+                  warnings={rateWarningsOf(line).map((warning) =>
+                    describeFarFromSavedRate(warning, fields),
+                  )}
+                  autoFocus={line.id === autoFocusId}
+                  focusRate={line.id === focusRateId}
+                  onKeyChange={(fieldKey) =>
+                    changeRate(line.id, { fieldKey, pickedAsNew: false })
+                  }
+                  onPick={(option) => pickRate(line, option)}
+                  onCommit={() => commitRate(line)}
+                  onRateChange={(rate) => changeRate(line.id, { rate })}
+                  onRemove={() => removeRate(line.id)}
+                  fieldEditor={
+                    !readOnly && field && !field.built_in
+                      ? {
+                          usedBy: usedByOf(field.field_key, line),
+                          onDone: (edit) => editField(field.field_key, edit),
+                          autoOpen: line.id === fieldEditorId,
+                          onAutoOpened: () => setFieldEditorId(undefined),
+                        }
+                      : undefined
+                  }
+                />
+              );
+            })}
+            {problems
+              .filter(
+                (problem) =>
+                  problem.field === "custom_rates" &&
+                  rateLineIdOf(problem) === undefined,
+              )
+              .map((problem, i) => (
+                <p key={i} className="comet-body-xs text-destructive">
+                  {problem.message}
+                </p>
+              ))}
             {ratesWarnings.map((warning, i) => (
               <p
                 key={i}
@@ -1655,7 +1629,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                 {describeFarFromSavedRate(warning, fields)}
               </p>
             ))}
-            {showsAddPrice && (
+            {canEdit && (
               <TooltipWrapper
                 content={
                   isAtRateLimit
@@ -1668,7 +1642,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
                     variant="outline"
                     size="sm"
                     disabled={isAtRateLimit}
-                    onClick={hasRates ? addRate : addLine}
+                    onClick={addRate}
                   >
                     <Plus className="mr-1.5 size-3.5" />
                     Add price
@@ -1710,7 +1684,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
           </div>
         )}
 
-        {hasRates && (
+        {showsPrices && (
           <UsageHint
             fields={ratedFields}
             provider={provider}
@@ -1758,16 +1732,6 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             </AlertDescription>
           </Alert>
         )}
-        {canEdit && isSetAside && (
-          <Alert variant="callout" size="sm">
-            <Info />
-            <AlertDescription size="sm">
-              {isSetAsideUnpriced
-                ? "Custom rates are off for your organization, and they're this model's only saved prices. Add a token price to save it. Its custom rates stay as they are."
-                : "Custom rates are off for your organization. Saving keeps this model's custom rates, and they bill again once custom rates are back on."}
-            </AlertDescription>
-          </Alert>
-        )}
       </div>
 
       <div className="flex items-center gap-2 border-t px-6 py-3">
@@ -1777,7 +1741,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving || isSetAside}
+                disabled={isSaving}
                 onClick={() => save(true)}
               >
                 <RotateCcw className="mr-1.5 size-3.5" />
@@ -1788,7 +1752,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={isSaving || isSetAside}
+                disabled={isSaving}
                 onClick={() => setIsRemoveOpen(true)}
               >
                 <Trash className="mr-1.5 size-3.5" />

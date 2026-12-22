@@ -82,7 +82,7 @@ class CustomModelPriceValidatorTest {
 
     private static Result validate(List<?> rows) {
         List<JsonNode> nodes = rows.stream().map(JsonUtils::valueToTree).toList();
-        return CustomModelPriceValidator.validate(nodes, null, true);
+        return CustomModelPriceValidator.validate(nodes, null);
     }
 
     private static CustomModelPrice fixed(String model, String provider, BigDecimal input, BigDecimal output) {

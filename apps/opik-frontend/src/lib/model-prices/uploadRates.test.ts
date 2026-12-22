@@ -1,9 +1,5 @@
 import { parsePriceUpload } from "./csvUpload";
-import {
-  SKIPPED_RATES_NOTE,
-  readUploadedRates,
-  readUploadedUnits,
-} from "./uploadRates";
+import { readUploadedRates, readUploadedUnits } from "./uploadRates";
 import type { ModelPriceFieldDef } from "./types";
 
 const WEB_SEARCH: ModelPriceFieldDef = {
@@ -375,17 +371,6 @@ describe("units in an upload", () => {
       { field_key: "crqa_clip", rate: "0.0083" },
     ]);
   });
-
-  it("leaves units out, with the rates, while custom rates are off", () => {
-    const upload = parsePriceUpload(
-      [UNITS_HEADER, "a,x,Custom,1,,crqa_clip=second"].join("\n"),
-    );
-
-    expect(upload.errors).toEqual([]);
-    expect(upload.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
-    ]);
-  });
 });
 
 describe("custom rates in an upload", () => {
@@ -617,37 +602,6 @@ describe("custom rates in an upload", () => {
     ).toEqual([
       "gpt-5: audio_input_tokens: At most 10 decimals.",
       "gpt-5: web_search_requests: At most 1,000,000.",
-    ]);
-  });
-
-  it("leaves rates out, as before, while custom rates are off", () => {
-    const json = parsePriceUpload(
-      JSON.stringify({
-        "gpt-5": {
-          input_cost_per_token: 0.000001,
-          custom_rates: { web_search_requests: 10 },
-        },
-      }),
-    );
-    expect(json.rows[0]).not.toHaveProperty("custom_rates");
-    expect(json.newFields).toEqual([]);
-    expect(json.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
-    ]);
-    expect(
-      parsePriceUpload(
-        JSON.stringify({
-          "gpt-5": { input_cost_per_token: 0.000001, custom_rates: {} },
-        }),
-      ).notes,
-    ).toEqual([]);
-
-    const csv = parsePriceUpload(
-      [CSV_HEADER, "a,x,Custom,1,web_search_requests=1/1000"].join("\n"),
-    );
-    expect(csv.rows[0]).not.toHaveProperty("custom_rates");
-    expect(csv.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
     ]);
   });
 });
@@ -934,22 +888,5 @@ describe("LiteLLM's own keys for non-token prices", () => {
       "free: no price fields found.",
       "tiny: input_characters is $0.00000000001 per 1M characters, as a LiteLLM file's rates are per one unit. At most 10 decimals.",
     ]);
-  });
-
-  it("leaves them out, like custom rates, while custom rates are off", () => {
-    const upload = parsePriceUpload(
-      JSON.stringify({
-        tts: {
-          input_cost_per_token: 0.000001,
-          input_cost_per_character: 0.000015,
-        },
-        video: { output_cost_per_second: 0.1 },
-      }),
-    );
-
-    expect(upload.rows.map((row) => row.model)).toEqual(["tts"]);
-    expect(upload.rows[0]).not.toHaveProperty("custom_rates");
-    expect(upload.errors).toEqual(["video: no price fields found."]);
-    expect(upload.notes).toEqual([SKIPPED_RATES_NOTE]);
   });
 });
