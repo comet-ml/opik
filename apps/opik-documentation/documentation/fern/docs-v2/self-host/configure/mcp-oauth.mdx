@@ -14,6 +14,11 @@ authorization server is **off by default** — until you turn it on, the endpoin
 has no sign-in routes, and agents must use the local server with an API key in
 their config instead.
 
+<Note>
+This page is for deployments that sign users in. Open-source Opik has no sign-in:
+to serve the MCP server there, see [MCP server](/self-host/configure/mcp-server).
+</Note>
+
 ## Turn it on
 
 Enable `mcpOAuth.enabled` in the Helm chart, together with these on the backend:

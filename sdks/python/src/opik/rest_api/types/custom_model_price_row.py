@@ -6,6 +6,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .custom_model_price_alias_of import CustomModelPriceAliasOf
+from .custom_model_price_rate import CustomModelPriceRate
 from .custom_model_price_row_kind import CustomModelPriceRowKind
 
 
@@ -44,6 +45,11 @@ class CustomModelPriceRow(UniversalBaseModel):
 
     alias_of: typing.Optional[CustomModelPriceAliasOf] = None
     note: typing.Optional[str] = None
+    custom_rates: typing.Optional[typing.List[CustomModelPriceRate]] = pydantic.Field(default=None)
+    """
+    Rates for priced fields; absent when custom rates are off. Left out of a replace, the saved rates stay
+    """
+
     created_at: typing.Optional[dt.datetime] = None
     created_by: typing.Optional[str] = None
     last_updated_at: typing.Optional[dt.datetime] = None

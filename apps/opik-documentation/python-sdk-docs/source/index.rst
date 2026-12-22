@@ -23,6 +23,12 @@ To get started with the package, you can install it using pip::
 
    pip install opik
 
+Tracing needs nothing more. The LLM-as-a-judge metrics, :func:`evaluate_prompt`, test suites with
+assertions and the simulated user call an LLM through LiteLLM, which ships as the optional
+``evaluation`` extra::
+
+   pip install "opik[evaluation]"
+
 To finish configuring the Opik Python SDK, we recommend running the `opik configure` command from the command line:
 
 .. code-block:: bash
@@ -103,7 +109,7 @@ Evaluations are run using the `evaluate` function, this function takes a dataset
    @track()
    def your_llm_application(input: str) -> str:
       response = openai_client.chat.completions.create(
-         model="gpt-3.5-turbo",
+         model="gpt-5.6-terra",
          messages=[{"role": "user", "content": input}],
       )
 

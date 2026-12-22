@@ -15,10 +15,10 @@ description: Start here to integrate Opik into your [PROVIDER_NAME]-based genai 
 
 ### Installation
 
-To start tracking your [PROVIDER_NAME] LLM calls, you can use our [LiteLLM integration](/integrations/litellm). You'll need to have both the `opik` and `litellm` packages installed. You can install them using pip:
+To start tracking your [PROVIDER_NAME] LLM calls, you can use our [LiteLLM integration](/integrations/litellm). You'll need to have both the `opik` and `litellm` packages installed. Opik's `evaluation` extra brings LiteLLM in at the versions Opik supports:
 
 ```bash
-pip install opik litellm
+pip install "opik[evaluation]"
 ```
 
 ### Configuring Opik

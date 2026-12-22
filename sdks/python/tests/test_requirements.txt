@@ -1,3 +1,9 @@
+# These are the test-only dependencies. LiteLLM is NOT one of them: it is a
+# runtime dependency of the SDK's `evaluation` extra, with pins and security
+# exclusions maintained in setup.py. Install the package itself with
+# `pip install -e ".[evaluation]"` alongside this file -- the LLM-judge,
+# simulated-user and `opik.integrations.litellm` tests import litellm directly
+# and fail to collect without it.
 numpy
 pytest
 pytest-asyncio

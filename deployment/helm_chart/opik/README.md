@@ -2,7 +2,7 @@
 
 A Helm chart for Comet Opik
 
-![Version: 2.4.19](https://img.shields.io/badge/Version-2.4.19-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.4.19](https://img.shields.io/badge/AppVersion-2.4.19-informational?style=flat-square)
+![Version: 2.5.11](https://img.shields.io/badge/Version-2.5.11-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.5.11](https://img.shields.io/badge/AppVersion-2.5.11-informational?style=flat-square)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/opik)](https://artifacthub.io/packages/search?repo=opik)
 
 # Run Comet Opik with Helm
@@ -82,6 +82,7 @@ Call opik api on http://localhost:5173/api
 |------------|------|---------|
 | https://comet-ml.github.io/comet-mysql-helm/ | mysql | 1.0.7 |
 | https://docs.altinity.com/clickhouse-operator/ | altinity-clickhouse-operator | 0.27.1 |
+| oci://ghcr.io/comet-ml/charts | opik-mcp | 3.0.16 |
 | oci://registry-1.docker.io/cloudpirates | minio | 0.10.0 |
 | oci://registry-1.docker.io/cloudpirates | redis | 0.23.0 |
 | oci://registry-1.docker.io/cloudpirates | zookeeper | 0.6.0 |
@@ -264,6 +265,7 @@ Call opik api on http://localhost:5173/api
 | component.backend.backendConfigMap.enabled | bool | `true` |  |
 | component.backend.enabled | bool | `true` |  |
 | component.backend.env.AI_LABELS_ENABLED | string | `"false"` |  |
+| component.backend.env.AI_LABELS_ENABLED_WORKSPACES | string | `""` |  |
 | component.backend.env.AI_LABELS_INFERENCE_URL | string | `""` |  |
 | component.backend.env.ANALYTICS_DB_DATABASE_NAME | string | `"opik"` |  |
 | component.backend.env.ANALYTICS_DB_HOST | string | `"clickhouse-opik-clickhouse"` |  |
@@ -411,6 +413,8 @@ Call opik api on http://localhost:5173/api
 | component.frontend.contentSecurityPolicy.worker-src[0] | string | `"'self'"` |  |
 | component.frontend.contentSecurityPolicy.worker-src[1] | string | `"blob:"` |  |
 | component.frontend.enabled | bool | `true` |  |
+| component.frontend.extraServerHeaders.Permissions-Policy | string | `"accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"` |  |
+| component.frontend.extraServerHeaders.Referrer-Policy | string | `"strict-origin-when-cross-origin"` |  |
 | component.frontend.extraServerHeaders.X-Content-Type-Options | string | `"nosniff"` |  |
 | component.frontend.extraServerHeaders.X-Frame-Options | string | `"DENY"` |  |
 | component.frontend.extraServerHeaders.X-XSS-Protection | string | `"0"` |  |
@@ -571,6 +575,7 @@ Call opik api on http://localhost:5173/api
 | mysql.primary.persistence.size | string | `"20Gi"` |  |
 | nameOverride | string | `"opik"` |  |
 | nodeSelector | object | `{}` |  |
+| opik-mcp | object | `{"enabled":false,"env":{"OPIK_MCP_ANALYTICS_ENABLED":"true","OPIK_MCP_ANALYTICS_SOURCE":"","OPIK_MCP_AUTH":"none","OPIK_MCP_DEPLOYMENT":"oss-hosted","OPIK_MCP_HTTP_PATH":"/api/v1/mcp","OPIK_MCP_PUBLIC_UI_URL":"","OPIK_MCP_SENTRY_ENABLED":"true","OPIK_URL":"http://opik-backend:8080"},"image":{"tag":"3.0.16"},"resources":{"limits":{"cpu":"1","memory":"512Mi"},"requests":{"cpu":"100m","memory":"256Mi"}},"startupProbe":{"httpGet":{"path":"/health"}}}` | MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run their own OAuth-protected server and keep this off. |
 | partitionMetrics.enabled | bool | `false` |  |
 | partitionMetrics.interval | string | `"5m"` |  |
 | partitionMetrics.lwdTables | string | `"traces,spans"` |  |

@@ -854,13 +854,15 @@ def test_bertscore_rejects_empty_candidate():
         metric.score(output="   ", reference="ref")
 
 
-def test_chrf_metric_uses_custom_fn():
+@pytest.mark.parametrize("word_order", [0, 2])
+def test_chrf_metric_uses_custom_fn(word_order):
+    # A custom chrf_fn takes priority over both backends, including chrF++.
     def chrf_fn(candidate, references):
         assert candidate == "hello world"
         assert references == ["hello world"]
         return 0.72
 
-    metric = ChrF(chrf_fn=chrf_fn, track=False)
+    metric = ChrF(chrf_fn=chrf_fn, word_order=word_order, track=False)
     result = metric.score(output="hello world", reference="hello world")
 
     assert result.value == pytest.approx(0.72)
@@ -930,6 +932,108 @@ def test_chrf_metric__non_positive_char_order__raises_value_error(char_order):
 
 
 @pytest.mark.parametrize(
+    "output,reference,word_order,ignore_whitespace,expected",
+    [
+        # word_order used to be stored and never read: ChrF(word_order=2)
+        # returned the plain chrF score, so the documented chrF++ setup
+        # silently scored as chrF (0.7425 for the Paris pair). The expected
+        # values are sacrebleu 2.6.0 chrF++ scores
+        # (CHRF(word_order=..., whitespace=not ignore_whitespace)
+        # .sentence_score(output, [reference]).score / 100), including pairs
+        # where sacrebleu's word tokenisation differs from splitting on every
+        # punctuation character (apostrophes, hyphens, repeated punctuation).
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            1,
+            True,
+            0.7589,
+        ),
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            2,
+            True,
+            0.7057,
+        ),
+        (
+            "Paris is the capital of France.",
+            "The capital of France is Paris.",
+            2,
+            False,
+            0.7174,
+        ),
+        (
+            "I don't know what's going on.",
+            "I don't know what is going on.",
+            2,
+            True,
+            0.7925,
+        ),
+        (
+            "well-known state-of-the-art model",
+            "well known state of the art model",
+            2,
+            True,
+            0.4919,
+        ),
+        (
+            "He said (quietly) hello!!",
+            "He said quietly: hello!",
+            2,
+            True,
+            0.5531,
+        ),
+        (
+            "The U.S. economy grew 3.5% in 2024.",
+            "The U.S. economy grew by 3.5% in 2024.",
+            2,
+            True,
+            0.8552,
+        ),
+        # One side has fewer words than word_order.
+        ("cat", "cat sat", 2, True, 0.4674),
+    ],
+)
+def test_chrf_metric__word_order__matches_sacrebleu_chrf_plus_plus(
+    output, reference, word_order, ignore_whitespace, expected
+):
+    result = ChrF(
+        word_order=word_order, ignore_whitespace=ignore_whitespace, track=False
+    ).score(output=output, reference=reference)
+
+    assert result.value == pytest.approx(expected, abs=1e-4)
+
+
+def test_chrf_metric__word_order_multiple_references__takes_best_match():
+    # Multiple references on the chrF++ path score against each reference and
+    # keep the best, matching sacrebleu (0.9123 for this pair of references).
+    result = ChrF(track=False, word_order=2).score(
+        output="The cat sat on the mat.",
+        reference=["A cat was sitting on a mat.", "The cat sat on the mat!"],
+    )
+
+    assert result.value == pytest.approx(0.9123, abs=1e-4)
+
+
+def test_chrf_metric__word_order_no_overlap__score_is_zero():
+    result = ChrF(track=False, word_order=2).score(output="aaa", reference="bbb")
+
+    assert result.value == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("word_order", ["2", 2.0, None, True])
+def test_chrf_metric__non_integer_word_order__raises_value_error(word_order):
+    with pytest.raises(ValueError, match="word_order must be an integer"):
+        ChrF(word_order=word_order, track=False)
+
+
+def test_chrf_metric__negative_word_order__raises_value_error():
+    with pytest.raises(ValueError, match="word_order must be at least 0"):
+        ChrF(word_order=-1, track=False)
+
+
+@pytest.mark.parametrize(
     "kwargs",
     [
         {"beta": 2.0},
@@ -940,6 +1044,8 @@ def test_chrf_metric__non_positive_char_order__raises_value_error(char_order):
         {"char_order": 6},
         {"char_order": np.int64(6)},
         {"char_order": np.int32(6)},
+        {"word_order": 2},
+        {"word_order": np.int64(2)},
     ],
 )
 def test_chrf_metric__valid_arguments__still_accepted(kwargs):
@@ -1067,14 +1173,18 @@ def test_chrf_metric__multiple_references__scores_against_best_match():
     ["a", "hello", "a b", "  a  "],
 )
 @pytest.mark.parametrize("ignore_whitespace", [True, False])
-def test_chrf_metric__identical_strings__score_is_one(text, ignore_whitespace):
+@pytest.mark.parametrize("word_order", [0, 2])
+def test_chrf_metric__identical_strings__score_is_one(
+    text, ignore_whitespace, word_order
+):
     # Orders longer than the text have no n-grams. They used to be averaged in as
     # zeros, so identical short strings scored well below 1.0 (e.g. "a" -> 0.1667).
+    # The same applies to word orders on the chrF++ path.
     pytest.importorskip("nltk")
 
-    result = ChrF(ignore_whitespace=ignore_whitespace, track=False).score(
-        output=text, reference=text
-    )
+    result = ChrF(
+        ignore_whitespace=ignore_whitespace, word_order=word_order, track=False
+    ).score(output=text, reference=text)
 
     assert result.value == pytest.approx(1.0)
 
@@ -1858,6 +1968,26 @@ def test_tone_empty_forbidden_phrases_disable_the_defaults():
     assert Tone(track=False).score(output=text).metadata["forbidden_hit"] is True
     emptied = Tone(track=False, forbidden_phrases=[]).score(output=text)
     assert emptied.metadata["forbidden_hit"] is False
+
+
+@pytest.mark.parametrize(
+    "forbidden_phrases,expected_value,expected_forbidden_hit",
+    [
+        ([""], 1.0, False),
+        (["", "concise"], 0.0, True),
+        (["", "missing phrase"], 1.0, False),
+        ([" "], 0.0, True),
+    ],
+)
+def test_tone__empty_custom_forbidden_phrases__are_dropped(
+    forbidden_phrases, expected_value, expected_forbidden_hit
+):
+    result = Tone(track=False, forbidden_phrases=forbidden_phrases).score(
+        output="A concise answer."
+    )
+
+    assert result.value == expected_value
+    assert result.metadata["forbidden_hit"] is expected_forbidden_hit
 
 
 def test_tone_none_lexicons_keep_the_defaults():

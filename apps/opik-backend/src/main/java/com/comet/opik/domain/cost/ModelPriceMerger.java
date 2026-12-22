@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.token_usage.BilledUsageKeys;
 import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
@@ -20,7 +21,7 @@ class ModelPriceMerger {
     /**
      * The base price with each rate the row sets replaced. That rate is also zeroed in every prompt tier, as a zero tier
      * rate falls back to the base rate: the row's price then applies at every prompt length. Rates the row has no field
-     * for (audio, reasoning, one-hour cache writes) keep their base ratio to the rate they belong to, the way
+     * for (audio, image, reasoning, one-hour cache writes) keep their base ratio to the rate they belong to, the way
      * {@link SpanCostCalculator#scaledToTier} keeps them in step with a tier.
      */
     ModelPrice merge(@NonNull ModelPrice base, @NonNull CustomModelPrice row) {
@@ -30,7 +31,9 @@ class ModelPriceMerger {
             BigDecimal input = perMillionToPerToken(row.inputPerMillion());
             merged.inputPrice(input)
                     .inputAudioTokenPrice(
-                            SpanCostCalculator.scaledToTier(base.inputAudioTokenPrice(), base.inputPrice(), input));
+                            SpanCostCalculator.scaledToTier(base.inputAudioTokenPrice(), base.inputPrice(), input))
+                    .inputImageTokenPrice(
+                            SpanCostCalculator.scaledToTier(base.inputImageTokenPrice(), base.inputPrice(), input));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().inputPrice(BigDecimal.ZERO).build());
         }
         if (row.outputPerMillion() != null) {
@@ -38,13 +41,20 @@ class ModelPriceMerger {
             merged.outputPrice(output)
                     .outputAudioTokenPrice(
                             SpanCostCalculator.scaledToTier(base.outputAudioTokenPrice(), base.outputPrice(), output))
+                    .outputImageTokenPrice(
+                            SpanCostCalculator.scaledToTier(base.outputImageTokenPrice(), base.outputPrice(), output))
                     .outputReasoningTokenPrice(SpanCostCalculator.scaledToTier(base.outputReasoningTokenPrice(),
                             base.outputPrice(), output));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().outputPrice(BigDecimal.ZERO).build());
         }
         BigDecimal cacheReadPerMillion = cacheReadPerMillion(row);
         if (cacheReadPerMillion != null) {
-            merged.cacheReadInputTokenPrice(perMillionToPerToken(cacheReadPerMillion));
+            BigDecimal cacheRead = perMillionToPerToken(cacheReadPerMillion);
+            merged.cacheReadInputTokenPrice(cacheRead)
+                    .cacheReadInputAudioTokenPrice(SpanCostCalculator.scaledToTier(
+                            base.cacheReadInputAudioTokenPrice(), base.cacheReadInputTokenPrice(), cacheRead))
+                    .cacheReadInputImageTokenPrice(SpanCostCalculator.scaledToTier(
+                            base.cacheReadInputImageTokenPrice(), base.cacheReadInputTokenPrice(), cacheRead));
             tiers = withEachTier(tiers, tier -> tier.toBuilder().cacheReadInputTokenPrice(BigDecimal.ZERO).build());
         }
         BigDecimal cacheWritePerMillion = cacheWritePerMillion(row);
@@ -68,7 +78,8 @@ class ModelPriceMerger {
     /**
      * {@link #merge(ModelPrice, CustomModelPrice)} plus the row's custom rates. On a model priced per second or per
      * character the token rates still don't apply, but the custom rates do. A rate on a built-in key replaces that
-     * built-in rate; a rate for a field the organization no longer has prices nothing.
+     * built-in rate; a rate for a field the organization no longer has, or for a field on a key Opik already bills as
+     * tokens, prices nothing.
      */
     ModelPrice merge(@NonNull ModelPrice base, @NonNull CustomModelPrice row, @NonNull PriceLayers layers) {
         ModelPrice price = base.isPricedPerUnit() ? base : merge(base, row);
@@ -92,7 +103,8 @@ class ModelPriceMerger {
                 continue;
             }
             ModelPriceField field = layers.field(rate.fieldKey());
-            if (field != null) {
+            // A field saved before Opik billed its key as tokens would bill them twice, so its rate prices nothing.
+            if (field != null && !BilledUsageKeys.isBilled(field.fieldKey())) {
                 unitRates.add(field.unitRate(rate));
             }
         }

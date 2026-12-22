@@ -22,6 +22,7 @@ import com.comet.opik.api.resources.v1.jobs.TopicVectorsJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsDiscoveryJob;
 import com.comet.opik.api.resources.v1.jobs.TopicsSweepJob;
 import com.comet.opik.api.resources.v1.jobs.TraceThreadsClosingJob;
+import com.comet.opik.domain.ailabels.AiLabelWorkspaceService;
 import com.comet.opik.infrastructure.AnnotationQueueRoutingConfig;
 import com.comet.opik.infrastructure.ExperimentDenormalizationConfig;
 import com.comet.opik.infrastructure.LlmModelRegistryConfig;
@@ -204,6 +205,8 @@ public class OpikGuiceyLifecycleEventListener implements GuiceyLifecycleListener
             log.info("ai-labels is disabled, skipping job setup");
             return;
         }
+
+        injector.get().getInstance(AiLabelWorkspaceService.class).warnAboutUnlistedRows();
 
         scheduleRepeatingJob(AiLabelsJob.class, aiLabelsConfig.getTickInterval().toJavaDuration(), null);
     }

@@ -47,6 +47,7 @@ const NoTopicRow: React.FC<NoTopicRowProps> = ({
           trackEvent(OpikEvent.TOPICS_VIEW_ALL_LOGS_CLICKED, {
             project_id: projectId,
             topic_id: NO_TOPIC_ID,
+            source: "other",
           })
         }
         className="shrink-0"

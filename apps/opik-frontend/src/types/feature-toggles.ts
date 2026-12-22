@@ -18,6 +18,7 @@ export enum FeatureToggleKeys {
   AGENT_INSIGHTS_GUIDANCE_ENABLED = "agent_insights_guidance_enabled",
   PROJECT_HOMEPAGE_ENABLED = "project_homepage_enabled",
   ANNOTATION_QUEUE_AUTOMATION_ENABLED = "annotation_queue_automation_enabled",
+  OPTIMIZATION_STUDIO_RUNS_ENABLED = "optimization_studio_runs_enabled",
   EVENT_BRIDGE_ALERTS_ENABLED = "event_bridge_alerts_enabled",
   SPAN_LLM_AS_JUDGE_ENABLED = "span_llm_as_judge_enabled",
   SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED = "span_user_defined_metric_python_enabled",

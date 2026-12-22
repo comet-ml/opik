@@ -12,6 +12,7 @@ import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.LlmProviderFactory.ResolvedModelInfo;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.observability.ObservabilityTraceRecorder;
 import com.comet.opik.infrastructure.ResponseFormattingConfig;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsQuestion;
@@ -299,6 +300,23 @@ class OnlineEvaluationRecorderTest {
         assertThat(span.errorInfo()).isNotNull();
         assertThat(span.errorInfo().exceptionType()).isEqualTo("RuntimeException");
         assertThat(span.source()).isEqualTo(Source.EVALUATOR);
+    }
+
+    @Test
+    void recordsRealErrorTypeWhenFailureIsRedacted() {
+        stubSpanWrites();
+        var marker = "marker-%s".formatted(UUID.randomUUID());
+        var failure = new IllegalArgumentException("Invalid template",
+                ProviderFailures.redacted(new IllegalStateException(marker)));
+
+        StepVerifier.create(recorder().recordLlmCall(request(), Mono.error(failure)))
+                .expectErrorMatches(error -> error == failure)
+                .verify();
+
+        var errorInfo = capturedSpan().errorInfo();
+        assertThat(errorInfo.exceptionType()).isEqualTo("IllegalStateException");
+        assertThat(errorInfo.message()).doesNotContain(marker);
+        assertThat(errorInfo.traceback()).doesNotContain(marker);
     }
 
     @Test

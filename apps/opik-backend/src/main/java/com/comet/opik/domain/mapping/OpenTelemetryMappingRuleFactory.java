@@ -1,21 +1,28 @@
 package com.comet.opik.domain.mapping;
 
+import com.comet.opik.domain.mapping.otel.A2aMappingRules;
 import com.comet.opik.domain.mapping.otel.ClaudeCodeMappingRules;
 import com.comet.opik.domain.mapping.otel.GenAIMappingRules;
+import com.comet.opik.domain.mapping.otel.GenAiProviderMappingRules;
 import com.comet.opik.domain.mapping.otel.GeneralMappingRules;
 import com.comet.opik.domain.mapping.otel.LangFuseMappingRules;
 import com.comet.opik.domain.mapping.otel.LiteLLMMappingRules;
 import com.comet.opik.domain.mapping.otel.LiveKitMappingRules;
 import com.comet.opik.domain.mapping.otel.LogfireMappingRules;
+import com.comet.opik.domain.mapping.otel.McpMappingRules;
 import com.comet.opik.domain.mapping.otel.OpenInferenceMappingRules;
 import com.comet.opik.domain.mapping.otel.PydanticMappingRules;
 import com.comet.opik.domain.mapping.otel.SmolagentsMappingRules;
 import lombok.experimental.UtilityClass;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -44,6 +51,9 @@ public class OpenTelemetryMappingRuleFactory {
     private static final List<OpenTelemetryMappingRule> ALL_RULES = Stream.of(
             LogfireMappingRules.getRules(),
             GenAIMappingRules.getRules(),
+            GenAiProviderMappingRules.getRules(),
+            McpMappingRules.getRules(),
+            A2aMappingRules.getRules(),
             OpenInferenceMappingRules.getRules(),
             LiveKitMappingRules.getRules(),
             PydanticMappingRules.getRules(),
@@ -53,6 +63,21 @@ public class OpenTelemetryMappingRuleFactory {
             LangFuseMappingRules.getRules())
             .flatMap(List::stream)
             .toList();
+
+    /**
+     * Position in {@link #ALL_RULES} of the first exact rule per key. Every attribute of every span is looked up, so
+     * {@link #findRule(String)} indexes the exact rules instead of scanning all of them.
+     */
+    private static final Map<String, Integer> EXACT_RULE_POSITIONS = IntStream.range(0, ALL_RULES.size())
+            .filter(position -> !ALL_RULES.get(position).isPrefix())
+            .boxed()
+            .collect(Collectors.toUnmodifiableMap(position -> ALL_RULES.get(position).getRule(),
+                    Function.identity(), Math::min));
+
+    /** Positions in {@link #ALL_RULES} of the prefix rules, in registration order. */
+    private static final int[] PREFIX_RULE_POSITIONS = IntStream.range(0, ALL_RULES.size())
+            .filter(position -> ALL_RULES.get(position).isPrefix())
+            .toArray();
 
     private static final Set<String> INTEGRATIONS_TO_IGNORE = Set.of(
             LogfireMappingRules.SOURCE.toLowerCase());
@@ -65,9 +90,20 @@ public class OpenTelemetryMappingRuleFactory {
      * @return an Optional containing the matching rule, or empty if no rule matches
      */
     public static Optional<OpenTelemetryMappingRule> findRule(String key) {
-        return ALL_RULES.stream()
-                .filter(rule -> rule.matches(key))
-                .findFirst();
+        if (key == null) {
+            return Optional.empty();
+        }
+        // The first rule in registration order wins: an exact rule only when no prefix rule before it matches.
+        int exactPosition = EXACT_RULE_POSITIONS.getOrDefault(key, Integer.MAX_VALUE);
+        for (int position : PREFIX_RULE_POSITIONS) {
+            if (position > exactPosition) {
+                break;
+            }
+            if (ALL_RULES.get(position).matches(key)) {
+                return Optional.of(ALL_RULES.get(position));
+            }
+        }
+        return exactPosition == Integer.MAX_VALUE ? Optional.empty() : Optional.of(ALL_RULES.get(exactPosition));
     }
 
     /**

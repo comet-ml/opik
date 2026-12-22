@@ -9,6 +9,7 @@ import IntegrationTemplate from "../FrameworkIntegrations/IntegrationTemplate";
 import UsingPlaygroundTab from "./UsingPlaygroundTab";
 import { useUserApiKey } from "@/store/AppStore";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
+import { PIP_INSTALL_OPIK_EVALUATION_COMMAND } from "@/constants/shared";
 
 type TabValue = "evaluate-prompts" | "evaluate-llm" | "using-playground";
 type TabItem = {
@@ -40,11 +41,14 @@ const EvaluationExamples: React.FC = () => {
   const projectName = useActiveProjectName();
 
   const tabContentMap: Record<TabValue, React.JSX.Element> = {
+    // Both snippets score with LLM-as-a-judge metrics, which reach their model through
+    // LiteLLM — the Python SDK's optional `evaluation` extra.
     "evaluate-prompts": (
       <IntegrationTemplate
         code={evaluatePromptsCode}
         apiKey={apiKey}
         projectName={projectName}
+        installCommand={PIP_INSTALL_OPIK_EVALUATION_COMMAND}
       />
     ),
     "evaluate-llm": (
@@ -52,6 +56,7 @@ const EvaluationExamples: React.FC = () => {
         code={evaluateLLMCode}
         apiKey={apiKey}
         projectName={projectName}
+        installCommand={PIP_INSTALL_OPIK_EVALUATION_COMMAND}
       />
     ),
     "using-playground": <UsingPlaygroundTab />,

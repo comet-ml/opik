@@ -258,6 +258,17 @@ models:
         responses_api:
           effort:
             levels: [low, medium, high, xhigh, max]
+  # LiteLLM doesn't list these yet, so the sync can't flag them as reasoning models, and the openai profile would
+  # offer temperature, top_p and penalties that they answer with a 400. Drop the rows once the sync flags them.
+  - id: gpt-6.3-astra-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
+  - id: gpt-6.1-terra-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
+  - id: gpt-6-luna-healthcare
+    profile: openai-reasoning
+    awaitingSync: true
   # Reasoning models served without an effort control: o1-mini and o1-preview refuse reasoning_effort, and
   # OpenAI's model pages list no effort levels for the others, so a level we guessed could get a 400.
   - id: o1-mini
