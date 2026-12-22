@@ -97,7 +97,8 @@ const useRuleSampleData = (
           : {}),
         ...(isDecisionModelRule
           ? DECISION_MODEL_RESERVED_VARIABLES
-          : RESERVED_VARIABLES)[scope],
+          : RESERVED_VARIABLES
+        )[scope],
       },
       emptyState:
         enabled && isPending
