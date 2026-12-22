@@ -418,7 +418,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         heading: "Provider keys",
         options: known.map(({ usageKey, saved }) =>
           saved
-            ? { ...fieldOption(saved), label: usageKey.label }
+            ? fieldOption(saved)
             : {
                 ...fieldOption(knownFieldOf(usageKey)),
                 value: `${KNOWN_KEY_OPTION}${usageKey.key}`,

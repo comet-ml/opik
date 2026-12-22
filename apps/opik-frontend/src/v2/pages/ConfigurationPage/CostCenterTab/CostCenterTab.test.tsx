@@ -5335,7 +5335,7 @@ describe("CostCenterTab", () => {
         );
       });
 
-      it("reuses the organization's field for the key in another letter case, listed once", async () => {
+      it("reuses the organization's field for the key in another letter case, listed once under its own label", async () => {
         withRates();
         const loaded = shownList();
         catalogState.current = catalogOfList({
@@ -5355,11 +5355,14 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         addPrice("searches");
-        expect(screen.queryByRole("option", { name: /^Searches/ })).toBeNull();
-        expect(providerKey()).toHaveTextContent(
+        expect(
+          screen.queryByRole("option", { name: /^Web searches · Anthropic/ }),
+        ).toBeNull();
+        const saved = screen.getByRole("option", { name: /^Searches/ });
+        expect(saved).toHaveTextContent(
           "Server_Tool_Use.Web_Search_Requests · per request",
         );
-        fireEvent.click(providerKey());
+        fireEvent.click(saved);
         fireEvent.change(rateInput("Searches"), { target: { value: "0.01" } });
         await saveDrawer();
 

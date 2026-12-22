@@ -28,12 +28,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PriceLookupMetricsTest {
 
+    private static final AttributeKey<String> CALLER = AttributeKey.stringKey("caller");
     private static final AttributeKey<String> SOURCE = AttributeKey.stringKey("source");
     private static final AttributeKey<String> NAME_FORM = AttributeKey.stringKey("name_form");
 
     private final InMemoryMetricReader reader = InMemoryMetricReader.create();
     private final Meter meter = SdkMeterProvider.builder().registerMetricReader(reader).build().get("opik.cost");
     private final PriceLookupMetrics metrics = new PriceLookupMetrics(meter);
+    private final PriceLookupCaller caller = PriceLookupCaller.values()[RandomUtils.secure().randomInt(0,
+            PriceLookupCaller.values().length)];
 
     private static Stream<Arguments> builtInMatches() {
         return Stream.of(
@@ -49,11 +52,12 @@ class PriceLookupMetricsTest {
     void resolveForProviderCountsABuiltInMatchByTheNameFormItMatched(String modelName, String provider,
             String nameForm) {
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve(provider, modelName),
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isPresent();
-        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in", NAME_FORM, nameForm), 1L));
-        assertThat(durations()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in"), 1L));
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "built_in", NAME_FORM, nameForm), 1L));
+        assertThat(durations()).isEqualTo(Map.of(Attributes.of(CALLER, caller.getValue(), SOURCE, "built_in"), 1L));
     }
 
     @Test
@@ -67,11 +71,14 @@ class PriceLookupMetricsTest {
                 .build();
         var layers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(32), 1, List.of(row));
 
-        var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName), layers);
+        var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName), layers,
+                caller, new HashMap<>());
 
         assertThat(actualMatch).hasValueSatisfying(match -> assertThat(match.customRow()).isEqualTo(row));
-        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "organization", NAME_FORM, "exact"), 1L));
-        assertThat(durations()).isEqualTo(Map.of(Attributes.of(SOURCE, "organization"), 1L));
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "organization", NAME_FORM, "exact"), 1L));
+        assertThat(durations()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "organization"), 1L));
     }
 
     @Test
@@ -79,18 +86,19 @@ class PriceLookupMetricsTest {
         var modelName = RandomStringUtils.secure().nextAlphanumeric(32);
 
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isEmpty();
-        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "none", NAME_FORM, "none"), 1L));
-        assertThat(durations()).isEqualTo(Map.of(Attributes.of(SOURCE, "none"), 1L));
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "none", NAME_FORM, "none"), 1L));
+        assertThat(durations()).isEqualTo(Map.of(Attributes.of(CALLER, caller.getValue(), SOURCE, "none"), 1L));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "  "})
     void resolveForProviderRecordsNothingForASpanWithNoModel(String modelName) {
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isEmpty();
         assertThat(reader.collectAllMetrics()).isEmpty();
@@ -102,11 +110,29 @@ class PriceLookupMetricsTest {
 
         for (int i = 0; i < lookupCount; i++) {
             metrics.resolveForProvider("GPT-5-MINI", ProviderRegistry.resolve("openai", "GPT-5-MINI"),
-                    PriceLayers.BUILT_IN_ONLY);
+                    PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
         }
 
-        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in", NAME_FORM, "lower_cased"),
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "built_in", NAME_FORM, "lower_cased"),
                 (long) lookupCount));
+    }
+
+    @Test
+    void resolveForProviderKeepsEachCallerInItsOwnSeries() {
+        for (PriceLookupCaller lookupCaller : PriceLookupCaller.values()) {
+            metrics.resolveForProvider("GPT-5-MINI", ProviderRegistry.resolve("openai", "GPT-5-MINI"),
+                    PriceLayers.BUILT_IN_ONLY, lookupCaller, new HashMap<>());
+        }
+
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, "span", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L,
+                Attributes.of(CALLER, "spend_limit", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L,
+                Attributes.of(CALLER, "resolve", SOURCE, "built_in", NAME_FORM, "lower_cased"), 1L));
+        assertThat(durations()).isEqualTo(Map.of(
+                Attributes.of(CALLER, "span", SOURCE, "built_in"), 1L,
+                Attributes.of(CALLER, "spend_limit", SOURCE, "built_in"), 1L,
+                Attributes.of(CALLER, "resolve", SOURCE, "built_in"), 1L));
     }
 
     @Test
@@ -126,11 +152,12 @@ class PriceLookupMetricsTest {
 
         for (int i = 0; i < spans; i++) {
             metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
-                    PriceLayers.BUILT_IN_ONLY, matches);
+                    PriceLayers.BUILT_IN_ONLY, caller, matches);
         }
 
-        assertThat(lookups()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in", NAME_FORM, "exact"), (long) spans));
-        assertThat(durations()).isEqualTo(Map.of(Attributes.of(SOURCE, "built_in"), 1L));
+        assertThat(lookups()).isEqualTo(Map.of(
+                Attributes.of(CALLER, caller.getValue(), SOURCE, "built_in", NAME_FORM, "exact"), (long) spans));
+        assertThat(durations()).isEqualTo(Map.of(Attributes.of(CALLER, caller.getValue(), SOURCE, "built_in"), 1L));
     }
 
     private Map<Attributes, Long> lookups() {

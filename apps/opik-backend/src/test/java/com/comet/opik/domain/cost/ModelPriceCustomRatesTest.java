@@ -152,7 +152,8 @@ class ModelPriceCustomRatesTest {
         assertThat(layers.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
         Map<String, Integer> usage = Map.of("prompt_tokens", 1_000_000, "web_search_requests", 2_000);
         // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000
-        assertThat(CostService.price("gpt-5-mini", "openai", usage, null, layers).cost()).isEqualByComparingTo("21");
+        assertThat(CostService.price("gpt-5-mini", "openai", usage, null, layers, PriceLookupCaller.SPAN)
+                .cost()).isEqualByComparingTo("21");
     }
 
     @Test

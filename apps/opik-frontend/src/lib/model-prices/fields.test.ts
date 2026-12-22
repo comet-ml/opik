@@ -220,6 +220,11 @@ describe("priced fields", () => {
       })?.code,
     ).toBe("reserved_key");
     expect(
+      validateFieldKey("gen_ai.usage.cache_write.input_tokens", {
+        forField: true,
+      })?.code,
+    ).toBe("reserved_key");
+    expect(
       validateFieldKey("promptTokens", { forField: false }),
     ).toBeUndefined();
     expect(validateFieldKey("web search", { forField: true })?.code).toBe(
@@ -625,6 +630,15 @@ describe("known usage keys", () => {
     expect(findKnownUsageKey("server_tool_use.web_fetch_requests")).toBe(
       undefined,
     );
+  });
+
+  it("knows the web search count the OpenAI integrations log under original_usage.", () => {
+    expect(findKnownUsageKey("original_usage.web_search_requests")).toEqual({
+      label: "Web searches",
+      key: "web_search_requests",
+      unit: "request",
+      per: 1000,
+    });
   });
 
   it("defines a known key's field with its label, unit and per amount", () => {

@@ -221,17 +221,21 @@ type ChunkUsage =
   | undefined
   | null;
 
+// A Responses stream's usage is read from its whole response, which also
+// carries the web searches to count.
+type UsageSource = { usage: ChunkUsage };
+
 const processResponseChunk = (
   rawChunk: unknown,
   observationData: ObservationData
 ): {
   output?: Record<string, unknown>;
-  usage: ChunkUsage;
+  usageSource?: UsageSource;
   chunkData: ReturnType<typeof parseChunk>;
   updatedObservationData: ObservationData;
 } => {
   let output;
-  let usage: ChunkUsage = undefined;
+  let usageSource: UsageSource | undefined = undefined;
   const updatedObservationData = { ...observationData };
 
   if (typeof rawChunk === "object" && rawChunk && "response" in rawChunk) {
@@ -252,19 +256,19 @@ const processResponseChunk = (
     };
 
     if (typeof result === "object" && result && "usage" in result) {
-      usage = result.usage as ChunkUsage;
+      usageSource = result as UsageSource;
     }
   }
 
   if (typeof rawChunk === "object" && rawChunk != null && "usage" in rawChunk) {
-    usage = rawChunk.usage as OpenAI.CompletionUsage;
+    usageSource = rawChunk as UsageSource;
   }
 
   const chunkData = parseChunk(rawChunk);
 
   return {
     output,
-    usage,
+    usageSource,
     chunkData,
     updatedObservationData,
   };
@@ -285,7 +289,7 @@ const createStreamTracer = (
   let textChunks: string[] = [];
   let toolCallChunks: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[] =
     [];
-  let usage: ChunkUsage = undefined;
+  let usageSource: UsageSource | undefined = undefined;
   let outputFromChunks: Record<string, unknown> | null = null;
   let observationData = { ...initialObservationData };
 
@@ -293,13 +297,13 @@ const createStreamTracer = (
     addChunk: (rawChunk) => {
       const {
         output,
-        usage: chunkUsage,
+        usageSource: chunkUsageSource,
         chunkData,
         updatedObservationData,
       } = processResponseChunk(rawChunk, observationData);
 
       if (output) outputFromChunks = output;
-      if (chunkUsage) usage = chunkUsage;
+      if (chunkUsageSource?.usage) usageSource = chunkUsageSource;
       observationData = updatedObservationData;
 
       if (chunkData.isToolCall) {
@@ -314,7 +318,7 @@ const createStreamTracer = (
       const finalOutput =
         outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
 
-      const usageData = parseUsage({ usage });
+      const usageData = parseUsage(usageSource);
 
       rootTracer.span({
         ...observationData,
