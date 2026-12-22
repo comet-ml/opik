@@ -279,7 +279,7 @@ class AlertServiceImpl implements AlertService {
         validateGroupIndices(alert);
         validateThresholdConfigs(alert);
         validateCustomFields(alert);
-        var newAlert = prepareAlert(alert, userName, workspaceId);
+        var newAlert = prepareAlert(withStoredSecrets(alert, null), userName, workspaceId);
 
         return EntityConstraintHandler
                 .handle(() -> saveAlert(newAlert, workspaceId))
@@ -409,13 +409,11 @@ class AlertServiceImpl implements AlertService {
         String userName = requestContext.get().getUserName();
 
         UUID alertId = alert.id();
-        if (alertId != null) {
-            Alert stored = transactionTemplate.inTransaction(READ_ONLY,
-                    handle -> handle.attach(AlertDAO.class).findById(alertId, workspaceId));
-            if (stored != null) {
-                alert = withStoredSecrets(alert, stored);
-            }
-        }
+        Alert stored = alertId == null
+                ? null
+                : transactionTemplate.inTransaction(READ_ONLY,
+                        handle -> handle.attach(AlertDAO.class).findById(alertId, workspaceId));
+        alert = withStoredSecrets(alert, stored);
 
         var event = prepareWebhookPayload(mapAlertToWebhookEvent(alert, workspaceId));
 
@@ -459,10 +457,11 @@ class AlertServiceImpl implements AlertService {
         return WEBHOOK_EXAMPLES.get(alertType);
     }
 
+    /** {@code stored} is null when nothing is stored, so a masked value can't be resolved. */
     private static Alert withStoredSecrets(Alert alert, Alert stored) {
         var webhook = alert.webhook();
-        var storedWebhook = stored.webhook();
-        boolean sameUrl = Objects.equals(webhook.url(), storedWebhook.url());
+        var storedWebhook = stored == null ? Webhook.builder().build() : stored.webhook();
+        boolean sameUrl = stored != null && Objects.equals(webhook.url(), storedWebhook.url());
         return alert.toBuilder()
                 .webhook(webhook.toBuilder()
                         .headers(MaskedHeaderValues.unmask(webhook.headers(), storedWebhook.headers(), sameUrl))
@@ -474,20 +473,15 @@ class AlertServiceImpl implements AlertService {
 
     /**
      * Both tokens are encrypted. A token equal to the masked stored one is the stored one sent back: it is kept as
-     * stored, not encrypted again, and only for the URL it was entered for.
+     * stored, not encrypted again.
      */
     private static String storedSecretTokenIfMasked(String secretToken, String storedSecretToken, boolean sameUrl) {
-        if (secretToken == null || storedSecretToken == null) {
-            return secretToken;
+        if (secretToken == null) {
+            return null;
         }
-        String value = EncryptionUtils.decrypt(secretToken);
-        if (value.isEmpty() || !value.equals(MaskedSecretTokenSerializer.mask(storedSecretToken))) {
-            return secretToken;
-        }
-        if (!sameUrl) {
-            throw new BadRequestException("secret_token has a masked value, enter its value again");
-        }
-        return storedSecretToken;
+        String storedMask = storedSecretToken == null ? null : MaskedSecretTokenSerializer.mask(storedSecretToken);
+        return MaskedHeaderValues.isStoredValue("secret_token", EncryptionUtils.decrypt(secretToken), storedMask,
+                sameUrl) ? storedSecretToken : secretToken;
     }
 
     private static WebhookEvent<Map<String, Object>> mapAlertToWebhookEvent(Alert alert, String workspaceId) {

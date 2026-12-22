@@ -1839,6 +1839,87 @@ class AlertResourceTest {
                     .isEqualTo(BEARER_PREFIX + storedToken);
         }
 
+        @Test
+        void saveOrTestAlert__whenHostHeaderIsSet__thenRejected() {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            var alertId = createAlertWithSecretToken(storedToken, mock);
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            var withHost = withSecretToken(
+                    withHeaders(read, Map.of("host", RandomStringUtils.secure().nextAlphabetic(10) + ".example")),
+                    readSecretToken(read));
+            var expectedError = new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_BAD_REQUEST,
+                    "header 'host' can't be set, the URL sets it");
+
+            try (var response = alertResourceClient.createAlertWithResponse(withHost.toBuilder().id(null)
+                    .name(RandomStringUtils.secure().nextAlphanumeric(20)).build(),
+                    mock.getLeft(), mock.getRight())) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                        .isEqualTo(expectedError);
+            }
+            alertResourceClient.updateAlert(alertId, withHost, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_BAD_REQUEST);
+            try (var response = alertResourceClient.testWebhookWithResponse(withHost, mock.getLeft(),
+                    mock.getRight())) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                        .isEqualTo(expectedError);
+            }
+
+            assertThat(externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)))).isEmpty();
+        }
+
+        private Stream<Arguments> updateAlert__whenMaskedValueDoesNotMatchTheStoredOne__thenRejected() {
+            var otherValue = RandomStringUtils.secure().nextAlphanumeric(32);
+            UnaryOperator<Alert> tokenOfAnotherValue = read -> withSecretToken(read, maskApiKey(otherValue));
+            UnaryOperator<Alert> headerWithNothingStored = read -> withSecretToken(
+                    withHeaders(read, Map.of("X-Long-Header", maskApiKey(otherValue))), readSecretToken(read));
+            UnaryOperator<Alert> tokenOnlyOfAsterisks = read -> withSecretToken(read, "*".repeat(8));
+            return Stream.of(
+                    arguments(named("token masked from another value", tokenOfAnotherValue)),
+                    arguments(named("header masked with nothing stored", headerWithNothingStored)),
+                    arguments(named("token of asterisks only", tokenOnlyOfAsterisks)));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void updateAlert__whenMaskedValueDoesNotMatchTheStoredOne__thenRejected(UnaryOperator<Alert> edit) {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            var alertId = createAlertWithSecretToken(storedToken, mock);
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+
+            alertResourceClient.updateAlert(alertId, edit.apply(read), mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_BAD_REQUEST);
+
+            alertResourceClient.testWebhook(withSecretToken(read, readSecretToken(read)), mock.getLeft(),
+                    mock.getRight());
+            var requests = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)));
+            assertThat(requests).hasSize(1);
+            assertThat(requests.getFirst().getHeader(HttpHeaders.AUTHORIZATION))
+                    .isEqualTo(BEARER_PREFIX + storedToken);
+            assertThat(requests.getFirst().containsHeader("X-Long-Header")).isFalse();
+        }
+
+        @Test
+        void testWebhook__whenTheAlertNoLongerExists__thenMaskedValuesAreRejected() {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var alertId = createAlertWithSecretToken(RandomStringUtils.secure().nextAlphanumeric(32), mock);
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            alertResourceClient.deleteAlertBatch(BatchDelete.builder().ids(Set.of(alertId)).build(), mock.getLeft(),
+                    mock.getRight(), HttpStatus.SC_NO_CONTENT);
+
+            try (var response = alertResourceClient.testWebhookWithResponse(withSecretToken(read,
+                    readSecretToken(read)), mock.getLeft(), mock.getRight())) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            }
+            assertThat(externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)))).isEmpty();
+        }
+
         private UUID createAlertWithSecretToken(String secretToken, Pair<String, String> mock) {
             var alert = generateAlert();
             return alertResourceClient.createAlert(alert.toBuilder()

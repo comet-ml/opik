@@ -174,6 +174,8 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
                     .formatted(LlmProvider.OPIK_FREE.getValue()));
         }
         validateHeaders(providerApiKey.headers());
+        // nothing is stored yet, so this only refuses a masked value or a Host header
+        MaskedHeaderValues.unmask(providerApiKey.headers(), Map.of(), false);
         validateDestinations(providerApiKey.baseUrl(), providerApiKey.provider(),
                 providerApiKey.authConfig() == null ? null : providerApiKey.authConfig().value());
         UUID apiKeyId = idGenerator.generateId();

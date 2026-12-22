@@ -2,14 +2,13 @@ package com.comet.opik.utils;
 
 import com.comet.opik.infrastructure.EncryptionUtils;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.core.HttpHeaders;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
-import java.util.stream.Collectors;
 
 import static com.comet.opik.infrastructure.EncryptionUtils.maskApiKey;
 
@@ -31,32 +30,49 @@ public class MaskedHeaderValues {
 
     /**
      * Replaces each value equal to the masked stored value of the same header with the stored value. Stored values
-     * are only sent to the URL they were entered for, so with a changed URL a masked value is refused, as is one under
-     * a header name that has no stored value.
+     * are only sent to the URL they were entered for, so a masked value is refused with a changed URL, under a header
+     * name that has no stored value, or when it no longer matches the stored value. A Host header is refused too: the
+     * URL sets it.
      */
     public static Map<String, String> unmask(Map<String, String> headers, Map<String, String> stored,
             boolean sameUrl) {
-        if (MapUtils.isEmpty(headers) || MapUtils.isEmpty(stored)) {
+        if (MapUtils.isEmpty(headers)) {
             return headers;
         }
-        var masks = stored.values().stream()
-                .filter(Objects::nonNull)
-                .map(EncryptionUtils::maskApiKey)
-                .collect(Collectors.toSet());
+        var storedValues = MapUtils.emptyIfNull(stored);
         var unmasked = new HashMap<String, String>(headers.size());
         headers.forEach((name, value) -> {
-            String storedValue = stored.get(name);
-            // an empty value masks to itself, so it is taken as a value, never as a mask
-            boolean masked = StringUtils.isNotEmpty(value) && masks.contains(value);
-            if (!masked) {
-                unmasked.put(name, value);
-            } else if (sameUrl && storedValue != null && maskApiKey(storedValue).equals(value)) {
-                unmasked.put(name, storedValue);
-            } else {
-                throw new BadRequestException(
-                        "header '%s' has a masked value, enter its value again".formatted(name));
+            if (HttpHeaders.HOST.equalsIgnoreCase(name)) {
+                throw new BadRequestException("header '%s' can't be set, the URL sets it".formatted(name));
             }
+            String storedValue = storedValues.get(name);
+            boolean keepStored = isStoredValue("header '%s'".formatted(name), value,
+                    storedValue == null ? null : maskApiKey(storedValue), sameUrl);
+            unmasked.put(name, keepStored ? storedValue : value);
         });
         return unmasked;
+    }
+
+    /**
+     * Whether {@code value} is the stored value sent back in its masked form. Any other value shaped like a mask is
+     * refused, since it can't be told apart from one: it has to be entered again.
+     */
+    public static boolean isStoredValue(String field, String value, String storedMask, boolean sameUrl) {
+        if (!isMasked(value)) {
+            return false;
+        }
+        if (sameUrl && value.equals(storedMask)) {
+            return true;
+        }
+        throw new BadRequestException("%s has a masked value, enter its value again".formatted(field));
+    }
+
+    /** The shape {@link EncryptionUtils#maskApiKey} gives: asterisks only, or past 12 characters, between the ends. */
+    private static boolean isMasked(String value) {
+        if (StringUtils.isEmpty(value)) {
+            return false;
+        }
+        String masked = value.length() > 12 ? value.substring(3, value.length() - 3) : value;
+        return StringUtils.containsOnly(masked, '*');
     }
 }

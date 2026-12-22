@@ -495,8 +495,13 @@ class LlmProviderApiKeyResourceTest {
                 .baseUrl(update.baseUrl() + "/changed")
                 .apiKey(UUID.randomUUID().toString())
                 .build();
+        UnaryOperator<ProviderApiKeyUpdate> maskedFromAnotherValue = update -> update.toBuilder()
+                .headers(Map.of(LONG_HEADER, maskApiKey(RandomStringUtils.secure().nextAlphanumeric(32)),
+                        SHORT_HEADER, update.headers().get(SHORT_HEADER)))
+                .build();
         return Stream.of(arguments(named("header renamed", renamed)),
-                arguments(named("base url changed", baseUrlChanged)));
+                arguments(named("base url changed", baseUrlChanged)),
+                arguments(named("value masked from another value", maskedFromAnotherValue)));
     }
 
     @ParameterizedTest
@@ -523,6 +528,27 @@ class LlmProviderApiKeyResourceTest {
                 HttpStatus.SC_BAD_REQUEST);
 
         assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(storedHeaders);
+    }
+
+    @Test
+    @DisplayName("Create and update provider Api Key - a masked header value with nothing stored is rejected")
+    void createOrUpdateWithMaskedHeaderValueAndNothingStored() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var masked = Map.of(LONG_HEADER, maskApiKey(RandomStringUtils.secure().nextAlphanumeric(32)));
+
+        llmProviderApiKeyResourceClient.createProviderApiKey(createProviderApiKey().toBuilder().headers(masked).build(),
+                apiKey, workspaceName, HttpStatus.SC_BAD_REQUEST);
+        var created = llmProviderApiKeyResourceClient.createProviderApiKey(
+                createProviderApiKey().toBuilder().headers(null).build(), apiKey, workspaceName,
+                HttpStatus.SC_CREATED);
+        llmProviderApiKeyResourceClient.updateProviderApiKey(created.id(),
+                ProviderApiKeyUpdate.builder().baseUrl(created.baseUrl()).headers(masked).build(), apiKey,
+                workspaceName, HttpStatus.SC_BAD_REQUEST);
+
+        assertThat(storedHeaders(created.id(), workspaceId)).isNullOrEmpty();
     }
 
     private Stream<Arguments> updateWithEmptyHeaderValues() {
@@ -628,7 +654,9 @@ class LlmProviderApiKeyResourceTest {
                 arguments(named("a header with a blank name", "{\" \": \"value\"}"),
                         "header names must not be blank"),
                 arguments(named("names differing only in case", "{\"X-Route\": \"a\", \"x-route\": \"b\"}"),
-                        "header names must differ in more than case, header 'x-route'"));
+                        "header names must differ in more than case, header 'x-route'"),
+                arguments(named("a host header", "{\"host\": \"other.example\"}"),
+                        "header 'host' can't be set, the URL sets it"));
     }
 
     @ParameterizedTest(name = "{0}")
