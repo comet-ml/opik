@@ -86,7 +86,7 @@ class DestinationGuardJerseyClientBuilderTest {
     }
 
     /** How a request is sent. */
-    enum Call {
+    private enum Call {
         SYNC_GET(Invocation.Builder::get),
         ASYNC_GET(builder -> builder.async().get().get()),
         ASYNC_POST(builder -> builder.async().post(Entity.json("{}")).get());
@@ -98,7 +98,7 @@ class DestinationGuardJerseyClientBuilderTest {
         }
 
         @FunctionalInterface
-        interface Send {
+        private interface Send {
             Response send(Invocation.Builder builder) throws Exception;
         }
     }
