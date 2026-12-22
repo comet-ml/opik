@@ -111,3 +111,13 @@ def test_validate_and_parse_usage__unknown_provider__unparseable_usage__returns_
     )
 
     assert result is None
+
+
+def test_validate_and_parse_usage__preformatted_boolean_field__excluded():
+    result = validation_helpers.validate_and_parse_usage(
+        usage={"prompt_tokens": 20, "original_usage.cache_hit": True},
+        logger=logging.getLogger(__name__),
+        provider=None,
+    )
+
+    assert result == {"prompt_tokens": 20}

@@ -8,7 +8,7 @@ import type {
   PriceField,
 } from "./types";
 import { PRICE_FIELDS } from "./types";
-import { inheritedPrice, isSameRow, toEditableRow } from "./rows";
+import { inheritedPrice, toEditableRow } from "./rows";
 import {
   describeFieldChanges,
   describeRawRate,
@@ -210,29 +210,6 @@ export const describeHistoryEntry = (
   }
   return `${entry.action} a row`;
 };
-
-const withoutRates = (row?: ModelPriceRow | null) =>
-  row ? { ...row, custom_rates: undefined } : row;
-
-// With custom rates off, the backend still lists field changes and rate-only updates, only without their rates, and
-// the screen shows neither.
-export const withoutCustomRates = (
-  entries: ModelPriceHistoryEntry[],
-): ModelPriceHistoryEntry[] =>
-  entries.flatMap((entry) => {
-    if (entry.entity === "field") return [];
-    const stripped = {
-      ...entry,
-      before: withoutRates(entry.before),
-      after: withoutRates(entry.after),
-    };
-    const ratesOnly =
-      entry.action === "updated" &&
-      stripped.before &&
-      stripped.after &&
-      isSameRow(stripped.before, stripped.after);
-    return ratesOnly ? [] : [stripped];
-  });
 
 export interface HistoryVersion {
   version: number;

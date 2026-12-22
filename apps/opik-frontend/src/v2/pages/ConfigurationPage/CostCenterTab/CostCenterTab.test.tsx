@@ -323,6 +323,15 @@ const priceInput = (label: string) =>
 const priceLine = (label: string) =>
   priceInput(label).closest<HTMLElement>('[data-testid="model-price-line"]')!;
 
+const addTokenPrice = (label: string) => {
+  fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+  const names = screen.getAllByRole("combobox", { name: "Field or usage key" });
+  fireEvent.focus(names[names.length - 1]);
+  fireEvent.click(
+    screen.getByRole("option", { name: new RegExp(`^${label}`) }),
+  );
+};
+
 const replaceResult = (dryRun: boolean, warnings: unknown[] = []) => ({
   version: dryRun ? 3 : 4,
   saved: !dryRun,
@@ -418,9 +427,7 @@ describe("CostCenterTab", () => {
       openRow("acme-llama-70b");
 
       expect(priceInput("Input")).toHaveAttribute("readonly");
-      expect(
-        screen.queryByRole("radio", { name: /^Your (price|model)$/ }),
-      ).toBeNull();
+      expect(screen.queryByRole("radio", { name: "Set prices" })).toBeNull();
       expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
 
@@ -436,11 +443,7 @@ describe("CostCenterTab", () => {
     it("lets everyone edit on open source, where there is no organization", () => {
       renderTab();
 
-      expect(
-        screen.getByText(
-          "Model prices used to estimate cost. Changes apply to spans logged after you save.",
-        ),
-      ).toBeVisible();
+      expect(screen.queryByText(/Changes apply to spans logged/)).toBeNull();
       expect(screen.queryByText(/One list for every workspace/)).toBeNull();
       expect(screen.getByRole("button", { name: /Add model/ })).toBeVisible();
       expect(
@@ -455,6 +458,24 @@ describe("CostCenterTab", () => {
         screen.getByText(/Checking who can edit these prices\./),
       ).toBeVisible();
     });
+  });
+
+  it("links the Cost center docs from the icon next to the title", async () => {
+    renderTab(ADMIN);
+
+    const title = screen.getByRole("heading", { name: "Cost center" });
+    fireEvent.pointerMove(title.parentElement!.querySelector("svg")!, {
+      pointerType: "mouse",
+    });
+
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tooltip).toHaveTextContent(/^The model prices Opik uses/);
+    const docsLink = within(tooltip).getByRole("link", { name: "Read more" });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://www.comet.com/docs/opik/tracing/advanced/cost-center?from=llm",
+    );
+    expect(docsLink).toHaveAttribute("target", "_blank");
   });
 
   it("opens the price history in a side sheet from the History button", async () => {
@@ -607,6 +628,41 @@ describe("CostCenterTab", () => {
       ).toBeEnabled();
     });
 
+    it("shows a dated name an organization row prices as that row, in the table and the drawer", () => {
+      const mini = {
+        id: "row-9",
+        model: "gpt-4o-mini",
+        provider: "openai",
+        kind: "fixed" as const,
+        input_price: "0.3",
+      };
+      const datedMini = defaultEntry(
+        "gpt-4o-mini-2024-07-18",
+        "openai",
+        GPT_4O_MINI_BUILT_IN,
+      );
+      catalogState.current = catalogOf(
+        3,
+        [overrideEntry(mini, GPT_4O_MINI_BUILT_IN, { input_price: "0.3" })],
+        [
+          {
+            ...datedMini,
+            prices: { ...datedMini.prices, input_price: "0.3" },
+            priced_by: { model: "gpt-4o-mini", provider: "openai" },
+          },
+        ],
+      );
+      renderTab(ADMIN);
+
+      expect(rowOf("gpt-4o-mini-2024-07-18")).toHaveTextContent("Custom");
+      expect(rowOf("gpt-4o-mini-2024-07-18")).not.toHaveTextContent("Opik");
+
+      openRow("gpt-4o-mini-2024-07-18");
+      expect(
+        within(screen.getByRole("dialog")).getByTestId("model-price-priced-by"),
+      ).toHaveTextContent("Priced by your row gpt-4o-mini (openai)");
+    });
+
     it("shows a vendor-prefixed row on an aggregator over the vendor's built-in price", () => {
       catalogState.current = catalogOf(3, [
         ...CATALOG.entries.slice(0, 3),
@@ -625,7 +681,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       const row = rowOf("openai/gpt-4o-mini");
-      expect(within(row).getByText("Your price")).toBeVisible();
+      expect(within(row).getByText("Custom")).toBeVisible();
       expect(within(row).getByText("$0.150")).toBeVisible();
       expect(within(row).getByText("$0.500")).toBeVisible();
     });
@@ -683,16 +739,16 @@ describe("CostCenterTab", () => {
           (cell) => cell.textContent,
         );
       expect(shown("gpt-4o")).toEqual(
-        expect.arrayContaining(["Your price", "$2.50", "$8.00"]),
+        expect.arrayContaining(["Custom", "$2.50", "$8.00"]),
       );
       expect(shown("gpt-4o-mini")).toEqual(
-        expect.arrayContaining(["gpt-4o", "$2.50", "$8.00"]),
+        expect.arrayContaining(["Custom", "$2.50", "$8.00"]),
       );
       expect(shown("o9-preview")).toEqual(
         expect.arrayContaining(["Opik", "$30.00", "$120.00"]),
       );
       expect(shown("acme-llama-70b")).toEqual(
-        expect.arrayContaining(["Your model", "$0.600"]),
+        expect.arrayContaining(["Custom", "$0.600"]),
       );
     });
 
@@ -706,24 +762,20 @@ describe("CostCenterTab", () => {
         "claude-sonnet-4-5",
         "gpt-4o-mini",
       ]);
-      expect(within(rowOf("gpt-4o")).getByText("Your price")).toBeVisible();
+      expect(within(rowOf("gpt-4o")).getByText("Custom")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$2.00")).toBeVisible();
       expect(within(rowOf("gpt-4o")).getByText("$10.00")).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getAllByText("$0.600"),
       ).toHaveLength(2);
       expect(within(rowOf("gpt-4o-mini")).getByText("Opik")).toBeVisible();
-      expect(
-        within(rowOf("acme-llama-70b")).getByText("Your model"),
-      ).toBeVisible();
+      expect(within(rowOf("acme-llama-70b")).getByText("Custom")).toBeVisible();
       expect(
         within(rowOf("acme-llama-70b")).getByText("Any provider"),
       ).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$3.00")).toBeVisible();
       expect(within(rowOf("team-model")).getByText("$15.00")).toBeVisible();
-      expect(
-        within(rowOf("team-model")).getByText("claude-sonnet-4-5"),
-      ).toBeVisible();
+      expect(within(rowOf("team-model")).getByText("Custom")).toBeVisible();
     });
 
     it("shows the columns saved in this browser", () => {
@@ -767,6 +819,34 @@ describe("CostCenterTab", () => {
       sortByModel();
 
       expect(shownModels()[0]).toBe("team-model");
+    });
+
+    it("sorts by input price in both directions, ties by model", () => {
+      renderTab(ADMIN);
+      const sortByInput = () =>
+        fireEvent.click(
+          within(
+            screen.getByRole("columnheader", { name: /^Input/ }),
+          ).getByText(/^Input/),
+        );
+
+      sortByInput();
+      expect(shownModels()).toEqual([
+        "gpt-4o-mini",
+        "acme-llama-70b",
+        "gpt-4o",
+        "claude-sonnet-4-5",
+        "team-model",
+      ]);
+
+      sortByInput();
+      expect(shownModels()).toEqual([
+        "claude-sonnet-4-5",
+        "team-model",
+        "gpt-4o",
+        "acme-llama-70b",
+        "gpt-4o-mini",
+      ]);
     });
 
     it("remembers the sort in this browser", () => {
@@ -852,15 +932,15 @@ describe("CostCenterTab", () => {
           field: "type",
           type: "string",
           operator: "=",
-          value: "custom",
+          value: "default",
         },
       ]);
       renderTab(ADMIN);
 
-      expect(shownModels()).toEqual(["acme-llama-70b"]);
+      expect(shownModels()).toEqual(["claude-sonnet-4-5", "gpt-4o-mini"]);
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your model");
+      ).toHaveTextContent("Opik");
     });
 
     it("starts on Not default when the organization has its own prices", async () => {
@@ -876,7 +956,7 @@ describe("CostCenterTab", () => {
       );
       expect(
         screen.getByRole("button", { name: /^Price from/ }),
-      ).toHaveTextContent("Your organization's");
+      ).toHaveTextContent("Custom");
     });
 
     it("keeps the type filter cleared once the user clears it", async () => {
@@ -932,11 +1012,20 @@ describe("CostCenterTab", () => {
         screen.getByRole("button", { name: /^Price from/ }),
         new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
       );
-      fireEvent.click(
-        await screen.findByRole("menuitem", { name: "Your price" }),
-      );
+      expect(
+        (await screen.findAllByRole("menuitem")).map(
+          (item) => item.textContent,
+        ),
+      ).toEqual(["Opik", "Custom"]);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Custom" }));
 
-      await waitFor(() => expect(shownModels()).toEqual(["gpt-4o"]));
+      await waitFor(() =>
+        expect(shownModels()).toEqual([
+          "acme-llama-70b",
+          "gpt-4o",
+          "team-model",
+        ]),
+      );
     });
 
     it("finds models with no provider through the Any provider option", () => {
@@ -1179,142 +1268,6 @@ describe("CostCenterTab", () => {
     });
   });
 
-  describe("a row only custom rates price, while they are off", () => {
-    it("can't be saved without a token price, so the rates the server leaves out aren't deleted", () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      expect(
-        screen.getByText(/they're this model's only saved prices/),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-      fireEvent.change(screen.getByLabelText("Note"), {
-        target: { value: "Edited" },
-      });
-
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-      expect(mutateAsync).not.toHaveBeenCalled();
-    });
-
-    it("can be saved once it has a token price, keeping its rates", async () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      mutateAsync.mockImplementation(async ({ dryRun }) =>
-        replaceResult(dryRun),
-      );
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      expect(
-        screen.getByText(/Add a token price to save it\./),
-      ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
-      fireEvent.change(priceInput("Input"), { target: { value: "1" } });
-
-      expect(
-        screen.getByText(
-          /Saving keeps this model's custom rates, and they bill again once custom rates are back on\.$/,
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "Delete model" }),
-      ).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
-
-      const sent = sentRows().find(
-        (row: ModelPriceRow) => row.model === "acme-transcribe",
-      );
-      expect(sent).toMatchObject({ input_price: "1" });
-      expect(sent).not.toHaveProperty("custom_rates");
-    });
-
-    it("can't be deleted from the table or its panel", () => {
-      catalogState.current = catalogOf(3, [
-        GPT_4O_ENTRY,
-        customEntry({
-          id: "row-9",
-          model: "acme-transcribe",
-          provider: "",
-          kind: "fixed",
-        }),
-      ]);
-      renderTab(ADMIN);
-
-      expect(
-        screen.getByRole("button", { name: "Delete: acme-transcribe" }),
-      ).toBeDisabled();
-      expect(
-        screen.getByRole("button", { name: "Restore all defaults: gpt-4o" }),
-      ).toBeEnabled();
-      openRow("acme-transcribe");
-      expect(
-        screen.getByRole("button", { name: "Delete model" }),
-      ).toBeDisabled();
-    });
-
-    it("saves once it has a token price, and leaves the rates to the server", async () => {
-      mutateAsync.mockImplementation(async ({ dryRun }) =>
-        replaceResult(dryRun),
-      );
-      catalogState.current = catalogOf(3, [
-        {
-          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
-          row: {
-            id: "row-5",
-            model: "gpt-4o",
-            provider: "openai",
-            kind: "fixed",
-          },
-        },
-        ACME_ENTRY,
-      ]);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      expect(screen.getByText(/Add a token price to save it/)).toBeVisible();
-      expect(
-        screen.getByRole("button", { name: "Save changes" }),
-      ).toBeDisabled();
-
-      fireEvent.change(priceInput("Input"), { target: { value: "2" } });
-
-      expect(screen.queryByText(/Add a token price to save it/)).toBeNull();
-      expect(
-        screen.getByText(/Saving keeps this model's custom rates/),
-      ).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-      await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
-      expect(sentRows()).toContainEqual({
-        model: "gpt-4o",
-        provider: "openai",
-        kind: "fixed",
-        input_price: "2",
-      });
-    });
-  });
-
   describe("pinning", () => {
     it("shows pinned rows first and remembers them", () => {
       const { unmount } = renderTab(ADMIN);
@@ -1486,7 +1439,6 @@ describe("CostCenterTab", () => {
     it("says restoring an override's defaults removes its custom rates too", async () => {
       catalogState.current = catalogOfList({
         ...LIST,
-        custom_rates_enabled: true,
         rows: [
           {
             ...LIST.rows[0],
@@ -1524,7 +1476,7 @@ describe("CostCenterTab", () => {
       renderTab(ADMIN);
 
       expect(screen.queryByText("azure/gpt-4.1-mini")).toBeNull();
-      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Your price");
+      expect(rowOf("gpt-4.1-mini")).toHaveTextContent("Custom");
       expect(rowOf("gpt-4.1-mini")).toHaveTextContent("$1.60");
 
       fireEvent.click(rowAction("gpt-4.1-mini", /^Restore all defaults/)!);
@@ -1533,34 +1485,6 @@ describe("CostCenterTab", () => {
         await screen.findByText(/use Opik's built-in price for this model/),
       ).toBeVisible();
       expect(screen.queryByText(/won't have a price/)).toBeNull();
-    });
-
-    it("lists a row that only carries custom rates, while they are off, as the default its spans pay", () => {
-      const ratesOnly = {
-        id: "row-5",
-        model: "gpt-4o",
-        provider: "openai",
-        kind: "fixed" as const,
-      };
-      catalogState.current = catalogOf(3, [
-        {
-          ...defaultEntry("gpt-4o", "openai", GPT_4O_BUILT_IN),
-          row: ratesOnly,
-        },
-        ...CATALOG.entries.slice(1, 3),
-      ]);
-      renderTab(ADMIN);
-
-      expect(within(rowOf("gpt-4o")).getByText("Opik")).toBeVisible();
-      expect(rowAction("gpt-4o", /^(Delete|Restore)/)).toBeNull();
-
-      openRow("gpt-4o");
-      const drawer = screen.getByRole("dialog");
-      expect(within(drawer).getAllByText("Opik").length).toBeGreaterThan(0);
-      expect(within(drawer).queryByText("Your price")).toBeNull();
-      expect(
-        within(drawer).queryByRole("button", { name: /Restore all defaults/ }),
-      ).toBeNull();
     });
 
     it("offers no row action for built-in prices or to read-only users", () => {
@@ -1642,38 +1566,41 @@ describe("CostCenterTab", () => {
 
       openRow("acme-llama-70b");
       expect(
-        screen.queryByRole("radio", { name: "Same as another model" }),
+        screen.queryByRole("radio", { name: "Copy from existing model" }),
       ).toBeNull();
 
       unmount();
       renderTab(ADMIN);
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
 
+      expect(screen.getByRole("radio", { name: "Set prices" })).toBeChecked();
       expect(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      ).toBeChecked();
-      expect(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       ).toBeInTheDocument();
     });
 
-    it("titles a new model by what is being added", () => {
+    it("titles a new model the same whichever way it is priced", () => {
       renderTab(ADMIN);
       const title = () =>
         screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      expect(title()).toBe("New custom model");
+      expect(title()).toBe("New model");
 
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      expect(title()).toBe("New model priced like another");
+      expect(title()).toBe("New model");
+    });
 
-      fireEvent.click(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      );
-      expect(title()).toBe("New custom model");
+    it("leaves the cost formula and the note about existing spans to the docs", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      expect(
+        screen.queryByRole("button", { name: "How the cost is calculated" }),
+      ).toBeNull();
+      expect(screen.queryByText(/New prices apply to new spans/)).toBeNull();
     });
 
     it("names the provider, with its logo when the app has one", () => {
@@ -1695,11 +1622,11 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       const alias = screen.getByRole("radio", {
-        name: "Same as another model",
+        name: "Copy from existing model",
       });
       act(() => alias.focus());
       fireEvent.click(alias);
-      const onProvider = screen.getByLabelText("On provider");
+      const onProvider = screen.getByLabelText("Copy from Provider");
       act(() => onProvider.focus());
 
       expect(
@@ -1708,33 +1635,7 @@ describe("CostCenterTab", () => {
       expect(onProvider).toHaveFocus();
     });
 
-    it("shows the cost formula with the prices that will be used", () => {
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      expect(screen.queryByTestId("price-formula")).toBeNull();
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000",
-      );
-      expect(formula).toHaveTextContent(/Tin\s*input tokens, not cached\s*T/);
-      expect(formula).toHaveTextContent(
-        /Tout\s*output tokens · built-in price/,
-      );
-      expect(formula).toHaveTextContent(
-        /Tcw\s*cache write tokens · billed at the input price/,
-      );
-
-      fireEvent.change(priceInput("Input"), { target: { value: "3" } });
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$3.00+Tout·$10.00+Tcr·$1.25+Tcw·$3.001,000,000",
-      );
-    });
-
-    it("leaves a free row's prices out of the formula and doesn't save its cache price", async () => {
+    it("doesn't save a free row's cache price", async () => {
       catalogState.current = catalogOf(3, [
         overrideEntry(
           { ...LIST.rows[0], input_price: "0", output_price: "0" },
@@ -1751,13 +1652,6 @@ describe("CostCenterTab", () => {
 
       openRow("gpt-4o");
       expect(priceInput("Cache read")).toHaveValue("0");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).toHaveTextContent("cost=$0");
-      expect(screen.getByTestId("price-formula")).not.toHaveTextContent(
-        "cache read tokens",
-      );
 
       fireEvent.change(screen.getByLabelText("Note"), {
         target: { value: "Free for the pilot" },
@@ -1772,6 +1666,7 @@ describe("CostCenterTab", () => {
         input_price: "0",
         output_price: "0",
         note: "Free for the pilot",
+        custom_rates: [],
       });
     });
 
@@ -1853,6 +1748,7 @@ describe("CostCenterTab", () => {
         cache_read_price: "0",
         cache_write_price: "0",
         note: "Free for the pilot",
+        custom_rates: [],
       });
     });
 
@@ -1894,12 +1790,6 @@ describe("CostCenterTab", () => {
       expect(
         screen.getByRole("button", { name: "Save changes" }),
       ).toBeEnabled();
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).toHaveTextContent(
-        /Tcr·\$1\.25/,
-      );
     });
 
     it("makes a built-in model free without saving the cache price its box was filled with", async () => {
@@ -1928,41 +1818,19 @@ describe("CostCenterTab", () => {
         kind: "fixed",
         input_price: "0",
         output_price: "0",
+        custom_rates: [],
       });
     });
 
-    it("leaves a new model's unpriced fields out of the formula, and bills cache at the input price", () => {
+    it("adds no cache billing sentence to a new model, with or without a cache price", () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      fireEvent.change(priceInput("Input"), { target: { value: "1" } });
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$1.00+Tcr·$1.00+Tcw·$1.001,000,000",
-      );
-      expect(formula).not.toHaveTextContent("output tokens");
-    });
+      expect(screen.queryByText(/billed at the input price/)).toBeNull();
 
-    it("says which cache prices fall back to the input price", () => {
-      renderTab(ADMIN);
-
-      fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
-      expect(
-        screen.getByText(
-          "Cache reads and writes are billed at the input price unless you add their own price.",
-        ),
-      ).toBeVisible();
-
-      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      addTokenPrice("Cache read");
       fireEvent.change(priceInput("Cache read"), { target: { value: "0.1" } });
-      expect(
-        screen.getByText(
-          "Cache writes are billed at the input price unless you add a cache write price.",
-        ),
-      ).toBeVisible();
+      expect(screen.queryByText(/billed at the input price/)).toBeNull();
     });
 
     it("turns down a cache price of 0, saying what an empty one means", () => {
@@ -1976,7 +1844,7 @@ describe("CostCenterTab", () => {
       );
 
       openRow("acme-llama-70b");
-      fireEvent.click(screen.getByRole("button", { name: /Add price/ }));
+      addTokenPrice("Cache read");
       fireEvent.change(priceInput("Cache read"), { target: { value: "0" } });
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
       expect(priceLine("Cache read")).toHaveTextContent(
@@ -1985,30 +1853,33 @@ describe("CostCenterTab", () => {
       expect(mutateAsync).not.toHaveBeenCalled();
     });
 
-    it("explains an empty provider instead of listing it", async () => {
+    it("says what an empty provider means in its placeholder instead of listing it", async () => {
       renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       const provider = screen.getByLabelText("Provider");
+      expect(provider).toHaveAttribute("placeholder", "Any provider");
       fireEvent.focus(provider);
       expect(
         await screen.findByRole("option", { name: "openai" }),
       ).toBeInTheDocument();
       expect(screen.queryByRole("option", { name: "Any provider" })).toBeNull();
-      expect(screen.getByText("Empty = any provider")).toBeVisible();
+      expect(screen.queryByText("Empty = any provider")).toBeNull();
       fireEvent.keyDown(provider, { key: "Escape" });
 
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      fireEvent.focus(screen.getByLabelText("On provider"));
+      const onProvider = screen.getByLabelText("Copy from Provider");
+      expect(onProvider).toHaveAttribute("placeholder", "Span's own provider");
+      fireEvent.focus(onProvider);
       expect(
         await screen.findByRole("option", { name: "openai" }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("option", { name: "The span's own provider" }),
+        screen.queryByRole("option", { name: "Span's own provider" }),
       ).toBeNull();
-      expect(screen.getByText("Empty = the span's own provider")).toBeVisible();
+      expect(screen.queryByText("Empty = the span's own provider")).toBeNull();
     });
 
     it("suggests model names for the chosen provider and keeps a new one", async () => {
@@ -2038,22 +1909,19 @@ describe("CostCenterTab", () => {
 
     it("treats a new model with a built-in price as an override of it", async () => {
       renderTab(ADMIN);
-      const title = () =>
-        screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.focus(screen.getByLabelText("Provider"));
       fireEvent.click(await screen.findByRole("option", { name: "openai" }));
       typeModelName("gpt-4o-mini");
 
-      expect(title()).toBe("New override");
       expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent(
         "= 0.00000015 / tok (built-in)",
       );
 
       typeModelName("acme-finetune-v3");
-      expect(title()).toBe("New custom model");
+      expect(screen.getByText(/Empty = no price/)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent("= no price");
     });
 
@@ -2079,15 +1947,13 @@ describe("CostCenterTab", () => {
         ],
       );
       renderTab(ADMIN);
-      const title = () =>
-        screen.getByRole("dialog").querySelector("h2")?.textContent;
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.focus(screen.getByLabelText("Provider"));
       fireEvent.click(await screen.findByRole("option", { name: "openai" }));
       typeModelName("gpt-4o-mini");
 
-      expect(title()).toBe("New override");
+      expect(screen.getByText(/Empty = built-in price\./)).toBeVisible();
       expect(priceLine("Input")).toHaveTextContent(
         "= 0.00000015 / tok (built-in)",
       );
@@ -2156,16 +2022,16 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.click(
         await screen.findByRole("option", { name: "gpt-4o-mini" }),
       );
 
       expect(pricedLike).toHaveValue("gpt-4o-mini");
-      expect(screen.getByLabelText("On provider")).toHaveValue("");
+      expect(screen.getByLabelText("Copy from Provider")).toHaveValue("");
     });
 
     it("says an unlisted alias target is checked for a price", async () => {
@@ -2173,9 +2039,9 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.keyDown(pricedLike, { key: "z" });
       fireEvent.change(pricedLike, { target: { value: "zzz-unknown" } });
@@ -2192,9 +2058,9 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       expect(
         await screen.findByRole("option", { name: "gpt-4o" }),
@@ -2203,7 +2069,7 @@ describe("CostCenterTab", () => {
         screen.getByRole("option", { name: "claude-sonnet-4-5" }),
       ).toBeInTheDocument();
 
-      const onProvider = screen.getByLabelText("On provider");
+      const onProvider = screen.getByLabelText("Copy from Provider");
       fireEvent.focus(onProvider);
       fireEvent.click(await screen.findByRole("option", { name: "anthropic" }));
       fireEvent.focus(pricedLike);
@@ -2220,7 +2086,7 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       const modelName = screen.getByLabelText("Model name");
       fireEvent.focus(modelName);
@@ -2232,7 +2098,7 @@ describe("CostCenterTab", () => {
         screen.queryByText("Not in the list. Will be saved as a custom model."),
       ).toBeNull();
 
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       expect(
         await screen.findByRole("option", { name: "gpt-4o" }),
@@ -2244,14 +2110,12 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "gpt-4o" },
       });
-      fireEvent.click(
-        screen.getByRole("radio", { name: /^Your (price|model)$/ }),
-      );
+      fireEvent.click(screen.getByRole("radio", { name: "Set prices" }));
 
       const modelName = screen.getByLabelText("Model name");
       expect(modelName).toHaveValue("gpt-4o");
@@ -2269,12 +2133,12 @@ describe("CostCenterTab", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
       fireEvent.click(
-        screen.getByRole("radio", { name: "Same as another model" }),
+        screen.getByRole("radio", { name: "Copy from existing model" }),
       );
       fireEvent.change(screen.getByLabelText("Model name"), {
         target: { value: "team-gpt" },
       });
-      const pricedLike = screen.getByLabelText("Priced like");
+      const pricedLike = screen.getByLabelText("Copy from Model");
       fireEvent.focus(pricedLike);
       fireEvent.click(await screen.findByRole("option", { name: "gpt-4o" }));
       fireEvent.click(screen.getByRole("button", { name: "Add model" }));
@@ -2287,6 +2151,284 @@ describe("CostCenterTab", () => {
           alias_of: { model: "gpt-4o", provider: "" },
         }),
       );
+    });
+
+    describe("copying another model", () => {
+      const startCopy = async (name: string, provider?: string) => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+        fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+        if (provider) {
+          fireEvent.focus(screen.getByLabelText("Provider"));
+          fireEvent.click(
+            await screen.findByRole("option", { name: provider }),
+          );
+        }
+        fireEvent.click(
+          screen.getByRole("radio", { name: "Copy from existing model" }),
+        );
+        typeModelName(name);
+      };
+      // The box hands typed text on when it loses focus.
+      const typeInto = (input: HTMLElement, value: string) => {
+        fireEvent.focus(input);
+        fireEvent.change(input, { target: { value } });
+        fireEvent.blur(input);
+      };
+      const pickSource = async (model: string, provider?: string) => {
+        if (provider) {
+          fireEvent.focus(screen.getByLabelText("Copy from Provider"));
+          fireEvent.click(
+            await screen.findByRole("option", { name: provider }),
+          );
+        }
+        const source = screen.getByLabelText("Copy from Model");
+        fireEvent.focus(source);
+        fireEvent.click(await screen.findByRole("option", { name: model }));
+        fireEvent.blur(source);
+      };
+
+      it("shows the picked model's prices and saves an alias while they are left as they are", async () => {
+        await startCopy("team-gpt");
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+
+        await pickSource("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+        expect(priceInput("Output")).toHaveValue("10");
+        expect(priceInput("Cache read")).toHaveValue("1.25");
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        const saved = sentRows().find(
+          (row: { model: string }) => row.model === "team-gpt",
+        );
+        expect(saved).toEqual({
+          model: "team-gpt",
+          provider: "",
+          kind: "alias",
+          alias_of: { model: "gpt-4o", provider: "" },
+        });
+      });
+
+      it("saves an edited copy as an override when Opik prices the name", async () => {
+        await startCopy("gpt-4o-mini", "openai");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "1.5" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        const saved = sentRows().find(
+          (row: { model: string }) => row.model === "gpt-4o-mini",
+        );
+        expect(saved).toMatchObject({
+          provider: "openai",
+          kind: "fixed",
+          input_price: "1.5",
+          output_price: "10",
+        });
+        expect(saved).not.toHaveProperty("alias_of");
+      });
+
+      it("saves an edited copy as a custom model when Opik has no price for the name", async () => {
+        await startCopy("acme-finetune-v3");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find(
+            (row: { model: string }) => row.model === "acme-finetune-v3",
+          ),
+        ).toEqual({
+          model: "acme-finetune-v3",
+          provider: "",
+          kind: "fixed",
+          input_price: "2",
+          output_price: "12",
+          cache_read_price: "1.25",
+          custom_rates: [],
+        });
+      });
+
+      it("fills in the prices again when another model is picked", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Input"), { target: { value: "5" } });
+
+        const source = screen.getByLabelText("Copy from Model");
+        fireEvent.keyDown(source, { key: "-" });
+        fireEvent.change(source, { target: { value: "gpt-4o-mini" } });
+        fireEvent.click(
+          await screen.findByRole("option", { name: "gpt-4o-mini" }),
+        );
+        expect(priceInput("Input")).toHaveValue("0.15");
+        expect(priceInput("Output")).toHaveValue("0.6");
+        expect(
+          screen.queryByRole("textbox", {
+            name: "Cache read price per 1M tokens",
+          }),
+        ).toBeNull();
+      });
+
+      it("keeps the model to copy, and a price typed over, while a letter of its provider is fixed", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        typeInto(sourceProvider, "opena");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+        typeInto(sourceProvider, "openai");
+
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+        expect(priceInput("Output")).toHaveValue("12");
+      });
+
+      it("keeps a price typed over a copy while the model's own provider is typed", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+
+        const [ownProvider] = screen.getAllByLabelText("Provider");
+        typeInto(ownProvider, "acme");
+
+        expect(ownProvider).toHaveValue("acme");
+        expect(priceInput("Output")).toHaveValue("12");
+      });
+
+      it("keeps the model to copy when a provider that prices it is picked after it", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o");
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        fireEvent.keyDown(sourceProvider, { key: "o" });
+        fireEvent.change(sourceProvider, { target: { value: "openai" } });
+        fireEvent.click(await screen.findByRole("option", { name: "openai" }));
+
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4o");
+        expect(priceInput("Input")).toHaveValue("2");
+      });
+
+      it("clears the model to copy and its prices when a provider that doesn't price it is picked", async () => {
+        await startCopy("team-gpt");
+        await pickSource("gpt-4o", "openai");
+        expect(priceInput("Input")).toHaveValue("2");
+
+        const sourceProvider = screen.getByLabelText("Copy from Provider");
+        fireEvent.keyDown(sourceProvider, { key: "a" });
+        fireEvent.change(sourceProvider, { target: { value: "anthropic" } });
+        fireEvent.click(
+          await screen.findByRole("option", { name: "anthropic" }),
+        );
+
+        expect(sourceProvider).toHaveValue("anthropic");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("");
+        expect(
+          screen.queryByRole("textbox", { name: /price per 1M tokens/ }),
+        ).toBeNull();
+        expect(screen.queryByText(/Neither the built-in prices/)).toBeNull();
+      });
+
+      it("keeps a copied cache price when the input is edited on a name Opik prices", async () => {
+        catalogState.current = catalogOf(3, CATALOG.entries.slice(0, 3), [
+          ...DEFAULTS,
+          defaultEntry("gpt-4.1", "openai", {
+            input_price: "2",
+            output_price: "8",
+            cache_read_price: "0.5",
+          }),
+        ]);
+        await startCopy("gpt-4.1", "openai");
+        await pickSource("gpt-4o");
+        fireEvent.change(priceInput("Input"), { target: { value: "3" } });
+        fireEvent.change(priceInput("Input"), { target: { value: "3.5" } });
+
+        expect(priceInput("Cache read")).toHaveValue("1.25");
+        fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find((row: { model: string }) => row.model === "gpt-4.1"),
+        ).toMatchObject({
+          kind: "fixed",
+          input_price: "3.5",
+          output_price: "10",
+          cache_read_price: "1.25",
+        });
+      });
+
+      it("takes the copied model's new prices while the drawer is open, keeping the ones edited", async () => {
+        const { rerender } = await (async () => {
+          mutateAsync.mockImplementation(async ({ dryRun }) =>
+            replaceResult(dryRun),
+          );
+          const view = renderTab(ADMIN);
+          fireEvent.click(screen.getByRole("button", { name: /Add model/ }));
+          fireEvent.click(
+            screen.getByRole("radio", { name: "Copy from existing model" }),
+          );
+          typeModelName("team-gpt");
+          return view;
+        })();
+        await pickSource("gpt-4o", "openai");
+        fireEvent.change(priceInput("Output"), { target: { value: "12" } });
+
+        catalogState.current = catalogOf(4, [
+          overrideEntry(
+            { ...LIST.rows[0], input_price: "2.2" },
+            GPT_4O_BUILT_IN,
+            { ...GPT_4O_BUILT_IN, input_price: "2.2" },
+          ),
+          ...CATALOG.entries.slice(1, 3),
+        ]);
+        rerender(tabTree(ADMIN));
+
+        expect(priceInput("Input")).toHaveValue("2.2");
+        expect(priceInput("Output")).toHaveValue("12");
+      });
+
+      it("opens an alias with the prices it follows, and saves an edit to them as the model's own", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        openRow("team-model");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue(
+          "claude-sonnet-4-5",
+        );
+        expect(priceInput("Input")).toHaveValue("3");
+        expect(priceInput("Output")).toHaveValue("15");
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeDisabled();
+
+        fireEvent.change(priceInput("Output"), { target: { value: "14" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+        await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+        expect(
+          sentRows().find(
+            (row: { model: string }) => row.model === "team-model",
+          ),
+        ).toEqual({
+          model: "team-model",
+          provider: "gateway",
+          kind: "fixed",
+          input_price: "3",
+          output_price: "14",
+          custom_rates: [],
+        });
+      });
     });
 
     it("suggests known providers and keeps a typed custom one", async () => {
@@ -2445,6 +2587,7 @@ describe("CostCenterTab", () => {
               kind: "fixed",
               input_price: "1.9",
               note: "Contract rate",
+              custom_rates: [],
             },
             {
               model: "acme-llama-70b",
@@ -3363,6 +3506,7 @@ describe("CostCenterTab", () => {
           kind: "fixed",
           input_price: "2",
           output_price: "5",
+          custom_rates: [],
         });
       });
 
@@ -3397,6 +3541,7 @@ describe("CostCenterTab", () => {
           input_price: "0.6",
           output_price: "6",
           note: "Q4 contract",
+          custom_rates: [],
         });
       });
 
@@ -3482,7 +3627,7 @@ describe("CostCenterTab", () => {
         ]);
         view.rerender(tabTree(ADMIN));
 
-        expect(screen.getByLabelText("Priced like")).toHaveValue("gpt-4.1");
+        expect(screen.getByLabelText("Copy from Model")).toHaveValue("gpt-4.1");
         expect(
           screen.getByRole("button", { name: /Delete model/ }),
         ).toBeVisible();
@@ -3676,6 +3821,27 @@ describe("CostCenterTab", () => {
       expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     });
 
+    it("stops guarding the price drawer once an edit is undone, and closes it without asking", () => {
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Contract rate, renewed" },
+      });
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(true);
+
+      fireEvent.change(priceInput("Input"), { target: { value: "2.00" } });
+      fireEvent.change(screen.getByLabelText("Note"), {
+        target: { value: "Contract rate " },
+      });
+      expect(lastBlockerTitled("Discard your changes?")?.condition).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText("Discard your changes?")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    });
+
     it("never guards a drawer its viewer cannot save", () => {
       renderTab();
 
@@ -3717,6 +3883,12 @@ describe("CostCenterTab", () => {
       },
     });
 
+    const pasteAndPreview = (value: string) => {
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    };
+
     it("previews the upload merged into the list, then saves it", async () => {
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
         ...replaceResult(dryRun),
@@ -3746,14 +3918,193 @@ describe("CostCenterTab", () => {
         note: "Contract rate",
       });
 
-      fireEvent.click(screen.getByRole("button", { name: "Save 2 changes" }));
+      const save = screen.getByRole("button", { name: "Save 2 changes" });
+      await waitFor(() => expect(save).toBeEnabled(), { timeout: 2000 });
+      fireEvent.click(save);
 
       await waitFor(() =>
         expect(mutateAsync.mock.lastCall![0].dryRun).toBe(false),
       );
     });
 
-    it("lists the keys of each file format and four short tips", () => {
+    describe("Preview and Save", () => {
+      const previewed = () =>
+        mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+          ...replaceResult(dryRun),
+          created: [request.rows[3]],
+          updated: [{ before: LIST.rows[0], after: request.rows[0] }],
+        }));
+      const savesSent = () =>
+        mutateAsync.mock.calls.filter(([call]) => !call.dryRun).length;
+
+      it("keeps Save a button of its own, off until a preview has changes", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeDisabled();
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: UPLOAD },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        await screen.findByTestId("batch-preview");
+        expect(
+          screen.getByRole("button", { name: "Preview changes" }),
+        ).toBeEnabled();
+        expect(
+          screen.getByRole("button", { name: "Save 2 changes" }),
+        ).toBeInTheDocument();
+      });
+
+      it("doesn't save on a second click of Preview, nor on Save right after the preview shows", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByTestId("batch-preview");
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+        await screen.findByTestId("batch-preview");
+        const save = screen.getByRole("button", { name: "Save 2 changes" });
+        expect(save).toBeDisabled();
+        fireEvent.click(save);
+
+        expect(savesSent()).toBe(0);
+        await waitFor(() => expect(save).toBeEnabled(), { timeout: 2000 });
+        expect(savesSent()).toBe(0);
+      });
+
+      it("keeps Save off for the whole delay after a second preview that comes soon after the first", async () => {
+        vi.useFakeTimers();
+        const settle = () =>
+          act(async () => {
+            for (let i = 0; i < 10; i += 1) await Promise.resolve();
+          });
+        const wait = (ms: number) =>
+          act(async () => {
+            vi.advanceTimersByTime(ms);
+          });
+        try {
+          previewed();
+          renderTab(ADMIN);
+
+          pasteAndPreview(UPLOAD);
+          await settle();
+          expect(screen.getByTestId("batch-preview")).toBeInTheDocument();
+          await wait(500);
+          fireEvent.click(
+            screen.getByRole("button", { name: "Preview changes" }),
+          );
+          await settle();
+          const save = screen.getByRole("button", { name: "Save 2 changes" });
+
+          await wait(500);
+          expect(save).toBeDisabled();
+          await wait(250);
+          expect(save).toBeEnabled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("previews the text as it is when Preview is clicked", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByTestId("batch-preview");
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: "model,provider,input_price_per_1m\nfresh,acme,1" },
+        });
+        expect(screen.queryByTestId("batch-preview")).toBeNull();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        await screen.findByTestId("batch-preview");
+        expect(sentRows().at(-1)).toMatchObject({
+          model: "fresh",
+          provider: "acme",
+          input_price: "1",
+        });
+      });
+
+      it("drops a preview of text that changed while it was loading", async () => {
+        let answer: (value: unknown) => void = () => {};
+        mutateAsync.mockImplementation(
+          ({ dryRun }) =>
+            new Promise((resolve) => {
+              answer = () => resolve(replaceResult(dryRun));
+            }),
+        );
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: `${UPLOAD} ` },
+        });
+        await act(async () => answer(undefined));
+
+        expect(screen.queryByTestId("batch-preview")).toBeNull();
+      });
+
+      it("scrolls the preview and the errors into view", async () => {
+        const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview("{ not json");
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: UPLOAD },
+        });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Preview changes" }),
+        );
+
+        const preview = await screen.findByTestId("batch-preview");
+        await waitFor(() =>
+          expect(scrollIntoView.mock.contexts.at(-1)).toContain(preview),
+        );
+        scrollIntoView.mockRestore();
+      });
+
+      it("shows the preview above the file format help", async () => {
+        previewed();
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        const preview = await screen.findByTestId("batch-preview");
+        const help = screen.getByRole("button", { name: "File format" });
+
+        expect(
+          preview.compareDocumentPosition(help) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      });
+
+      it("closes without asking when the preview says nothing would change", async () => {
+        mutateAsync.mockImplementation(async ({ dryRun }) =>
+          replaceResult(dryRun),
+        );
+        renderTab(ADMIN);
+
+        pasteAndPreview(UPLOAD);
+        await screen.findByRole("button", { name: "Nothing to save" });
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+        expect(screen.queryByText("Discard this update?")).toBeNull();
+        expect(screen.queryByText("Batch update prices")).toBeNull();
+      });
+    });
+
+    it("lists the keys of each file format and five short tips", () => {
       renderTab(ADMIN);
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByRole("button", { name: "File format" }));
@@ -3776,6 +4127,14 @@ describe("CostCenterTab", () => {
         "cache_read_input_token_cost",
         "cache_creation_input_token_cost",
         "note",
+        "input_cost_per_character",
+        "output_cost_per_second",
+        "output_cost_per_video_per_second",
+        "input_cost_per_audio_token",
+        "output_cost_per_audio_token",
+        "output_cost_per_reasoning_token",
+        "custom_rates",
+        "custom_rate_units",
         "model",
         "provider",
         "input_price_per_1m",
@@ -3784,6 +4143,8 @@ describe("CostCenterTab", () => {
         "cache_write_price_per_1m",
         "priced_like",
         "note",
+        "custom_rates",
+        "custom_rate_units",
       ]);
       expect(
         within(format)
@@ -3794,6 +4155,7 @@ describe("CostCenterTab", () => {
         "Leave the provider out for any provider.",
         "For an alias, set priced_like, e.g. gpt-4o on openai.",
         "In a CSV, an empty cell clears that value and a missing column keeps it. Default rows are skipped.",
+        expect.stringMatching(/^Custom rates are keyed by usage key\./),
       ]);
     });
 
@@ -3985,12 +4347,6 @@ describe("CostCenterTab", () => {
       expect(screen.queryByText(/-g --all/)).toBeNull();
       expect(screen.queryByText(/custom price fields/)).toBeNull();
     });
-
-    const pasteAndPreview = (value: string) => {
-      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
-      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
-      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
-    };
 
     it("leaves out the warnings of uploaded rows that stay as saved", async () => {
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
@@ -4247,21 +4603,18 @@ describe("CostCenterTab", () => {
       rate_per: 1_000_000,
       built_in: true,
     };
-    const withRates = (enabled = true) => {
+    const withRates = () => {
       catalogState.current = catalogOfList({
         ...LIST,
         rows: [
           {
             ...LIST.rows[0],
-            custom_rates: enabled
-              ? [{ field_key: "web_search_requests", rate: "10" }]
-              : undefined,
+            custom_rates: [{ field_key: "web_search_requests", rate: "10" }],
           },
           ...LIST.rows.slice(1),
         ],
-        fields: enabled ? [WEB_SEARCH] : undefined,
-        built_in_fields: enabled ? [AUDIO] : undefined,
-        custom_rates_enabled: enabled,
+        fields: [WEB_SEARCH],
+        built_in_fields: [AUDIO],
       });
     };
     const addPrice = (typed?: string) => {
@@ -4288,27 +4641,32 @@ describe("CostCenterTab", () => {
       await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
     };
 
-    it("shows no fields switch or rates while custom rates are off", () => {
-      withRates(false);
+    it("shows custom rates in the batch paste example, and the example previews as it is", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun),
+      );
       renderTab(ADMIN);
 
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      const example =
+        screen.getByRole("textbox").getAttribute("placeholder") ?? "";
+      expect(example).toContain('"custom_rates"');
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: example },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+      const { request } = mutateAsync.mock.lastCall![0];
       expect(
-        screen.queryByRole("button", { name: "Manage fields" }),
-      ).toBeNull();
-      expect(screen.queryByRole("columnheader", { name: /More/ })).toBeNull();
-      openRow("gpt-4o");
-      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
-    });
-
-    it("sends no rates while custom rates are off, so the saved ones are kept", async () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.change(priceInput("Input"), { target: { value: "1.9" } });
-      await saveDrawer();
-
-      expect(sentRows()[0]).not.toHaveProperty("custom_rates");
+        request.rows.find(
+          (row: { model: string }) => row.model === "acme-finetune-v3",
+        ).custom_rates,
+      ).toEqual([{ field_key: "clip_seconds", rate: "0.002" }]);
+      expect(request.fields).toContainEqual(
+        expect.objectContaining({ field_key: "clip_seconds", unit: "second" }),
+      );
     });
 
     it("shows no More column or Manage fields while custom rates are on", () => {
@@ -4395,27 +4753,6 @@ describe("CostCenterTab", () => {
         expect(screen.getByText("1 of 50")).toBeInTheDocument();
       });
 
-      it("offers no custom fields list while custom rates are off", () => {
-        withRates(false);
-        renderTab(ADMIN);
-
-        expect(
-          screen.queryByRole("button", { name: "Custom fields" }),
-        ).toBeNull();
-      });
-
-      it("offers no field columns while custom rates are off", async () => {
-        withRates(false);
-        renderTab(ADMIN);
-
-        openColumnsMenu();
-        await menuItem(/^Cache write/);
-
-        expect(
-          screen.queryByRole("button", { name: /^Web searches/ }),
-        ).toBeNull();
-      });
-
       it("shows the rate each model bills, from the row that prices a dated name and an alias's target", () => {
         withRates();
         const loaded = catalogState.current as ModelPriceCatalog;
@@ -4443,13 +4780,62 @@ describe("CostCenterTab", () => {
         );
         renderTab(ADMIN);
 
-        expect(fieldCellOf("gpt-4o")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("gpt-4o")).toHaveTextContent(/^\$10$/);
         expect(fieldCellOf("gpt-4o").querySelector("svg")).toBeNull();
-        expect(fieldCellOf("gpt-4o-2024-08-06")).toHaveTextContent("$10.00");
-        expect(fieldCellOf("our-gpt")).toHaveTextContent("$10.00");
+        expect(fieldCellOf("gpt-4o-2024-08-06")).toHaveTextContent(/^\$10$/);
+        expect(fieldCellOf("our-gpt")).toHaveTextContent(/^\$10$/);
         expect(fieldCellOf("our-gpt").querySelector("svg")).not.toBeNull();
         expect(fieldCellOf("acme-llama-70b")).toHaveTextContent("-");
         expect(fieldCellOf("claude-sonnet-4-5")).toHaveTextContent("-");
+      });
+
+      it("shows a model billed per second with no token price, and its field rate in full", () => {
+        const video = {
+          field_key: "video_duration_seconds",
+          label: "Video seconds",
+          category: "video" as const,
+          unit: "second" as const,
+          rate_per: 1,
+          built_in: true,
+        };
+        const sora = {
+          id: "row-9",
+          model: "sora-2",
+          provider: "openai",
+          kind: "fixed" as const,
+          custom_rates: [
+            { field_key: "video_duration_seconds", rate: "0.0083333333" },
+          ],
+        };
+        const soraBuiltIn = { input_price: "0", output_price: "0" };
+        catalogState.current = {
+          ...catalogOf(3, [
+            ...CATALOG.entries.slice(0, 3),
+            {
+              ...overrideEntry(sora, soraBuiltIn, soraBuiltIn),
+              mode: "video_generation",
+            },
+          ]),
+          fields: [WEB_SEARCH],
+          built_in_fields: [video],
+        };
+        window.localStorage.setItem(
+          "cost-center:selected-columns",
+          JSON.stringify([
+            "input_price",
+            "output_price",
+            "field:video_duration_seconds",
+          ]),
+        );
+        renderTab(ADMIN);
+
+        const cells = Array.from(rowOf("sora-2").querySelectorAll("td")).map(
+          (cell) => cell.textContent,
+        );
+        expect(cells).toContain("$0.0083333333");
+        expect(cells).not.toContain("$0.000");
+        expect(cells.filter((cell) => cell === "-")).toHaveLength(2);
+        expect(rowOf("gpt-4o")).toHaveTextContent("$2.00");
       });
 
       it("places a field column after Cache write in a column order saved before it", () => {
@@ -4665,106 +5051,6 @@ describe("CostCenterTab", () => {
       ).toBeNull();
     });
 
-    it("shows only the custom rate for a model priced by it alone", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          ...loaded.rows,
-          {
-            id: "row-9",
-            model: "acme-transcribe",
-            provider: "",
-            kind: "fixed",
-            custom_rates: [{ field_key: "web_search_requests", rate: "4" }],
-          },
-        ],
-      });
-      renderTab(ADMIN);
-
-      openRow("acme-transcribe");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent("cost=N1·$41,000");
-      expect(formula).not.toHaveTextContent("input tokens");
-    });
-
-    it("adds each custom rate to the cost formula", () => {
-      withRates();
-      const loaded = shownList();
-      catalogState.current = catalogOfList({
-        ...loaded,
-        rows: [
-          {
-            ...loaded.rows[0],
-            custom_rates: [
-              { field_key: "audio_input_tokens", rate: "40" },
-              { field_key: "web_search_requests", rate: "10" },
-            ],
-          },
-          ...loaded.rows.slice(1),
-        ],
-      });
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      const formula = screen.getByTestId("price-formula");
-      expect(formula).toHaveTextContent(
-        "cost=Tin·$2.00+Tout·$10.00+Tcr·$1.25+Tcw·$2.001,000,000+N1·$401,000,000+N2·$101,000",
-      );
-      expect(formula).toHaveTextContent(
-        /Tin\s*input tokens, not cached or audio\s*T/,
-      );
-      expect(formula).toHaveTextContent(
-        /Tout\s*output tokens · built-in price/,
-      );
-      expect(formula).toHaveTextContent(
-        /N1\s*Audio input tokens \(audio_input_tokens\) · instead of Opik's built-in price, counted where the provider reports them on their own/,
-      );
-      expect(formula).toHaveTextContent(
-        /N2\s*Web searches \(web_search_requests\) · added on top of the token cost/,
-      );
-
-      fireEvent.change(
-        screen.getByRole("textbox", { name: "Rate for Web searches" }),
-        { target: { value: "12.5" } },
-      );
-      expect(formula).toHaveTextContent("+N2·$12.51,000");
-    });
-
-    it("scrolls the cost formula only sideways", () => {
-      withRates();
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-
-      expect(screen.getByTestId("price-formula-scroll")).toHaveClass(
-        "overflow-x-auto",
-        "overflow-y-hidden",
-      );
-    });
-
-    it("leaves custom rates out of the cost formula while they are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("gpt-4o");
-      fireEvent.click(
-        screen.getByRole("button", { name: "How the cost is calculated" }),
-      );
-      expect(screen.getByTestId("price-formula")).not.toHaveTextContent("N1");
-    });
-
     it("shows a rate with its unit in the box and what one unit costs under it", async () => {
       withRates();
       renderTab(ADMIN);
@@ -4817,7 +5103,7 @@ describe("CostCenterTab", () => {
       ]);
     });
 
-    it("lists token prices, built-in fields and the organization's fields, and hides those the model has", () => {
+    it("lists token prices, built-in fields, provider keys and the organization's fields, and hides those the model has", () => {
       withRates();
       renderTab(ADMIN);
 
@@ -4833,6 +5119,7 @@ describe("CostCenterTab", () => {
         "Cache read",
         "Cache write",
         "Audio input tokens",
+        "Web searches · Anthropic",
         "Web searches",
       ]);
       expect(list).toHaveTextContent(
@@ -4936,14 +5223,14 @@ describe("CostCenterTab", () => {
         renderTab(ADMIN);
 
         openRow("acme-llama-70b");
-        const name = addPrice("web");
+        const name = addPrice("audio");
         expect(
-          screen.getByRole("option", { name: /Add “web” as a new field/ }),
+          screen.getByRole("option", { name: /Add “audio” as a new field/ }),
         ).toBeInTheDocument();
         fireEvent.keyDown(name, { key: "Enter" });
 
-        expect(rateLine("Web searches")).toHaveTextContent(
-          "web_search_requests",
+        expect(rateLine("Audio input tokens")).toHaveTextContent(
+          "audio_input_tokens",
         );
       });
 
@@ -4955,7 +5242,7 @@ describe("CostCenterTab", () => {
           fields: [
             ...(loaded.fields ?? []),
             {
-              field_key: "server_tool_use.web_search_requests",
+              field_key: "team_web_searches",
               label: "Web searches",
               category: "request",
               unit: "request",
@@ -4976,13 +5263,11 @@ describe("CostCenterTab", () => {
 
         fireEvent.focus(name);
         fireEvent.change(name, {
-          target: { value: "server_tool_use.web_search_requests" },
+          target: { value: "team_web_searches" },
         });
         fireEvent.keyDown(name, { key: "Enter" });
 
-        expect(rateLine("Web searches")).toHaveTextContent(
-          "server_tool_use.web_search_requests",
-        );
+        expect(rateLine("Web searches")).toHaveTextContent("team_web_searches");
       });
 
       it("picks the option moved to with the arrow keys", () => {
@@ -4997,6 +5282,96 @@ describe("CostCenterTab", () => {
         expect(
           screen.getByRole("textbox", { name: /^Rate for Web searches/ }),
         ).toBeInTheDocument();
+      });
+    });
+
+    describe("provider keys in the field picker", () => {
+      const providerKey = () =>
+        screen.getByRole("option", { name: /^Web searches · Anthropic/ });
+
+      it("adds Anthropic's web search key as a field quoted per 1K requests", async () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        addPrice("anthropic");
+        expect(providerKey()).toHaveTextContent(
+          "server_tool_use.web_search_requests · per 1K requests",
+        );
+        fireEvent.click(providerKey());
+        fireEvent.change(rateInput("Web searches · Anthropic"), {
+          target: { value: "10" },
+        });
+        await saveDrawer();
+
+        const { request } = mutateAsync.mock.lastCall![0];
+        expect(request.fields).toContainEqual({
+          field_key: "server_tool_use.web_search_requests",
+          label: "Web searches · Anthropic",
+          category: "request",
+          unit: "request",
+          rate_per: 1000,
+        });
+        expect(request.rows[0].custom_rates).toContainEqual({
+          field_key: "server_tool_use.web_search_requests",
+          rate: "10",
+        });
+      });
+
+      it("offers the key as itself, not as a new field, when it is typed in full", () => {
+        withRates();
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        const name = addPrice("server_tool_use.web_search_requests");
+
+        expect(providerKey()).toBeInTheDocument();
+        expect(
+          screen.queryByRole("option", { name: /as a new field/ }),
+        ).toBeNull();
+        fireEvent.keyDown(name, { key: "Enter" });
+        expect(rateLine("Web searches · Anthropic")).toHaveTextContent(
+          "/1K requests",
+        );
+      });
+
+      it("reuses the organization's field for the key in another letter case, listed once under its own label", async () => {
+        withRates();
+        const loaded = shownList();
+        catalogState.current = catalogOfList({
+          ...loaded,
+          fields: [
+            ...(loaded.fields ?? []),
+            {
+              field_key: "Server_Tool_Use.Web_Search_Requests",
+              label: "Searches",
+              category: "request",
+              unit: "request",
+              rate_per: 1,
+            },
+          ],
+        });
+        renderTab(ADMIN);
+
+        openRow("gpt-4o");
+        addPrice("searches");
+        expect(
+          screen.queryByRole("option", { name: /^Web searches · Anthropic/ }),
+        ).toBeNull();
+        const saved = screen.getByRole("option", { name: /^Searches/ });
+        expect(saved).toHaveTextContent(
+          "Server_Tool_Use.Web_Search_Requests · per request",
+        );
+        fireEvent.click(saved);
+        fireEvent.change(rateInput("Searches"), { target: { value: "0.01" } });
+        await saveDrawer();
+
+        const { request } = mutateAsync.mock.lastCall![0];
+        expect(request.fields).toBeUndefined();
+        expect(request.rows[0].custom_rates).toContainEqual({
+          field_key: "Server_Tool_Use.Web_Search_Requests",
+          rate: "0.01",
+        });
       });
     });
 
@@ -5247,6 +5622,36 @@ describe("CostCenterTab", () => {
       expect(screen.queryByTestId("model-price-warnings")).toBeNull();
     });
 
+    it("names a rate far from its saved one by its field's label and unit", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun }) =>
+        replaceResult(dryRun, [
+          {
+            row: 0,
+            field: "custom_rates[0].rate",
+            code: "far_from_saved",
+            message:
+              "The web_search_requests rate changed from 10 to 1500, over 3 times the saved rate",
+          },
+        ]),
+      );
+      renderTab(ADMIN);
+
+      openRow("gpt-4o");
+      fireEvent.change(rateInput("Web searches"), {
+        target: { value: "1500" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(
+        await within(rateLine("Web searches")).findByTestId(
+          "custom-rate-warning",
+        ),
+      ).toHaveTextContent(
+        "Web searches changed from $10 to $1,500 per 1K requests, over 3 times the saved rate.",
+      );
+    });
+
     it("shows a rate's warning or problem under the rate it names", async () => {
       withRates();
       const loaded = shownList();
@@ -5345,7 +5750,6 @@ describe("CostCenterTab", () => {
           },
         ],
         fields: fees,
-        custom_rates_enabled: true,
       });
       renderTab(ADMIN);
 
@@ -5670,20 +6074,6 @@ describe("CostCenterTab", () => {
       );
     });
 
-    it("adds only token prices, from their own picker, while custom rates are off", () => {
-      withRates(false);
-      renderTab(ADMIN);
-
-      openRow("acme-llama-70b");
-      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
-
-      expect(priceInput("Cache read")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("combobox", { name: "Field or usage key" }),
-      ).toBeNull();
-      expect(screen.queryAllByTestId("custom-rate-line")).toHaveLength(0);
-    });
-
     it("imports a file's custom rates, adding a field for a new key in the same save", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
@@ -5696,8 +6086,22 @@ describe("CostCenterTab", () => {
       fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
       fireEvent.click(screen.getByText("File format"));
       expect(screen.getByTestId("batch-update-format")).toHaveTextContent(
-        'Custom rates are keyed by usage key. In a LiteLLM file they\'re per one unit, like its token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request. In a CSV, a cell like web_search_requests=10/1000; image_count=0.04 is in dollars per the number after the slash (rate_per in Export\'s JSON), or per the unit its field is quoted in.',
+        'Custom rates are keyed by usage key. In a LiteLLM file they\'re per one unit, like its token prices: "custom_rates": {"web_search_requests": 0.01} is $0.01 per request. In a CSV, a cell like web_search_requests=10/1000; image_count=0.04 is in dollars per the number after the slash (rate_per in Export\'s JSON), or per the unit its field is quoted in. A key with no field yet adds one, counted in the unit custom_rate_units gives it, like clip_seconds=second, or else in one read from its name.',
       );
+      expect(
+        Array.from(
+          screen
+            .getByTestId("batch-update-format")
+            .querySelectorAll("p > code"),
+        )
+          .map((key) => key.textContent)
+          .filter((key) => key?.startsWith("custom_")),
+      ).toEqual([
+        "custom_rates",
+        "custom_rate_units",
+        "custom_rates",
+        "custom_rate_units",
+      ]);
       fireEvent.change(screen.getByRole("textbox"), {
         target: {
           value: JSON.stringify({
@@ -5744,6 +6148,69 @@ describe("CostCenterTab", () => {
       ]);
     });
 
+    it("adds a field from a CSV in the unit its custom_rate_units cell gives", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        created: [request.rows.at(-1)],
+        fields_created: [request.fields.at(-1)],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: [
+            "model,provider,input_price_per_1m,custom_rates,custom_rate_units",
+            "clip-model,acme,1,crqa_batch_secs=0.5/60,crqa_batch_secs=seconds",
+          ].join("\n"),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(await screen.findByTestId("batch-preview")).toHaveTextContent(
+        "Added field Crqa batch secs (crqa_batch_secs), quoted per 60 seconds",
+      );
+    });
+
+    it("imports LiteLLM's own audio price and lists a price it can't import among the checks", async () => {
+      withRates();
+      mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
+        ...replaceResult(dryRun),
+        updated: [{ before: shownList().rows[0], after: request.rows[0] }],
+      }));
+      renderTab(ADMIN);
+
+      fireEvent.click(screen.getByRole("button", { name: /Batch update/ }));
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: {
+          value: JSON.stringify({
+            "gpt-4o": {
+              litellm_provider: "openai",
+              input_cost_per_token: 0.000002,
+              input_cost_per_audio_token: 0.00004,
+              search_context_cost_per_query: {
+                search_context_size_medium: 0.035,
+              },
+            },
+          }),
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+      expect(
+        await screen.findByTestId("batch-preview-warnings"),
+      ).toHaveTextContent(
+        "gpt-4o: search_context_cost_per_query isn't imported; Opik can't price it from a LiteLLM file.",
+      );
+      expect(
+        mutateAsync.mock.lastCall![0].request.rows[0].custom_rates,
+      ).toEqual([
+        { field_key: "audio_input_tokens", rate: "40" },
+        { field_key: "web_search_requests", rate: "10" },
+      ]);
+    });
+
     it("lists the fields a batch update removes", async () => {
       withRates();
       mutateAsync.mockImplementation(async ({ dryRun, request }) => ({
@@ -5771,76 +6238,68 @@ describe("CostCenterTab", () => {
       );
     });
 
-    it("keeps fields and rates out of history while custom rates are off", async () => {
-      const entries = (enabled: boolean) => {
-        withRates(enabled);
-        historyState.current = {
-          data: {
-            pages: [
-              {
-                ...HISTORY,
-                content: [
-                  {
-                    list_version: 5,
-                    row_id: "field-1",
-                    entity: "field",
-                    action: "created",
-                    after_field: WEB_SEARCH,
-                    created_at: "2026-11-02T10:00:00Z",
-                    created_by: "maria",
+    it("shows field and rate changes in history", async () => {
+      withRates();
+      historyState.current = {
+        data: {
+          pages: [
+            {
+              ...HISTORY,
+              content: [
+                {
+                  list_version: 5,
+                  row_id: "field-1",
+                  entity: "field",
+                  action: "created",
+                  after_field: WEB_SEARCH,
+                  created_at: "2026-11-02T10:00:00Z",
+                  created_by: "maria",
+                },
+                {
+                  list_version: 5,
+                  row_id: "row-1",
+                  action: "updated",
+                  before: LIST.rows[0],
+                  after: {
+                    ...LIST.rows[0],
+                    input_price: "1.9",
+                    custom_rates: [
+                      { field_key: "web_search_requests", rate: "10" },
+                    ],
                   },
-                  {
-                    list_version: 5,
-                    row_id: "row-1",
-                    action: "updated",
-                    before: LIST.rows[0],
-                    after: {
-                      ...LIST.rows[0],
-                      input_price: "1.9",
-                      custom_rates: [
-                        { field_key: "web_search_requests", rate: "10" },
-                      ],
-                    },
-                    created_at: "2026-11-02T10:00:00Z",
-                    created_by: "maria",
+                  created_at: "2026-11-02T10:00:00Z",
+                  created_by: "maria",
+                },
+                {
+                  list_version: 4,
+                  row_id: "row-2",
+                  action: "updated",
+                  before: LIST.rows[1],
+                  after: {
+                    ...LIST.rows[1],
+                    custom_rates: [
+                      { field_key: "web_search_requests", rate: "5" },
+                    ],
                   },
-                  {
-                    list_version: 4,
-                    row_id: "row-2",
-                    action: "updated",
-                    before: LIST.rows[1],
-                    after: {
-                      ...LIST.rows[1],
-                      custom_rates: [
-                        { field_key: "web_search_requests", rate: "5" },
-                      ],
-                    },
-                    created_at: "2026-11-01T12:00:00Z",
-                    created_by: "maria",
-                  },
-                ],
-              },
-            ],
-          },
-          hasNextPage: false,
-          fetchNextPage,
-          isFetchingNextPage: false,
-        };
+                  created_at: "2026-11-01T12:00:00Z",
+                  created_by: "maria",
+                },
+              ],
+            },
+          ],
+        },
+        hasNextPage: false,
+        fetchNextPage,
+        isFetchingNextPage: false,
       };
-      entries(false);
-      const view = renderTab(ADMIN);
+      renderTab(ADMIN);
 
       fireEvent.click(screen.getByRole("button", { name: "History" }));
       const sheet = await screen.findByTestId("model-price-history");
       expect(sheet).toHaveTextContent("input 2 → 1.9");
-      expect(sheet).not.toHaveTextContent("Web searches");
-      expect(sheet).not.toHaveTextContent("web_search_requests");
-      expect(within(sheet).queryByText("v4")).toBeNull();
-
-      entries(true);
-      view.rerender(tabTree(ADMIN));
       expect(sheet).toHaveTextContent("added field Web searches");
       expect(sheet).toHaveTextContent("rate web_search_requests not set → 10");
+      expect(within(sheet).getByText("v4")).toBeVisible();
     });
   });
 });

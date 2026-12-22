@@ -9,9 +9,9 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     OpikApi.ServiceTogglesConfig
 > = core.serialization.object({
     pythonEvaluatorEnabled: core.serialization.boolean(),
-    traceThreadPythonEvaluatorEnabled: core.serialization.boolean(),
+    traceThreadPythonEvaluatorEnabled: core.serialization.boolean().optional(),
     spanLlmAsJudgeEnabled: core.serialization.boolean(),
-    spanUserDefinedMetricPythonEnabled: core.serialization.boolean(),
+    spanUserDefinedMetricPythonEnabled: core.serialization.boolean().optional(),
     guardrailsEnabled: core.serialization.boolean(),
     guardrailsValidationsEnabled: core.serialization.boolean(),
     guardrailsFineTuningEnabled: core.serialization.boolean(),
@@ -37,8 +37,11 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     ollieEnabled: core.serialization.boolean(),
     agentInsightsEnabled: core.serialization.boolean(),
     agentInsightsGuidanceEnabled: core.serialization.boolean(),
+    evaluationStartersEnabled: core.serialization.boolean(),
+    opikConnectEnabled: core.serialization.boolean(),
     projectHomepageEnabled: core.serialization.boolean(),
     annotationQueueAutomationEnabled: core.serialization.boolean(),
+    optimizationStudioRunsEnabled: core.serialization.boolean(),
     eventBridgeAlertsEnabled: core.serialization.boolean(),
     defaultPageSize: core.serialization.number().optional(),
     customChartsEnabledForWorkspace: core.serialization.boolean().optional(),
@@ -48,9 +51,9 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
 export declare namespace ServiceTogglesConfig {
     export interface Raw {
         pythonEvaluatorEnabled: boolean;
-        traceThreadPythonEvaluatorEnabled: boolean;
+        traceThreadPythonEvaluatorEnabled?: boolean | null;
         spanLlmAsJudgeEnabled: boolean;
-        spanUserDefinedMetricPythonEnabled: boolean;
+        spanUserDefinedMetricPythonEnabled?: boolean | null;
         guardrailsEnabled: boolean;
         guardrailsValidationsEnabled: boolean;
         guardrailsFineTuningEnabled: boolean;
@@ -76,8 +79,11 @@ export declare namespace ServiceTogglesConfig {
         ollieEnabled: boolean;
         agentInsightsEnabled: boolean;
         agentInsightsGuidanceEnabled: boolean;
+        evaluationStartersEnabled: boolean;
+        opikConnectEnabled: boolean;
         projectHomepageEnabled: boolean;
         annotationQueueAutomationEnabled: boolean;
+        optimizationStudioRunsEnabled: boolean;
         eventBridgeAlertsEnabled: boolean;
         defaultPageSize?: number | null;
         customChartsEnabledForWorkspace?: boolean | null;

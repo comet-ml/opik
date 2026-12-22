@@ -25,6 +25,7 @@ The solution to evaluate is provided in the user message inside <opik_solution> 
 
 *** OUTPUT:
 Return the output in a JSON format with the keys "score" and "reason".
+The "score" value must be an integer from 0 to 10. If the evaluation criteria or steps use another scale, convert the score to 0 to 10.
 """
 
 

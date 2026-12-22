@@ -68,6 +68,7 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
 
         # Event tracking - shared across contexts, but events have unique IDs
         self._map_event_id_to_span_data: Dict[str, span.SpanData] = {}
+        self._map_event_id_to_llm_class_name: Dict[str, str] = {}
         self._map_event_id_to_output: Dict[str, Any] = {}
         # Events whose output is stored, per active root, so that end_trace can drop
         # them once it has read the output it needs. A root's entry exists from
@@ -240,6 +241,9 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         )
         span_data = span_creation_result.span_data
         self._map_event_id_to_span_data[event_id] = span_data
+        llm_class_name = event_parsing_utils.get_llm_class_name(event_type, payload)
+        if llm_class_name is not None:
+            self._map_event_id_to_llm_class_name[event_id] = llm_class_name
         self._opik_context_storage.add_span_data(span_data)
 
         if (
@@ -294,7 +298,10 @@ class LlamaIndexCallbackHandler(base_handler.BaseCallbackHandler):
         if event_id in self._map_event_id_to_span_data:
             span_data = self._map_event_id_to_span_data[event_id]
 
-            llm_usage_info = event_parsing_utils.get_usage_data(payload)
+            llm_usage_info = event_parsing_utils.get_usage_data(
+                payload,
+                llm_class_name=self._map_event_id_to_llm_class_name.pop(event_id, None),
+            )
             span_data.update(**llm_usage_info.__dict__)
             span_data.update(output=span_output, error_info=error_info).init_end_time()
 

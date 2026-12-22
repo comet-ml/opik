@@ -82,7 +82,7 @@ class CustomModelPriceValidatorTest {
 
     private static Result validate(List<?> rows) {
         List<JsonNode> nodes = rows.stream().map(JsonUtils::valueToTree).toList();
-        return CustomModelPriceValidator.validate(nodes, null, true);
+        return CustomModelPriceValidator.validate(nodes, null);
     }
 
     private static CustomModelPrice fixed(String model, String provider, BigDecimal input, BigDecimal output) {
@@ -245,10 +245,12 @@ class CustomModelPriceValidatorTest {
                 problem(0, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("meta-llama")),
                 problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted("meta-llama/" + model, "'meta-llama'"))));
         var layers = PriceLayers.of("org-1", 1, List.of(result.rows().getFirst().price()));
-        assertPriced(CostService.price("meta-llama/" + model, null, Map.of("prompt_tokens", 1_000_000), null, layers),
+        assertPriced(
+                CostService.price("meta-llama/" + model, null, Map.of("prompt_tokens", 1_000_000), null, layers,
+                        PriceLookupCaller.SPAN),
                 new PricedCost(input, CostSource.ORGANIZATION));
         assertPriced(CostService.price("meta-llama/" + model, "openai", Map.of("prompt_tokens", 1_000_000), null,
-                layers), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
+                layers, PriceLookupCaller.SPAN), new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
 
     @Test
@@ -328,12 +330,17 @@ class CustomModelPriceValidatorTest {
 
         for (Result saved : List.of(firstSave, secondSave)) {
             assertPriced(CostService.price("custom-llm/local/" + model, "ollama:local", usage, null,
-                    layersOf(saved)), new PricedCost(localInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price(aliasName, "ollama:local", usage, null, layersOf(saved)),
+                    layersOf(saved), PriceLookupCaller.SPAN), new PricedCost(localInput, CostSource.ORGANIZATION));
+            assertPriced(
+                    CostService.price(aliasName, "ollama:local", usage, null, layersOf(saved), PriceLookupCaller.SPAN),
                     new PricedCost(localInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price("my-org/fine-tune/" + version, "vllm", usage, null, layersOf(saved)),
+            assertPriced(
+                    CostService.price("my-org/fine-tune/" + version, "vllm", usage, null, layersOf(saved),
+                            PriceLookupCaller.SPAN),
                     new PricedCost(fineTuneInput, CostSource.ORGANIZATION));
-            assertPriced(CostService.price("some-other/" + version, "vllm", usage, null, layersOf(saved)),
+            assertPriced(
+                    CostService.price("some-other/" + version, "vllm", usage, null, layersOf(saved),
+                            PriceLookupCaller.SPAN),
                     new PricedCost(BigDecimal.ZERO, CostSource.NONE));
         }
     }
@@ -352,9 +359,11 @@ class CustomModelPriceValidatorTest {
         var expected = accepted(List.of(valid(fixed("azure/eu/gpt-4o", "azure", tenTimesTheEuropeInput, null))));
         assertResult(firstSave, expected);
         assertResult(secondSave, expected);
-        assertPriced(CostService.price("azure/eu/gpt-4o", "azure", usage, null, layersOf(secondSave)),
+        assertPriced(
+                CostService.price("azure/eu/gpt-4o", "azure", usage, null, layersOf(secondSave),
+                        PriceLookupCaller.SPAN),
                 new PricedCost(tenTimesTheEuropeInput, CostSource.ORGANIZATION));
-        assertPriced(CostService.price("gpt-4o", "azure", usage, null, layersOf(secondSave)),
+        assertPriced(CostService.price("gpt-4o", "azure", usage, null, layersOf(secondSave), PriceLookupCaller.SPAN),
                 new PricedCost(global.inputPrice().movePointRight(6), CostSource.BUILT_IN));
     }
 
@@ -542,9 +551,9 @@ class CustomModelPriceValidatorTest {
                 "prompt_tokens_details.cached_tokens", promptTokens / 2);
         var free = new PricedCost(BigDecimal.ZERO, CostSource.ORGANIZATION);
         assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
-                List.of(saved))), free);
+                List.of(saved)), PriceLookupCaller.SPAN), free);
         assertPriced(CostService.price("gpt-5-mini", "openai", usage, null, PriceLayers.of("org-1", 1,
-                List.of(leftOut))), free);
+                List.of(leftOut)), PriceLookupCaller.SPAN), free);
     }
 
     @Test

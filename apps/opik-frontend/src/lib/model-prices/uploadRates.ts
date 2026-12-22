@@ -1,21 +1,26 @@
-import type { ModelPriceFieldDef, ModelPriceRow } from "./types";
+import type {
+  ModelPriceFieldDef,
+  ModelPriceRow,
+  PricedFieldUnit,
+} from "./types";
 import { canonicalPrice, multipliedBy } from "./rows";
 import {
+  MAX_FIELDS,
   MAX_RATE_DECIMALS,
   MAX_RATE_PER,
   MAX_RATES_PER_ROW,
   canonicalFieldKey,
   findField,
+  findKnownUsageKey,
+  knownFieldOf,
   newFieldOf,
-  validateNewFieldKey,
+  validateFieldKey,
   validateRate,
 } from "./fields";
-import { describeRatePer } from "./units";
+import { PRICED_FIELD_UNITS, describeRatePer, unitName } from "./units";
 
 export const CUSTOM_RATES_KEY = "custom_rates";
-
-export const SKIPPED_RATES_NOTE =
-  "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
+export const CUSTOM_RATE_UNITS_KEY = "custom_rate_units";
 
 const EXPONENT = /^(-?)(\d+)(?:\.(\d*))?[eE]([+-]?\d+)$/;
 const MAX_EXPONENT = 30;
@@ -42,13 +47,25 @@ export interface UploadedRate {
   isPerUnit?: boolean;
 }
 
+export interface UploadedUnit {
+  field_key: string;
+  unit: PricedFieldUnit;
+}
+
 export interface RatedUpload {
   row: ModelPriceRow;
   where: string;
   rates: UploadedRate[];
+  units?: UploadedUnit[];
 }
 
-type ReadRates = { rates: UploadedRate[]; errors: string[] };
+type ReadRates = {
+  rates: UploadedRate[];
+  units: UploadedUnit[];
+  errors: string[];
+};
+
+type ReadUnits = { units: UploadedUnit[]; errors: string[] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -118,14 +135,89 @@ const checkRate = (
   return { field_key: key, rate: canonicalPrice(text), per: quotedPer };
 };
 
+const unitOfText = (text: string): PricedFieldUnit | undefined => {
+  const lower = text.trim().toLowerCase();
+  return PRICED_FIELD_UNITS.find(
+    (unit) => lower === unit || lower === unitName(unit, 2),
+  );
+};
+
+const UNIT_CHOICES = `${PRICED_FIELD_UNITS.slice(0, -1).join(", ")} or ${
+  PRICED_FIELD_UNITS[PRICED_FIELD_UNITS.length - 1]
+}`;
+
+const checkUnit = (
+  key: string,
+  unit: unknown,
+  errors: string[],
+): UploadedUnit | undefined => {
+  if (!key) {
+    errors.push("a unit has no usage key");
+    return undefined;
+  }
+  const found = typeof unit === "string" ? unitOfText(unit) : undefined;
+  if (!found) {
+    errors.push(
+      `${key}: '${String(unit ?? "").trim()}' isn't a unit Opik knows. Use ${UNIT_CHOICES}`,
+    );
+    return undefined;
+  }
+  return { field_key: key, unit: found };
+};
+
+// "clip_seconds=second; tts_chars=character" in a CSV cell, like custom_rates, or an object of units keyed by usage key.
+export const readUploadedUnits = (value: unknown): ReadUnits => {
+  const errors: string[] = [];
+  const read = (key: string, unit: unknown): UploadedUnit[] => {
+    const checked = checkUnit(key.trim(), unit, errors);
+    return checked ? [checked] : [];
+  };
+  let units: UploadedUnit[] = [];
+  if (value === null || value === undefined) {
+    units = [];
+  } else if (typeof value === "string") {
+    units = value
+      .split(";")
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .flatMap((part) => {
+        const at = part.indexOf("=");
+        if (at < 0) {
+          errors.push(`"${part}" isn't a unit, like clip_seconds=second`);
+          return [];
+        }
+        return read(part.slice(0, at), part.slice(at + 1));
+      });
+  } else if (isRecord(value)) {
+    units = Object.entries(value).flatMap(([key, unit]) => read(key, unit));
+  } else {
+    errors.push(
+      `${CUSTOM_RATE_UNITS_KEY} must be an object of units, like { "clip_seconds": "second" }`,
+    );
+  }
+  const seen = new Set<string>();
+  units.forEach((unit) => {
+    const key = canonicalFieldKey(unit.field_key);
+    if (seen.has(key.toLowerCase())) {
+      errors.push(`"${key}" has more than one unit`);
+    }
+    seen.add(key.toLowerCase());
+  });
+  return { units, errors };
+};
+
+export const describeUnitWithoutRate = (where: string, key: string) =>
+  `${where}: ${canonicalFieldKey(key)} has a unit but no rate.`;
+
 // As Export writes them: "web_search_requests=10/1000; image_count=0.04" in a CSV cell, a list of
-// { field_key, rate } in JSON rows, or an object of rates keyed by usage key. isPerUnit reads a rate that doesn't say
-// what it's quoted per as per one unit, as a LiteLLM file prices everything.
+// { field_key, rate, rate_per, unit } in JSON rows, or an object of rates keyed by usage key. isPerUnit reads a rate
+// that doesn't say what it's quoted per as per one unit, as a LiteLLM file prices everything.
 export const readUploadedRates = (
   value: unknown,
   isPerUnit = false,
 ): ReadRates => {
   const errors: string[] = [];
+  const units: UploadedUnit[] = [];
   const read = (key: string, rate: unknown, per?: unknown): UploadedRate[] => {
     const checked = checkRate(key.trim(), rate, per, errors, isPerUnit);
     return checked ? [checked] : [];
@@ -155,6 +247,10 @@ export const readUploadedRates = (
         errors.push("each custom rate needs a field_key and a rate");
         return [];
       }
+      if (item.unit !== undefined && item.unit !== null && item.unit !== "") {
+        const unit = checkUnit(item.field_key.trim(), item.unit, errors);
+        if (unit) units.push(unit);
+      }
       return read(item.field_key, item.rate, item.rate_per ?? undefined);
     });
   } else if (isRecord(value)) {
@@ -164,21 +260,69 @@ export const readUploadedRates = (
       'custom_rates must be an object of rates, like { "web_search_requests": 0.01 }',
     );
   }
-  return { rates, errors };
+  return { rates, units, errors };
 };
 
 const describePer = (per: number, field: ModelPriceFieldDef) =>
   describeRatePer(per, field.unit);
 
-const describeQuotedRate = (rate: string) => {
+export const describeQuotedRate = (rate: string) => {
   const [integer, fraction] = rate.split(".");
   return `$${integer.replace(/\B(?=(\d{3})+$)/g, ",")}${
     fraction ? `.${fraction}` : ""
   }`;
 };
 
+const describeUploadFieldLimit = (added: number, own: number) =>
+  `This file adds ${added} new custom ${
+    added === 1 ? "field" : "fields"
+  }, but your organization has ${own} and the most is ${MAX_FIELDS}.`;
+
+// A unit can only name what a new field counts: a saved field's rates, and the rows that bill them, are in its unit.
+const unitsOfNewKeys = (
+  rated: RatedUpload[],
+  fields: ModelPriceFieldDef[],
+  errors: string[],
+) => {
+  const given = new Map<string, { unit: PricedFieldUnit; where: string }>();
+  const keyOf = (fieldKey: string) =>
+    (
+      findField(fields, fieldKey)?.field_key ?? canonicalFieldKey(fieldKey)
+    ).toLowerCase();
+  rated.forEach(({ where, rates, units = [] }) => {
+    const ratedKeys = new Set(rates.map((rate) => keyOf(rate.field_key)));
+    units.forEach(({ field_key: fieldKey, unit }) => {
+      const known = findField(fields, fieldKey);
+      const key = known?.field_key ?? canonicalFieldKey(fieldKey);
+      if (!ratedKeys.has(key.toLowerCase())) {
+        errors.push(describeUnitWithoutRate(where, key));
+      } else if (known) {
+        if (known.unit !== unit) {
+          errors.push(
+            `${where}: ${key} is quoted per ${unitName(
+              known.unit,
+              1,
+            )}, so a file can't change its unit.`,
+          );
+        }
+      } else {
+        const first = given.get(key.toLowerCase());
+        if (!first) {
+          given.set(key.toLowerCase(), { unit, where });
+        } else if (first.unit !== unit) {
+          errors.push(
+            `${where}: ${key} has the unit ${unit}, but ${first.where} gives it ${first.unit}. Use one unit for a new field.`,
+          );
+        }
+      }
+    });
+  });
+  return given;
+};
+
 // Keys are matched to the organization's fields as the backend matches them; a key with no field becomes a new one,
-// read from its name and quoted per what the file says, saved with the prices.
+// counted in the unit the file gives it or else one read from its name, quoted per what the file says, and saved with
+// the prices.
 export const resolveUploadedRates = (
   rated: RatedUpload[],
   fields: ModelPriceFieldDef[],
@@ -186,6 +330,7 @@ export const resolveUploadedRates = (
   const errors: string[] = [];
   const ownFieldCount = fields.filter((field) => !field.built_in).length;
   const added = new Map<string, ModelPriceFieldDef>();
+  const givenUnits = unitsOfNewKeys(rated, fields, errors);
   rated.forEach(({ row, where, rates }) => {
     if (rates.length > MAX_RATES_PER_ROW) {
       errors.push(`${where}: at most ${MAX_RATES_PER_ROW} custom rates.`);
@@ -212,11 +357,35 @@ export const resolveUploadedRates = (
           );
         }
       } else {
-        const problem = validateNewFieldKey(key, ownFieldCount + added.size);
+        const problem = validateFieldKey(key, { forField: true });
         if (problem) {
           errors.push(`${where}: ${key}: ${problem.message}`);
         } else {
-          const named = newFieldOf(key);
+          const givenUnit = givenUnits.get(key.toLowerCase())?.unit;
+          const knownKey = findKnownUsageKey(key);
+          const isKnown =
+            knownKey !== undefined &&
+            (givenUnit === undefined || givenUnit === knownKey.unit);
+          const named = isKnown
+            ? { ...knownFieldOf(knownKey), field_key: key }
+            : newFieldOf(key, givenUnit);
+          // A provider's usage key is quoted per 1K, as the field picker adds it, so a bare rate meant per search would
+          // bill per 1K searches: the file has to say which it is.
+          if (
+            isKnown &&
+            named.rate_per !== 1 &&
+            rate.per === undefined &&
+            !rate.isPerUnit
+          ) {
+            errors.push(
+              `${where}: ${key} would be a new field, quoted per ${describePer(
+                named.rate_per,
+                named,
+              )}. Add what the rate is per after a slash (rate_per in JSON), like ${
+                rate.rate
+              }/${named.rate_per} or ${rate.rate}/1.`,
+            );
+          }
           field = { ...named, rate_per: rate.per ?? named.rate_per };
           added.set(key.toLowerCase(), field);
         }
@@ -235,5 +404,8 @@ export const resolveUploadedRates = (
       return { field_key: key, rate: quoted };
     });
   });
+  if (ownFieldCount + added.size > MAX_FIELDS) {
+    errors.push(describeUploadFieldLimit(added.size, ownFieldCount));
+  }
   return { errors, newFields: Array.from(added.values()) };
 };

@@ -4527,6 +4527,36 @@ class ExperimentsResourceTest {
 
     @Nested
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class GroupingKeyHandling {
+
+        @Test
+        @DisplayName("group by a dictionary key written in bracket notation")
+        void groupByDictionaryKeyInBracketNotation() {
+            var workspaceName = UUID.randomUUID().toString();
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var experiment = generateExperiment().toBuilder()
+                    .metadata(JsonUtils.getJsonNodeFromString("{\"model-name\":\"gpt-4o\"}"))
+                    .build();
+            experimentResourceClient.create(experiment, apiKey, workspaceName);
+
+            var key = "$['model-name']";
+            var groups = List.of(GroupBy.builder().field(METADATA).key(key).type(FieldType.DICTIONARY).build());
+
+            var groupsResponse = experimentResourceClient.findGroups(groups, Set.of(ExperimentType.REGULAR),
+                    null, null, apiKey, workspaceName, HttpStatus.SC_OK);
+            var aggregationsResponse = experimentResourceClient.findGroupsAggregations(groups,
+                    Set.of(ExperimentType.REGULAR), null, null, apiKey, workspaceName, HttpStatus.SC_OK);
+
+            assertThat(groupsResponse.content()).hasSize(1).containsKey("gpt-4o");
+            assertThat(aggregationsResponse.content()).hasSize(1).containsKey("gpt-4o");
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class StreamExperiments {
 
         @Test

@@ -7,6 +7,8 @@ import opik
 from opik.integrations.bedrock import track_bedrock
 from opik.integrations.bedrock.converse import chunks_aggregator
 
+from ....testlib import ANY_BUT_NONE, SpanModel, TraceModel, assert_equal
+
 # Tool input fragments as us.openai.gpt-6-sol streams them.
 PARIS = ['{"', "city", '":"', "Paris", '"}']
 TOKYO = ['{"', "city", '":"', "Tokyo", '"}']
@@ -155,6 +157,146 @@ def test_aggregate_converse_stream_chunks__cut_off_tool_input__logs_block_not_in
     assert '{"city":"Pa' not in caplog.text
 
 
+def test_aggregate_converse_stream_chunks__optional_response_fields_present__copies_all_fields():
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [
+            {"messageStart": {"role": "assistant"}},
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"text": "Hello"},
+                }
+            },
+            {
+                "messageStop": {
+                    "stopReason": "end_turn",
+                    "additionalModelResponseFields": {"model": {"value": "detail"}},
+                }
+            },
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 10, "outputTokens": 2},
+                    "metrics": {"latencyMs": 125},
+                    "trace": {"guardrail": {"action": "NONE"}},
+                    "serviceTier": {"type": "priority"},
+                    "performanceConfig": {"latency": "optimized"},
+                }
+            },
+        ]
+    )
+
+    assert result == {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Hello"}]}},
+        "stopReason": "end_turn",
+        "additionalModelResponseFields": {"model": {"value": "detail"}},
+        "usage": {"inputTokens": 10, "outputTokens": 2},
+        "metrics": {"latencyMs": 125},
+        "trace": {"guardrail": {"action": "NONE"}},
+        "serviceTier": {"type": "priority"},
+        "performanceConfig": {"latency": "optimized"},
+    }
+
+
+def test_aggregate_converse_stream_chunks__empty_additional_model_response_fields__copies_field():
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [{"messageStop": {"additionalModelResponseFields": {}}}]
+    )
+
+    assert result["additionalModelResponseFields"] == {}
+
+
+def test_aggregate_converse_stream_chunks__optional_response_fields_absent__keeps_legacy_output():
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [
+            {"messageStop": {"stopReason": "end_turn"}},
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 10, "outputTokens": 2},
+                    "metrics": {"latencyMs": 125},
+                }
+            },
+        ]
+    )
+
+    assert result == {
+        "output": {"message": {"role": "assistant", "content": [{"text": ""}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 2},
+        "metrics": {"latencyMs": 125},
+    }
+
+
+@pytest.mark.parametrize(
+    "second_metadata, expected_trace",
+    [
+        (
+            {"usage": {"inputTokens": 11, "outputTokens": 3}},
+            {"guardrail": {"action": "NONE", "details": {"topic": "safe"}}},
+        ),
+        (
+            {
+                "usage": {"inputTokens": 11, "outputTokens": 3},
+                "trace": {"guardrail": {"action": "BLOCKED"}},
+            },
+            {"guardrail": {"action": "BLOCKED"}},
+        ),
+    ],
+)
+def test_aggregate_converse_stream_chunks__repeated_metadata__last_value_wins_per_key(
+    second_metadata, expected_trace
+):
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 10, "outputTokens": 2},
+                    "trace": {
+                        "guardrail": {
+                            "action": "NONE",
+                            "details": {"topic": "safe"},
+                        }
+                    },
+                    "serviceTier": {"type": "priority"},
+                }
+            },
+            {"metadata": second_metadata},
+        ]
+    )
+
+    assert result["usage"] == {"inputTokens": 11, "outputTokens": 3}
+    assert result["trace"] == expected_trace
+    assert result["serviceTier"] == {"type": "priority"}
+
+
+def test_aggregate_converse_stream_chunks__optional_response_fields_none__does_not_copy_fields():
+    result = chunks_aggregator.aggregate_converse_stream_chunks(
+        [
+            {
+                "messageStop": {
+                    "stopReason": "end_turn",
+                    "additionalModelResponseFields": None,
+                }
+            },
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 10, "outputTokens": 2},
+                    "metrics": {"latencyMs": 125},
+                    "trace": None,
+                    "serviceTier": None,
+                    "performanceConfig": None,
+                }
+            },
+        ]
+    )
+
+    assert result == {
+        "output": {"message": {"role": "assistant", "content": [{"text": ""}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 2},
+        "metrics": {"latencyMs": 125},
+    }
+
+
 def test_track_bedrock__converse_stream_tool_calls__trace_and_span_get_converse_layout(
     fake_backend,
 ):
@@ -171,3 +313,96 @@ def test_track_bedrock__converse_stream_tool_calls__trace_and_span_get_converse_
     [trace_tree] = fake_backend.trace_trees
     for logged in (trace_tree, trace_tree.spans[0]):
         assert logged.output["output"]["message"]["content"] == [PARIS_CALL, TOKYO_CALL]
+
+
+def test_track_bedrock__converse_stream_response_fields__logged_in_span_metadata(
+    fake_backend,
+):
+    class _Client:
+        def converse_stream(self, **kwargs: Any) -> Dict[str, Any]:
+            events = [
+                {
+                    "messageStop": {
+                        "stopReason": "end_turn",
+                        "additionalModelResponseFields": {"stop_sequence": "END"},
+                    }
+                },
+                {
+                    "metadata": {
+                        "usage": {"inputTokens": 1, "outputTokens": 2},
+                        "metrics": {"latencyMs": 7},
+                        "trace": {"guardrail": {"modelOutput": ["ok"]}},
+                        "serviceTier": {"type": "priority"},
+                        "performanceConfig": {"latency": "optimized"},
+                    }
+                },
+            ]
+            return {"stream": iter(events), "ResponseMetadata": {}}
+
+    client = track_bedrock(_Client())
+    response = client.converse_stream(
+        modelId="model",
+        messages=[],
+        serviceTier={"type": "flex"},
+        performanceConfig={"latency": "standard"},
+    )
+    for _ in response["stream"]:
+        pass
+    opik.flush_tracker()
+
+    # Response values replace the request's serviceTier and performanceConfig,
+    # as they do for converse().
+    expected_metadata = {
+        "modelId": "model",
+        "serviceTier": {"type": "priority"},
+        "performanceConfig": {"latency": "optimized"},
+        "created_from": "bedrock",
+        "stopReason": "end_turn",
+        "additionalModelResponseFields": {"stop_sequence": "END"},
+        "usage": {"inputTokens": 1, "outputTokens": 2},
+        "metrics": {"latencyMs": 7},
+        "trace": {"guardrail": {"modelOutput": ["ok"]}},
+        "ResponseMetadata": {},
+    }
+    expected_output = {
+        "output": {"message": {"role": "assistant", "content": [{"text": ""}]}}
+    }
+    expected_trace = TraceModel(
+        id=ANY_BUT_NONE,
+        name="bedrock_converse_stream",
+        input={"messages": []},
+        output=expected_output,
+        start_time=ANY_BUT_NONE,
+        end_time=ANY_BUT_NONE,
+        tags=["bedrock"],
+        metadata=expected_metadata,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                name="bedrock_converse_stream",
+                type="llm",
+                input={"messages": []},
+                output=expected_output,
+                start_time=ANY_BUT_NONE,
+                end_time=ANY_BUT_NONE,
+                tags=["bedrock"],
+                metadata=expected_metadata,
+                last_updated_at=ANY_BUT_NONE,
+                model="model",
+                usage={
+                    "completion_tokens": 2,
+                    "prompt_tokens": 1,
+                    "total_tokens": 3,
+                    "original_usage.inputTokens": 1,
+                    "original_usage.outputTokens": 2,
+                },
+                provider="bedrock",
+                spans=[],
+                source="sdk",
+            )
+        ],
+        source="sdk",
+    )
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(expected_trace, fake_backend.trace_trees[0])

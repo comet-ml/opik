@@ -85,7 +85,7 @@ export interface ModelPriceRow {
   cache_write_price?: string | null;
   alias_of?: ModelPriceAliasOf | null;
   note?: string | null;
-  // Absent when custom rates are off; left out of a save, the saved rates stay.
+  // Left out of a save, the saved rates stay.
   custom_rates?: ModelPriceRate[] | null;
   created_at?: string | null;
   created_by?: string | null;
@@ -96,10 +96,8 @@ export interface ModelPriceRow {
 export interface ModelPriceList {
   version: number;
   rows: ModelPriceRow[];
-  // Both absent when custom rates are off for the organization.
   fields?: ModelPriceFieldDef[] | null;
   built_in_fields?: ModelPriceFieldDef[] | null;
-  custom_rates_enabled?: boolean;
 }
 
 export type CatalogType = "default" | "override" | "custom" | "alias";
@@ -126,10 +124,8 @@ export interface ModelPriceRowRef {
 export interface ModelPriceCatalog {
   version: number;
   entries: ModelPriceCatalogEntry[];
-  // As on ModelPriceList: absent when custom rates are off for the organization.
   fields?: ModelPriceFieldDef[] | null;
   built_in_fields?: ModelPriceFieldDef[] | null;
-  custom_rates_enabled?: boolean;
 }
 
 export interface ModelPriceReplace {

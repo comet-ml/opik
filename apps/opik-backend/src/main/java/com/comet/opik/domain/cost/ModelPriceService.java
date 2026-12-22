@@ -4,7 +4,6 @@ import com.comet.opik.api.modelprice.CustomModelPriceCatalog;
 import com.comet.opik.api.modelprice.CustomModelPriceResolution;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.IdGenerator;
-import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.ModelPricesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -75,8 +74,6 @@ public interface ModelPriceService {
 
     /** {@link #resolve} for several spans, priced with one load of the layers per list version. */
     Mono<List<CustomModelPriceResolution>> resolveAll(List<CustomModelPriceResolveRequest> requests);
-
-    boolean isCustomRatesEnabled(String organizationId);
 }
 
 @Singleton
@@ -95,7 +92,6 @@ class ModelPriceServiceImpl implements ModelPriceService {
 
     private final TransactionTemplate transactionTemplate;
     private final OrganizationResolver organizationResolver;
-    private final FeatureFlags featureFlags;
     private final ModelPriceStore store;
     private final Duration loadTimeout;
     private final int loadQueryTimeoutSeconds;
@@ -103,16 +99,13 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Inject
     ModelPriceServiceImpl(@NonNull TransactionTemplate transactionTemplate, @NonNull IdGenerator idGenerator,
             @NonNull OrganizationResolver organizationResolver,
-            @NonNull FeatureFlags featureFlags,
             @NonNull @Config("modelPrices") ModelPricesConfig config) {
         this.transactionTemplate = transactionTemplate;
         this.organizationResolver = organizationResolver;
-        this.featureFlags = featureFlags;
         this.store = new ModelPriceStore(idGenerator::generateId);
         this.loadTimeout = config.getLoadTimeout().toJavaDuration();
         this.loadQueryTimeoutSeconds = queryTimeoutSeconds(loadTimeout);
-        PriceLookupMetrics.publishGauges(GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER),
-                featureFlags::isModelPricesEnabled);
+        PriceLookupMetrics.publishGauges(GlobalOpenTelemetry.get().getMeter(PriceLookupMetrics.METER));
     }
 
     // JDBC takes whole seconds and reads 0 as no timeout, so a load timeout under a second rounds up to one
@@ -148,10 +141,10 @@ class ModelPriceServiceImpl implements ModelPriceService {
             @NonNull ModelPriceReplaceRequest request,
             @NonNull String userName) {
         return Offload.blocking(() -> {
-            var validation = validate(organizationId, request);
+            var validation = validate(request);
             var saved = transactionTemplate.inTransaction(WRITE, handle -> {
-                var result = store.replaceAll(handle, organizationId, validation.rows(), validation.fields(),
-                        request.expectedVersion(), userName);
+                var result = store.replaceAll(handle, organizationId, request.rows(), validation.rows(),
+                        validation.fields(), request.expectedVersion(), userName);
                 return SavedList.builder()
                         .result(withWarnings(result, validation, request))
                         .list(store.load(handle, organizationId))
@@ -184,10 +177,10 @@ class ModelPriceServiceImpl implements ModelPriceService {
     public Mono<ModelPriceReplaceResult> previewReplaceAll(@NonNull String organizationId,
             @NonNull ModelPriceReplaceRequest request) {
         return Offload.blocking(() -> {
-            var validation = validate(organizationId, request);
+            var validation = validate(request);
             return withWarnings(transactionTemplate.inTransaction(READ_ONLY, handle -> store.previewReplaceAll(handle,
-                    organizationId, validation.rows(), validation.fields(), request.expectedVersion())), validation,
-                    request);
+                    organizationId, request.rows(), validation.rows(), validation.fields(), request.expectedVersion())),
+                    validation, request);
         });
     }
 
@@ -206,8 +199,7 @@ class ModelPriceServiceImpl implements ModelPriceService {
     @Override
     public Mono<CustomModelPriceCatalog> findCatalog(@NonNull String organizationId) {
         return findRows(organizationId)
-                .flatMap(rows -> Offload.cpu(() -> ModelPriceCatalog.of(organizationId, rows,
-                        featureFlags.isCustomRatesEnabled(organizationId))));
+                .flatMap(rows -> Offload.cpu(() -> ModelPriceCatalog.of(organizationId, rows)));
     }
 
     @Override
@@ -222,15 +214,12 @@ class ModelPriceServiceImpl implements ModelPriceService {
     }
 
     private Mono<PriceLayers> loadLayers(long listVersion) {
-        if (!featureFlags.isModelPricesEnabled()) {
-            return Mono.just(PriceLayers.BUILT_IN_ONLY);
-        }
         return organizationResolver.organizationIdOrError()
                 .flatMap(organizationId -> findOrganizationList(organizationId)
                         .flatMap(list -> listVersion >= list.version()
                                 ? Mono.just(list)
                                 : findOrganizationListAt(organizationId, listVersion))
-                        .map(list -> list.toLayers(featureFlags.isCustomRatesEnabled(organizationId))))
+                        .map(ModelPriceList::toLayers))
                 .defaultIfEmpty(PriceLayers.NO_ORGANIZATION);
     }
 
@@ -272,11 +261,6 @@ class ModelPriceServiceImpl implements ModelPriceService {
         return Objects.requireNonNullElse(request.listVersion(), CURRENT_LIST);
     }
 
-    @Override
-    public boolean isCustomRatesEnabled(@NonNull String organizationId) {
-        return featureFlags.isCustomRatesEnabled(organizationId);
-    }
-
     private static ModelPriceReplaceResult withWarnings(ModelPriceReplaceResult result,
             CustomModelPriceValidator.Result validation, ModelPriceReplaceRequest request) {
         var savedPriceWarnings = CustomModelPriceValidator.savedPriceWarnings(request.rows(), validation.rows(),
@@ -286,9 +270,8 @@ class ModelPriceServiceImpl implements ModelPriceService {
                 .build();
     }
 
-    private CustomModelPriceValidator.Result validate(String organizationId, ModelPriceReplaceRequest request) {
-        var validation = CustomModelPriceValidator.validate(request.rows(), request.fields(),
-                featureFlags.isCustomRatesEnabled(organizationId));
+    private CustomModelPriceValidator.Result validate(ModelPriceReplaceRequest request) {
+        var validation = CustomModelPriceValidator.validate(request.rows(), request.fields());
         if (!validation.isValid()) {
             throw new ModelPriceValidationException(validation);
         }

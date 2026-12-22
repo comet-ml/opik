@@ -7,6 +7,9 @@ import {
   fieldByKey,
   fieldsOf,
   findField,
+  findKnownUsageKey,
+  KNOWN_USAGE_KEYS,
+  knownFieldOf,
   labelOfKey,
   newFieldOf,
   normalizeFieldKey,
@@ -70,7 +73,6 @@ const list = (overrides: Partial<ModelPriceList> = {}): ModelPriceList => ({
   rows: [ROW],
   fields: [WEB_SEARCH],
   built_in_fields: [AUDIO],
-  custom_rates_enabled: true,
   ...overrides,
 });
 
@@ -214,6 +216,11 @@ describe("priced fields", () => {
     );
     expect(
       validateFieldKey("completion_tokens_details.audio_tokens", {
+        forField: true,
+      })?.code,
+    ).toBe("reserved_key");
+    expect(
+      validateFieldKey("gen_ai.usage.cache_write.input_tokens", {
         forField: true,
       })?.code,
     ).toBe("reserved_key");
@@ -608,5 +615,39 @@ describe("fields no model rates", () => {
       countRowsRating([ROW, { ...ROW, model: "other" }], "WEB_SEARCH_REQUESTS"),
     ).toBe(2);
     expect(countRowsRating([ROW], "api_calls")).toBe(0);
+  });
+});
+
+describe("known usage keys", () => {
+  it("finds a known key in any letter case, also under original_usage.", () => {
+    expect(findKnownUsageKey("SERVER_TOOL_USE.Web_Search_Requests")?.key).toBe(
+      "server_tool_use.web_search_requests",
+    );
+    expect(
+      findKnownUsageKey("original_usage.server_tool_use.web_search_requests")
+        ?.label,
+    ).toBe("Web searches · Anthropic");
+    expect(findKnownUsageKey("server_tool_use.web_fetch_requests")).toBe(
+      undefined,
+    );
+  });
+
+  it("knows the web search count the OpenAI integrations log under original_usage.", () => {
+    expect(findKnownUsageKey("original_usage.web_search_requests")).toEqual({
+      label: "Web searches",
+      key: "web_search_requests",
+      unit: "request",
+      per: 1000,
+    });
+  });
+
+  it("defines a known key's field with its label, unit and per amount", () => {
+    expect(knownFieldOf(KNOWN_USAGE_KEYS[0])).toEqual({
+      field_key: "server_tool_use.web_search_requests",
+      label: "Web searches · Anthropic",
+      category: "request",
+      unit: "request",
+      rate_per: 1000,
+    });
   });
 });

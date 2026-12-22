@@ -50,6 +50,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -86,6 +87,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
 
     private OnlineScoringSpanUserDefinedMetricPythonScorer scorer;
+    private String ruleAuthor;
     private MockedStatic<UserFacingLoggingFactory> mockedFactory;
     private Logger userFacingLogger;
 
@@ -127,6 +129,8 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                 traceService,
                 spanService,
                 pythonEvaluatorService);
+        ruleAuthor = "author-" + RandomStringUtils.secure().nextAlphanumeric(32);
+        lenient().when(serviceTogglesConfig.isPythonEvaluatorAllowed(ruleAuthor)).thenReturn(true);
     }
 
     @AfterEach
@@ -144,7 +148,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
         @DisplayName("Should start when Python evaluator is enabled")
         void shouldStartWhenPythonEvaluatorEnabled() {
             // Given
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(true);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(true);
             // Mock Redis stream to avoid NullPointerException
             RStreamReactive<Object, Object> mockStream = mock(RStreamReactive.class);
             lenient().when(redissonClient.getStream(any(PlainOptions.class))).thenReturn(mockStream);
@@ -162,7 +166,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
         @DisplayName("Should not start when Python evaluator is disabled")
         void shouldNotStartWhenPythonEvaluatorDisabled() {
             // Given
-            when(serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()).thenReturn(false);
+            when(serviceTogglesConfig.isPythonEvaluatorEnabled()).thenReturn(false);
 
             // When
             scorer.start();
@@ -178,6 +182,32 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
     @Nested
     @DisplayName("Scoring Tests")
     class ScoringTests {
+
+        @Test
+        @DisplayName("Should not run the metric when the rule's author is not allowed python evaluators")
+        void shouldSkipScoringWhenRuleAuthorNotAllowed() {
+            var message = SpanToScoreUserDefinedMetricPython.builder()
+                    .span(Span.builder()
+                            .id(ID_GENERATOR.generateId())
+                            .projectId(ID_GENERATOR.generateId())
+                            .traceId(ID_GENERATOR.generateId())
+                            .build())
+                    .ruleId(ID_GENERATOR.generateId())
+                    .ruleName("rule-" + RandomStringUtils.secure().nextAlphanumeric(10))
+                    .code(SpanUserDefinedMetricPythonCode.builder()
+                            .metric("def score(input, output): return []")
+                            .arguments(Map.of("input", "input.input"))
+                            .build())
+                    .workspaceId(ID_GENERATOR.generateId().toString())
+                    .userName("user-" + RandomStringUtils.secure().nextAlphanumeric(10))
+                    .ruleLastUpdatedBy("author-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .build();
+            when(serviceTogglesConfig.isPythonEvaluatorAllowed(message.ruleLastUpdatedBy())).thenReturn(false);
+
+            scorer.score(message).block();
+
+            verifyNoInteractions(pythonEvaluatorService, feedbackScoreService);
+        }
 
         @Test
         @DisplayName("Should score span and store results")
@@ -213,6 +243,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                     .code(code)
                     .workspaceId(workspaceId)
                     .userName(userName)
+                    .ruleLastUpdatedBy(ruleAuthor)
                     .build();
 
             PythonScoreResult scoreResult = PythonScoreResult.builder()
@@ -280,6 +311,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                     .code(code)
                     .workspaceId(ID_GENERATOR.generateId().toString())
                     .userName("user-" + RandomStringUtils.secure().nextAlphanumeric(10))
+                    .ruleLastUpdatedBy(ruleAuthor)
                     .build();
 
             when(pythonEvaluatorService.evaluate(eq(code.metric()), anyMap()))
@@ -346,6 +378,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                     .code(code)
                     .workspaceId(ID_GENERATOR.generateId().toString())
                     .userName("user-" + RandomStringUtils.secure().nextAlphanumeric(10))
+                    .ruleLastUpdatedBy(ruleAuthor)
                     .build();
 
             scorer.score(message).block();
@@ -388,6 +421,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                     .code(code)
                     .workspaceId("workspace-123")
                     .userName("test-user")
+                    .ruleLastUpdatedBy(ruleAuthor)
                     .build();
 
             PythonScoreResult scoreResult1 = PythonScoreResult.builder()
@@ -453,6 +487,7 @@ class OnlineScoringSpanUserDefinedMetricPythonScorerTest {
                     .code(code)
                     .workspaceId("workspace-123")
                     .userName("test-user")
+                    .ruleLastUpdatedBy(ruleAuthor)
                     .build();
 
             when(pythonEvaluatorService.evaluate(any(String.class), any(Map.class)))

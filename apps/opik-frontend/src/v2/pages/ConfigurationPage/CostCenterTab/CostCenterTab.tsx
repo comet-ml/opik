@@ -21,13 +21,10 @@ import { ChipDefinition, chipOptionsValue } from "@/shared/filter-chips/types";
 import { COLUMN_TYPE } from "@/types/shared";
 import DataTablePagination from "@/shared/DataTablePagination/DataTablePagination";
 import ExportToButton from "@/shared/ExportToButton/ExportToButton";
-import ExplainerCallout from "@/shared/ExplainerCallout/ExplainerCallout";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 import { Button } from "@/ui/button";
 import {
   ANY_PROVIDER_LABEL,
-  CATALOG_TYPES,
   PRICE_FROM_LABELS,
   CatalogEntry,
   NOT_DEFAULT_LABEL,
@@ -35,6 +32,7 @@ import {
   builtInsOf,
   appliedRateLookup,
   catalogEntriesOf,
+  copySourceLookup,
   filterCatalog,
   replaceOne,
   errorsForRow,
@@ -42,7 +40,6 @@ import {
   fieldsOf,
   groupLoadedHistory,
   organizationListOf,
-  withoutCustomRates,
   providersOf,
   sortCatalog,
 } from "@/lib/model-prices";
@@ -55,7 +52,6 @@ import CustomFieldsButton from "./CustomFieldsButton";
 import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
-  PRICE_COLUMNS,
   withFieldColumns,
   withFieldColumnsOrder,
 } from "./PricesTable";
@@ -103,17 +99,14 @@ const CostCenterTab: React.FC = () => {
     () => historyPages?.pages.flatMap((page) => page.content) ?? [],
     [historyPages],
   );
-  const customRatesEnabled = Boolean(list?.custom_rates_enabled);
   const history = useMemo(
     () =>
       groupLoadedHistory(
-        customRatesEnabled
-          ? historyEntries
-          : withoutCustomRates(historyEntries),
+        historyEntries,
         hasOlderHistory,
         builtInLookup(builtIns),
       ),
-    [historyEntries, customRatesEnabled, hasOlderHistory, builtIns],
+    [historyEntries, hasOlderHistory, builtIns],
   );
 
   const [search, setSearch] = useState("");
@@ -170,6 +163,7 @@ const CostCenterTab: React.FC = () => {
         .map(({ model, provider }) => ({ model, provider })),
     [catalog],
   );
+  const copySourceOf = useMemo(() => copySourceLookup(catalog), [catalog]);
   const namedProviders = useMemo(
     () => providerOptions.filter((name) => name !== ANY_PROVIDER_LABEL),
     [providerOptions],
@@ -206,10 +200,6 @@ const CostCenterTab: React.FC = () => {
         options: [
           { value: "default", label: PRICE_FROM_LABELS.default },
           { value: NOT_DEFAULT_TYPE, label: NOT_DEFAULT_LABEL },
-          ...CATALOG_TYPES.filter((type) => type !== "default").map((type) => ({
-            value: type,
-            label: PRICE_FROM_LABELS[type],
-          })),
         ],
       },
       {
@@ -308,6 +298,7 @@ const CostCenterTab: React.FC = () => {
     },
   );
   const sortDirection = sorting[0]?.desc ? "desc" : "asc";
+  const sortColumn = sorting[0]?.id;
   const changeSorting: OnChangeFn<ColumnSort[]> = (updater) => {
     setSorting(updater);
     setPage(1);
@@ -319,8 +310,9 @@ const CostCenterTab: React.FC = () => {
         filterCatalog(catalog, { search, filters: chips.filters }),
         sortDirection,
         search,
+        sortColumn,
       ),
-    [catalog, search, chips.filters, sortDirection],
+    [catalog, search, chips.filters, sortDirection, sortColumn],
   );
   // DataTable lifts pinned rows only within the page it is given, and shows
   // them in the order they were pinned. Ordering the list the same way puts
@@ -392,9 +384,8 @@ const CostCenterTab: React.FC = () => {
   const fields = useMemo(() => fieldsOf(list), [list]);
   const rateOf = useMemo(() => appliedRateLookup(catalog), [catalog]);
   const priceColumns = useMemo(
-    () =>
-      customRatesEnabled ? withFieldColumns(fields, rateOf) : PRICE_COLUMNS,
-    [customRatesEnabled, fields, rateOf],
+    () => withFieldColumns(fields, rateOf),
+    [fields, rateOf],
   );
   const shownColumnsOrder = useMemo(
     () => withFieldColumnsOrder(columnsOrder, priceColumns),
@@ -457,11 +448,6 @@ const CostCenterTab: React.FC = () => {
         }
       />
 
-      <ExplainerCallout
-        className="mb-4"
-        {...EXPLAINERS_MAP[EXPLAINER_ID.what_are_model_prices]}
-      />
-
       <>
         <div className="mb-4 flex flex-wrap items-start gap-1.5">
           <div className="min-w-0 flex-[1_1_510px]">
@@ -493,21 +479,19 @@ const CostCenterTab: React.FC = () => {
             <ExportToButton
               disabled={visible.length === 0}
               tooltipContent="Nothing to export"
-              getData={() => toExportRows(sorted, customRatesEnabled, fields)}
-              getCsvData={() =>
-                toCsvExportRows(sorted, fields, customRatesEnabled)
-              }
+              getData={() => toExportRows(sorted, fields)}
+              getCsvData={() => toCsvExportRows(sorted, fields)}
               generateFileName={(extension) => `model-prices.${extension}`}
             />
             <PriceColumnsButton
-              fields={customRatesEnabled ? fields : []}
+              fields={fields}
               columns={priceColumns}
               selectedColumns={selectedColumns}
               onSelectionChange={setSelectedColumns}
               order={shownColumnsOrder}
               onOrderChange={setColumnsOrder}
             />
-            {customRatesEnabled && list && (
+            {list && (
               <CustomFieldsButton fields={list.fields ?? []} rows={list.rows} />
             )}
             {historyEntries.length > 0 && (
@@ -547,7 +531,6 @@ const CostCenterTab: React.FC = () => {
           }}
           canEdit={canEdit}
           onRemove={removeEntry}
-          customRatesEnabled={customRatesEnabled}
         />
         {visible.length > 0 && (
           <div className="pt-4">
@@ -573,6 +556,7 @@ const CostCenterTab: React.FC = () => {
           builtIns={builtIns}
           providers={namedProviders}
           pricedModels={pricedModels}
+          copySourceOf={copySourceOf}
           canEdit={canEdit}
           isPinned={drawerEntry ? isPinned(drawerEntry) : false}
           onTogglePin={drawerEntry ? () => togglePin(drawerEntry) : undefined}
