@@ -721,13 +721,7 @@ class BaseTrackDecorator(abc.ABC):
             span_data_to_end.init_end_time().update(
                 **end_arguments.to_kwargs(ignore_keys=span_ignore_keys),
             )
-            client.__internal_api__span__(
-                **span_data_to_end.as_parameters,
-                # End-argument usage is what an integration read from the provider's
-                # response, which the user can't change. Only usage the user set
-                # through opik_context is worth a warning.
-                warn_on_dropped_float_usage=end_arguments.usage is None,
-            )
+            client.__internal_api__span__(**span_data_to_end.as_parameters)
 
         if trace_data_to_end is not None:
             trace_ignore_keys = ["usage", "model", "provider"]

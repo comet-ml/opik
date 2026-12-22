@@ -5,8 +5,6 @@ import openai
 import pytest
 
 import opik
-from opik import logging_messages
-from opik.api_objects import validation_helpers
 from opik.integrations.openai import track_openai
 from ....testlib import ANY_BUT_NONE, ANY_DICT, SpanModel, TraceModel, assert_equal
 
@@ -41,11 +39,6 @@ LOGGED_TOKEN_USAGE = {
     "original_usage.completion_tokens": 5,
     "original_usage.total_tokens": 17,
 }
-
-
-@pytest.fixture(autouse=True)
-def reset_once_per_process_flag(monkeypatch):
-    monkeypatch.setattr(validation_helpers, "_dropped_float_usage_reported", False)
 
 
 def _chat_completion_payload(usage: Dict[str, Any]) -> Dict[str, Any]:
@@ -98,8 +91,8 @@ def _client(base_url: str, usage: Dict[str, Any]) -> openai.OpenAI:
     ],
     ids=["openrouter", "groq"],
 )
-def test_openai_chat_completions_create__provider_adds_float_usage_fields__tokens_logged_without_float_usage_warning(
-    fake_backend, capture_log, base_url, usage, expected_provider, expected_usage
+def test_openai_chat_completions_create__provider_adds_float_usage_fields__only_token_counts_logged_as_usage(
+    fake_backend, base_url, usage, expected_provider, expected_usage
 ):
     wrapped_client = track_openai(openai_client=_client(base_url=base_url, usage=usage))
 
@@ -138,8 +131,3 @@ def test_openai_chat_completions_create__provider_adds_float_usage_fields__token
 
     assert len(fake_backend.trace_trees) == 1
     assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
-    assert [
-        record
-        for record in capture_log.records
-        if record.msg == logging_messages.FLOAT_USAGE_VALUES_DROPPED
-    ] == []
