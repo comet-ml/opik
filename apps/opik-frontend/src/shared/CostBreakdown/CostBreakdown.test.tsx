@@ -492,7 +492,7 @@ describe("custom rates in the cost breakdown", () => {
     expect(screen.queryByText(/may not add up/)).toBeNull();
   });
 
-  it("wraps a long custom rate label instead of cutting it, keeping the numbers on one line", () => {
+  it("wraps a long custom rate label instead of cutting it, keeping the cost on one line", () => {
     const label =
       "Seconds of long-form audio the provider transcribed and diarized, billed apart from the tokens";
     resolve.mockReturnValue({
@@ -512,10 +512,42 @@ describe("custom rates in the cost breakdown", () => {
     expect(shown).not.toHaveClass("truncate");
     expect(shown).toHaveClass("whitespace-normal", "break-words");
     expect(shown.parentElement).toHaveClass(
-      "grid-cols-[minmax(0,1fr)_auto_auto_auto]",
+      "grid-cols-[minmax(6rem,1fr)_auto_auto_auto]",
+    );
+    expect(screen.getByText("$0.03")).toHaveClass("whitespace-nowrap");
+    expect(screen.getByText("Video seconds")).not.toHaveClass("truncate");
+  });
+
+  it("keeps a short label readable when a long amount and rate would squeeze it, wrapping them instead", () => {
+    // 1,136 ms of GPU time at $0.0006 per 1K ms: amount and rate are wider than the card on one line.
+    const gpuTime = {
+      field_key: "gpu_ms",
+      label: "GPU time",
+      unit: "millisecond",
+      rate: "0.0006",
+      rate_per: 1000,
+      amount: 1136,
+      cost: "0.0006816",
+    };
+    resolve.mockReturnValue({
+      data: { ...customRated(0), unit_lines: [gpuTime] },
+      isPending: false,
+    });
+    renderWithTooltips(
+      <SpanCostBreakdown
+        span={{ ...span, total_estimated_cost: Number(customRated(0).cost) }}
+      />,
+    );
+
+    const label = screen.getByText("GPU time");
+    expect(label.parentElement).toHaveClass(
+      "grid-cols-[minmax(6rem,1fr)_auto_auto_auto]",
+    );
+    expect(label.parentElement).not.toHaveClass("whitespace-nowrap");
+    expect(screen.getByText("1,136 milliseconds")).not.toHaveClass(
       "whitespace-nowrap",
     );
-    expect(screen.getByText("Video seconds")).not.toHaveClass("truncate");
+    expect(screen.getByText("$0.0006816")).toHaveClass("whitespace-nowrap");
   });
 
   it("keeps audio tokens in the token lines and adds a custom rate on top", () => {

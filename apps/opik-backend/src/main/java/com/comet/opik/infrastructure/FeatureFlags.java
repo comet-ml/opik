@@ -6,17 +6,11 @@ import jakarta.inject.Singleton;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.Response;
-import lombok.Builder;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Utility class for checking feature flags and toggles.
@@ -27,7 +21,6 @@ import java.util.stream.Collectors;
 public class FeatureFlags {
 
     private final @NonNull OpikConfiguration config;
-    private volatile CustomRatesOrganizations customRatesOrganizations;
 
     /**
      * Checks if dataset versioning feature is enabled.
@@ -113,42 +106,5 @@ public class FeatureFlags {
             log.warn("Guardrail fine-tuning is disabled, returning 403");
             throw new ForbiddenException("Guardrail fine-tuning is not enabled");
         }
-    }
-
-    public boolean isModelPricesEnabled() {
-        return config.getServiceToggles() != null && config.getServiceToggles().isModelPricesEnabled();
-    }
-
-    /**
-     * With custom rates off, saved fields and rates stay stored but price nothing, and the model prices API neither
-     * lists nor accepts them.
-     */
-    public boolean isCustomRatesEnabled(@NonNull String organizationId) {
-        var toggles = config.getServiceToggles();
-        if (toggles == null || !toggles.isModelPricesEnabled() || !toggles.isCustomRatesEnabled()) {
-            return false;
-        }
-        var organizations = customRatesOrganizations(toggles.getCustomRatesOrganizations());
-        return organizations.everyOrganization() || organizations.ids().contains(organizationId);
-    }
-
-    // Kept against the string it was parsed from, so a value set later is parsed again rather than served stale.
-    private CustomRatesOrganizations customRatesOrganizations(String raw) {
-        var parsed = customRatesOrganizations;
-        if (parsed == null || !Objects.equals(parsed.raw(), raw)) {
-            parsed = CustomRatesOrganizations.builder()
-                    .raw(raw)
-                    .everyOrganization(StringUtils.isBlank(raw))
-                    .ids(Arrays.stream(StringUtils.defaultString(raw).split(","))
-                            .map(String::strip)
-                            .collect(Collectors.toUnmodifiableSet()))
-                    .build();
-            customRatesOrganizations = parsed;
-        }
-        return parsed;
-    }
-
-    @Builder(toBuilder = true)
-    private record CustomRatesOrganizations(String raw, boolean everyOrganization, @NonNull Set<String> ids) {
     }
 }

@@ -25,6 +25,13 @@
   ],
   "packageRules": [
     {
+      "description": "python-backend stays on the docker image built on Alpine 3.24: some registries' image scanners cannot scan Alpine 3.25 yet, and Docker rebuilds even older tags on 3.25. Re-enable once they can",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["apps/opik-python-backend/**"],
+      "matchDepNames": ["docker"],
+      "enabled": false
+    },
+    {
       "description": "Each npm project's .npmrc sets min-release-age=7, so npm cannot install a version younger than 7 days; wait the same before proposing it",
       "matchManagers": ["npm"],
       "minimumReleaseAge": "7 days"

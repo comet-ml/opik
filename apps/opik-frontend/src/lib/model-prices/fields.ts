@@ -43,6 +43,7 @@ const RESERVED_USAGE_KEYS = new Set([
   "cache_creation_input_tokens",
   "cache_read_input_tokens",
   "cache_creation.input_tokens",
+  "cache_write.input_tokens",
   "cache_read.input_tokens",
   "cache_creation_tokens",
   "cache_read_tokens",
@@ -294,6 +295,14 @@ export const KNOWN_USAGE_KEYS: KnownUsageKey[] = [
   {
     label: "Web searches · Anthropic",
     key: "server_tool_use.web_search_requests",
+    unit: "request",
+    per: 1000,
+  },
+  // Opik's OpenAI integrations log OpenAI's billable searches under this key, and apps that count their own searches
+  // are told to use it too, so its label names no provider.
+  {
+    label: "Web searches",
+    key: "web_search_requests",
     unit: "request",
     per: 1000,
   },

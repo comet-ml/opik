@@ -403,6 +403,76 @@ describe("readSpanUsage mirrors SpanCostCalculatorTest", () => {
         50,
       ),
     ],
+    [
+      "Anthropic through the OTel GenAI standard",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_creation.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "Anthropic through the OTel GenAI standard with the cache_write name",
+      "anthropic",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "Bedrock through the OTel GenAI standard with the cache_write name",
+      "bedrock",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Chat Completions through OTel ingestion with the cache_write name",
+      "openai",
+      usage(
+        "prompt_tokens",
+        1250,
+        "completion_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
+    [
+      "OpenAI Responses through the OTel GenAI standard with the cache_write name",
+      "openai",
+      usage(
+        "input_tokens",
+        1250,
+        "output_tokens",
+        100,
+        "cache_read.input_tokens",
+        200,
+        "cache_write.input_tokens",
+        50,
+      ),
+    ],
   ])(
     "bills each cache bucket at its rate: %s",
     (_name, provider, spanUsage) => {
@@ -643,6 +713,68 @@ describe("readSpanUsage", () => {
         },
         { name: "output", tokens: output },
       ]);
+    },
+  );
+
+  it.each(["anthropic", "bedrock"])(
+    "names the OTel GenAI cache_write key as the source of the cache writes: %s",
+    (provider) => {
+      const reading = readSpanUsage(
+        usage(
+          "input_tokens",
+          1000,
+          "output_tokens",
+          100,
+          "cache_write.input_tokens",
+          300,
+        ),
+        provider,
+      );
+
+      expect(reading.buckets).toEqual([
+        {
+          name: "input",
+          tokens: 700,
+          source: "input_tokens − cache_write.input_tokens",
+        },
+        { name: "cache_read", tokens: 0, source: "cache_read.input_tokens" },
+        {
+          name: "cache_write",
+          tokens: 300,
+          source: "cache_write.input_tokens",
+        },
+        { name: "output", tokens: 100, source: "output_tokens" },
+      ]);
+    },
+  );
+
+  it.each([
+    ["Anthropic", "anthropic", "input_tokens", "output_tokens"],
+    ["Bedrock", "bedrock", "input_tokens", "output_tokens"],
+    ["OpenAI Chat Completions", "openai", "prompt_tokens", "completion_tokens"],
+    ["OpenAI Responses", "openai", "input_tokens", "output_tokens"],
+  ])(
+    "reads cache_creation over cache_write when a span sends both: %s",
+    (_name, provider, inputKey, outputKey) => {
+      const { buckets } = readSpanUsage(
+        usage(
+          inputKey,
+          12000,
+          outputKey,
+          500,
+          "cache_creation.input_tokens",
+          4000,
+          "cache_write.input_tokens",
+          3000,
+        ),
+        provider,
+      );
+
+      expect(buckets.find(({ name }) => name === "input")?.tokens).toBe(8000);
+      expect(buckets.find(({ name }) => name === "cache_write")).toMatchObject({
+        tokens: 4000,
+        source: "cache_creation.input_tokens",
+      });
     },
   );
 

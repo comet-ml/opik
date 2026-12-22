@@ -28,6 +28,7 @@ import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.apache.commons.lang3.RandomUtils;
 import org.apache.hc.core5.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -66,6 +67,10 @@ class StrictDestinationGuardResourceTest {
     private static final String[] IGNORED_FIELDS = {"createdAt", "lastUpdatedAt", "apiKey"};
     // never contacted: saving a provider only checks where its base_url resolves
     private static final String PUBLIC_BASE_URL = "http://1.1.1.1/v1";
+    /** The provider guard's own list: its neighbours, and the token guard's address, stay refused. */
+    private static final String ALLOWED_PROVIDER_CIDRS = "10.20.30.0/24";
+    /** The token guard's own list, a single address the provider guard still refuses. */
+    private static final String ALLOWED_TOKEN_CIDRS = "10.20.31.40/32";
     // spelled out rather than shared with the production code, so a changed message fails here
     private static final ErrorMessage BASE_URL_REFUSED = new ErrorMessage(HttpStatus.SC_BAD_REQUEST,
             "the provider base_url was refused: it must be a valid URL with an allowed scheme that resolves to a"
@@ -106,7 +111,18 @@ class StrictDestinationGuardResourceTest {
                         .redisUrl(REDIS.getRedisURI())
                         .customConfigs(List.of(
                                 new CustomConfig("llmProviderClient.destinationGuard", "strict"),
-                                new CustomConfig("llmProviderTokenAuth.destinationGuard", "strict")))
+                                CustomConfig.builder()
+                                        .key("llmProviderTokenAuth.destinationGuard")
+                                        .value("strict")
+                                        .build(),
+                                CustomConfig.builder()
+                                        .key("llmProviderClient.destinationGuardAllowedCidrs")
+                                        .value(ALLOWED_PROVIDER_CIDRS)
+                                        .build(),
+                                CustomConfig.builder()
+                                        .key("llmProviderTokenAuth.destinationGuardAllowedCidrs")
+                                        .value(ALLOWED_TOKEN_CIDRS)
+                                        .build()))
                         .build());
     }
 
@@ -240,6 +256,49 @@ class StrictDestinationGuardResourceTest {
     }
 
     @Test
+    @DisplayName("a base_url inside the allowed CIDRs is accepted")
+    void acceptsBaseUrlInsideAllowedCidrs() {
+        var created = client.createProviderApiKey(customProvider("http://%s/v1".formatted(addressInProviderCidrs())),
+                apiKey, workspaceName, HttpStatus.SC_CREATED);
+
+        assertStored(created);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://10.20.29.255/v1", "http://10.20.31.0/v1", "http://10.20.31.40/v1"})
+    @DisplayName("a base_url outside the allowed CIDRs, even on the token_url list, is still refused")
+    void refusesBaseUrlOutsideAllowedCidrs(String baseUrl) {
+        try (var response = client.callCreateProviderApiKey(customProvider(baseUrl), apiKey, workspaceName)) {
+            assertRefused(response, BASE_URL_REFUSED);
+        }
+    }
+
+    @Test
+    @DisplayName("a token_url inside its allowed CIDRs is accepted")
+    void acceptsTokenUrlInsideAllowedCidrs() {
+        var withAllowedTokenUrl = customProvider(PUBLIC_BASE_URL).toBuilder()
+                .apiKey(null)
+                .authConfig(EncryptedAuthConfig.of(authConfig("https://10.20.31.40/oauth/token")))
+                .build();
+
+        client.createProviderApiKey(withAllowedTokenUrl, apiKey, workspaceName, HttpStatus.SC_CREATED);
+    }
+
+    @Test
+    @DisplayName("a token_url on the base_url list only is still refused")
+    void refusesTokenUrlOnProviderAllowedCidrs() {
+        var withProviderListTokenUrl = customProvider(PUBLIC_BASE_URL).toBuilder()
+                .apiKey(null)
+                .authConfig(EncryptedAuthConfig.of(
+                        authConfig("https://%s/oauth/token".formatted(addressInProviderCidrs()))))
+                .build();
+
+        try (var response = client.callCreateProviderApiKey(withProviderListTokenUrl, apiKey, workspaceName)) {
+            assertRefused(response, TOKEN_URL_REFUSED);
+        }
+    }
+
+    @Test
     @DisplayName("POST and PATCH refuse a non-public auth_config token_url")
     void refusesNonPublicTokenUrl() {
         var internalTokenUrl = "https://127.0.0.1/oauth/token";
@@ -288,6 +347,10 @@ class StrictDestinationGuardResourceTest {
         try (var response = post("/v1/private/chat/completions", request)) {
             assertRefused(response, BASE_URL_REFUSED);
         }
+    }
+
+    private String addressInProviderCidrs() {
+        return "10.20.30.%d".formatted(RandomUtils.secure().randomInt(0, 256));
     }
 
     private ProviderApiKey customProvider(String baseUrl) {

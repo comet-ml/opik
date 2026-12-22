@@ -22,9 +22,6 @@ import { PRICED_FIELD_UNITS, describeRatePer, unitName } from "./units";
 export const CUSTOM_RATES_KEY = "custom_rates";
 export const CUSTOM_RATE_UNITS_KEY = "custom_rate_units";
 
-export const SKIPPED_RATES_NOTE =
-  "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.";
-
 const EXPONENT = /^(-?)(\d+)(?:\.(\d*))?[eE]([+-]?\d+)$/;
 const MAX_EXPONENT = 30;
 

@@ -281,6 +281,10 @@ def _nominal_distance(a: Hashable, b: Hashable) -> float:
 
 
 def _ordinal_distance(a: Any, b: Any) -> float:
+    # Fixed-width integral subtraction can wrap before abs() sees it.
+    # Only promote integral pairs to preserve mixed/float arithmetic.
+    if isinstance(a, numbers.Integral) and isinstance(b, numbers.Integral):
+        return float(abs(int(a) - int(b)))
     return float(abs(a - b))
 
 
