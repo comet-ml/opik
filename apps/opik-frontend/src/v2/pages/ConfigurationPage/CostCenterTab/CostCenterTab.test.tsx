@@ -451,6 +451,24 @@ describe("CostCenterTab", () => {
     });
   });
 
+  it("links the Cost center docs from the icon next to the title", async () => {
+    renderTab(ADMIN);
+
+    const title = screen.getByRole("heading", { name: "Cost center" });
+    fireEvent.pointerMove(title.parentElement!.querySelector("svg")!, {
+      pointerType: "mouse",
+    });
+
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tooltip).toHaveTextContent(/^The model prices Opik uses/);
+    const docsLink = within(tooltip).getByRole("link", { name: "Read more" });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://www.comet.com/docs/opik/tracing/advanced/cost-center?from=llm",
+    );
+    expect(docsLink).toHaveAttribute("target", "_blank");
+  });
+
   it("opens the price history in a side sheet from the History button", async () => {
     renderTab(ADMIN);
 
@@ -5513,7 +5531,7 @@ describe("CostCenterTab", () => {
         );
       });
 
-      it("reuses the organization's field for the key in another letter case, listed once", async () => {
+      it("reuses the organization's field for the key in another letter case, listed once under its own label", async () => {
         withRates();
         const loaded = shownList();
         catalogState.current = catalogOfList({
@@ -5533,11 +5551,14 @@ describe("CostCenterTab", () => {
 
         openRow("gpt-4o");
         addPrice("searches");
-        expect(screen.queryByRole("option", { name: /^Searches/ })).toBeNull();
-        expect(providerKey()).toHaveTextContent(
+        expect(
+          screen.queryByRole("option", { name: /^Web searches · Anthropic/ }),
+        ).toBeNull();
+        const saved = screen.getByRole("option", { name: /^Searches/ });
+        expect(saved).toHaveTextContent(
           "Server_Tool_Use.Web_Search_Requests · per request",
         );
-        fireEvent.click(providerKey());
+        fireEvent.click(saved);
         fireEvent.change(rateInput("Searches"), { target: { value: "0.01" } });
         await saveDrawer();
 

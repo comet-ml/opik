@@ -421,7 +421,7 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
         heading: "Provider keys",
         options: known.map(({ usageKey, saved }) =>
           saved
-            ? { ...fieldOption(saved), label: usageKey.label }
+            ? fieldOption(saved)
             : {
                 ...fieldOption(knownFieldOf(usageKey)),
                 value: `${KNOWN_KEY_OPTION}${usageKey.key}`,
@@ -1344,14 +1344,15 @@ const ModelPriceForm: React.FC<ModelPriceFormProps> = ({
             className="!-mb-2 !mt-3 w-fit"
           >
             <ToggleGroupItem value="fixed" size="xs" className="gap-1">
-              <Pencil className="size-3.5" />
+              <Pencil className="size-3" />
               {SET_PRICES_LABEL}
             </ToggleGroupItem>
             <ToggleGroupItem value="alias" size="xs" className="gap-1">
-              <Copy className="size-3.5" />
+              <Copy className="size-3" />
               {COPY_FROM_MODEL_LABEL}
               <ExplainerIcon
                 {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_a_model_alias]}
+                className="size-3"
               />
             </ToggleGroupItem>
           </ToggleGroup>

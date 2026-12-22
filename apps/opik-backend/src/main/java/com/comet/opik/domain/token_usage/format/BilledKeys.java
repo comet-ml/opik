@@ -17,7 +17,7 @@ public class BilledKeys {
     private static final Set<String> KEYS = Stream.of(
             Stream.of("input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "prompt", "completion",
                     "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation.input_tokens",
-                    "cache_read.input_tokens", "cache_creation_tokens", "cache_read_tokens",
+                    "cache_write.input_tokens", "cache_read.input_tokens", "cache_creation_tokens", "cache_read_tokens",
                     "cache_write_input_tokens", "cache_write_tokens", "cached_tokens", "cached_content_token_count",
                     "candidates_token_count", "prompt_token_count", "thoughts_token_count",
                     "tool_use_prompt_token_count", "total_token_count", "prompt_cache_hit_tokens",

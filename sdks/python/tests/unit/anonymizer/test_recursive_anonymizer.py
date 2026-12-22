@@ -609,3 +609,65 @@ class TestRecursiveAnonymizerDictKeys:
         assert result == {"USER": {"K": "V"}}
         assert {"data": "k", "field_name": "input.user.k"} in calls
         assert {"data": "user", "field_name": "input.user"} in calls
+
+
+class TestRecursiveAnonymizerSetsAndNamedTuples:
+    def test_recursive_anonymizer__set_and_frozenset__anonymizes_strings_and_preserves_type(
+        self,
+    ):
+        calls: List[Any] = []
+
+        class RedactEmail(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                calls.append(kwargs.get("field_name"))
+                return data.replace("alice@example.com", "[EMAIL]")
+
+        anonymizer = RedactEmail()
+
+        set_result = anonymizer.anonymize(
+            {"alice@example.com", 42}, field_name="emails"
+        )
+        assert isinstance(set_result, set)
+        assert set_result == {"[EMAIL]", 42}
+        assert calls == ["emails"]
+
+        calls.clear()
+        frozenset_result = anonymizer.anonymize(
+            frozenset({"alice@example.com", ("alice@example.com", 1)}),
+            field_name="frozen",
+        )
+        assert isinstance(frozenset_result, frozenset)
+        assert frozenset_result == frozenset({"[EMAIL]", ("[EMAIL]", 1)})
+        assert set(calls) == {"frozen", "frozen.0"}
+
+    def test_recursive_anonymizer__empty_set_and_frozenset__preserved(self):
+        class Upper(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                return data.upper()
+
+        anonymizer = Upper()
+        assert anonymizer.anonymize(set()) == set()
+        assert isinstance(anonymizer.anonymize(set()), set)
+        assert anonymizer.anonymize(frozenset()) == frozenset()
+        assert isinstance(anonymizer.anonymize(frozenset()), frozenset)
+
+    def test_recursive_anonymizer__namedtuple__preserves_type_and_uses_field_names(
+        self,
+    ):
+        from collections import namedtuple
+
+        User = namedtuple("User", ["email", "age"])
+        calls: List[Dict[str, Any]] = []
+
+        class TrackingAnonymizer(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                calls.append({"data": data, "field_name": kwargs.get("field_name")})
+                return "[REDACTED]"
+
+        result = TrackingAnonymizer().anonymize(
+            User(email="alice@example.com", age=30), field_name="user"
+        )
+
+        assert isinstance(result, User)
+        assert result == User(email="[REDACTED]", age=30)
+        assert calls == [{"data": "alice@example.com", "field_name": "user.email"}]

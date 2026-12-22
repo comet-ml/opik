@@ -14,7 +14,7 @@ def get_span_type(run: Dict[str, Any]) -> SpanType:
     if run.get("run_type") in ["llm", "tool"]:
         return cast(SpanType, run.get("run_type"))
 
-    if run.get("run_type") in ["prompt"]:
+    if run.get("run_type") in ["prompt", "retriever"]:
         return cast(SpanType, "tool")
 
     return cast(SpanType, "general")
@@ -85,7 +85,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
     The classification relies on the ``langgraph_*`` metadata LangGraph attaches to every
     run inside a graph execution:
 
-    * LLM and tool runs are always meaningful.
+    * LLM, tool and retriever runs are always meaningful.
     * Runs without ``langgraph_*`` metadata are not part of a graph execution (plain
       LangChain/LCEL) and are out of scope — never flagged.
     * Within a graph, the only meaningful chain run is the node boundary itself, whose run
@@ -93,7 +93,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
       ``langgraph_node`` but a different run name, so ``name != langgraph_node`` flags them.
     * ``__start__``/``__end__`` appear as their own node but are still plumbing.
     """
-    if run_dict.get("run_type") in ("llm", "tool"):
+    if run_dict.get("run_type") in ("llm", "tool", "retriever"):
         return False
 
     metadata = _run_metadata_dict(run_dict)
@@ -223,7 +223,9 @@ def parse_graph_interrupt_value(error_traceback: str) -> Optional[str]:
     # Decode escape sequences for string values
     if was_quoted_string:
         try:
-            value = value.encode("utf-8").decode("unicode_escape")
+            # unicode_escape reads each byte as a character. Escape non-ASCII
+            # code points first so literal text survives alongside repr escapes.
+            value = value.encode("ascii", "backslashreplace").decode("unicode_escape")
         except (UnicodeDecodeError, AttributeError):
             # If decoding fails, return the original value
             pass
