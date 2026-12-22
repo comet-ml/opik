@@ -14,7 +14,6 @@ import org.apache.commons.lang3.StringUtils;
 import javax.annotation.Nullable;
 
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -61,16 +60,10 @@ class PriceLookupMetrics {
         }
     }
 
-    Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
-            @NonNull PriceLayers layers, @NonNull PriceLookupCaller caller) {
-        return resolveForProvider(modelName, resolvedProvider, layers, caller, new HashMap<>());
-    }
-
     /**
-     * Like {@link #resolveForProvider(String, Optional, PriceLayers, PriceLookupCaller)}, answering from
-     * {@code matches} when it already holds the model and provider. Every lookup is counted, a cached one included, so
-     * the counter keeps counting spans; only a lookup that runs the resolver is timed, so the duration keeps measuring
-     * the resolver.
+     * Resolves the model's price, answering from {@code matches} when it already holds the model and provider. Every
+     * lookup is counted, a cached one included, so the counter keeps counting spans; only a lookup that runs the
+     * resolver is timed, so the duration keeps measuring the resolver.
      */
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers, @NonNull PriceLookupCaller caller,

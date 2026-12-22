@@ -53,7 +53,7 @@ class PriceLookupMetricsTest {
     void resolveForProviderCountsABuiltInMatchByTheNameFormItMatched(String modelName, String provider,
             String nameForm) {
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve(provider, modelName),
-                PriceLayers.BUILT_IN_ONLY, caller);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isPresent();
         assertThat(lookups()).isEqualTo(Map.of(
@@ -73,7 +73,7 @@ class PriceLookupMetricsTest {
         var layers = PriceLayers.of(RandomStringUtils.secure().nextAlphanumeric(32), 1, List.of(row));
 
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName), layers,
-                caller);
+                caller, new HashMap<>());
 
         assertThat(actualMatch).hasValueSatisfying(match -> assertThat(match.customRow()).isEqualTo(row));
         assertThat(lookups()).isEqualTo(Map.of(
@@ -87,7 +87,7 @@ class PriceLookupMetricsTest {
         var modelName = RandomStringUtils.secure().nextAlphanumeric(32);
 
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
-                PriceLayers.BUILT_IN_ONLY, caller);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isEmpty();
         assertThat(lookups()).isEqualTo(Map.of(
@@ -99,7 +99,7 @@ class PriceLookupMetricsTest {
     @ValueSource(strings = {"", "  "})
     void resolveForProviderRecordsNothingForASpanWithNoModel(String modelName) {
         var actualMatch = metrics.resolveForProvider(modelName, ProviderRegistry.resolve("openai", modelName),
-                PriceLayers.BUILT_IN_ONLY, caller);
+                PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
 
         assertThat(actualMatch).isEmpty();
         assertThat(reader.collectAllMetrics()).isEmpty();
@@ -111,7 +111,7 @@ class PriceLookupMetricsTest {
 
         for (int i = 0; i < lookupCount; i++) {
             metrics.resolveForProvider("GPT-5-MINI", ProviderRegistry.resolve("openai", "GPT-5-MINI"),
-                    PriceLayers.BUILT_IN_ONLY, caller);
+                    PriceLayers.BUILT_IN_ONLY, caller, new HashMap<>());
         }
 
         assertThat(lookups()).isEqualTo(Map.of(
@@ -123,7 +123,7 @@ class PriceLookupMetricsTest {
     void resolveForProviderKeepsEachCallerInItsOwnSeries() {
         for (PriceLookupCaller lookupCaller : PriceLookupCaller.values()) {
             metrics.resolveForProvider("GPT-5-MINI", ProviderRegistry.resolve("openai", "GPT-5-MINI"),
-                    PriceLayers.BUILT_IN_ONLY, lookupCaller);
+                    PriceLayers.BUILT_IN_ONLY, lookupCaller, new HashMap<>());
         }
 
         assertThat(lookups()).isEqualTo(Map.of(
