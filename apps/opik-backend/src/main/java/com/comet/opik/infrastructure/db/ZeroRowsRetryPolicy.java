@@ -6,6 +6,7 @@ import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Application-level retry for ClickHouse write operations that report zero written rows
@@ -50,11 +51,30 @@ public class ZeroRowsRetryPolicy {
                         ? Mono.error(new ZeroRowsWrittenException(
                                 "%s returned 0 rows; expected %d".formatted(operationLabel, expectedRows)))
                         : Mono.just(actual))
-                .retryWhen(Retry.backoff(maxAttempts, minBackoff)
-                        .maxBackoff(maxBackoff)
-                        .filter(ZeroRowsWrittenException.class::isInstance)
-                        .doBeforeRetry(rs -> log.warn("[{}] returned 0 rows; retrying (attempt {}/{})",
-                                operationLabel, rs.totalRetries() + 1, maxAttempts))
-                        .onRetryExhaustedThrow((spec, signal) -> signal.failure()));
+                .retryWhen(backoff(ZeroRowsWrittenException.class, operationLabel));
+    }
+
+    /** Retry a replica read only while fewer rows are visible than the write reported. */
+    public <T> Mono<List<T>> retryOnShortRead(@NonNull Mono<List<T>> read, long expectedRows,
+            @NonNull String operationLabel) {
+        if (expectedRows <= 0L) {
+            return read;
+        }
+        return read.map(rows -> {
+            if (rows.size() < expectedRows) {
+                throw new IncompleteReadException(
+                        "Expected %d rows but only %d were visible".formatted(expectedRows, rows.size()));
+            }
+            return rows;
+        }).retryWhen(backoff(IncompleteReadException.class, operationLabel));
+    }
+
+    private Retry backoff(Class<? extends RuntimeException> failure, String operationLabel) {
+        return Retry.backoff(maxAttempts, minBackoff)
+                .maxBackoff(maxBackoff)
+                .filter(failure::isInstance)
+                .doBeforeRetry(rs -> log.warn("[{}] {}; retrying (attempt {}/{})",
+                        operationLabel, rs.failure().getMessage(), rs.totalRetries() + 1, maxAttempts))
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure());
     }
 }

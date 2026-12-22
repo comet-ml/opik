@@ -1,10 +1,10 @@
 package com.comet.opik.domain;
 
-import com.comet.opik.infrastructure.DatasetVersioningConfig;
-import io.dropwizard.util.Duration;
+import com.comet.opik.infrastructure.db.ZeroRowsRetryPolicy;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -15,8 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DatasetVersionDeltaReadTest {
-    private final DatasetVersioningConfig.ZeroRowsRetry retry = new DatasetVersioningConfig.ZeroRowsRetry(2,
-            Duration.milliseconds(1), Duration.milliseconds(2));
+    private final ZeroRowsRetryPolicy retry = new ZeroRowsRetryPolicy(2, Duration.ofMillis(1), Duration.ofMillis(2));
 
     @Test
     void waitsForCopiedRowsAfterTheEditedRowBecomesVisible() {
@@ -28,7 +27,7 @@ class DatasetVersionDeltaReadTest {
         var reads = new AtomicInteger();
         var source = Mono.fromSupplier(() -> reads.incrementAndGet() == 1 ? rows.subList(0, 1) : rows);
 
-        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(previous, source, 10, retry);
+        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(previous, source, 10, retry, Duration.ofSeconds(60));
 
         assertThat(stats).isEqualTo(new DatasetVersionDiffStats(0, 1, 0, 9));
         assertThat(reads).hasValue(2);
@@ -43,7 +42,7 @@ class DatasetVersionDeltaReadTest {
         });
 
         var previous = List.of(DatasetItemIdAndHash.builder().itemId(UUID.randomUUID()).build());
-        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(previous, source, 0, retry);
+        var stats = DatasetVersionServiceImpl.calculateDeltaDiff(previous, source, 0, retry, Duration.ofSeconds(60));
 
         assertThat(stats).isEqualTo(new DatasetVersionDiffStats(0, 0, 1, 0));
         assertThat(reads).hasValue(1);
@@ -57,8 +56,9 @@ class DatasetVersionDeltaReadTest {
             return List.<DatasetItemIdAndHash>of();
         });
 
-        assertThatThrownBy(() -> DatasetVersionServiceImpl.calculateDeltaDiff(List.of(), source, 10, retry))
-                .hasMessage("Expected 10 dataset items but only 0 were visible");
+        assertThatThrownBy(() -> DatasetVersionServiceImpl.calculateDeltaDiff(List.of(), source, 10, retry,
+                Duration.ofSeconds(60)))
+                .hasMessage("Expected 10 rows but only 0 were visible");
         assertThat(reads).hasValue(3);
     }
 
@@ -71,8 +71,24 @@ class DatasetVersionDeltaReadTest {
             return Mono.error(failure);
         });
 
-        assertThatThrownBy(() -> DatasetVersionServiceImpl.calculateDeltaDiff(List.of(), source, 10, retry))
+        assertThatThrownBy(() -> DatasetVersionServiceImpl.calculateDeltaDiff(List.of(), source, 10, retry,
+                Duration.ofSeconds(60)))
                 .isSameAs(failure);
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void stopsWaitingBeforeTheLeaseExpires() {
+        var slow = new ZeroRowsRetryPolicy(3, Duration.ofSeconds(5), Duration.ofSeconds(5));
+        var reads = new AtomicInteger();
+        var source = Mono.fromSupplier(() -> {
+            reads.incrementAndGet();
+            return List.<DatasetItemIdAndHash>of();
+        });
+
+        assertThatThrownBy(() -> DatasetVersionServiceImpl.calculateDeltaDiff(
+                List.of(), source, 10, slow, Duration.ofSeconds(1)))
+                .hasRootCauseInstanceOf(java.util.concurrent.TimeoutException.class);
         assertThat(reads).hasValue(1);
     }
 }

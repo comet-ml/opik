@@ -10,9 +10,9 @@ import com.comet.opik.api.EvaluatorItem;
 import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
-import com.comet.opik.infrastructure.DatasetVersioningConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
+import com.comet.opik.infrastructure.db.ZeroRowsRetryPolicy;
 import com.comet.opik.infrastructure.lock.LockService;
 import com.google.common.base.Preconditions;
 import com.google.inject.ImplementedBy;
@@ -29,7 +29,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import reactor.util.retry.Retry;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
@@ -268,6 +267,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     private final @NonNull DatasetItemVersionDAO datasetItemVersionDAO;
     private final @NonNull LockService lockService;
     private final @NonNull @Config OpikConfiguration config;
+    private final @NonNull ZeroRowsRetryPolicy retryPolicy;
 
     @Override
     public DatasetVersionPage getVersions(@NonNull UUID datasetId, int page, int size) {
@@ -412,7 +412,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
             var fromItems = getItems(datasetId, baseVersionId, userName, workspaceId).block();
             diffStats = calculateDeltaDiff(fromItems,
                     Mono.defer(() -> getItems(datasetId, newVersionId, userName, workspaceId)),
-                    itemsTotal, config.getDatasetVersioning().zeroRowsRetry());
+                    itemsTotal, retryPolicy, config.getDatasetVersioning().lockLease().toJavaDuration());
         }
 
         return template.inTransaction(WRITE, handle -> {
@@ -628,24 +628,13 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
     }
 
     static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
-            Mono<List<DatasetItemIdAndHash>> read, int expected, DatasetVersioningConfig.ZeroRowsRetry retry) {
-        var toItems = read.map(items -> {
-            if (items.size() < expected) {
-                throw new IncompleteVersionException(expected, items.size());
-            }
-            return items;
-        }).retryWhen(Retry.backoff(retry.maxAttempts(), retry.minBackoff().toJavaDuration())
-                .maxBackoff(retry.maxBackoff().toJavaDuration())
-                .filter(IncompleteVersionException.class::isInstance)
-                .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
+            Mono<List<DatasetItemIdAndHash>> read, int expected, ZeroRowsRetryPolicy retry,
+            Duration lockLease) {
+        // Bound the entire target read, including backoff, leaving time for the metadata transaction.
+        var toItems = retry.retryOnShortRead(read, expected, "dataset version diff")
+                .timeout(lockLease.dividedBy(2))
                 .block();
         return calculateDiffStatistics(fromItems, toItems);
-    }
-
-    private static final class IncompleteVersionException extends IllegalStateException {
-        IncompleteVersionException(int expected, int actual) {
-            super("Expected %d dataset items but only %d were visible".formatted(expected, actual));
-        }
     }
 
     private Mono<List<DatasetItemIdAndHash>> getItems(UUID datasetId, UUID versionId, String userName,
