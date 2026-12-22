@@ -96,7 +96,7 @@ Call opik api on http://localhost:5173/api
 | alerts.awsEventBridge.eventBus | string | `""` |  |
 | alerts.awsEventBridge.region | string | `""` |  |
 | altinity-clickhouse-operator.crdHook.image.repository | string | `"alpine/kubectl"` |  |
-| altinity-clickhouse-operator.crdHook.image.tag | string | `"1.37.3"` |  |
+| altinity-clickhouse-operator.crdHook.image.tag | string | `"1.38.0"` |  |
 | altinity-clickhouse-operator.enabled | bool | `true` |  |
 | altinity-clickhouse-operator.metrics.enabled | bool | `false` |  |
 | altinity-clickhouse-operator.serviceMonitor.enabled | bool | `false` |  |
@@ -109,7 +109,7 @@ Call opik api on http://localhost:5173/api
 | caCerts.overwriteJavaCATrustStore.subPath | string | `"cacerts"` | The sub-path of the valid Java Trust Store to mount from the volume. |
 | caCerts.overwriteJavaCATrustStore.volume | object | `{}` | A Kubernetes Volume definition which will contain a valid Java Trust Store. See https://kubernetes.io/docs/reference/kubernetes-api/config-and-storage-resources/volume/ for valid parameters. |
 | chartMigration.enabled | bool | `true` |  |
-| chartMigration.image | string | `"alpine/kubectl:1.37.3"` |  |
+| chartMigration.image | string | `"alpine/kubectl:1.38.0"` |  |
 | chartMigration.nodeSelector | object | `{}` |  |
 | chartMigration.serviceAccountName | string | `""` |  |
 | chartMigration.tolerations | list | `[]` |  |
@@ -127,7 +127,7 @@ Call opik api on http://localhost:5173/api
 | clickhouse.backup.restore.backupName | string | `""` | Name of the backup to restore, REQUIRED when createJob is true (Helm rendering fails otherwise). Must be a `name` from the backup server's `/backup/list`, e.g. "2026-01-16" — a backup the backup server created. Backups written by the SQL-based CronJob above cannot be restored by it. |
 | clickhouse.backup.restore.createJob | bool | `false` |  |
 | clickhouse.backup.restore.extraEnv | object | `{}` |  |
-| clickhouse.backup.restore.image | string | `"amazon/aws-cli:2.43.2"` |  |
+| clickhouse.backup.restore.image | string | `"amazon/aws-cli:2.44.6"` |  |
 | clickhouse.backup.restore.nodeSelector | object | `{}` |  |
 | clickhouse.backup.restore.resources.limits.cpu | string | `"10m"` |  |
 | clickhouse.backup.restore.resources.limits.memory | string | `"64Mi"` |  |
@@ -250,7 +250,7 @@ Call opik api on http://localhost:5173/api
 | clickhouse.templates.serviceTemplate | string | `"clickhouse-cluster-svc-template"` |  |
 | clickhouse.templates.volumeClaimTemplate | string | `"storage-vc-template"` |  |
 | clickhouse.terminationGracePeriodSeconds | int | `nil` | Pod termination grace period in seconds. Unset keeps the Kubernetes default (30). |
-| clickhouse.tieredStorage | object | `{"cold":{"cache":{"maxSize":"214748364800","path":"/var/cache/clickhouse_s3","storage":"200Gi","storageClassName":"","volumeName":"s3-cache-vc-template"},"s3":{"endpoint":"","maxGetRps":1000,"maxPutRps":500,"prefix":"clickhouse-cold/","readOnly":false,"region":"","useEnvironmentCredentials":true}},"coldTierMigration":{"activeDeadlineSeconds":1320,"enabled":true,"image":"alpine/kubectl:1.37.3","nodeSelector":{},"pollTimeoutSeconds":1200,"serviceAccountName":"","tolerations":[]},"enabled":false,"hot":{"keepFreeSpaceBytes":"10737418240"},"ttl":{"activeDeadlineSeconds":600,"enabled":false,"materialize":{"enabled":false},"nodeSelector":{},"resources":{},"tables":[{"moveAfterWeeks":13,"name":"traces_local"}],"tolerations":[]}}` | Tiered storage (hot local disk -> cold S3 with a read-through cache). Renders conf.d/storage.xml (the `tiered_replicated` policy + hot/cold_s3/cold disks) and provisions a per-node EBS cache volume for the S3 cache. This is pure server-side infrastructure: it stays inert until the `tiered_replicated` policy is attached to a table (see `ttl`), so `enabled: false` (default) is a no-op. The S3 <endpoint> is rendered by Helm — ClickHouse macros ({shard}/{replica}) cannot be used because the S3 disk is read at server start, before macros bind. With `backupServer` on, set `backupServer.env.S3_OBJECT_DISK_PATH` (outside `S3_PATH`) before any part reaches cold, or every backup after that fails. |
+| clickhouse.tieredStorage | object | `{"cold":{"cache":{"maxSize":"214748364800","path":"/var/cache/clickhouse_s3","storage":"200Gi","storageClassName":"","volumeName":"s3-cache-vc-template"},"s3":{"endpoint":"","maxGetRps":1000,"maxPutRps":500,"prefix":"clickhouse-cold/","readOnly":false,"region":"","useEnvironmentCredentials":true}},"coldTierMigration":{"activeDeadlineSeconds":1320,"enabled":true,"image":"alpine/kubectl:1.38.0","nodeSelector":{},"pollTimeoutSeconds":1200,"serviceAccountName":"","tolerations":[]},"enabled":false,"hot":{"keepFreeSpaceBytes":"10737418240"},"ttl":{"activeDeadlineSeconds":600,"enabled":false,"materialize":{"enabled":false},"nodeSelector":{},"resources":{},"tables":[{"moveAfterWeeks":13,"name":"traces_local"}],"tolerations":[]}}` | Tiered storage (hot local disk -> cold S3 with a read-through cache). Renders conf.d/storage.xml (the `tiered_replicated` policy + hot/cold_s3/cold disks) and provisions a per-node EBS cache volume for the S3 cache. This is pure server-side infrastructure: it stays inert until the `tiered_replicated` policy is attached to a table (see `ttl`), so `enabled: false` (default) is a no-op. The S3 <endpoint> is rendered by Helm — ClickHouse macros ({shard}/{replica}) cannot be used because the S3 disk is read at server start, before macros bind. With `backupServer` on, set `backupServer.env.S3_OBJECT_DISK_PATH` (outside `S3_PATH`) before any part reaches cold, or every backup after that fails. |
 | clickhouse.zookeeper.host | string | `"opik-zookeeper"` |  |
 | component.backend.autoscaling.behavior.scaleDown.policies[0].periodSeconds | int | `60` |  |
 | component.backend.autoscaling.behavior.scaleDown.policies[0].type | string | `"Percent"` |  |
@@ -344,7 +344,7 @@ Call opik api on http://localhost:5173/api
 | component.backend.waitForClickhouse.clickhouse.protocol | string | `"http"` |  |
 | component.backend.waitForClickhouse.image.registry | string | `"docker.io"` |  |
 | component.backend.waitForClickhouse.image.repository | string | `"curlimages/curl"` |  |
-| component.backend.waitForClickhouse.image.tag | string | `"8.23.0"` |  |
+| component.backend.waitForClickhouse.image.tag | string | `"8.24.0"` |  |
 | component.backend.waitForClickhouse.resources | object | `{}` |  |
 | component.backend.waitForMysql.enabled | bool | `false` |  |
 | component.backend.waitForMysql.image.registry | string | `"docker.io"` |  |
