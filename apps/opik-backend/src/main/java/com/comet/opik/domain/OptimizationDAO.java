@@ -1863,14 +1863,17 @@ class OptimizationDAOImpl implements OptimizationDAO {
 
     @Override
     public Mono<Optimization> getRowById(@NonNull UUID id) {
-        var template = FilterUtils.getSTWithLogComment(GET_RAW_BY_ID,
-                "get_optimization_row_by_id", "", "", "id=%s".formatted(id));
         return Mono.from(connectionFactory.create())
-                .flatMapMany(connection -> {
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = FilterUtils.getSTWithLogComment(GET_RAW_BY_ID, "get_optimization_row_by_id",
+                            workspaceId, userName, "id=%s".formatted(id));
+
                     var statement = connection.createStatement(template.render())
-                            .bind("id", id);
-                    return makeFluxContextAware(bindWorkspaceIdToFlux(statement));
-                })
+                            .bind("id", id)
+                            .bind("workspace_id", workspaceId);
+
+                    return Flux.from(statement.execute());
+                }))
                 .flatMap(result -> result.map((row, metadata) -> mapRowColumns(row)))
                 .singleOrEmpty();
     }
