@@ -15,11 +15,13 @@ const VISIBILITY_FILTER_PARAMS = processFilters(
   generateVisibilityFilters(),
 );
 
+const FIRST_PAGE_PARAMS = { size: 1, page: 1 };
+
 function useOnboardingCountQuery(
   key: string,
   endpoint: string,
   enabled: boolean,
-  params?: Record<string, string>,
+  params?: Record<string, string | number>,
 ): UseQueryResult<number> {
   return useQuery({
     queryKey: [key, "onboarding-count", endpoint, params],
@@ -27,7 +29,7 @@ function useOnboardingCountQuery(
       try {
         const { data } = await api.get(endpoint, {
           signal,
-          params: { size: 1, page: 1, ...params },
+          params,
         });
         return (data.total as number) ?? 0;
       } catch (error) {
@@ -45,8 +47,9 @@ function useOnboardingCountQuery(
 
 /**
  * Lightweight counts used by the assistant sidebar to understand
- * where the user is in their onboarding journey. Each query fetches
- * size=1 and reads the `total` field, minimizing data transfer.
+ * where the user is in their onboarding journey. Each query reads the
+ * `total` field: the trace and experiment lists ask for one row, and
+ * optimizations use their count endpoint.
  *
  * Returns `undefined` when no projectId is provided so the caller
  * can distinguish "no project" from "zero activity".
@@ -60,6 +63,7 @@ export default function useProjectOnboardingStats(
     useOnboardingCountQuery(TRACES_KEY, TRACES_REST_ENDPOINT, enabled, {
       project_id: projectId!,
       ...VISIBILITY_FILTER_PARAMS,
+      ...FIRST_PAGE_PARAMS,
     });
 
   const { data: experimentTotal, isFetched: experimentsFetched } =
@@ -67,6 +71,7 @@ export default function useProjectOnboardingStats(
       "experiments",
       `${PROJECTS_REST_ENDPOINT}${projectId}/experiments`,
       enabled,
+      FIRST_PAGE_PARAMS,
     );
 
   const { data: optimizationTotal, isFetched: optimizationsFetched } =

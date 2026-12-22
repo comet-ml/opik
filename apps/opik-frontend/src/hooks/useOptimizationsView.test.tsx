@@ -1,69 +1,28 @@
-import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import api from "@/api/api";
+import { beforeEach, describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/react";
 import { ACTIVE_OPTIMIZATION_FILTER } from "@/lib/optimizations";
 import { processFilters } from "@/lib/filters";
-import { useOptimizationsExistence } from "./useOptimizationsExistence";
+import {
+  COUNT_URL,
+  OPTIMIZATIONS_URL,
+  PROJECT_ID,
+  WORKSPACE,
+  apiGet,
+  mockTotal,
+  optimizationsCalls,
+  renderWithQueryClient,
+} from "@/testing/optimizationQueries";
 import { useOptimizationsView } from "./useOptimizationsView";
-import useProjectOnboardingStats from "./useProjectOnboardingStats";
 
-const WORKSPACE = "workspace";
-const PROJECT_ID = "project-id";
-const OPTIMIZATIONS_URL = `/v1/private/projects/${PROJECT_ID}/optimizations`;
-const COUNT_URL = `${OPTIMIZATIONS_URL}/count`;
-
-const get = vi.spyOn(api, "get");
-
-const mockTotal = (total: number) =>
-  get.mockResolvedValue({ data: { content: [], sortable_by: [], total } });
-
-const optimizationsCalls = () =>
-  get.mock.calls
-    .filter(([url]) => String(url).startsWith(OPTIMIZATIONS_URL))
-    .map(([url, config]) => [url, config?.params]);
-
-const render = <T,>(hook: () => T) => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+describe("useOptimizationsView", () => {
+  beforeEach(() => {
+    apiGet.mockReset();
   });
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return renderHook(hook, { wrapper });
-};
-
-describe("optimization queries that read only the total", () => {
-  beforeEach(() => get.mockReset());
-
-  it.each([
-    [0, true],
-    [3, false],
-  ])(
-    "existence probe with total %i sets isEmpty to %s",
-    async (total, isEmpty) => {
-      mockTotal(total);
-
-      const { result } = render(() =>
-        useOptimizationsExistence({
-          workspaceName: WORKSPACE,
-          projectId: PROJECT_ID,
-        }),
-      );
-
-      await waitFor(() => expect(result.current.isPending).toBe(false));
-      expect(result.current.isEmpty).toBe(isEmpty);
-      expect(optimizationsCalls()).toEqual([
-        [COUNT_URL, { workspace_name: WORKSPACE }],
-      ]);
-    },
-  );
 
   it("active-run probe reads the count, the list keeps its page size", async () => {
     mockTotal(3);
 
-    const { result } = render(() =>
+    const { result } = renderWithQueryClient(() =>
       useOptimizationsView({
         workspaceName: WORKSPACE,
         projectId: PROJECT_ID,
@@ -84,20 +43,5 @@ describe("optimization queries that read only the total", () => {
       ],
       [OPTIMIZATIONS_URL, expect.objectContaining({ size: 100 })],
     ]);
-  });
-
-  it("onboarding stats read the optimizations count", async () => {
-    mockTotal(3);
-
-    const { result } = render(() => useProjectOnboardingStats(PROJECT_ID));
-
-    await waitFor(() =>
-      expect(result.current).toEqual({
-        traceCount: 3,
-        experimentCount: 3,
-        optimizationCount: 3,
-      }),
-    );
-    expect(optimizationsCalls()).toEqual([[COUNT_URL, expect.anything()]]);
   });
 });
