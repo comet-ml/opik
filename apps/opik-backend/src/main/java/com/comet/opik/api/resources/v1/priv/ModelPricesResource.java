@@ -12,7 +12,9 @@ import com.comet.opik.api.modelprice.CustomModelPriceResolutions;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveBatch;
 import com.comet.opik.api.modelprice.CustomModelPriceResolveRequest;
 import com.comet.opik.domain.cost.ModelPriceCatalog;
+import com.comet.opik.domain.cost.ModelPriceEvents;
 import com.comet.opik.domain.cost.ModelPriceMapper;
+import com.comet.opik.domain.cost.ModelPriceReplaceEvent;
 import com.comet.opik.domain.cost.ModelPriceReplaceRequest;
 import com.comet.opik.domain.cost.ModelPriceService;
 import com.comet.opik.domain.cost.ModelPriceValidationException;
@@ -69,6 +71,7 @@ public class ModelPricesResource {
     private final @NonNull OrganizationResolver organizationResolver;
     private final @NonNull Provider<RequestContext> requestContext;
     private final @NonNull FeatureFlags featureFlags;
+    private final @NonNull ModelPriceEvents modelPriceEvents;
 
     @GET
     @Operation(operationId = "findModelPrices", summary = "Find model prices", description = "The organization's price rows and the list version; an empty list at version 0 when the workspace has no organization", responses = {
@@ -112,6 +115,13 @@ public class ModelPricesResource {
                     .fields(replace.fields())
                     .expectedVersion(replace.expectedVersion())
                     .build();
+            var event = ModelPriceReplaceEvent.builder()
+                    .workspaceId(workspaceId)
+                    .userName(userName)
+                    .client(ModelPriceEvents.clientOf(requestContext.get().getHeaders()))
+                    .rowCount(replace.rows().size())
+                    .dryRun(dryRun)
+                    .build();
             log.info("Replacing model prices, workspace '{}', rows '{}', dry run '{}'", workspaceId,
                     replace.rows().size(), dryRun);
             try {
@@ -119,6 +129,8 @@ public class ModelPricesResource {
                         .flatMap(organizationId -> (dryRun
                                 ? modelPriceService.previewReplaceAll(organizationId, request)
                                 : modelPriceService.replaceAll(organizationId, request, userName))
+                                .doOnNext(replaced -> modelPriceEvents.replaced(event, organizationId, replaced))
+                                .doOnError(error -> modelPriceEvents.rejected(event, organizationId, error))
                                 .map(replaced -> ModelPriceMapper.INSTANCE.toReplaceResult(replaced,
                                         modelPriceService.isCustomRatesEnabled(organizationId))))
                         .transform(Offload::subscribeOnOriginal)

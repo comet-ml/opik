@@ -143,6 +143,23 @@ public final class UsageCases {
                         anthropic("litellm").inputTokens(1000).cacheReadInputTokens(1000)
                                 .cacheCreation5mInputTokens(1000)
                                 .cacheCreation1hInputTokens(2000).outputTokens(100).build()),
+                new UsageCase("Anthropic through Opik's playground or an experiment, with cache reads and writes",
+                        "anthropic",
+                        usage("prompt_tokens", 1000, "completion_tokens", 100, "total_tokens", 1100,
+                                "original_usage.prompt_tokens", 1000, "original_usage.completion_tokens", 100,
+                                "original_usage.total_tokens", 1100,
+                                "original_usage.prompt_tokens_details.cached_tokens", 150,
+                                "original_usage.prompt_tokens_details.cache_write_tokens", 50),
+                        anthropic("litellm").inputTokens(800).cacheReadInputTokens(150)
+                                .cacheCreation5mInputTokens(50).outputTokens(100).build()),
+                new UsageCase("Anthropic through Opik's playground or an experiment, with cache writes only",
+                        "anthropic",
+                        usage("prompt_tokens", 850, "completion_tokens", 100, "total_tokens", 950,
+                                "original_usage.prompt_tokens", 850, "original_usage.completion_tokens", 100,
+                                "original_usage.total_tokens", 950,
+                                "original_usage.prompt_tokens_details.cache_write_tokens", 50),
+                        anthropic("litellm").inputTokens(800).cacheCreation5mInputTokens(50).outputTokens(100)
+                                .build()),
                 new UsageCase("Anthropic through OpenInference", "anthropic",
                         usage("llm.token_count.prompt", 12000, "llm.token_count.completion", 500,
                                 "llm.token_count.total", 12500, "llm.token_count.prompt_details.cache_read", 10000),

@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.priv;
 
+import com.comet.opik.api.Source;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.SpanBatchUpdate;
 import com.comet.opik.api.SpanUpdate;
@@ -14,24 +15,37 @@ import com.comet.opik.api.resources.utils.SpanCostTestUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
+import com.comet.opik.api.resources.utils.resources.OpenTelemetryResourceClient;
 import com.comet.opik.api.resources.utils.resources.SpanResourceClient;
 import com.comet.opik.api.resources.utils.resources.TraceResourceClient;
+import com.comet.opik.api.resources.utils.spans.SpanAssertions;
+import com.comet.opik.domain.OpenTelemetryMapper;
 import com.comet.opik.domain.ProjectService;
+import com.comet.opik.domain.SpanType;
 import com.comet.opik.domain.cost.BuiltInPricedField;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.protobuf.ByteString;
 import com.redis.testcontainers.RedisContainer;
+import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.common.v1.AnyValue;
+import io.opentelemetry.proto.common.v1.KeyValue;
+import io.opentelemetry.proto.trace.v1.ResourceSpans;
+import io.opentelemetry.proto.trace.v1.ScopeSpans;
 import jakarta.ws.rs.client.Entity;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.RandomUtils;
+import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -44,7 +58,10 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +76,7 @@ import static com.comet.opik.api.resources.utils.SpanCostTestUtils.ONE_MILLION_I
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.fixedPrice;
 import static com.comet.opik.api.resources.utils.SpanCostTestUtils.randomModelName;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(DropwizardAppExtensionProvider.class)
@@ -68,6 +86,7 @@ class SpanOrganizationPricesTest {
     private static final String API_KEY = UUID.randomUUID().toString();
     private static final String WORKSPACE_NAME = ProjectService.DEFAULT_WORKSPACE_NAME;
     private static final String CUSTOM_PROVIDER = "ollama:local";
+    private static final String CUSTOM_LLM = "custom-llm";
     // A real model, so the built-in price has a cache read rate the free row has to override.
     private static final String FREE_BUILT_IN_MODEL = "gpt-4.1-nano";
     private static final String WEB_SEARCHES = "web_search_requests";
@@ -105,6 +124,8 @@ class SpanOrganizationPricesTest {
     private final String customProviderModel = "custom-llm/local/" + randomModelName();
     private final String selfHostedModel = "meta-llama/" + randomModelName();
     private final String cachedModel = randomModelName();
+    private final String moonshotModel = randomModelName();
+    private final String watsonxModel = randomModelName();
     private final String anyProviderAlias = randomModelName();
     private final String audioModel = randomModelName();
 
@@ -112,6 +133,7 @@ class SpanOrganizationPricesTest {
     private ClientSupport client;
     private List<ObjectNode> savedRows;
     private SpanResourceClient spanResourceClient;
+    private OpenTelemetryResourceClient otelResourceClient;
     private TraceResourceClient traceResourceClient;
 
     @BeforeAll
@@ -120,6 +142,7 @@ class SpanOrganizationPricesTest {
         ClientSupportUtils.config(client);
         this.client = client;
         this.spanResourceClient = new SpanResourceClient(client, baseURI);
+        this.otelResourceClient = new OpenTelemetryResourceClient(client, baseURI);
         this.traceResourceClient = new TraceResourceClient(client, baseURI);
 
         this.pricesUrl = PRICES_URL_TEMPLATE.formatted(baseURI);
@@ -139,6 +162,9 @@ class SpanOrganizationPricesTest {
                 fixedPrice(freeModel, "openai", "0", "0"),
                 fixedPrice(FREE_BUILT_IN_MODEL, "openai", "0", "0"),
                 fixedPrice("openrouter/openai/gpt-4o-mini", "openrouter", "0.50", "2.00"),
+                // Saved under the semconv names OTel ingestion renames on spans
+                fixedPrice(moonshotModel, "moonshot_ai", "1.00", "10.00"),
+                fixedPrice(watsonxModel, "ibm.watsonx.ai", "1.00", "10.00"),
                 fixedPrice(cachedModel, "", "10000", "20000")
                         .put("cache_read_price", "30000")
                         .put("cache_write_price", "40000"),
@@ -390,6 +416,53 @@ class SpanOrganizationPricesTest {
         assertCost(span.id(), "0.30");
     }
 
+    // The playground and experiments log a custom provider's model by the id Opik routes it with, the online evaluation
+    // judge by the name the provider answers with.
+    @ParameterizedTest
+    @ValueSource(strings = {"", CUSTOM_LLM})
+    void customProvidersModelIsPricedByARowWithItsPlainNameWhicheverFeatureLoggedIt(String rowProvider) {
+        var model = randomModelName();
+        savePricesWith(fixedPrice(model, rowProvider, "1.00", "2.00"));
+        var playground = span("custom-llm/local/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(playground, judge), API_KEY, WORKSPACE_NAME);
+
+        assertCost(playground.id(), "3.00");
+        assertCost(judge.id(), "3.00");
+    }
+
+    // A row named meta-llama/... with no provider is filed under meta-llama, so it names the custom provider instead.
+    @ParameterizedTest
+    @CsvSource({"false,''", "true,custom-llm"})
+    void customProvidersModelWithASlashInItsNameIsPricedByARowWithItsPlainName(boolean rowKeepsVendor,
+            String rowProvider) {
+        var name = randomModelName();
+        var model = "meta-llama/" + name;
+        savePricesWith(fixedPrice(rowKeepsVendor ? model : name, rowProvider, "1.00", "2.00"));
+        var named = span("custom-llm/vllm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var unnamed = span("custom-llm/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+        var judge = span(model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(named, unnamed, judge), API_KEY, WORKSPACE_NAME);
+
+        assertCost(named.id(), "3.00");
+        assertCost(unnamed.id(), "3.00");
+        assertCost(judge.id(), "3.00");
+    }
+
+    @Test
+    void rowNamedAsTheCustomProvidersSpanWinsOverARowWithItsPlainName() {
+        var model = randomModelName();
+        savePricesWith(fixedPrice(model, "", "1.00", "2.00"),
+                fixedPrice("custom-llm/local/" + model, "", "5.00", "6.00"));
+        var playground = span("custom-llm/local/" + model, CUSTOM_LLM, ONE_MILLION_EACH);
+
+        spanResourceClient.batchCreateSpans(List.of(playground), API_KEY, WORKSPACE_NAME);
+
+        assertCost(playground.id(), "11.00");
+    }
+
     @Test
     void gatewaySpanIsPricedByTheRowPickedFromTheBuiltInListUnderTheGatewaysName() {
         var span = span("openai/gpt-4o-mini", "openrouter.ai", ONE_MILLION_EACH);
@@ -420,6 +493,78 @@ class SpanOrganizationPricesTest {
 
         // gpt-4o's built-in 2.50 input and 10.00 output per 1M, under openai, the only provider filing that name
         assertCost(span.id(), "12.5");
+    }
+
+    Stream<Arguments> otelSpanOfARenamedProviderIsPricedByARowSavedUnderItsSemconvName() {
+        return Stream.of(
+                arguments("moonshot_ai", moonshotModel, "moonshot"),
+                arguments("ibm.watsonx.ai", watsonxModel, "watsonx"));
+    }
+
+    @ParameterizedTest(name = "a row saved under {0} prices an OTel span stored as {2}")
+    @MethodSource
+    void otelSpanOfARenamedProviderIsPricedByARowSavedUnderItsSemconvName(String semconvProvider, String model,
+            String storedProvider) {
+        var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(16);
+        var inputTokens = RandomUtils.secure().randomInt(1_000, 5_000);
+        var outputTokens = RandomUtils.secure().randomInt(100, 1_000);
+        var startTimeMs = System.currentTimeMillis() - 1_000;
+        var otelSpan = ScopeSpans.newBuilder().addSpansBuilder()
+                .setName(RandomStringUtils.secure().nextAlphanumeric(10))
+                .setTraceId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                .setSpanId(ByteString.copyFrom(UUID.randomUUID().toString().getBytes()))
+                .setStartTimeUnixNano(startTimeMs * 1_000_000L)
+                .setEndTimeUnixNano((startTimeMs + 50) * 1_000_000L)
+                .addAttributes(stringAttribute("gen_ai.provider.name", semconvProvider))
+                .addAttributes(stringAttribute("gen_ai.request.model", model))
+                .addAttributes(intAttribute("gen_ai.usage.input_tokens", inputTokens))
+                .addAttributes(intAttribute("gen_ai.usage.output_tokens", outputTokens))
+                .build();
+        var request = ExportTraceServiceRequest.newBuilder()
+                .addResourceSpans(ResourceSpans.newBuilder()
+                        .addScopeSpans(ScopeSpans.newBuilder().addSpans(otelSpan)))
+                .build();
+
+        otelResourceClient.exportProtobufTraces(Entity.entity(request.toByteArray(), "application/x-protobuf"),
+                projectName, WORKSPACE_NAME, API_KEY, HttpStatus.SC_OK, null);
+
+        var opikTraceId = OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpan.getTraceId().toByteArray(),
+                startTimeMs);
+        var expectedSpan = Span.builder()
+                .id(OpenTelemetryMapper.convertOtelIdToUUIDv7(otelSpan.getSpanId().toByteArray(), startTimeMs))
+                .traceId(opikTraceId)
+                .name(otelSpan.getName())
+                .type(SpanType.llm)
+                .source(Source.SDK)
+                .startTime(Instant.ofEpochMilli(startTimeMs))
+                .endTime(Instant.ofEpochMilli(Duration.ofNanos(otelSpan.getEndTimeUnixNano()).toMillis()))
+                .environment("")
+                .model(model)
+                .provider(storedProvider)
+                .usage(Map.of("prompt_tokens", inputTokens, "completion_tokens", outputTokens,
+                        "total_tokens", inputTokens + outputTokens))
+                .metadata(JsonUtils.valueToTree(Map.of(
+                        "provider", storedProvider,
+                        "otel.trace_id", HexFormat.of().formatHex(otelSpan.getTraceId().toByteArray()),
+                        "otel.span_id", HexFormat.of().formatHex(otelSpan.getSpanId().toByteArray()))))
+                .build();
+        var actualSpans = spanResourceClient.getByTraceIdAndProject(opikTraceId, projectName, WORKSPACE_NAME,
+                API_KEY).content();
+        assertThat(actualSpans)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields(SpanAssertions.IGNORED_FIELDS)
+                .containsExactly(expectedSpan);
+        // input at 1.00 and output at 10.00 per 1M tokens
+        assertThat(actualSpans.getFirst().totalEstimatedCost())
+                .isEqualByComparingTo(BigDecimal.valueOf(inputTokens).add(BigDecimal.valueOf(outputTokens * 10L))
+                        .movePointLeft(6));
+    }
+
+    private KeyValue stringAttribute(String key, String value) {
+        return KeyValue.newBuilder().setKey(key).setValue(AnyValue.newBuilder().setStringValue(value)).build();
+    }
+
+    private KeyValue intAttribute(String key, long value) {
+        return KeyValue.newBuilder().setKey(key).setValue(AnyValue.newBuilder().setIntValue(value)).build();
     }
 
     // 1,500 text input tokens at $2.50, 500 audio input at $40, 500 text output at $10, 200 audio output at $80 and 300

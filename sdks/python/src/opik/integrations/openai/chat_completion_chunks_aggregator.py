@@ -17,6 +17,7 @@ class ChatCompletionChunksAggregated(pydantic.BaseModel):
     id: str
     model: str
     object: str
+    service_tier: Optional[str]
     system_fingerprint: Optional[str]
     usage: Optional[Dict[str, Any]]
 
@@ -57,6 +58,7 @@ def aggregate(
             "id": first_chunk.id,
             "model": first_chunk.model,
             "object": "chat.completion",
+            "service_tier": None,
             "system_fingerprint": first_chunk.system_fingerprint,
             "usage": None,
         }
@@ -65,6 +67,7 @@ def aggregate(
         # `choice.index`, so each choice is reassembled on its own.
         choices_by_index: Dict[int, Dict[str, Any]] = {}
         text_chunks_by_index: Dict[int, List[str]] = {}
+        logprobs_by_index: Dict[int, Dict[str, Optional[List[Dict[str, Any]]]]] = {}
         reasoning_chunks_by_index: Dict[int, Dict[str, List[str]]] = {}
         tool_calls_by_choice: Dict[int, Dict[int, Dict[str, Any]]] = {}
 
@@ -78,6 +81,14 @@ def aggregate(
                 if value and not aggregated_response[key]:
                     aggregated_response[key] = value
 
+            service_tier = getattr(chunk, "service_tier", None)
+            if (
+                isinstance(service_tier, str)
+                and service_tier
+                and aggregated_response["service_tier"] is None
+            ):
+                aggregated_response["service_tier"] = service_tier
+
             for choice in chunk.choices or []:
                 choice_index = choice.index or 0
                 aggregated_choice = choices_by_index.setdefault(
@@ -86,6 +97,29 @@ def aggregate(
                 )
                 message = aggregated_choice["message"]
                 delta = choice.delta
+
+                choice_logprobs: Any = getattr(choice, "logprobs", None)
+                if isinstance(choice_logprobs, pydantic.BaseModel):
+                    chunk_logprobs = choice_logprobs.model_dump()
+                elif isinstance(choice_logprobs, dict):
+                    chunk_logprobs = choice_logprobs
+                else:
+                    chunk_logprobs = None
+
+                if chunk_logprobs is not None:
+                    aggregated_logprobs = logprobs_by_index.setdefault(
+                        choice_index,
+                        {"content": None, "refusal": None},
+                    )
+                    for key in ("content", "refusal"):
+                        tokens = chunk_logprobs.get(key)
+                        if not isinstance(tokens, list):
+                            continue
+                        existing_tokens = aggregated_logprobs[key]
+                        if existing_tokens is None:
+                            aggregated_logprobs[key] = list(tokens)
+                        else:
+                            existing_tokens.extend(tokens)
 
                 if delta:
                     if delta.role and not message["role"]:
@@ -140,6 +174,8 @@ def aggregate(
             aggregated_choice = choices_by_index[choice_index]
             message = aggregated_choice["message"]
             message["content"] = "".join(text_chunks_by_index.get(choice_index, []))
+            if choice_index in logprobs_by_index:
+                aggregated_choice["logprobs"] = logprobs_by_index[choice_index]
             for key, chunks in reasoning_chunks_by_index.get(choice_index, {}).items():
                 message[key] = "".join(chunks)
             choice_tool_calls = tool_calls_by_choice.get(choice_index)

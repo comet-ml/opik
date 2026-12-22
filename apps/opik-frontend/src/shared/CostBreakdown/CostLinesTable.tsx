@@ -15,7 +15,12 @@ import { CostNote } from "./CostCard";
 import { formatExactPrice, formatPrice, formatTokens } from "./format";
 
 const LINES_GRID =
-  "comet-body-xs grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-4 gap-y-2 whitespace-nowrap tabular-nums";
+  "comet-body-xs grid grid-cols-[minmax(6rem,1fr)_auto_auto_auto] gap-x-4 gap-y-2 whitespace-nowrap tabular-nums";
+
+// Amounts and rates in a unit like "1,136 milliseconds" can be wider than the card, so they wrap at spaces
+// instead of squeezing the label column to nothing.
+const RATES_GRID =
+  "comet-body-xs grid grid-cols-[minmax(6rem,1fr)_auto_auto_auto] gap-x-4 gap-y-2 tabular-nums";
 
 // The label column takes what the numbers leave, so a long label wraps there instead of being cut.
 const LABEL = "whitespace-normal break-words";
@@ -85,11 +90,13 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
         </div>
       )}
       {rates.length > 0 && (
-        <div className={cn(LINES_GRID, hasTokenRows && "mt-1 border-t pt-3")}>
+        <div className={cn(RATES_GRID, hasTokenRows && "mt-1 border-t pt-3")}>
           <span className="truncate text-muted-slate">Custom rates</span>
           <span className="text-right text-muted-slate">Amount</span>
           <span className="text-right text-muted-slate">Rate</span>
-          <span className="text-right text-muted-slate">Cost</span>
+          <span className="whitespace-nowrap text-right text-muted-slate">
+            Cost
+          </span>
           {rates.map((unit) => (
             <React.Fragment key={unit.fieldKey}>
               <span className={LABEL}>{unit.label}</span>
@@ -97,7 +104,9 @@ const CostLinesTable: React.FC<CostLinesTableProps> = ({
                 {describeAmount(unit.amount, unit.unit)}
               </span>
               <span className="text-right">{unitRateOf(unit)}</span>
-              <span className="text-right">{formatExactCost(unit.cost)}</span>
+              <span className="whitespace-nowrap text-right">
+                {formatExactCost(unit.cost)}
+              </span>
             </React.Fragment>
           ))}
         </div>

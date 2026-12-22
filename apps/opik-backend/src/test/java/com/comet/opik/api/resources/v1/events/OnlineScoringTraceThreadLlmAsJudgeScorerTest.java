@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.api.Project;
 import com.comet.opik.api.ScoreSource;
@@ -176,6 +177,7 @@ class OnlineScoringTraceThreadLlmAsJudgeScorerTest {
         scorer = new OnlineScoringTraceThreadLlmAsJudgeScorer(
                 onlineScoringConfig,
                 serviceTogglesConfig,
+                TestConfigUtils.loadConfigTest().getTemplates(),
                 redissonClient,
                 feedbackScoreService,
                 aiProxyService,

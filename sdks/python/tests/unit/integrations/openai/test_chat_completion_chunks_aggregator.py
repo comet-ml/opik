@@ -1,6 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
+import pytest
 from openai.types.chat import (
     ChatCompletionChunk,
     ChatCompletionMessage,
@@ -61,7 +62,10 @@ def _tool_call(
 def _chunk(
     choices: List[Tuple[int, Optional[str], chat_completion_chunk.ChoiceDelta]],
     usage: Optional[Dict[str, Any]] = None,
+    logprobs_by_choice: Optional[Dict[int, Any]] = None,
+    service_tier: Any = None,
 ) -> ChatCompletionChunk:
+    logprobs_by_choice = logprobs_by_choice or {}
     return ChatCompletionChunk.model_construct(
         id=CHUNK_ID,
         model=MODEL,
@@ -71,13 +75,38 @@ def _chunk(
             chat_completion_chunk.Choice.model_construct(
                 index=index,
                 finish_reason=finish_reason,
-                logprobs=None,
+                logprobs=logprobs_by_choice.get(index),
                 delta=delta,
             )
             for index, finish_reason, delta in choices
         ],
+        service_tier=service_tier,
         system_fingerprint=None,
         usage=usage,
+    )
+
+
+def _token_logprob(
+    token: str, logprob: float
+) -> chat_completion_chunk.ChatCompletionTokenLogprob:
+    return chat_completion_chunk.ChatCompletionTokenLogprob.model_validate(
+        {
+            "token": token,
+            "bytes": list(token.encode()),
+            "logprob": logprob,
+            "top_logprobs": [],
+        }
+    )
+
+
+def _logprobs(
+    *,
+    content: Optional[List[chat_completion_chunk.ChatCompletionTokenLogprob]] = None,
+    refusal: Optional[List[chat_completion_chunk.ChatCompletionTokenLogprob]] = None,
+) -> chat_completion_chunk.ChoiceLogprobs:
+    return chat_completion_chunk.ChoiceLogprobs(
+        content=content,
+        refusal=refusal,
     )
 
 
@@ -315,6 +344,7 @@ def test_aggregate__text_only_stream__output_unchanged() -> None:
         "id": CHUNK_ID,
         "model": MODEL,
         "object": "chat.completion",
+        "service_tier": None,
         "system_fingerprint": None,
         "usage": {
             "prompt_tokens": 5,
@@ -323,6 +353,335 @@ def test_aggregate__text_only_stream__output_unchanged() -> None:
             "completion_tokens_details": None,
             "prompt_tokens_details": None,
         },
+    }
+
+
+def test_aggregate__logprobs_across_chunks__keeps_content_and_refusal_tokens() -> None:
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hello"))],
+            logprobs_by_choice={0: _logprobs(content=[_token_logprob("Hello", -0.1)])},
+        ),
+        _chunk(
+            [(0, None, _delta(content=" world"))],
+            logprobs_by_choice={
+                0: _logprobs(
+                    content=[_token_logprob(" world", -0.2)],
+                    refusal=[_token_logprob("blocked", -0.3)],
+                )
+            },
+        ),
+        _chunk(
+            [(0, "stop", _delta())],
+            logprobs_by_choice={
+                0: _logprobs(refusal=[_token_logprob(" request", -0.4)])
+            },
+        ),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello world"},
+                "logprobs": {
+                    "content": [
+                        {
+                            "token": "Hello",
+                            "bytes": [72, 101, 108, 108, 111],
+                            "logprob": -0.1,
+                            "top_logprobs": [],
+                        },
+                        {
+                            "token": " world",
+                            "bytes": [32, 119, 111, 114, 108, 100],
+                            "logprob": -0.2,
+                            "top_logprobs": [],
+                        },
+                    ],
+                    "refusal": [
+                        {
+                            "token": "blocked",
+                            "bytes": [98, 108, 111, 99, 107, 101, 100],
+                            "logprob": -0.3,
+                            "top_logprobs": [],
+                        },
+                        {
+                            "token": " request",
+                            "bytes": [32, 114, 101, 113, 117, 101, 115, 116],
+                            "logprob": -0.4,
+                            "top_logprobs": [],
+                        },
+                    ],
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": None,
+        "system_fingerprint": None,
+        "usage": None,
+    }
+
+
+def test_aggregate__empty_logprobs_content__keeps_provider_shape() -> None:
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hello"))],
+            logprobs_by_choice={0: _logprobs(content=[])},
+        ),
+        _chunk([(0, "stop", _delta())]),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello"},
+                "logprobs": {"content": [], "refusal": None},
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": None,
+        "system_fingerprint": None,
+        "usage": None,
+    }
+
+
+def test_aggregate__raw_list_logprobs__skips_them_and_keeps_valid_chunks() -> None:
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hello"))],
+            logprobs_by_choice={0: _logprobs(content=[_token_logprob("Hello", -0.1)])},
+        ),
+        _chunk(
+            [(0, None, _delta(content=" world"))],
+            logprobs_by_choice={0: [_token_logprob(" world", -0.2)]},
+        ),
+        _chunk([(0, "stop", _delta())]),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello world"},
+                "logprobs": {
+                    "content": [
+                        {
+                            "token": "Hello",
+                            "bytes": [72, 101, 108, 108, 111],
+                            "logprob": -0.1,
+                            "top_logprobs": [],
+                        }
+                    ],
+                    "refusal": None,
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": None,
+        "system_fingerprint": None,
+        "usage": None,
+    }
+
+
+def test_aggregate__dict_logprobs__merges_only_list_values() -> None:
+    dict_logprobs_chunk = _chunk(
+        [(0, "stop", _delta(content=" world"))],
+    )
+    object.__setattr__(
+        dict_logprobs_chunk.choices[0],
+        "logprobs",
+        {
+            "content": [_token_logprob(" world", -0.2).model_dump()],
+            "refusal": "not-a-list",
+        },
+    )
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hello"))],
+            logprobs_by_choice={0: _logprobs(content=[_token_logprob("Hello", -0.1)])},
+        ),
+        dict_logprobs_chunk,
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello world"},
+                "logprobs": {
+                    "content": [
+                        {
+                            "token": "Hello",
+                            "bytes": [72, 101, 108, 108, 111],
+                            "logprob": -0.1,
+                            "top_logprobs": [],
+                        },
+                        {
+                            "token": " world",
+                            "bytes": [32, 119, 111, 114, 108, 100],
+                            "logprob": -0.2,
+                            "top_logprobs": [],
+                        },
+                    ],
+                    "refusal": None,
+                },
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": None,
+        "system_fingerprint": None,
+        "usage": None,
+    }
+
+
+def test_aggregate__two_interleaved_choices__keeps_logprobs_independent() -> None:
+    stream = [
+        _chunk(
+            [(1, None, _delta(role="assistant", content="Second"))],
+            logprobs_by_choice={1: _logprobs(content=[_token_logprob("Second", -0.2)])},
+        ),
+        _chunk(
+            [(0, None, _delta(role="assistant", content="First"))],
+            logprobs_by_choice={0: _logprobs(content=[_token_logprob("First", -0.1)])},
+        ),
+        _chunk([(1, None, _delta(content=" choice"))]),
+        _chunk(
+            [(0, "stop", _delta(content=" choice"))],
+            logprobs_by_choice={
+                0: _logprobs(content=[_token_logprob(" choice", -0.3)])
+            },
+        ),
+        _chunk([(1, "length", _delta())]),
+        _chunk(
+            [],
+            usage={"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+        ),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump()["choices"] == [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "First choice"},
+            "logprobs": {
+                "content": [
+                    {
+                        "token": "First",
+                        "bytes": [70, 105, 114, 115, 116],
+                        "logprob": -0.1,
+                        "top_logprobs": [],
+                    },
+                    {
+                        "token": " choice",
+                        "bytes": [32, 99, 104, 111, 105, 99, 101],
+                        "logprob": -0.3,
+                        "top_logprobs": [],
+                    },
+                ],
+                "refusal": None,
+            },
+            "finish_reason": "stop",
+        },
+        {
+            "index": 1,
+            "message": {"role": "assistant", "content": "Second choice"},
+            "logprobs": {
+                "content": [
+                    {
+                        "token": "Second",
+                        "bytes": [83, 101, 99, 111, 110, 100],
+                        "logprob": -0.2,
+                        "top_logprobs": [],
+                    }
+                ],
+                "refusal": None,
+            },
+            "finish_reason": "length",
+        },
+    ]
+    assert aggregated.model_dump()["usage"] == {
+        "prompt_tokens": 3,
+        "completion_tokens": 4,
+        "total_tokens": 7,
+        "completion_tokens_details": None,
+        "prompt_tokens_details": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("service_tiers", "expected_service_tier"),
+    [
+        pytest.param([None, "priority", "default"], "priority", id="present"),
+        pytest.param([None, None, None], None, id="absent"),
+        pytest.param([1, None, None], None, id="non-string"),
+        pytest.param(["", "default", None], "default", id="empty-then-present"),
+    ],
+)
+def test_aggregate__service_tier__keeps_first_value_or_none(
+    service_tiers: List[Any], expected_service_tier: Optional[str]
+) -> None:
+    stream = [
+        _chunk(
+            [(0, None, _delta(role="assistant", content="Hi"))],
+            service_tier=service_tiers[0],
+        ),
+        _chunk(
+            [(0, "stop", _delta())],
+            service_tier=service_tiers[1],
+        ),
+        _chunk([], service_tier=service_tiers[2]),
+    ]
+
+    aggregated = chat_completion_chunks_aggregator.aggregate(stream)
+
+    assert aggregated is not None
+    assert aggregated.model_dump() == {
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hi"},
+                "finish_reason": "stop",
+            }
+        ],
+        "created": CREATED,
+        "id": CHUNK_ID,
+        "model": MODEL,
+        "object": "chat.completion",
+        "service_tier": expected_service_tier,
+        "system_fingerprint": None,
+        "usage": None,
     }
 
 

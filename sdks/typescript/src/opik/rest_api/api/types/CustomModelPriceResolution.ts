@@ -15,7 +15,7 @@ export interface CustomModelPriceResolution {
     match?: OpikApi.CustomModelPriceMatch;
     /** The rates that went into the cost */
     lines?: OpikApi.CustomModelPriceLine[];
-    /** What each custom rate added; absent when none applied */
+    /** What each custom rate billed; absent when none applied */
     unitLines?: OpikApi.CustomModelPriceUnitLine[];
     /** For a model with no provider and no price: the providers of the organization's rows for it, which only spans with that provider use; absent otherwise */
     rowProviders?: string[];

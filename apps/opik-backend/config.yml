@@ -1168,6 +1168,14 @@ optimizerJobCredential:
   # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: "${OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY:-}"
 
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: ${TEMPLATES_MAX_RENDERED_CHARS:-4000000}
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
@@ -2175,8 +2183,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: true
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: ${TOGGLE_PYTHON_EVALUATOR_ENABLED:-"true"}
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: "${TOGGLE_PYTHON_EVALUATOR_USERS:-}"
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: ${TOGGLE_GUARDRAILS_ENABLED:-"false"}
@@ -2188,14 +2203,8 @@ serviceToggles:
   # TOGGLE_GUARDRAILS_TRAINING_ENABLED, the toggle's first name, is read as a fallback; set the new one
   guardrailsFineTuningEnabled: ${TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED:-${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}}
   # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: ${TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED:-"true"}
-  # Default: false
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: ${TOGGLE_SPAN_LLM_AS_JUDGE_ENABLED:-"true"}
-  # Default: true
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: ${TOGGLE_SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED:-"true"}
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: ${TOGGLE_OPIK_AI_ENABLED:-"false"}
@@ -2275,6 +2284,12 @@ serviceToggles:
   #   offer reads 'unavailable' and cases come from the code.
   evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
   # Default: false
+  # Description: Whether Opik Connect (`opik connect`: a local daemon that runs bridge commands from Ollie on the
+  #   user's machine) is available. When false, connect pairing is refused, connected connect runners are told to
+  #   stop (410) and removed, they are left out of runner lists, and every bridge command endpoint is refused.
+  #   `opik endpoint` runners are unaffected.
+  opikConnectEnabled: ${TOGGLE_OPIK_CONNECT_ENABLED:-"false"}
+  # Default: false
   # Description: Whether the project homepage is enabled. When false, the Ollie page is the default project page.
   projectHomepageEnabled: ${TOGGLE_PROJECT_HOMEPAGE_ENABLED:-"false"}
   # Default: false
@@ -2282,6 +2297,11 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: ${TOGGLE_ANNOTATION_QUEUE_AUTOMATION_ENABLED:-"true"}
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, a request that starts a Studio run
+  #   answers 503 before anything is saved or queued, so the optimizer never runs Python code, and the UI says the
+  #   Studio is limited. Past runs and optimizations logged from the SDK are not affected.
+  optimizationStudioRunsEnabled: ${TOGGLE_OPTIMIZATION_STUDIO_RUNS_ENABLED:-"true"}
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   #   (see alertsEventBridge). Publishing is best-effort and never affects webhook delivery.
@@ -3556,16 +3576,26 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: S3_URI
+  # Description: How a training run's labelled rows reach opik-inference. INLINE sends them in the submit, so
+  #   opik-inference needs no access to this deployment's storage and no training_s3_prefixes for it; the rows go in
+  #   the request body, which has to fit the cell's max_training_body_bytes, 32 MiB by default, so
+  #   guardrailsTrainingDataset.maxFileSizeMb must stay within that. S3_URI names the stored file instead, which
+  #   opik-inference reads, so the cell's credentials must reach the bucket below and one of this deployment's
+  #   training_s3_prefixes must cover the key. Either way the rows are stored here first: that is what a retrain
+  #   reads and what a member downloads
+  datasetTransport: ${GUARDRAILS_TRAINING_DATASET_TRANSPORT:-S3_URI}
   # Default: s3Config's bucket
-  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
-  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
-  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
-  #   either leaves the datasets of existing runs behind
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's. Same region and credentials
+  #   as s3Config. With datasetTransport S3_URI it is the one this deployment's opik-inference admits through its
+  #   training_s3_prefixes; with INLINE nothing outside this deployment reads it. Fixed for the deployment's
+  #   lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing either leaves
+  #   the datasets of existing runs behind
   bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. The adapter a run trains is
+  #   opik-inference's own
   storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

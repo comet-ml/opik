@@ -118,6 +118,26 @@ def test_json_schema_match__many_violations__collection_is_capped() -> None:
     assert result.reason.endswith("; and 95+ more")
 
 
+def test_json_schema_match__violations_at_many_array_indices__sorted_numerically() -> (
+    None
+):
+    schema = {
+        "type": "object",
+        "properties": {"items": {"type": "array", "items": {"type": "integer"}}},
+    }
+
+    result = _metric(schema=schema).score(output={"items": ["x"] * 12})
+
+    paths = [error["path"] for error in result.metadata["errors"]]
+    assert paths == [f"$.items[{index}]" for index in range(12)]
+    assert result.reason.startswith(
+        "Output does not match the schema (12 errors): "
+        "$.items[0]: 'x' is not of type 'integer'; "
+        "$.items[1]: 'x' is not of type 'integer'; "
+        "$.items[2]: 'x' is not of type 'integer'; "
+    )
+
+
 @pytest.mark.parametrize(
     "output",
     [

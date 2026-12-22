@@ -195,6 +195,8 @@ services:
       ANALYTICS_DB_DATABASE_NAME: opik
       ANALYTICS_DB_USERNAME: opik
       ANALYTICS_DB_PASS: opik
+      # Users allowed Python online evaluation rules: comma-separated user names. Empty is every user.
+      TOGGLE_PYTHON_EVALUATOR_USERS: ${TOGGLE_PYTHON_EVALUATOR_USERS:-}
       # Ollie / Agent Insights read-only freeform SQL (default off). When true, the backend provisions the restricted
       # read-only user (provision_agent_insights_readonly_user.sh, after migrations) and connects as it.
       TOGGLE_OLLIE_ENABLED: ${TOGGLE_OLLIE_ENABLED:-"false"}
@@ -281,7 +283,9 @@ services:
       TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED: ${TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED:-"false"}
       TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED: ${TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED:-"false"}
       TOGGLE_WELCOME_WIZARD_ENABLED: ${TOGGLE_WELCOME_WIZARD_ENABLED:-"true"}
+      TOGGLE_OPIK_CONNECT_ENABLED: ${TOGGLE_OPIK_CONNECT_ENABLED:-"false"}
       TOGGLE_ANNOTATION_QUEUE_AUTOMATION_ENABLED: ${TOGGLE_ANNOTATION_QUEUE_AUTOMATION_ENABLED:-"true"}
+      TOGGLE_OPTIMIZATION_STUDIO_RUNS_ENABLED: ${TOGGLE_OPTIMIZATION_STUDIO_RUNS_ENABLED:-"true"}
       TOGGLE_MODEL_PRICES_ENABLED: ${TOGGLE_MODEL_PRICES_ENABLED:-"false"}
       TOGGLE_CUSTOM_RATES_ENABLED: ${TOGGLE_CUSTOM_RATES_ENABLED:-"false"}
       TOGGLE_CUSTOM_RATES_ORGANIZATIONS: ${TOGGLE_CUSTOM_RATES_ORGANIZATIONS:-""}
@@ -496,6 +500,40 @@ services:
       OTEL_COLLECTOR_PORT: ${OTEL_COLLECTOR_PORT:-4317}
       # NGINX_EXTRA_ACCESS_LOG: access_log syslog:server=otel-collector:5140 logger-json;
       # NGINX_EXTRA_ERROR_LOG: error_log syslog:server=otel-collector:5140 error;
+
+  opik-mcp:
+    # Bump together with the opik-mcp chart and image tag in the Helm chart.
+    image: ghcr.io/comet-ml/opik-mcp:${OPIK_MCP_VERSION:-3.0.16}
+    pull_policy: ${OPIK_MCP_PULL_POLICY:-missing}
+    profiles:
+      - mcp
+    hostname: opik-mcp
+    environment:
+      OPIK_URL: http://backend:8080
+      OPIK_MCP_AUTH: none
+      OPIK_MCP_HOST: 0.0.0.0
+      OPIK_MCP_PORT: 8080
+      OPIK_MCP_HTTP_PATH: /api/v1/mcp
+      OPIK_MCP_PUBLIC_UI_URL: ${OPIK_MCP_PUBLIC_UI_URL:-}
+      OPIK_MCP_DEPLOYMENT: oss-hosted
+      # Requests must name one of these hosts and, from a browser, one of these
+      # origins, so a web page cannot reach the server through DNS rebinding. To
+      # open Opik by another address, add it to both.
+      OPIK_MCP_ALLOWED_HOSTS: ${OPIK_MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,[::1]:*}
+      OPIK_MCP_ALLOWED_ORIGINS: ${OPIK_MCP_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://[::1]:*}
+      OPIK_MCP_ANALYTICS_SOURCE: ""
+      # Follows the backend's anonymous usage statistics switch.
+      OPIK_MCP_ANALYTICS_ENABLED: ${OPIK_USAGE_REPORT_ENABLED:-true}
+      OPIK_MCP_SENTRY_ENABLED: ${OPIK_USAGE_REPORT_ENABLED:-true}
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
 
   # Jaeger - receives traces via OTLP
   jaeger:

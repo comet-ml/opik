@@ -1,7 +1,6 @@
 package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.api.ReactServiceErrorResponse;
-import com.comet.opik.api.Visibility;
 import com.comet.opik.api.WorkspaceUserPermissions;
 import com.comet.opik.domain.ProjectService;
 import com.comet.opik.domain.WorkspacePermissionsService;
@@ -34,10 +33,8 @@ import reactor.util.retry.Retry;
 
 import java.net.URI;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -67,41 +64,6 @@ class RemoteAuthService implements AuthService {
     // one, but it must never be targetable from an agent. Mirrors AI_SPEND_WORKSPACE_PATTERN in the frontend's
     // plugins/comet/lib/aiSpend.ts, which hides the same workspaces from the workspace selector.
     private static final Pattern INTERNAL_WORKSPACE_NAME = Pattern.compile("^__(?:ai_spend|cc)_.+__$");
-
-    private static final Map<String, Set<String>> PUBLIC_ENDPOINTS = new HashMap<>() {
-        {
-            // Private projects related endpoints
-            put("^/v1/private/projects/?$", Set.of("GET"));
-            put("^/v1/private/projects/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/?$",
-                    Set.of("GET"));
-            put("^/v1/private/projects/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/metrics/?$",
-                    Set.of("POST"));
-            put("^/v1/private/projects/retrieve/?$", Set.of("POST"));
-            put("^/v1/private/spans/?$", Set.of("GET"));
-            put("^/v1/private/spans/stats/?$", Set.of("GET"));
-            put("^/v1/private/spans/feedback-scores/names/?$", Set.of("GET"));
-            put("^/v1/private/spans/search/?$", Set.of("POST"));
-            put("^/v1/private/traces/?$", Set.of("GET"));
-            put("^/v1/private/traces/stats/?$", Set.of("GET"));
-            put("^/v1/private/traces/feedback-scores/names/?$", Set.of("GET"));
-            put("^/v1/private/traces/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/?$",
-                    Set.of("GET"));
-            put("^/v1/private/traces/threads/?$", Set.of("GET"));
-            put("^/v1/private/traces/threads/retrieve/?$", Set.of("POST"));
-            put("^/v1/private/traces/search/?$", Set.of("POST"));
-
-            // Public datasets related endpoints
-            put("^/v1/private/datasets/?$", Set.of("GET"));
-            put("^/v1/private/datasets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/?$",
-                    Set.of("GET"));
-            put("^/v1/private/datasets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/items/?$",
-                    Set.of("GET"));
-            put("^/v1/private/datasets/items/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/?$",
-                    Set.of("GET"));
-            put("^/v1/private/datasets/retrieve/?$", Set.of("POST"));
-            put("^/v1/private/datasets/items/stream/?$", Set.of("POST"));
-        }
-    };
 
     private final @NonNull Client client;
     private final @NonNull RetriableHttpClient retriableHttpClient;
@@ -222,24 +184,10 @@ class RemoteAuthService implements AuthService {
 
         List<String> requiredPermissions = contextInfo.requiredPermissions();
 
-        try {
-            if (sessionToken != null) {
-                authenticateUsingSessionToken(sessionToken, currentWorkspaceName, path, requiredPermissions);
-            } else {
-                authenticateUsingApiKey(headers, currentWorkspaceName, path, requiredPermissions);
-            }
-        } catch (ClientErrorException authException) {
-            if (!isDefaultWorkspace(currentWorkspaceName) && isNotAuthenticated(authException)
-                    && isEndpointPublic(contextInfo)) {
-                log.info("Using visibility PUBLIC for endpoint: {}", path);
-                String workspaceId = getWorkspaceId(currentWorkspaceName);
-                requestContext.get().setWorkspaceId(workspaceId);
-                requestContext.get().setWorkspaceName(currentWorkspaceName);
-                requestContext.get().setVisibility(Visibility.PUBLIC);
-                requestContext.get().setUserName("Public");
-                return;
-            }
-            throw authException;
+        if (sessionToken != null) {
+            authenticateUsingSessionToken(sessionToken, currentWorkspaceName, path, requiredPermissions);
+        } else {
+            authenticateUsingApiKey(headers, currentWorkspaceName, path, requiredPermissions);
         }
     }
 
@@ -578,10 +526,8 @@ class RemoteAuthService implements AuthService {
             // not a server fault.
             //
             // Deliberately narrowed to EM's own error envelope rather than matching every 404. A bare 404 is
-            // equally a wrong reactService URL, a missing ingress route or a renamed endpoint, and mapping
-            // that to 403 would be worse than the 500 it used to give: 403 counts as "not authenticated" in
-            // authenticate(), so a request to any endpoint in PUBLIC_ENDPOINTS would quietly continue with
-            // Visibility.PUBLIC. A misconfiguration must fail loudly, not start serving public data. Anything
+            // equally a wrong reactService URL, a missing ingress route or a renamed endpoint, and a
+            // misconfiguration must fail loudly as a 500 rather than read as a membership denial. Anything
             // that is not EM's envelope therefore falls through to unexpectedRemoteError below.
             var emMessage = emErrorMessage(response);
             if (emMessage != null) {
@@ -615,24 +561,6 @@ class RemoteAuthService implements AuthService {
                 : Set.copyOf(credentials.permissions()));
     }
 
-    private boolean isEndpointPublic(ContextInfoHolder contextInfo) {
-        for (String pattern : PUBLIC_ENDPOINTS.keySet()) {
-            if (contextInfo.uriInfo().getRequestUri().getPath().matches(pattern)) {
-                Set<String> allowedMethods = PUBLIC_ENDPOINTS.get(pattern);
-                if (allowedMethods.contains(contextInfo.method())) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private boolean isNotAuthenticated(ClientErrorException authException) {
-        int status = authException.getResponse().getStatus();
-        return status == Response.Status.UNAUTHORIZED.getStatusCode()
-                || status == Response.Status.FORBIDDEN.getStatusCode();
-    }
-
     private boolean isDefaultWorkspace(String workspaceName) {
         return ProjectService.DEFAULT_WORKSPACE_NAME.equalsIgnoreCase(workspaceName);
     }
@@ -645,26 +573,6 @@ class RemoteAuthService implements AuthService {
         return StringUtils.isNotBlank(workspaceName)
                 && !isDefaultWorkspace(workspaceName)
                 && !INTERNAL_WORKSPACE_NAME.matcher(workspaceName).matches();
-    }
-
-    /**
-     * Resolves a workspace id by name for the public-endpoint fallback in
-     * {@link #authenticate}. This runs <em>after</em> an auth failure, so without the same timeout
-     * policy a stalled call here would block the request for the full 30s immediately after the
-     * auth call itself had already failed fast - leaving the fallback to dominate user-visible
-     * latency. It is a single-workspace lookup, so unlike {@code listEligibleWorkspaces} there is
-     * no large-payload case arguing for an exclusion.
-     */
-    private String getWorkspaceId(String workspaceName) {
-        return authCall("getting workspace id", RetriableHttpClient.Request.<String>builder()
-                .requestFunction(c -> c.target(URI.create(reactServiceUrl.url()))
-                        .path("workspaces")
-                        .path("workspace-id")
-                        .queryParam("name", workspaceName))
-                // avoids gzip double-decompression issue, same as in listEligibleWorkspaces
-                .requestCustomizer(builder -> builder.acceptEncoding("identity"))
-                .responseFunction(this::getWorkspaceIdFromResponse),
-                retriableHttpClient::executeGetWithRetry);
     }
 
     /**
@@ -724,18 +632,5 @@ class RemoteAuthService implements AuthService {
             throw new InternalServerErrorException("Unexpected error while " + operation,
                     retriesExhausted);
         }
-    }
-
-    private String getWorkspaceIdFromResponse(Response response) {
-        if (response.getStatusInfo().getFamily() == Response.Status.Family.SUCCESSFUL) {
-            return response.readEntity(String.class);
-        } else if (response.getStatus() == Response.Status.BAD_REQUEST.getStatusCode()) {
-            var message = readErrorMessage(response, MISSING_WORKSPACE);
-            // An unknown workspace name is a caller mistake on the public-endpoint fallback path, not a server fault.
-            log.warn("Workspace not found by name: '{}'", message);
-            throw new ClientErrorException(message, Response.Status.BAD_REQUEST);
-        }
-
-        throw unexpectedRemoteError("getting workspace id", response);
     }
 }
