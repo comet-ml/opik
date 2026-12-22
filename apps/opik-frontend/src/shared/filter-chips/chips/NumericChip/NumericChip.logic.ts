@@ -55,6 +55,12 @@ const lowerOperator = (exclusive?: boolean): FilterOperator =>
 const upperOperator = (exclusive?: boolean): FilterOperator =>
   exclusive ? "<" : "<=";
 
+const lowerBoundLabel = (formatted: string, exclusive?: boolean): string =>
+  `${exclusive ? ">" : "≥"} ${formatted}`;
+
+const upperBoundLabel = (formatted: string, exclusive?: boolean): string =>
+  `${exclusive ? "<" : "≤"} ${formatted}`;
+
 export const isNumericApplied = (
   value: NumericChipValue | undefined,
 ): boolean => {
@@ -255,14 +261,12 @@ export const formatNumericSummary = (
     case "exactly":
       return `= ${f(value.exact)}`;
     case "atLeast":
-      return `${value.minExclusive ? ">" : "≥"} ${f(value.min)}`;
+      return lowerBoundLabel(f(value.min), value.minExclusive);
     case "atMost":
-      return `${value.maxExclusive ? "<" : "≤"} ${f(value.max)}`;
+      return upperBoundLabel(f(value.max), value.maxExclusive);
     case "between":
       return value.minExclusive || value.maxExclusive
-        ? `${value.minExclusive ? ">" : "≥"} ${f(value.min)}, ${
-            value.maxExclusive ? "<" : "≤"
-          } ${f(value.max)}`
+        ? `${lowerBoundLabel(f(value.min), value.minExclusive)}, ${upperBoundLabel(f(value.max), value.maxExclusive)}`
         : `${f(value.min)} – ${f(value.max)}`;
   }
 };
