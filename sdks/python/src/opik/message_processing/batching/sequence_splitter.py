@@ -12,6 +12,13 @@ _BYTES_PER_MB = 1024 * 1024
 # batch packed right up to the limit cross it once serialized.
 _JSON_LIST_BRACKETS_MB = 2 / _BYTES_PER_MB
 _JSON_LIST_SEPARATOR_MB = 1 / _BYTES_PER_MB
+# JSON writes these characters as a two-character escape (`\"`, `\n`, ...) and the
+# remaining control characters as a six-character `\u00XX`.
+_JSON_TWO_CHARACTER_ESCAPES = b'"\\\b\f\n\r\t'
+_JSON_SIX_CHARACTER_ESCAPES = bytes(
+    byte for byte in range(0x20) if byte not in _JSON_TWO_CHARACTER_ESCAPES
+)
+_JSON_ESCAPES = _JSON_TWO_CHARACTER_ESCAPES + _JSON_SIX_CHARACTER_ESCAPES
 
 
 def _get_expected_payload_size_MB(item: T) -> float:
@@ -48,7 +55,8 @@ def _get_json_size(obj: Any) -> Any:
     """
     try:
         if isinstance(obj, str):
-            return len(obj.encode("utf-8")) + 2  # "str_content"
+            encoded = obj.encode("utf-8")
+            return len(encoded) + 2 + _get_json_escape_overhead(encoded)  # "str"
         elif isinstance(obj, (int, float)):
             return len(str(obj))
         elif isinstance(obj, type(None)):
@@ -80,6 +88,20 @@ def _get_json_size(obj: Any) -> Any:
         LOGGER.debug("Failed to compute object size.", exc_info=True)
         # Return a value that will cause the span to be in its own batch to be on the safe side
         return float("inf")
+
+
+def _get_json_escape_overhead(encoded: bytes) -> int:
+    # Bytes below 0x80 only ever encode ASCII characters in UTF-8, so counting
+    # them in the encoded string counts the characters JSON escapes. Deleting
+    # them with `bytes.translate` counts them far faster than `bytes.count`.
+    escapes = len(encoded) - len(encoded.translate(None, _JSON_ESCAPES))
+    if escapes == 0:
+        return 0
+    six_character_escapes = len(encoded) - len(
+        encoded.translate(None, _JSON_SIX_CHARACTER_ESCAPES)
+    )
+    # One extra byte per escape, four more for each six-character one.
+    return escapes + 4 * six_character_escapes
 
 
 def split_into_batches(

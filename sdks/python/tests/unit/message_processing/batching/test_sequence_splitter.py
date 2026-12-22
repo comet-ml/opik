@@ -180,6 +180,26 @@ def test_get_json_size_basic(test_input):
     assert sequence_splitter._get_json_size(test_input) == expected
 
 
+@pytest.mark.parametrize(
+    "test_input",
+    [
+        'say "hi"',
+        "C:\\path\\to\\file",
+        "line\nbreak\r\ttab\b\f",
+        "\x00\x01\x0b\x1f\x7f",
+        json.dumps({"tool": "search", "args": {"query": "a\nb"}}),
+        {'key "quoted"\n': ['nested "value"\x00']},
+    ],
+)
+def test_get_json_size__escaped_characters(test_input):
+    expected = len(
+        json.dumps(test_input, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    )
+    assert sequence_splitter._get_json_size(test_input) == expected
+
+
 def test_get_json_size_complex_nested():
     test_input = {
         "string": "simple value",
