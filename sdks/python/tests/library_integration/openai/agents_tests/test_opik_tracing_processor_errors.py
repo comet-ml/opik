@@ -11,18 +11,20 @@ from agents.testing import ScriptedModel, assistant_message, function_call
 
 import opik
 from opik.integrations.openai.agents import OpikTracingProcessor, span_data_parsers
+from ....testlib import (
+    ANY_BUT_NONE,
+    ANY_DICT,
+    ANY_STRING,
+    SpanModel,
+    TraceModel,
+    assert_equal,
+)
 
 
 @pytest.fixture(autouse=True)
 def fresh_default_openai_client():
     # Override the directory-level fixture so offline tests never require OPENAI_API_KEY.
     yield
-
-
-def _iter_spans(spans):
-    for sp in spans:
-        yield sp
-        yield from _iter_spans(sp.spans)
 
 
 def test_parse_span_error__none_returns_none():
@@ -120,24 +122,119 @@ def test_opik_tracing_processor__failing_function_tool__logs_error_on_tool_span_
     opik.flush_tracker()
 
     assert result.final_output == "Recovered after tool failure."
+
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="Agent workflow",
+        project_name=project_name,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        error_info=None,
+        metadata={
+            "created_from": "openai-agents",
+            "agents-trace-id": ANY_STRING.starting_with("trace"),
+        },
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="Task",
+                type="general",
+                project_name=project_name,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info=None,
+                metadata=ANY_DICT,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        start_time=ANY_BUT_NONE,
+                        name="RecoveryAgent",
+                        type="general",
+                        project_name=project_name,
+                        output={"output": "str"},
+                        end_time=ANY_BUT_NONE,
+                        last_updated_at=ANY_BUT_NONE,
+                        error_info=None,
+                        metadata=ANY_DICT,
+                        spans=[
+                            SpanModel(
+                                id=ANY_BUT_NONE,
+                                start_time=ANY_BUT_NONE,
+                                name="Turn",
+                                type="general",
+                                project_name=project_name,
+                                end_time=ANY_BUT_NONE,
+                                last_updated_at=ANY_BUT_NONE,
+                                error_info=None,
+                                metadata=ANY_DICT,
+                                spans=[
+                                    SpanModel(
+                                        id=ANY_BUT_NONE,
+                                        start_time=ANY_BUT_NONE,
+                                        name="Generation",
+                                        type="llm",
+                                        project_name=project_name,
+                                        provider=ANY_BUT_NONE,
+                                        end_time=ANY_BUT_NONE,
+                                        last_updated_at=ANY_BUT_NONE,
+                                        error_info=None,
+                                        metadata=ANY_DICT,
+                                    ),
+                                    SpanModel(
+                                        id=ANY_BUT_NONE,
+                                        start_time=ANY_BUT_NONE,
+                                        name="broken_tool",
+                                        type="tool",
+                                        project_name=project_name,
+                                        input={"input": '{"query":"status"}'},
+                                        output=ANY_DICT,
+                                        end_time=ANY_BUT_NONE,
+                                        last_updated_at=ANY_BUT_NONE,
+                                        error_info={
+                                            "exception_type": "SpanError",
+                                            "message": "Error running tool (non-fatal)",
+                                            "traceback": "Error running tool (non-fatal)",
+                                        },
+                                        metadata=ANY_DICT,
+                                    ),
+                                ],
+                            ),
+                            SpanModel(
+                                id=ANY_BUT_NONE,
+                                start_time=ANY_BUT_NONE,
+                                name="Turn",
+                                type="general",
+                                project_name=project_name,
+                                end_time=ANY_BUT_NONE,
+                                last_updated_at=ANY_BUT_NONE,
+                                error_info=None,
+                                metadata=ANY_DICT,
+                                spans=[
+                                    SpanModel(
+                                        id=ANY_BUT_NONE,
+                                        start_time=ANY_BUT_NONE,
+                                        name="Generation",
+                                        type="llm",
+                                        project_name=project_name,
+                                        provider=ANY_BUT_NONE,
+                                        end_time=ANY_BUT_NONE,
+                                        last_updated_at=ANY_BUT_NONE,
+                                        error_info=None,
+                                        metadata=ANY_DICT,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    )
+
     assert len(fake_backend.trace_trees) == 1
-    root_trace = fake_backend.trace_trees[0]
-    assert root_trace.error_info is None
-
-    all_spans = list(_iter_spans(root_trace.spans))
-    tool_spans = [sp for sp in all_spans if sp.name == "broken_tool"]
-    assert len(tool_spans) == 1
-    tool_span = tool_spans[0]
-
-    assert tool_span.error_info is not None
-    assert tool_span.error_info["exception_type"] == "SpanError"
-    assert tool_span.error_info["message"] == "Error running tool (non-fatal)"
-    assert tool_span.error_info["traceback"] == "Error running tool (non-fatal)"
-    assert "sensitive_internal_db_password" not in str(tool_span.error_info)
-
-    healthy_spans = [sp for sp in all_spans if sp.name != "broken_tool"]
-    assert healthy_spans
-    assert all(sp.error_info is None for sp in healthy_spans)
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
 
 
 def test_opik_tracing_processor__response_handoff_and_turn_span_errors__propagated(
@@ -158,24 +255,77 @@ def test_opik_tracing_processor__response_handoff_and_turn_span_errors__propagat
 
     opik.flush_tracker()
 
-    assert len(fake_backend.trace_trees) == 1
-    root_trace = fake_backend.trace_trees[0]
-    assert root_trace.error_info is None
+    EXPECTED_TRACE_TREE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="Agent workflow",
+        project_name=project_name,
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        error_info=None,
+        metadata={
+            "created_from": "openai-agents",
+            "agents-trace-id": ANY_STRING.starting_with("trace"),
+        },
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="Turn",
+                type="general",
+                project_name=project_name,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info={
+                    "exception_type": "SpanError",
+                    "message": "Invalid tool call",
+                    "traceback": "Invalid tool call",
+                },
+                metadata=ANY_DICT,
+            ),
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="Response",
+                type="llm",
+                project_name=project_name,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info={
+                    "exception_type": "SpanError",
+                    "message": "Error getting response",
+                    "traceback": "Error getting response",
+                },
+            ),
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="Handoff",
+                type="general",
+                project_name=project_name,
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info={
+                    "exception_type": "SpanError",
+                    "message": "Handoff invocation failed",
+                    "traceback": "Handoff invocation failed",
+                },
+                metadata=ANY_DICT,
+            ),
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="healthy_tool",
+                type="tool",
+                project_name=project_name,
+                input={"input": "{}"},
+                end_time=ANY_BUT_NONE,
+                last_updated_at=ANY_BUT_NONE,
+                error_info=None,
+                metadata=ANY_DICT,
+            ),
+        ],
+    )
 
-    spans_by_name = {sp.name: sp for sp in _iter_spans(root_trace.spans)}
-    assert spans_by_name["Turn"].error_info == {
-        "exception_type": "SpanError",
-        "message": "Invalid tool call",
-        "traceback": "Invalid tool call",
-    }
-    assert spans_by_name["Response"].error_info == {
-        "exception_type": "SpanError",
-        "message": "Error getting response",
-        "traceback": "Error getting response",
-    }
-    assert spans_by_name["Handoff"].error_info == {
-        "exception_type": "SpanError",
-        "message": "Handoff invocation failed",
-        "traceback": "Handoff invocation failed",
-    }
-    assert spans_by_name["healthy_tool"].error_info is None
+    assert len(fake_backend.trace_trees) == 1
+    assert_equal(EXPECTED_TRACE_TREE, fake_backend.trace_trees[0])
