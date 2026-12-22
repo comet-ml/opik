@@ -22,8 +22,6 @@ import java.util.stream.Stream;
 @Builder(toBuilder = true)
 public record AllowedCidrs(@NonNull SequencedSet<Cidr> cidrs) {
 
-    public static final AllowedCidrs NONE = AllowedCidrs.builder().cidrs(new LinkedHashSet<>()).build();
-
     /**
      * The only ranges an allowed range may sit inside. A public address passes strict mode already, and loopback,
      * link-local (169.254.169.254) and the IPv6 forms that embed an IPv4 address must stay refused whatever is
@@ -33,16 +31,27 @@ public record AllowedCidrs(@NonNull SequencedSet<Cidr> cidrs) {
             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7");
 
     /**
+     * Shortest prefix an IPv6 range may have. RFC 4193 gives each site a /48, so an allowed range stays inside one
+     * site's prefix and can't take in the metadata addresses of every provider at once, should
+     * {@link #METADATA_ENDPOINTS} miss one.
+     */
+    private static final int IPV6_MIN_PREFIX_LENGTH = 48;
+
+    /**
      * Cloud metadata and credential endpoints inside {@link #ALLOWABLE}, which no allowed range may hold: Alibaba
-     * Cloud's, AWS's IPv6 instance metadata and EKS Pod Identity Agent, Google Cloud's IPv6 one and Oracle Cloud's IPv6
-     * one. The other providers', Azure's included, are link-local only.
+     * Cloud's, AWS's IPv6 instance metadata and EKS Pod Identity Agent, and the IPv6 ones of Google Cloud, Oracle Cloud,
+     * Akamai Cloud and Scaleway. The other providers document link-local addresses only, Azure included.
      */
     private static final SequencedSet<Cidr> METADATA_ENDPOINTS = parseAll(
             "100.100.100.200/32", "fd00:ec2::254/128", "fd00:ec2::23/128", "fd20:ce::254/128",
-            "fd00:c1::a9fe:a9fe/128");
+            "fd00:c1::a9fe:a9fe/128", "fd00:a9fe:a9fe::1/128", "fd00:42::42/128");
+
+    // after the constants above: building it runs the compact constructor, which checks against them
+    public static final AllowedCidrs NONE = AllowedCidrs.builder().cidrs(new LinkedHashSet<>()).build();
 
     public AllowedCidrs {
         cidrs = Collections.unmodifiableSequencedSet(new LinkedHashSet<>(cidrs));
+        cidrs.forEach(AllowedCidrs::checkAllowable);
     }
 
     @JsonCreator
@@ -50,7 +59,7 @@ public record AllowedCidrs(@NonNull SequencedSet<Cidr> cidrs) {
         var cidrs = Arrays.stream(Objects.toString(value, "").split(","))
                 .map(String::strip)
                 .filter(cidr -> !cidr.isEmpty())
-                .map(AllowedCidrs::parseAllowable)
+                .map(Cidr::parse)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         return AllowedCidrs.builder().cidrs(cidrs).build();
     }
@@ -65,19 +74,22 @@ public record AllowedCidrs(@NonNull SequencedSet<Cidr> cidrs) {
         return join(cidrs);
     }
 
-    private static Cidr parseAllowable(String text) {
-        var cidr = Cidr.parse(text);
+    private static void checkAllowable(Cidr cidr) {
         if (ALLOWABLE.stream().noneMatch(allowable -> allowable.contains(cidr))) {
             throw new IllegalArgumentException(
                     "CIDR range is not inside an allowable private range, allowable: '%s', range: '%s'"
-                            .formatted(join(ALLOWABLE), text));
+                            .formatted(join(ALLOWABLE), cidr.text()));
         }
-        if (METADATA_ENDPOINTS.stream().anyMatch(cidr::overlaps)) {
+        if (cidr.bits() == 128 && cidr.prefixLength() < IPV6_MIN_PREFIX_LENGTH) {
+            throw new IllegalArgumentException(
+                    "CIDR range is wider than one IPv6 site, an IPv6 prefix length must be at least %d, range: '%s'"
+                            .formatted(IPV6_MIN_PREFIX_LENGTH, cidr.text()));
+        }
+        if (METADATA_ENDPOINTS.stream().anyMatch(cidr::contains)) {
             throw new IllegalArgumentException(
                     "CIDR range holds a cloud metadata endpoint address, which can never be allowed, range: '%s'"
-                            .formatted(text));
+                            .formatted(cidr.text()));
         }
-        return cidr;
     }
 
     private static SequencedSet<Cidr> parseAll(String... texts) {

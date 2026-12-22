@@ -111,11 +111,18 @@ class StrictDestinationGuardResourceTest {
                         .redisUrl(REDIS.getRedisURI())
                         .customConfigs(List.of(
                                 new CustomConfig("llmProviderClient.destinationGuard", "strict"),
-                                new CustomConfig("llmProviderTokenAuth.destinationGuard", "strict"),
-                                new CustomConfig("llmProviderClient.destinationGuardAllowedCidrs",
-                                        ALLOWED_PROVIDER_CIDRS),
-                                new CustomConfig("llmProviderTokenAuth.destinationGuardAllowedCidrs",
-                                        ALLOWED_TOKEN_CIDRS)))
+                                CustomConfig.builder()
+                                        .key("llmProviderTokenAuth.destinationGuard")
+                                        .value("strict")
+                                        .build(),
+                                CustomConfig.builder()
+                                        .key("llmProviderClient.destinationGuardAllowedCidrs")
+                                        .value(ALLOWED_PROVIDER_CIDRS)
+                                        .build(),
+                                CustomConfig.builder()
+                                        .key("llmProviderTokenAuth.destinationGuardAllowedCidrs")
+                                        .value(ALLOWED_TOKEN_CIDRS)
+                                        .build()))
                         .build());
     }
 

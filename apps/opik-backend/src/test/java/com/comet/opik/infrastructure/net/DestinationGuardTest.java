@@ -5,8 +5,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -206,6 +209,48 @@ class DestinationGuardTest {
 
         assertThatCode(() -> dns.lookup("10.20.30.40")).doesNotThrowAnyException();
         assertThatThrownBy(() -> dns.lookup("10.20.31.40")).isExactlyInstanceOf(RefusedHostException.class);
+    }
+
+    @Test
+    @DisplayName("allowed CIDRs: a list built without parse() is checked as a parsed one is")
+    void allowedCidrsBuiltDirectlyAreChecked() {
+        var loopback = new LinkedHashSet<>(List.of(Cidr.parse("127.0.0.0/8")));
+
+        assertThatThrownBy(() -> AllowedCidrs.builder().cidrs(loopback).build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("CIDR range is not inside an allowable private range, allowable:"
+                        + " '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7', range: '127.0.0.0/8'");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 33})
+    @DisplayName("allowed CIDRs: a range built without parse() still needs a prefix length within its address")
+    void cidrBuiltDirectlyChecksPrefixLength(int prefixLength) {
+        var cidr = Cidr.builder()
+                .text("0.0.0.0/%d".formatted(prefixLength))
+                .network(BigInteger.ZERO)
+                .prefixLength(prefixLength)
+                .bits(32);
+
+        assertThatThrownBy(cidr::build)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("CIDR range has a prefix length outside 0 to 32 for IPv4 or 0 to 128 for IPv6, range:"
+                        + " '0.0.0.0/%d'".formatted(prefixLength));
+    }
+
+    @Test
+    @DisplayName("allowed CIDRs: a range built without parse() still can't set bits past its prefix length")
+    void cidrBuiltDirectlyChecksHostBits() {
+        var cidr = Cidr.builder()
+                .text("10.1.2.3/8")
+                .network(BigInteger.valueOf(0x0A010203L))
+                .prefixLength(8)
+                .bits(32);
+
+        assertThatThrownBy(cidr::build)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("CIDR range has address bits set past its prefix length, a single address is written"
+                        + " /32 or /128, range: '10.1.2.3/8'");
     }
 
     private DestinationGuard withResolvedAddresses(InetAddress... addresses) {

@@ -395,7 +395,7 @@ component:
 
 For Docker Compose, export it before starting: `LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS=10.20.30.40/32 ./opik.sh`.
 
-- Only ranges inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7` are accepted. Loopback, link-local and cloud metadata addresses can never be allowed.
+- Only ranges inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7` are accepted, and an IPv6 range can be no wider than `/48`, one site's prefix. Loopback, link-local and cloud metadata addresses can never be allowed.
 - Write a single address as `/32` (IPv4) or `/128` (IPv6). A range with bits set past its prefix length, such as `10.20.30.40/24`, is refused rather than read as `10.20.30.0/24`.
 - An invalid entry stops the backend at startup with a configuration error.
 - Keep the ranges tight: the provider's own addresses, or a subnet that holds only them. Listing the whole network your deployment runs in would let anyone who can configure a provider reach your databases and other internal services through it.

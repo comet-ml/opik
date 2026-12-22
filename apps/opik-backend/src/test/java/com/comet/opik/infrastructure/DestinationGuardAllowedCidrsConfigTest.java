@@ -38,11 +38,14 @@ class DestinationGuardAllowedCidrsConfigTest {
 
     // spelled out rather than shared with the production code, so a changed message fails here
     private static final String NOT_A_RANGE = "CIDR range is not an IP literal with a prefix length, such as 10.0.0.0/24";
-    private static final String PREFIX_TOO_LONG = "CIDR range has a prefix length over 32 for IPv4 or 128 for IPv6";
+    private static final String PREFIX_TOO_LONG = "CIDR range has a prefix length outside 0 to 32 for IPv4 or 0 to 128"
+            + " for IPv6";
     private static final String HOST_BITS_SET = "CIDR range has address bits set past its prefix length, a single"
             + " address is written /32 or /128";
     private static final String NOT_ALLOWABLE = "CIDR range is not inside an allowable private range, allowable:"
             + " '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7'";
+    private static final String WIDER_THAN_SITE = "CIDR range is wider than one IPv6 site, an IPv6 prefix length must"
+            + " be at least 48";
     private static final String METADATA_ENDPOINT = "CIDR range holds a cloud metadata endpoint address, which can"
             + " never be allowed";
 
@@ -114,17 +117,24 @@ class DestinationGuardAllowedCidrsConfigTest {
                 invalid("64:ff9b::a00:1/128", NOT_ALLOWABLE),
                 invalid("2002:a00:1::/48", NOT_ALLOWABLE),
                 invalid("fc00::/6", NOT_ALLOWABLE),
+                invalid("fc00::/7", WIDER_THAN_SITE),
+                invalid("fd00::/8", WIDER_THAN_SITE),
+                invalid("fd00:ec2::/32", WIDER_THAN_SITE),
+                invalid("fd12::/47", WIDER_THAN_SITE),
                 invalid("100.100.100.200/32", METADATA_ENDPOINT),
                 invalid("100.100.0.0/16", METADATA_ENDPOINT),
                 invalid("100.64.0.0/10", METADATA_ENDPOINT),
                 invalid("fd00:ec2::254/128", METADATA_ENDPOINT),
                 invalid("fd00:ec2::23/128", METADATA_ENDPOINT),
-                invalid("fd00:ec2::/32", METADATA_ENDPOINT),
+                invalid("fd00:ec2::/48", METADATA_ENDPOINT),
                 invalid("fd20:ce::254/128", METADATA_ENDPOINT),
-                invalid("fd20:ce::/32", METADATA_ENDPOINT),
+                invalid("fd20:ce::/48", METADATA_ENDPOINT),
                 invalid("fd00:c1::a9fe:a9fe/128", METADATA_ENDPOINT),
-                invalid("fd00:c1::/32", METADATA_ENDPOINT),
-                invalid("fc00::/7", METADATA_ENDPOINT),
+                invalid("fd00:c1::/48", METADATA_ENDPOINT),
+                invalid("fd00:a9fe:a9fe::1/128", METADATA_ENDPOINT),
+                invalid("fd00:a9fe:a9fe::/48", METADATA_ENDPOINT),
+                invalid("fd00:42::42/128", METADATA_ENDPOINT),
+                invalid("fd00:42::/48", METADATA_ENDPOINT),
                 arguments("10.20.30.40/32,127.0.0.1/32", "%s, range: '127.0.0.1/32'".formatted(NOT_ALLOWABLE)));
     }
 
@@ -140,7 +150,8 @@ class DestinationGuardAllowedCidrsConfigTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/16", "fd12:3456::/48",
-            "100.100.100.199/32", "fd00:ec2::255/128", "fd20:ce::253/128", "fd00:c1::a9fe:a9fd/128"})
+            "100.100.100.199/32", "fd00:ec2::255/128", "fd20:ce::253/128", "fd00:c1::a9fe:a9fd/128",
+            "fd00:a9fe:a9fe::2/128", "fd00:42::43/128"})
     @DisplayName("a range inside a private range loads as written, right up to a metadata endpoint")
     void allowableRangeLoads(String value) throws Exception {
         assertThat(GUARDS.get(PROVIDER_VARIABLE).apply(ShippedConfig.load(Map.of(PROVIDER_VARIABLE, value))))
