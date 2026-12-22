@@ -32,12 +32,15 @@ import uk.co.jemos.podam.api.PodamFactory;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -214,6 +217,53 @@ class OptimizationServiceUpdateLockTest {
                 "num_trials", expectedNumTrials,
                 "baseline_objective_score", expectedBaselineObjectiveScore,
                 "best_objective_score", expectedBestObjectiveScore);
+        verify(analyticsService, timeout(5000)).trackEvent("opik_optimization_completed", expectedProperties, null);
+    }
+
+    @Test
+    @DisplayName("a full read that never ends blocks neither the terminal status write nor the lock")
+    void updateWhenFullReadHangsStillWritesAndReleasesLock() {
+        var id = ID_GENERATOR.generateId();
+        var update = OptimizationUpdate.builder().status(OptimizationStatus.COMPLETED).build();
+        var lockReleased = new AtomicBoolean();
+        when(optimizationDAO.getRowById(id)).thenReturn(Mono.just(existing(id)));
+        when(optimizationDAO.update(id, update, false)).thenReturn(Mono.just(1L));
+        when(lockService.executeWithLock(any(LockService.Lock.class), ArgumentMatchers.<Mono<Long>>any()))
+                .thenAnswer(invocation -> invocation.<Mono<?>>getArgument(1)
+                        .doFinally(signal -> lockReleased.set(true)));
+        when(optimizationDAO.getById(id)).thenReturn(Mono.never());
+        when(logSyncService.finalizeLogsOnCompletion(WORKSPACE_ID, id)).thenReturn(Mono.empty());
+
+        var subscription = update(id, update).subscribe();
+
+        var inOrder = inOrder(optimizationDAO);
+        inOrder.verify(optimizationDAO).update(id, update, false);
+        inOrder.verify(optimizationDAO).getById(id);
+        assertThat(lockReleased).isTrue();
+        subscription.dispose();
+    }
+
+    @Test
+    @DisplayName("a terminal write without a row count stays empty and still reports the completion")
+    void updateWhenNoRowCountStillTracksCompletionEvent() {
+        var id = ID_GENERATOR.generateId();
+        var row = existing(id);
+        stubHappyPath(row);
+        when(optimizationDAO.getById(id)).thenReturn(Mono.just(row));
+        when(logSyncService.finalizeLogsOnCompletion(WORKSPACE_ID, id)).thenReturn(Mono.empty());
+
+        var update = OptimizationUpdate.builder().status(OptimizationStatus.COMPLETED).build();
+        when(optimizationDAO.update(id, update, false)).thenReturn(Mono.empty());
+
+        StepVerifier.create(update(id, update)).verifyComplete();
+
+        var expectedProperties = Map.of(
+                "optimization_id", id.toString(),
+                "status", OptimizationStatus.COMPLETED.getValue(),
+                "workspace_id", WORKSPACE_ID,
+                "num_trials", "null",
+                "baseline_objective_score", "null",
+                "best_objective_score", "null");
         verify(analyticsService, timeout(5000)).trackEvent("opik_optimization_completed", expectedProperties, null);
     }
 
