@@ -1,5 +1,6 @@
 """Unit tests for the prompt client-side cache."""
 
+import threading
 import time
 from typing import Optional
 from unittest import mock
@@ -169,6 +170,42 @@ class TestBackgroundRefresh:
             cache._refresh_stale_entries()
 
             assert cache._thread.is_alive()
+
+    def test_refresh__two_readers_at_once__older_response_does_not_win(self, cache):
+        slow_key = ("slow", None, None, "text")
+        other_key = ("other", None, None, "text")
+        # No callback, like the prompts a forked child inherits: the first read that
+        # brings one refreshes the stale prompts in the thread of the reader.
+        for key in (slow_key, other_key):
+            cache.get_or_fetch(key, _make_mock_prompt, ttl_seconds=0)
+
+        older, newer = _make_mock_prompt(), _make_mock_prompt()
+        older_requested = threading.Event()
+        older_released = threading.Event()
+
+        def refresh_slow():
+            if older_requested.is_set():
+                return newer
+            older_requested.set()
+            older_released.wait(timeout=5)
+            return older
+
+        slow_reader = threading.Thread(
+            target=cache.get_or_fetch, args=(slow_key, mock.Mock(), 0, refresh_slow)
+        )
+        other_reader = threading.Thread(
+            target=cache.get_or_fetch,
+            args=(other_key, mock.Mock(), 0, _make_mock_prompt),
+        )
+        slow_reader.start()
+        assert older_requested.wait(timeout=5)
+        other_reader.start()
+        other_reader.join(timeout=0.5)  # time to refresh both prompts if it can
+        older_released.set()
+        slow_reader.join(timeout=5)
+        other_reader.join(timeout=5)
+
+        assert cache.get(slow_key) is newer
 
 
 class TestGetOrFetch:
