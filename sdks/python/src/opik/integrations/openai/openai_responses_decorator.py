@@ -10,7 +10,7 @@ from typing import (
 from typing_extensions import override
 
 import openai
-from openai import _legacy_response, _types as _openai_types
+from openai import _types as _openai_types
 
 from opik.types import LLMProvider
 import opik.dict_utils as dict_utils
@@ -19,7 +19,7 @@ from opik.api_objects import span
 from opik.decorator import arguments_helpers, base_track_decorator
 from openai.types import responses as openai_responses
 
-from . import stream_patchers, web_search_usage
+from . import raw_response, stream_patchers, web_search_usage
 
 LOGGER = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
         capture_output: bool,
         current_span_data: span.SpanData,
     ) -> arguments_helpers.EndSpanParameters:
-        output = _parse_raw_response(output)
+        output = raw_response.parse(output)
 
         assert isinstance(output, openai_responses.Response)
 
@@ -145,7 +145,7 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         # The stream is patched in place, so returning `output` gives the caller the
         # patched stream, or the raw response that holds it.
-        stream = _get_stream(output)
+        stream = raw_response.get_stream(output)
 
         if isinstance(stream, openai.Stream):
             span_to_end, trace_to_end = base_track_decorator.pop_end_candidates()
@@ -171,33 +171,6 @@ class OpenaiResponsesTrackDecorator(base_track_decorator.BaseTrackDecorator):
 
         NOT_A_STREAM = None
         return NOT_A_STREAM
-
-
-def _parse_raw_response(output: Any) -> Any:
-    """
-    Callers like langchain-openai call the Responses API through
-    `with_raw_response` to read response headers, which returns the unparsed HTTP
-    response instead of a Response. `parse()` caches its result, so the caller
-    still gets the same object from its own `parse()` call.
-    """
-    if isinstance(output, _legacy_response.LegacyAPIResponse):
-        return output.parse()
-
-    return output
-
-
-def _get_stream(output: Any) -> Any:
-    """
-    With `stream=True`, `with_raw_response` returns a raw response that holds the
-    stream. `parse()` returns that stream without reading from it.
-    """
-    try:
-        return _parse_raw_response(output)
-    except Exception:
-        # Not a stream: a response that can't be parsed, for example because its text
-        # doesn't match `text_format`. The caller must get this error from its own
-        # `parse()` call, not from the API call.
-        return output
 
 
 def _remove_not_given_sentinel_values(dict_: Dict[str, Any]) -> Dict[str, Any]:
