@@ -10,6 +10,7 @@ import com.comet.opik.api.EvaluatorItem;
 import com.comet.opik.api.ExecutionPolicy;
 import com.comet.opik.api.error.EntityAlreadyExistsException;
 import com.comet.opik.api.error.ErrorMessage;
+import com.comet.opik.infrastructure.DatasetVersioningConfig;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -402,18 +403,18 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
 
         String versionHash = CommitUtils.getCommit(newVersionId);
 
+        DatasetVersionDiffStats diffStats;
+        if (baseVersionId == null) {
+            diffStats = new DatasetVersionDiffStats(itemsTotal, 0, 0, 0);
+        } else {
+            var fromItems = getItems(datasetId, baseVersionId, userName, workspaceId).block();
+            diffStats = calculateDeltaDiff(fromItems,
+                    Mono.defer(() -> getItems(datasetId, newVersionId, userName, workspaceId)),
+                    itemsTotal, config.getDatasetVersioning().zeroRowsRetry());
+        }
+
         return template.inTransaction(WRITE, handle -> {
             var datasetVersionDAO = handle.attach(DatasetVersionDAO.class);
-
-            // Calculate diff statistics against the base version (if exists)
-            DatasetVersionDiffStats diffStats;
-            if (baseVersionId != null) {
-                diffStats = calculateDiffStatistics(datasetId, baseVersionId, newVersionId,
-                        workspaceId, userName);
-            } else {
-                // First version - all items are "added"
-                diffStats = new DatasetVersionDiffStats(itemsTotal, 0, 0, 0);
-            }
 
             log.info("Delta diff for dataset '{}': added='{}', modified='{}', deleted='{}', unchanged='{}'",
                     datasetId, diffStats.itemsAdded(), diffStats.itemsModified(),
@@ -622,6 +623,11 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
                 .toVersion(toVersionLabel)
                 .statistics(stats)
                 .build();
+    }
+
+    static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
+            Mono<List<DatasetItemIdAndHash>> read, int expected, DatasetVersioningConfig.ZeroRowsRetry retry) {
+        return calculateDiffStatistics(fromItems, read.block());
     }
 
     private Mono<List<DatasetItemIdAndHash>> getItems(UUID datasetId, UUID versionId, String userName,
