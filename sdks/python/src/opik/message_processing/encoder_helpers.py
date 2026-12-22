@@ -68,14 +68,46 @@ def anonymize_encoded_obj(
     """
     if isinstance(obj, dict):
         for field_name in fields_to_anonymize:
-            if field_name in obj:
-                for anonymizer_instance in anonymizers:
-                    anonymize_kwargs: Dict[str, Any] = {
-                        "field_name": field_name,
-                        "object_type": object_type,
-                    }
-                    obj[field_name] = anonymizer_instance.anonymize(
-                        obj[field_name], **anonymize_kwargs
-                    )
+            if field_name not in obj:
+                continue
+
+            if field_name == "error_info":
+                _anonymize_error_info(obj, anonymizers, object_type)
+                continue
+
+            for anonymizer_instance in anonymizers:
+                anonymize_kwargs: Dict[str, Any] = {
+                    "field_name": field_name,
+                    "object_type": object_type,
+                }
+                obj[field_name] = anonymizer_instance.anonymize(
+                    obj[field_name], **anonymize_kwargs
+                )
 
     return obj
+
+
+def _anonymize_error_info(
+    obj: Dict[str, Any],
+    anonymizers: List[anonymizer.Anonymizer],
+    object_type: Literal["span", "trace"],
+) -> None:
+    """
+    Anonymizes the free text of ``error_info``. ``exception_type`` is left as is,
+    because errors are grouped and filtered by it.
+    """
+    error_info = obj["error_info"]
+    if not isinstance(error_info, dict):
+        return
+
+    anonymized = dict(error_info)
+    for key in ("message", "traceback"):
+        if not isinstance(anonymized.get(key), str):
+            continue
+        for anonymizer_instance in anonymizers:
+            anonymized[key] = anonymizer_instance.anonymize(
+                anonymized[key],
+                field_name=f"error_info.{key}",
+                object_type=object_type,
+            )
+    obj["error_info"] = anonymized
