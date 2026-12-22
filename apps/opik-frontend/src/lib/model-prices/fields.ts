@@ -43,6 +43,7 @@ const RESERVED_USAGE_KEYS = new Set([
   "cache_creation_input_tokens",
   "cache_read_input_tokens",
   "cache_creation.input_tokens",
+  "cache_write.input_tokens",
   "cache_read.input_tokens",
   "cache_creation_tokens",
   "cache_read_tokens",

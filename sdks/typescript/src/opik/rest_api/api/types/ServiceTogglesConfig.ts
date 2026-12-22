@@ -2,9 +2,9 @@
 
 export interface ServiceTogglesConfig {
     pythonEvaluatorEnabled: boolean;
-    traceThreadPythonEvaluatorEnabled: boolean;
+    traceThreadPythonEvaluatorEnabled?: boolean;
     spanLlmAsJudgeEnabled: boolean;
-    spanUserDefinedMetricPythonEnabled: boolean;
+    spanUserDefinedMetricPythonEnabled?: boolean;
     guardrailsEnabled: boolean;
     guardrailsValidationsEnabled: boolean;
     guardrailsFineTuningEnabled: boolean;
@@ -31,8 +31,10 @@ export interface ServiceTogglesConfig {
     agentInsightsEnabled: boolean;
     agentInsightsGuidanceEnabled: boolean;
     evaluationStartersEnabled: boolean;
+    opikConnectEnabled: boolean;
     projectHomepageEnabled: boolean;
     annotationQueueAutomationEnabled: boolean;
+    optimizationStudioRunsEnabled: boolean;
     eventBridgeAlertsEnabled: boolean;
     defaultPageSize?: number;
     customChartsEnabledForWorkspace?: boolean;
