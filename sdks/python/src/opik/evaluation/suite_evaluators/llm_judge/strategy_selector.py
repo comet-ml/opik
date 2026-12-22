@@ -79,9 +79,16 @@ def _capability_for(
         else capabilities_registry.MODEL_CAPABILITIES
     )
     # Give provider-specific entries in custom tables precedence.
+    # An empty prefix must not block the vendor candidate: it matches
+    # every name, so it is filtered out below.
     for candidate in (model_name, litellm_util.vendor_model_name(model_name)):
         best = max(
-            (cap for cap in table if candidate.startswith(cap.model_name_prefix)),
+            (
+                cap
+                for cap in table
+                if cap.model_name_prefix
+                and candidate.startswith(cap.model_name_prefix)
+            ),
             key=lambda cap: len(cap.model_name_prefix),
             default=None,
         )
