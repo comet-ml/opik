@@ -1,10 +1,12 @@
 import { parsePriceUpload } from "./csvUpload";
+import { KNOWN_USAGE_KEYS } from "./fields";
 import {
   SKIPPED_RATES_NOTE,
   readUploadedRates,
   readUploadedUnits,
 } from "./uploadRates";
 import type { ModelPriceFieldDef } from "./types";
+import { describeRatePer } from "./units";
 
 const WEB_SEARCH: ModelPriceFieldDef = {
   field_key: "web_search_requests",
@@ -176,31 +178,34 @@ describe("units in an upload", () => {
     ]);
   });
 
-  it("asks what a bare rate is per before adding a provider's confirmed usage key, which the picker quotes per 1K", () => {
-    const upload = (rates: string) =>
-      parsePriceUpload(
-        [UNITS_HEADER, `a,x,Custom,1,"${rates}",`].join("\n"),
-        FIELDS,
-      );
+  it.each(KNOWN_USAGE_KEYS)(
+    "asks what a bare rate is per before adding a provider's confirmed usage key, which the picker quotes per 1K: $key",
+    (known) => {
+      const upload = (rates: string) =>
+        parsePriceUpload(
+          [UNITS_HEADER, `a,x,Custom,1,"${rates}",`].join("\n"),
+          FIELDS.filter((field) => field.field_key !== known.key),
+        );
 
-    expect(upload("server_tool_use.web_search_requests=0.01").errors).toEqual([
-      "Line 2 (a): server_tool_use.web_search_requests would be a new field, quoted per 1K requests. Add what the rate is per after a slash (rate_per in JSON), like 0.01/1000 or 0.01/1.",
-    ]);
-    expect(
-      upload("server_tool_use.web_search_requests=10/1000").newFields,
-    ).toEqual([
-      {
-        field_key: "server_tool_use.web_search_requests",
-        label: "Web searches · Anthropic",
-        category: "request",
-        unit: "request",
-        rate_per: 1000,
-      },
-    ]);
-    expect(
-      upload("server_tool_use.web_search_requests=0.01/1").newFields,
-    ).toEqual([expect.objectContaining({ unit: "request", rate_per: 1 })]);
-  });
+      expect(upload(`${known.key}=0.01`).errors).toEqual([
+        `Line 2 (a): ${known.key} would be a new field, quoted per ${describeRatePer(
+          known.per,
+          known.unit,
+        )}. Add what the rate is per after a slash (rate_per in JSON), like 0.01/${known.per} or 0.01/1.`,
+      ]);
+      expect(upload(`${known.key}=10/${known.per}`).newFields).toEqual([
+        expect.objectContaining({
+          field_key: known.key,
+          label: known.label,
+          unit: known.unit,
+          rate_per: known.per,
+        }),
+      ]);
+      expect(upload(`${known.key}=0.01/1`).newFields).toEqual([
+        expect.objectContaining({ unit: known.unit, rate_per: 1 }),
+      ]);
+    },
+  );
 
   it("takes a unit given on any row for a new key, and refuses two different ones", () => {
     const agreed = parsePriceUpload(

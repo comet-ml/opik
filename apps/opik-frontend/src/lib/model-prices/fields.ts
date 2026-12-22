@@ -297,9 +297,10 @@ export const KNOWN_USAGE_KEYS: KnownUsageKey[] = [
     unit: "request",
     per: 1000,
   },
-  // OpenAI's usage has no search count: the SDK counts a Responses output's web_search_call items under this key.
+  // Opik's OpenAI integrations log OpenAI's billable searches under this key, and apps that count their own searches
+  // are told to use it too, so its label names no provider.
   {
-    label: "Web searches · OpenAI",
+    label: "Web searches",
     key: "web_search_requests",
     unit: "request",
     per: 1000,
