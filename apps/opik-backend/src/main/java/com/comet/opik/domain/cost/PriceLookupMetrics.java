@@ -60,11 +60,6 @@ class PriceLookupMetrics {
         }
     }
 
-    /**
-     * Resolves the model's price, answering from {@code matches} when it already holds the model and provider. Every
-     * lookup is counted, a cached one included, so the counter keeps counting spans; only a lookup that runs the
-     * resolver is timed, so the duration keeps measuring the resolver.
-     */
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers, @NonNull PriceLookupCaller caller,
             @NonNull Map<List<Object>, Optional<PriceMatch>> matches) {
@@ -75,6 +70,8 @@ class PriceLookupMetrics {
         CallerAttributes attributes = callerAttributes.get(caller);
         List<Object> key = List.of(modelName, resolvedProvider);
         Optional<PriceMatch> match = matches.get(key);
+        // A cached match is still counted, so the counter counts every span, but not timed, so the duration measures
+        // only the resolver.
         if (match == null) {
             long start = System.nanoTime();
             match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
