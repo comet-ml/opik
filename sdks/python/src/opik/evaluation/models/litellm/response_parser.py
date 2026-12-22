@@ -50,6 +50,12 @@ def parse_assistant_message(
         content = _extract_response_format_arguments(message)
 
     if content is None and not tool_calls:
+        # With structured outputs, OpenAI puts a refusal in ``message.refusal``
+        # and leaves content empty. It is not an empty response: retrying gets
+        # the same refusal.
+        refusal = _get_str(message, "refusal")
+        if refusal:
+            raise exceptions.LLMRefusalError(refusal)
         raise exceptions.EmptyLLMResponseError(
             "LLM returned no content and no tool calls "
             f"(model={getattr(response, 'model', None)!r}, "
@@ -170,6 +176,7 @@ def _as_mapping(value: Any) -> Dict[str, Any]:
         key: getattr(value, key)
         for key in (
             "content",
+            "refusal",
             "tool_calls",
             "name",
             "arguments",

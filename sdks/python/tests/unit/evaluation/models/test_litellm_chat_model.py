@@ -1177,6 +1177,40 @@ class TestParseAssistantMessage:
         with pytest.raises(exceptions.BaseLLMError):
             response_parser.parse_assistant_message(self._wrap({"content": None}))
 
+    def test_raises_refusal_error_when_model_refuses(self):
+        from opik import exceptions
+
+        # OpenAI structured outputs: content is None, the refusal text is in
+        # ``refusal``. Retrying gets the same refusal, so it is not an empty
+        # response.
+        with pytest.raises(exceptions.BaseLLMError) as exc_info:
+            response_parser.parse_assistant_message(
+                self._wrap({"content": None, "refusal": "I can't help with that."})
+            )
+
+        # EmptyLLMResponseError is retried as transient; a refusal must not be.
+        assert not isinstance(exc_info.value, exceptions.EmptyLLMResponseError)
+        assert "I can't help with that." in str(exc_info.value)
+
+    def test_raises_refusal_error_for_object_message(self):
+        from opik import exceptions
+
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=None,
+                        tool_calls=None,
+                        refusal="I can't help with that.",
+                    ),
+                    finish_reason="stop",
+                )
+            ]
+        )
+
+        with pytest.raises(exceptions.LLMRefusalError):
+            response_parser.parse_assistant_message(response)
+
     def test_falls_back_to_structured_output_tool_call(self):
         message = response_parser.parse_assistant_message(
             self._wrap(
