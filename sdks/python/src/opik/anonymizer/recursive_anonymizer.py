@@ -101,6 +101,20 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                 result[new_key] = new_value
             return result
         elif isinstance(data, (list, tuple)):
+            fields = getattr(data, "_fields", None) if isinstance(data, tuple) else None
+            make = getattr(type(data), "_make", None) if fields is not None else None
+            if fields is not None and callable(make):
+                items = [
+                    self._recursive_anonymize(
+                        item,
+                        depth + 1,
+                        field_name=f"{field_name}.{field}",
+                        _depth_warning=_depth_warning,
+                        **kwargs,
+                    )
+                    for field, item in zip(fields, data)
+                ]
+                return make(items)
             items = [
                 self._recursive_anonymize(
                     item,
@@ -112,6 +126,18 @@ class RecursiveAnonymizer(anonymizer.Anonymizer):
                 for i, item in enumerate(data)
             ]
             return items if isinstance(data, list) else tuple(items)
+        elif isinstance(data, (set, frozenset)):
+            items = [
+                self._recursive_anonymize(
+                    item,
+                    depth + 1,
+                    field_name=field_name,
+                    _depth_warning=_depth_warning,
+                    **kwargs,
+                )
+                for item in data
+            ]
+            return set(items) if isinstance(data, set) else frozenset(items)
         else:
             return data
 
