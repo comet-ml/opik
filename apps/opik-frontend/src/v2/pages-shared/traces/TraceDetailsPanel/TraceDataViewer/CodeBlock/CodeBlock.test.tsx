@@ -12,6 +12,9 @@ vi.mock("./CodeBlockBody", () => ({
   ),
 }));
 
+const copyMock = vi.hoisted(() => vi.fn());
+vi.mock("clipboard-copy", () => ({ default: copyMock }));
+
 // What the Google GenAI integration logs as a span input
 const dataWithNulls = {
   contents: "Hi",
@@ -31,6 +34,7 @@ const toggle = (name: string) => screen.queryByRole("button", { name });
 describe("CodeBlock hide null values", () => {
   afterEach(() => {
     window.localStorage.clear();
+    copyMock.mockClear();
   });
 
   it("is not offered unless the block opts in", () => {
@@ -66,14 +70,102 @@ describe("CodeBlock hide null values", () => {
     expect(body()).toContain("top_p");
   });
 
-  it("remembers the choice for the next block", () => {
-    const { unmount } = renderBlock({ withHideNulls: true });
+  it("remembers the choice per panel, like the YAML/JSON mode", () => {
+    const { unmount } = renderBlock({
+      withHideNulls: true,
+      preserveKey: "input-panel",
+    });
     fireEvent.click(toggle("Hide null values")!);
     unmount();
 
-    renderBlock({ withHideNulls: true, title: "Output" });
+    // Another panel keeps showing its nulls
+    const other = renderBlock({
+      withHideNulls: true,
+      preserveKey: "output-panel",
+    });
+    expect(body()).toContain("top_p");
+    other.unmount();
 
+    // The same panel on the next span still hides them
+    renderBlock({ withHideNulls: true, preserveKey: "input-panel" });
     expect(body()).not.toContain("top_p");
+    expect(toggle("Show null values")).not.toBeNull();
+  });
+
+  it("does not share the choice between panels without a preserveKey", () => {
+    render(
+      <TooltipProvider>
+        <CodeBlock title="Input" data={dataWithNulls} withHideNulls />
+        <CodeBlock title="Metadata" data={dataWithNulls} withHideNulls />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Hide null values" })[0],
+    );
+
+    const [input, metadata] = screen
+      .getAllByTestId("code-body")
+      .map((el) => el.textContent);
+    expect(input).not.toContain("top_p");
+    expect(metadata).toContain("top_p");
+  });
+
+  it("shows how many nulls are hidden", () => {
+    renderBlock({ withHideNulls: true });
+    expect(screen.queryByText(/hidden/)).toBeNull();
+
+    fireEvent.click(toggle("Hide null values")!);
+    expect(screen.getByText("2 nulls hidden")).not.toBeNull();
+
+    fireEvent.click(toggle("Show null values")!);
+    expect(screen.queryByText(/hidden/)).toBeNull();
+  });
+
+  it("says 1 null hidden for a single null", () => {
+    renderBlock({ withHideNulls: true, data: { a: 1, b: null } });
+    fireEvent.click(toggle("Hide null values")!);
+
+    expect(screen.getByText("1 null hidden")).not.toBeNull();
+  });
+
+  it("copies the full data, nulls included, while nulls are hidden", () => {
+    renderBlock({ withHideNulls: true });
+    fireEvent.click(toggle("Hide null values")!);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+    expect(copyMock).toHaveBeenCalledTimes(1);
+    expect(copyMock.mock.calls[0][0]).toContain("top_p: null");
+    expect(copyMock.mock.calls[0][0]).toContain("safety_settings: null");
+  });
+
+  it("shows the nulls again while a search is active", () => {
+    window.localStorage.setItem(
+      "input-panel-hide-null-values",
+      JSON.stringify(true),
+    );
+    const { rerender } = renderBlock({
+      withHideNulls: true,
+      preserveKey: "input-panel",
+    });
+    expect(body()).not.toContain("top_p");
+
+    const searching = (
+      <TooltipProvider>
+        <CodeBlock
+          title="Input"
+          data={dataWithNulls}
+          withHideNulls
+          preserveKey="input-panel"
+          search="top"
+        />
+      </TooltipProvider>
+    );
+    rerender(searching);
+
+    expect(body()).toContain("top_p");
+    expect(screen.queryByText(/hidden/)).toBeNull();
+    // The choice itself is kept for when the search is cleared
     expect(toggle("Show null values")).not.toBeNull();
   });
 

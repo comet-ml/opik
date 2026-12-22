@@ -2,13 +2,16 @@ import React, { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import useLocalStorageState from "use-local-storage-state";
 import { cn } from "@/lib/utils";
-import { hasNullValues, omitNullValues } from "@/lib/nullValues";
+import { countNullValues, omitNullValues } from "@/lib/nullValues";
 import {
   useSyntaxHighlighterMode,
   useSyntaxHighlighterCode,
   useSyntaxHighlighterOptions,
 } from "@/shared/SyntaxHighlighter/hooks/useSyntaxHighlighterHooks";
-import { MODE_TYPE } from "@/shared/SyntaxHighlighter/constants";
+import {
+  MODE_TYPE,
+  UNUSED_SYNTAX_HIGHLIGHTER_KEY,
+} from "@/shared/SyntaxHighlighter/constants";
 import { generateSyntaxHighlighterCode } from "@/shared/SyntaxHighlighter/utils";
 import { PrettifyConfig } from "@/shared/SyntaxHighlighter/types";
 import { QuickFilterCodeConfig } from "@/shared/SyntaxHighlighter/quickFilterExtension";
@@ -22,9 +25,6 @@ import CodeBlockCopy from "./CodeBlockCopy";
 import CodeBlockHideNulls from "./CodeBlockHideNulls";
 import CodeBlockBody from "./CodeBlockBody";
 
-// One preference for every block, so it follows the user from span to span
-const HIDE_NULL_VALUES_KEY = "syntax-highlighter-hide-null-values";
-
 type CodeBlockProps = {
   title: React.ReactNode;
   data: object;
@@ -34,7 +34,9 @@ type CodeBlockProps = {
   withSearch?: boolean;
   /**
    * Offers a toggle that hides keys whose value is null, at any depth, when
-   * the data has such keys. The choice is remembered across blocks.
+   * the data has such keys. Hiding is only visual: Copy and search still see
+   * every field. With preserveKey the choice is remembered for this panel,
+   * like the YAML/JSON mode.
    */
   withHideNulls?: boolean;
   defaultOpen?: boolean;
@@ -80,10 +82,16 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
     };
   }, [api, quickFilterSection]);
 
-  const [hideNullValues, setHideNullValues] = useLocalStorageState<boolean>(
-    HIDE_NULL_VALUES_KEY,
-    { defaultValue: false },
-  );
+  const [localHideNullValues, setLocalHideNullValues] = useState(false);
+  const [preservedHideNullValues, setPreservedHideNullValues] =
+    useLocalStorageState<boolean>(
+      `${preserveKey ?? UNUSED_SYNTAX_HIGHLIGHTER_KEY}-hide-null-values`,
+      { defaultValue: false },
+    );
+  const [hideNullValues, setHideNullValues] = preserveKey
+    ? [preservedHideNullValues, setPreservedHideNullValues]
+    : [localHideNullValues, setLocalHideNullValues];
+
   const { mode, setMode } = useSyntaxHighlighterMode(
     prettifyConfig,
     preserveKey,
@@ -93,30 +101,34 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
   // Pretty mode renders the messages, not the raw fields, so the toggle is
   // only offered when the block shows YAML or JSON (including Pretty's YAML
   // fallback for data that can't be prettified).
-  const canHideNulls = useMemo(
+  const nullCount = useMemo(
     () =>
-      Boolean(withHideNulls) &&
-      rawCode.mode !== MODE_TYPE.pretty &&
-      hasNullValues(data),
+      withHideNulls && rawCode.mode !== MODE_TYPE.pretty
+        ? countNullValues(data)
+        : 0,
     [withHideNulls, rawCode.mode, data],
   );
+  const canHideNulls = nullCount > 0;
+
+  const effectiveSearch = localSearch || search;
+  // Nulls come back while searching, so a search never misses a logged field
+  const isHidingNulls = canHideNulls && hideNullValues && !effectiveSearch;
+
   const code = useMemo(
     () =>
-      canHideNulls && hideNullValues
+      isHidingNulls
         ? generateSyntaxHighlighterCode(
             omitNullValues(data),
             mode,
             prettifyConfig,
           )
         : rawCode,
-    [canHideNulls, hideNullValues, data, mode, prettifyConfig, rawCode],
+    [isHidingNulls, data, mode, prettifyConfig, rawCode],
   );
   const options = useSyntaxHighlighterOptions(
     prettifyConfig,
     code.canBePrettified,
   );
-
-  const effectiveSearch = localSearch || search;
 
   const handleToggle = () => {
     if (disabled) return;
@@ -172,6 +184,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
           {canHideNulls && (
             <CodeBlockHideNulls
               hidden={hideNullValues}
+              hiddenCount={isHidingNulls ? nullCount : 0}
+              isSearching={Boolean(effectiveSearch)}
               onChange={setHideNullValues}
             />
           )}
@@ -181,7 +195,8 @@ const CodeBlock: React.FC<CodeBlockProps> = ({
               onSearch={setLocalSearch}
             />
           )}
-          <CodeBlockCopy text={code.message} />
+          {/* Always the full data, nulls included */}
+          <CodeBlockCopy text={rawCode.message} />
         </div>
       </div>
       <div className={cn("pt-2", !isOpen && "hidden")}>

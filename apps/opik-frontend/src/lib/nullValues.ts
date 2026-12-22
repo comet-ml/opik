@@ -4,23 +4,29 @@ import isPlainObject from "lodash/isPlainObject";
 const MAX_DEPTH = 100;
 
 /**
- * Whether an object, at any depth, has a key whose value is null. Nulls inside
- * arrays don't count: omitNullValues keeps them, so array indices stay as logged.
+ * Counts the keys whose value is null in an object, at any depth: the keys
+ * omitNullValues removes. Nulls inside arrays don't count, since omitNullValues
+ * keeps them so array indices stay as logged.
  */
-export const hasNullValues = (value: unknown, depth = 0): boolean => {
-  if (depth > MAX_DEPTH) return false;
+export const countNullValues = (value: unknown, depth = 0): number => {
+  if (depth > MAX_DEPTH) return 0;
 
   if (Array.isArray(value)) {
-    return value.some((item) => hasNullValues(item, depth + 1));
-  }
-
-  if (isPlainObject(value)) {
-    return Object.values(value as Record<string, unknown>).some(
-      (item) => item === null || hasNullValues(item, depth + 1),
+    return value.reduce<number>(
+      (count, item) => count + countNullValues(item, depth + 1),
+      0,
     );
   }
 
-  return false;
+  if (isPlainObject(value)) {
+    return Object.values(value as Record<string, unknown>).reduce<number>(
+      (count, item) =>
+        count + (item === null ? 1 : countNullValues(item, depth + 1)),
+      0,
+    );
+  }
+
+  return 0;
 };
 
 /**

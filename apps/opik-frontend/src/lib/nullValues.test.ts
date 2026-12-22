@@ -1,20 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { hasNullValues, omitNullValues } from "./nullValues";
+import { countNullValues, omitNullValues } from "./nullValues";
 
-describe("hasNullValues", () => {
-  it("finds a null key at any depth", () => {
-    expect(hasNullValues({ a: null })).toBe(true);
-    expect(hasNullValues({ a: { b: { c: null } } })).toBe(true);
-    expect(hasNullValues({ a: [{ b: null }] })).toBe(true);
-    expect(hasNullValues([{ a: null }])).toBe(true);
+describe("countNullValues", () => {
+  it("counts the null keys at any depth", () => {
+    expect(countNullValues({ a: null })).toBe(1);
+    expect(countNullValues({ a: { b: { c: null } }, d: null })).toBe(2);
+    expect(countNullValues({ a: [{ b: null }, { c: null }] })).toBe(2);
+    expect(countNullValues([{ a: null }])).toBe(1);
   });
 
   it("ignores nulls inside arrays and other falsy values", () => {
-    expect(hasNullValues({ a: [null, 1] })).toBe(false);
-    expect(hasNullValues({ a: 0, b: "", c: false, d: [], e: {} })).toBe(false);
-    expect(hasNullValues({})).toBe(false);
-    expect(hasNullValues(null)).toBe(false);
-    expect(hasNullValues("text")).toBe(false);
+    expect(countNullValues({ a: [null, 1] })).toBe(0);
+    expect(countNullValues({ a: 0, b: "", c: false, d: [], e: {} })).toBe(0);
+    expect(countNullValues({})).toBe(0);
+    expect(countNullValues(null)).toBe(0);
+    expect(countNullValues("text")).toBe(0);
   });
 });
 
