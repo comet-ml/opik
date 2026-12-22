@@ -60,13 +60,19 @@
   "peerDependencies": {
     "opik": "^1.8.75",
     "@opentelemetry/api": "^1.0.0",
-    "@opentelemetry/core": "^2.0.0",
     "@opentelemetry/sdk-node": ">=0.56.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/sdk-node": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "^3.0.85",
     "@eslint/js": "^9.38.0",
     "@opentelemetry/auto-instrumentations-node": "^0.66.0",
+    "@opentelemetry/core": "^2.2.0",
+    "@opentelemetry/sdk-node": "^0.207.0",
     "ai": "^6.0.13",
     "eslint": "^9.38.0",
     "globals": "^16.4.0",
