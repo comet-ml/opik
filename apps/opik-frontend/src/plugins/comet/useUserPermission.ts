@@ -242,6 +242,58 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     [checkNullablePermission],
   );
 
+  const canEditProjects = useMemo(
+    () => checkNullablePermission(ManagementPermissionsNames.PROJECT_EDIT),
+    [checkNullablePermission],
+  );
+
+  const canUpdateFeedbackDefinitions = useMemo(
+    () =>
+      checkNullablePermission(
+        ManagementPermissionsNames.FEEDBACK_DEFINITION_UPDATE,
+      ),
+    [checkNullablePermission],
+  );
+
+  const canUpdateEnvironments = useMemo(
+    () =>
+      checkNullablePermission(ManagementPermissionsNames.ENVIRONMENT_UPDATE),
+    [checkNullablePermission],
+  );
+
+  const canUpdateAgentConfigs = useMemo(
+    () =>
+      checkNullablePermission(ManagementPermissionsNames.AGENT_CONFIG_UPDATE),
+    [checkNullablePermission],
+  );
+
+  const canUseDiagnostics = useMemo(
+    () => checkNullablePermission(ManagementPermissionsNames.DIAGNOSTICS_USE),
+    [checkNullablePermission],
+  );
+
+  const canConfigureDiagnostics = useMemo(
+    () =>
+      canUseDiagnostics &&
+      checkNullablePermission(ManagementPermissionsNames.DIAGNOSTICS_CONFIGURE),
+    [canUseDiagnostics, checkNullablePermission],
+  );
+
+  const canUseDailyBriefing = useMemo(
+    () =>
+      checkNullablePermission(ManagementPermissionsNames.DAILY_BRIEFING_USE),
+    [checkNullablePermission],
+  );
+
+  const canConfigureDailyBriefing = useMemo(
+    () =>
+      canUseDailyBriefing &&
+      checkNullablePermission(
+        ManagementPermissionsNames.DAILY_BRIEFING_CONFIGURE,
+      ),
+    [canUseDailyBriefing, checkNullablePermission],
+  );
+
   const canViewAlerts = useMemo(
     () => checkNullablePermission(ManagementPermissionsNames.ALERT_VIEW),
     [checkNullablePermission],
@@ -326,6 +378,14 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     canUpdateOnlineEvaluationRules,
     canViewGuardrailPolicies,
     canUpdateGuardrailPolicies,
+    canEditProjects,
+    canUpdateFeedbackDefinitions,
+    canUpdateEnvironments,
+    canUpdateAgentConfigs,
+    canUseDiagnostics,
+    canConfigureDiagnostics,
+    canUseDailyBriefing,
+    canConfigureDailyBriefing,
     canViewAlerts,
     canUpdateAlerts,
     canAnnotateTraceSpanThread,

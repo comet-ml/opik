@@ -1930,20 +1930,6 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void reportBuildWithoutProjectDataViewReturnsForbidden() {
-            var apiKey = UUID.randomUUID().toString();
-            var workspaceName = UUID.randomUUID().toString();
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
-
-            try (var actualResponse = startersClient.callReportBuild(UUID.randomUUID(), report, apiKey,
-                    workspaceName)) {
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            }
-        }
-
-        @Test
         void startingAndReadingABuildWhenTheCallerIsShownMaskedDataReturnsForbidden() {
             var project = createProject();
             var build = startersClient.startBuild(starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY,

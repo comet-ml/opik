@@ -301,6 +301,7 @@ public class SpansResource {
     @Operation(operationId = "deleteSpanById", summary = "Delete span by id", description = "Delete span by id", responses = {
             @ApiResponse(responseCode = "501", description = "Not implemented"),
             @ApiResponse(responseCode = "204", description = "No Content")})
+    @RequiredPermissions(WorkspaceUserPermission.TRACE_DELETE)
     public Response deleteById(@PathParam("id") @NotNull String id) {
 
         log.info("Deleting span with id '{}' on workspaceId '{}'", id, requestContext.get().getWorkspaceId());
@@ -489,6 +490,7 @@ public class SpansResource {
     })
     @JsonView(View.Public.class)
     @RateLimited(value = "search_spans:{workspaceId}", shouldAffectWorkspaceLimit = false, shouldAffectUserGeneralLimit = false)
+    @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public ChunkedOutput<JsonNode> searchSpans(
             @RequestBody(content = @Content(schema = @Schema(implementation = SpanSearchStreamRequest.class))) @NotNull @Valid SpanSearchStreamRequest request) {
         var workspaceId = requestContext.get().getWorkspaceId();

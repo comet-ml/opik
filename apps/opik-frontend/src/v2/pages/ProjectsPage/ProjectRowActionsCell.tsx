@@ -26,7 +26,7 @@ export const ProjectRowActionsCell: React.FC<CellContext<Project, unknown>> = (
   const [open, setOpen] = useState<boolean | number>(false);
 
   const {
-    permissions: { canCreateProjects, canDeleteProjects },
+    permissions: { canEditProjects, canDeleteProjects },
   } = usePermissions();
 
   const isDefaultProject = project.name === DEFAULT_PROJECT_NAME;
@@ -80,7 +80,7 @@ export const ProjectRowActionsCell: React.FC<CellContext<Project, unknown>> = (
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          {canCreateProjects && (
+          {canEditProjects && (
             <DropdownMenuItem
               onClick={() => {
                 setOpen(2);
@@ -91,7 +91,7 @@ export const ProjectRowActionsCell: React.FC<CellContext<Project, unknown>> = (
               Edit
             </DropdownMenuItem>
           )}
-          {canCreateProjects && canDelete && <DropdownMenuSeparator />}
+          {canEditProjects && canDelete && <DropdownMenuSeparator />}
           {canDelete && (
             <DropdownMenuItem
               onClick={() => {

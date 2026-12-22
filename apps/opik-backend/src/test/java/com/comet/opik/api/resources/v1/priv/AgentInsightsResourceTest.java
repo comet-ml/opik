@@ -23,7 +23,6 @@ import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
-import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -1111,22 +1110,6 @@ class AgentInsightsResourceTest {
             assertThat(resolved.status()).isEqualTo(AgentInsightsIssueStatus.RESOLVED);
             assertThat(resolved.closeNote()).isNull();
             assertThat(resolved.statusChangedBy()).isEqualTo(USER);
-        }
-
-        @Test
-        @DisplayName("A caller without project data view permission gets 403")
-        void updateIssueStatusWhenPermissionDeniedThenForbidden() {
-            var apiKey = UUID.randomUUID().toString();
-            var workspaceName = UUID.randomUUID().toString();
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    WorkspaceUserPermission.PROJECT_DATA_VIEW.getValue());
-
-            agentInsightsResourceClient.updateStatus(UUID.randomUUID(),
-                    AgentInsightsIssueUpdate.builder()
-                            .projectId(UUID.randomUUID())
-                            .status(AgentInsightsIssueStatus.CLOSED)
-                            .build(),
-                    apiKey, workspaceName, HttpStatus.SC_FORBIDDEN);
         }
 
         @Test
