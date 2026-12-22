@@ -385,6 +385,14 @@ function getInstrumentationScopeName(span: ReadableSpan): string | undefined {
   );
 }
 
+// OTel v1 spans carry the parent's id in `parentSpanId`, OTel v2 spans in
+// `parentSpanContext`.
+function getParentSpanId(
+  span: ReadableSpan & { parentSpanId?: string }
+): string | undefined {
+  return span.parentSpanContext?.spanId ?? span.parentSpanId;
+}
+
 // Convert hrTime ([seconds, nanoseconds]) to milliseconds.
 function hrTimeToMilliseconds(hrTime: [number, number]): number {
   return hrTime[0] * 1e3 + hrTime[1] / 1e6;
@@ -510,7 +518,7 @@ function resolveParents(
 
   for (const otelSpan of otelSpans) {
     const spanId = otelSpan.spanContext().spanId;
-    const realParentId = otelSpan.parentSpanContext?.spanId;
+    const realParentId = getParentSpanId(otelSpan);
 
     parentOf.set(
       spanId,
