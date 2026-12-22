@@ -61,6 +61,7 @@ import com.comet.opik.domain.alerts.AlertBucketService;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
@@ -116,6 +117,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -1764,6 +1766,101 @@ class AlertResourceTest {
             var requests = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)));
             assertThat(requests).hasSize(1);
             storedHeaders.forEach((name, value) -> assertThat(requests.getFirst().getHeader(name)).isEqualTo(value));
+        }
+
+        private Stream<Arguments> updateAlert__whenSecretTokenIsReadBackMasked__thenStoredTokenIsSent() {
+            var newToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            UnaryOperator<String> unchanged = read -> read;
+            UnaryOperator<String> replaced = read -> newToken;
+            UnaryOperator<String> omitted = read -> null;
+            return Stream.of(
+                    arguments(named("unchanged", unchanged), (UnaryOperator<String>) stored -> stored),
+                    arguments(named("new token", replaced), (UnaryOperator<String>) stored -> newToken),
+                    // the form clears the token by omitting it, which removes it
+                    arguments(named("omitted", omitted), (UnaryOperator<String>) stored -> null));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("when an alert read with a masked secret token is saved and tested, then the listener receives the stored token")
+        void updateAlert__whenSecretTokenIsReadBackMasked__thenStoredTokenIsSent(UnaryOperator<String> edit,
+                UnaryOperator<String> expected) {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            var alertId = createAlertWithSecretToken(storedToken, mock);
+
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            var readToken = readSecretToken(read);
+            assertThat(readToken).isEqualTo(maskApiKey(storedToken));
+
+            alertResourceClient.updateAlert(alertId, withSecretToken(read.toBuilder().name("edited").build(),
+                    edit.apply(readToken)), mock.getLeft(), mock.getRight(), HttpStatus.SC_NO_CONTENT);
+
+            var updated = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_OK);
+            assertThat(updated.name()).isEqualTo("edited");
+            alertResourceClient.testWebhook(withSecretToken(updated, readSecretToken(updated)), mock.getLeft(),
+                    mock.getRight());
+
+            var request = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH))).getFirst();
+            var expectedToken = expected.apply(storedToken);
+            if (expectedToken == null) {
+                assertThat(request.containsHeader(HttpHeaders.AUTHORIZATION)).isFalse();
+            } else {
+                assertThat(request.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo(BEARER_PREFIX + expectedToken);
+            }
+        }
+
+        @Test
+        @DisplayName("when a masked secret token is sent with another url, then update and test are rejected")
+        void updateAlert__whenMaskedSecretTokenIsSentWithAnotherUrl__thenRejected() {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            var alertId = createAlertWithSecretToken(storedToken, mock);
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            var masked = withSecretToken(read, readSecretToken(read));
+            var edited = masked.toBuilder()
+                    .webhook(masked.webhook().toBuilder().url(masked.webhook().url() + "/changed").build())
+                    .build();
+
+            alertResourceClient.updateAlert(alertId, edited, mock.getLeft(), mock.getRight(),
+                    HttpStatus.SC_BAD_REQUEST);
+            try (var response = alertResourceClient.testWebhookWithResponse(edited, mock.getLeft(),
+                    mock.getRight())) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_BAD_REQUEST);
+            }
+
+            alertResourceClient.testWebhook(masked, mock.getLeft(), mock.getRight());
+            var requests = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)));
+            assertThat(requests).hasSize(1);
+            assertThat(requests.getFirst().getHeader(HttpHeaders.AUTHORIZATION))
+                    .isEqualTo(BEARER_PREFIX + storedToken);
+        }
+
+        private UUID createAlertWithSecretToken(String secretToken, Pair<String, String> mock) {
+            var alert = generateAlert();
+            return alertResourceClient.createAlert(alert.toBuilder()
+                    .alertType(AlertType.GENERAL)
+                    .webhook(alert.webhook().toBuilder()
+                            .url("http://localhost:" + externalWebhookServer.port() + WEBHOOK_PATH)
+                            .secretToken(secretToken)
+                            .headers(null)
+                            .build())
+                    .build(), mock.getLeft(), mock.getRight(), HttpStatus.SC_CREATED);
+        }
+
+        // Reading the response encrypts the token it got, as the server does; this is what a client saw.
+        private String readSecretToken(Alert read) {
+            var secretToken = read.webhook().secretToken();
+            return secretToken == null ? null : EncryptionUtils.decrypt(secretToken);
+        }
+
+        private Alert withSecretToken(Alert alert, String secretToken) {
+            return alert.toBuilder()
+                    .webhook(alert.webhook().toBuilder().secretToken(secretToken).build())
+                    .build();
         }
 
         private UUID createAlertWithHeaders(Map<String, String> headers, Pair<String, String> mock) {

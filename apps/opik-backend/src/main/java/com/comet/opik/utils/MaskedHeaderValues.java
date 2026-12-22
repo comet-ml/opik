@@ -4,6 +4,7 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import jakarta.ws.rs.BadRequestException;
 import lombok.experimental.UtilityClass;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -45,14 +46,15 @@ public class MaskedHeaderValues {
         var unmasked = new HashMap<String, String>(headers.size());
         headers.forEach((name, value) -> {
             String storedValue = stored.get(name);
-            boolean unchanged = storedValue != null && maskApiKey(storedValue).equals(value);
-            if (unchanged && sameUrl) {
+            // an empty value masks to itself, so it is taken as a value, never as a mask
+            boolean masked = StringUtils.isNotEmpty(value) && masks.contains(value);
+            if (!masked) {
+                unmasked.put(name, value);
+            } else if (sameUrl && storedValue != null && maskApiKey(storedValue).equals(value)) {
                 unmasked.put(name, storedValue);
-            } else if (unchanged || masks.contains(value)) {
+            } else {
                 throw new BadRequestException(
                         "header '%s' has a masked value, enter its value again".formatted(name));
-            } else {
-                unmasked.put(name, value);
             }
         });
         return unmasked;

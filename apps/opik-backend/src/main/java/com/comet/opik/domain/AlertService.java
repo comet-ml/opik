@@ -20,10 +20,12 @@ import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
+import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.net.LoggableUrl;
 import com.comet.opik.utils.MaskedHeaderValues;
+import com.comet.opik.utils.MaskedSecretTokenSerializer;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.uuid.Generators;
 import com.google.inject.ImplementedBy;
@@ -299,7 +301,7 @@ class AlertServiceImpl implements AlertService {
         validateThresholdConfigs(alert);
         validateCustomFields(alert);
 
-        alert = withStoredHeaderValues(alert, existingAlert).toBuilder()
+        alert = withStoredSecrets(alert, existingAlert).toBuilder()
                 .createdBy(existingAlert.createdBy())
                 .createdAt(existingAlert.createdAt())
                 .build();
@@ -411,7 +413,7 @@ class AlertServiceImpl implements AlertService {
             Alert stored = transactionTemplate.inTransaction(READ_ONLY,
                     handle -> handle.attach(AlertDAO.class).findById(alertId, workspaceId));
             if (stored != null) {
-                alert = withStoredHeaderValues(alert, stored);
+                alert = withStoredSecrets(alert, stored);
             }
         }
 
@@ -457,11 +459,35 @@ class AlertServiceImpl implements AlertService {
         return WEBHOOK_EXAMPLES.get(alertType);
     }
 
-    private static Alert withStoredHeaderValues(Alert alert, Alert stored) {
+    private static Alert withStoredSecrets(Alert alert, Alert stored) {
         var webhook = alert.webhook();
-        var headers = MaskedHeaderValues.unmask(webhook.headers(), stored.webhook().headers(),
-                Objects.equals(webhook.url(), stored.webhook().url()));
-        return alert.toBuilder().webhook(webhook.toBuilder().headers(headers).build()).build();
+        var storedWebhook = stored.webhook();
+        boolean sameUrl = Objects.equals(webhook.url(), storedWebhook.url());
+        return alert.toBuilder()
+                .webhook(webhook.toBuilder()
+                        .headers(MaskedHeaderValues.unmask(webhook.headers(), storedWebhook.headers(), sameUrl))
+                        .secretToken(storedSecretTokenIfMasked(webhook.secretToken(), storedWebhook.secretToken(),
+                                sameUrl))
+                        .build())
+                .build();
+    }
+
+    /**
+     * Both tokens are encrypted. A token equal to the masked stored one is the stored one sent back: it is kept as
+     * stored, not encrypted again, and only for the URL it was entered for.
+     */
+    private static String storedSecretTokenIfMasked(String secretToken, String storedSecretToken, boolean sameUrl) {
+        if (secretToken == null || storedSecretToken == null) {
+            return secretToken;
+        }
+        String value = EncryptionUtils.decrypt(secretToken);
+        if (value.isEmpty() || !value.equals(MaskedSecretTokenSerializer.mask(storedSecretToken))) {
+            return secretToken;
+        }
+        if (!sameUrl) {
+            throw new BadRequestException("secret_token has a masked value, enter its value again");
+        }
+        return storedSecretToken;
     }
 
     private static WebhookEvent<Map<String, Object>> mapAlertToWebhookEvent(Alert alert, String workspaceId) {

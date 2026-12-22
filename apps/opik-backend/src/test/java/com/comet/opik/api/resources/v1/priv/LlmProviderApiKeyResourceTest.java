@@ -430,6 +430,7 @@ class LlmProviderApiKeyResourceTest {
 
     private static final String LONG_HEADER = "X-Long-Header";
     private static final String SHORT_HEADER = "X-Short-Header";
+    private static final String EMPTY_HEADER = "X-Empty-Header";
 
     private Stream<Arguments> updateWithHeaderValuesReadBackMasked() {
         var newValue = RandomStringUtils.secure().nextAlphanumeric(24);
@@ -522,6 +523,51 @@ class LlmProviderApiKeyResourceTest {
                 HttpStatus.SC_BAD_REQUEST);
 
         assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(storedHeaders);
+    }
+
+    private Stream<Arguments> updateWithEmptyHeaderValues() {
+        var newValue = RandomStringUtils.secure().nextAlphanumeric(24);
+        UnaryOperator<ProviderApiKeyUpdate> emptyHeaderAdded = update -> update.toBuilder()
+                .headers(Map.of(LONG_HEADER, update.headers().get(LONG_HEADER), EMPTY_HEADER, "",
+                        "X-New-Empty", ""))
+                .build();
+        UnaryOperator<ProviderApiKeyUpdate> baseUrlChanged = update -> update.toBuilder()
+                .baseUrl(update.baseUrl() + "/changed")
+                .apiKey(UUID.randomUUID().toString())
+                .headers(Map.of(LONG_HEADER, newValue, EMPTY_HEADER, ""))
+                .build();
+        return Stream.of(
+                arguments(named("empty header added", emptyHeaderAdded),
+                        (UnaryOperator<Map<String, String>>) stored -> Map.of(
+                                LONG_HEADER, stored.get(LONG_HEADER), EMPTY_HEADER, "", "X-New-Empty", "")),
+                arguments(named("base url changed, empty value sent again", baseUrlChanged),
+                        (UnaryOperator<Map<String, String>>) stored -> Map.of(
+                                LONG_HEADER, newValue, EMPTY_HEADER, "")));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    @DisplayName("Update provider Api Key - an empty header value is a value, not a masked one")
+    void updateWithEmptyHeaderValues(UnaryOperator<ProviderApiKeyUpdate> edit,
+            UnaryOperator<Map<String, String>> expected) {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var storedHeaders = Map.of(LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32), EMPTY_HEADER, "");
+        var created = llmProviderApiKeyResourceClient.createProviderApiKey(
+                createProviderApiKey().toBuilder().headers(storedHeaders).build(), apiKey, workspaceName,
+                HttpStatus.SC_CREATED);
+        var read = llmProviderApiKeyResourceClient.getById(created.id(), workspaceName, apiKey, HttpStatus.SC_OK);
+
+        var update = edit.apply(ProviderApiKeyUpdate.builder()
+                .baseUrl(read.baseUrl())
+                .headers(read.headers())
+                .build());
+        llmProviderApiKeyResourceClient.updateProviderApiKey(created.id(), update, apiKey, workspaceName,
+                HttpStatus.SC_NO_CONTENT);
+
+        assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(expected.apply(storedHeaders));
     }
 
     private Map<String, String> storedHeaders(UUID id, String workspaceId) {
