@@ -1,9 +1,10 @@
 import asyncio
 import json
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx2
 import openai
+import pytest
 
 import opik
 from opik.integrations.openai import track_openai
@@ -37,23 +38,39 @@ MESSAGE = {
     "content": [{"type": "output_text", "text": "Sunny.", "annotations": []}],
 }
 
+FUNCTION_CALL = {
+    "id": "fc_1",
+    "type": "function_call",
+    "call_id": "call_1",
+    "name": "get_weather",
+    "arguments": "{}",
+    "status": "completed",
+}
+
+WEB_SEARCH_ACTIONS = {
+    "search": {"type": "search", "query": "weather in Paris"},
+    "open_page": {"type": "open_page", "url": "https://example.com"},
+    "find_in_page": {
+        "type": "find_in_page",
+        "url": "https://example.com",
+        "pattern": "Paris",
+    },
+}
+
 
 def _web_search_call(index: int, action_type: str = "search") -> Dict[str, Any]:
-    action = (
-        {"type": "search", "query": "weather in Paris"}
-        if action_type == "search"
-        else {"type": "open_page", "url": "https://example.com"}
-    )
     return {
         "id": f"ws_{index}",
         "type": "web_search_call",
         "status": "completed",
-        "action": action,
+        "action": WEB_SEARCH_ACTIONS[action_type],
     }
 
 
-def _response(output: List[Dict[str, Any]]) -> Dict[str, Any]:
-    return {
+def _response(
+    output: List[Dict[str, Any]], web_search_num_requests: Optional[int] = None
+) -> Dict[str, Any]:
+    response = {
         "id": "resp_1",
         "object": "response",
         "created_at": 1_700_000_000,
@@ -65,20 +82,29 @@ def _response(output: List[Dict[str, Any]]) -> Dict[str, Any]:
         "tools": [{"type": "web_search"}],
         "usage": USAGE,
     }
+    if web_search_num_requests is not None:
+        response["tool_usage"] = {
+            "web_search": {"num_requests": web_search_num_requests}
+        }
+    return response
 
 
-def _json_client(body: Dict[str, Any]) -> openai.OpenAI:
+def _usage_logged(web_search_requests: int) -> Dict[str, int]:
+    if web_search_requests == 0:
+        return USAGE_LOGGED
+    return {**USAGE_LOGGED, "original_usage.web_search_requests": web_search_requests}
+
+
+def _json_handler(body: Dict[str, Any]) -> Callable[[httpx2.Request], httpx2.Response]:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json=body)
 
-    return openai.OpenAI(
-        api_key="fake-api-key",
-        max_retries=0,
-        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
-    )
+    return handler
 
 
-def _stream_body(response: Dict[str, Any]) -> bytes:
+def _stream_handler(
+    response: Dict[str, Any],
+) -> Callable[[httpx2.Request], httpx2.Response]:
     events = [
         {
             "type": "response.created",
@@ -87,23 +113,27 @@ def _stream_body(response: Dict[str, Any]) -> bytes:
         },
         {"type": "response.completed", "sequence_number": 1, "response": response},
     ]
-    return "".join(
+    body = "".join(
         f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
     ).encode()
 
-
-def _stream_client(response: Dict[str, Any]) -> openai.OpenAI:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(
-            200,
-            content=_stream_body(response),
-            headers={"content-type": "text/event-stream"},
+            200, content=body, headers={"content-type": "text/event-stream"}
         )
 
-    return openai.OpenAI(
+    return handler
+
+
+def _client(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+    client_class: Any = openai.OpenAI,
+    http_client_class: Any = httpx2.Client,
+) -> Any:
+    return client_class(
         api_key="fake-api-key",
         max_retries=0,
-        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+        http_client=http_client_class(transport=httpx2.MockTransport(handler)),
     )
 
 
@@ -113,54 +143,76 @@ def _logged_usage(fake_backend) -> Dict[str, int]:
     return fake_backend.trace_trees[0].spans[0].usage
 
 
-def test_openai_responses_create__web_search_calls_in_output__counted_in_usage(
-    fake_backend,
+@pytest.mark.parametrize(
+    "response_body, expected_web_search_requests",
+    [
+        pytest.param(
+            _response([_web_search_call(1), _web_search_call(2), MESSAGE]),
+            2,
+            id="searches",
+        ),
+        pytest.param(
+            _response(
+                [
+                    _web_search_call(1),
+                    _web_search_call(2, "open_page"),
+                    _web_search_call(3, "find_in_page"),
+                    MESSAGE,
+                ]
+            ),
+            1,
+            id="search-open-page-and-find-in-page",
+        ),
+        pytest.param(
+            _response(
+                [
+                    _web_search_call(1, "open_page"),
+                    _web_search_call(2, "find_in_page"),
+                    MESSAGE,
+                ]
+            ),
+            0,
+            id="open-page-and-find-in-page-only",
+        ),
+        pytest.param(
+            _response([FUNCTION_CALL, _web_search_call(1), MESSAGE]),
+            1,
+            id="function-call-next-to-search",
+        ),
+        pytest.param(_response([MESSAGE]), 0, id="no-searches"),
+        pytest.param(
+            _response(
+                [_web_search_call(1), _web_search_call(2), MESSAGE],
+                web_search_num_requests=1,
+            ),
+            1,
+            id="tool-usage-wins-over-output-items",
+        ),
+        pytest.param(
+            _response([_web_search_call(1), MESSAGE], web_search_num_requests=0),
+            0,
+            id="tool-usage-zero",
+        ),
+    ],
+)
+def test_openai_responses_create__web_search_calls__billable_count_logged_in_usage(
+    fake_backend, response_body, expected_web_search_requests
 ):
-    body = _response([_web_search_call(1), _web_search_call(2, "open_page"), MESSAGE])
-    client = track_openai(_json_client(body))
+    client = track_openai(_client(_json_handler(response_body)))
 
     client.responses.create(model=MODEL_FOR_TESTS, input="Weather in Paris?")
 
-    assert _logged_usage(fake_backend) == {
-        **USAGE_LOGGED,
-        "original_usage.web_search_requests": 2,
-    }
+    assert _logged_usage(fake_backend) == _usage_logged(expected_web_search_requests)
 
 
-def test_openai_responses_create__no_web_search_calls__usage_has_no_count(
+def test_openai_responses_create__stream_with_tool_usage__counted_from_completed_response(
     fake_backend,
 ):
-    client = track_openai(_json_client(_response([MESSAGE])))
-
-    client.responses.create(model=MODEL_FOR_TESTS, input="Say hi")
-
-    assert _logged_usage(fake_backend) == USAGE_LOGGED
-
-
-def test_openai_responses_create__other_tool_calls__only_web_search_calls_counted(
-    fake_backend,
-):
-    function_call = {
-        "id": "fc_1",
-        "type": "function_call",
-        "call_id": "call_1",
-        "name": "get_weather",
-        "arguments": "{}",
-        "status": "completed",
-    }
-    body = _response([function_call, _web_search_call(1), MESSAGE])
-    client = track_openai(_json_client(body))
-
-    client.responses.create(model=MODEL_FOR_TESTS, input="Weather in Paris?")
-
-    assert _logged_usage(fake_backend)["original_usage.web_search_requests"] == 1
-
-
-def test_openai_responses_create__stream_with_web_search_calls__counted_from_completed_response(
-    fake_backend,
-):
-    response = _response([_web_search_call(1), MESSAGE])
-    client = track_openai(_stream_client(response))
+    response = _response(
+        [_web_search_call(1), _web_search_call(2), MESSAGE],
+        web_search_num_requests=1,
+    )
+    client = track_openai(_client(_stream_handler(response)))
 
     stream = client.responses.create(
         model=MODEL_FOR_TESTS, input="Weather in Paris?", stream=True
@@ -168,26 +220,22 @@ def test_openai_responses_create__stream_with_web_search_calls__counted_from_com
     for _ in stream:
         pass
 
-    assert _logged_usage(fake_backend) == {
-        **USAGE_LOGGED,
-        "original_usage.web_search_requests": 1,
-    }
+    assert _logged_usage(fake_backend) == _usage_logged(1)
 
 
-def test_openai_responses_create__async__web_search_calls_counted_in_usage(
+def test_openai_responses_create__async__only_search_actions_counted_in_usage(
     fake_backend,
 ):
-    body = _response([_web_search_call(1), _web_search_call(2), MESSAGE])
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, json=body)
-
+    body = _response(
+        [
+            _web_search_call(1),
+            _web_search_call(2, "find_in_page"),
+            _web_search_call(3),
+            MESSAGE,
+        ]
+    )
     client = track_openai(
-        openai.AsyncOpenAI(
-            api_key="fake-api-key",
-            max_retries=0,
-            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
-        )
+        _client(_json_handler(body), openai.AsyncOpenAI, httpx2.AsyncClient)
     )
 
     async def run() -> None:
@@ -195,4 +243,4 @@ def test_openai_responses_create__async__web_search_calls_counted_in_usage(
 
     asyncio.run(run())
 
-    assert _logged_usage(fake_backend)["original_usage.web_search_requests"] == 2
+    assert _logged_usage(fake_backend) == _usage_logged(2)
