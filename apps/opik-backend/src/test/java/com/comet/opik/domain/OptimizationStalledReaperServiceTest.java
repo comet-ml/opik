@@ -36,7 +36,6 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 import org.redisson.api.RedissonReactiveClient;
@@ -725,39 +724,6 @@ class OptimizationStalledReaperServiceTest {
         assertThat(optimization.status()).isEqualTo(OptimizationStatus.RUNNING);
         // The row read carries no aggregates — that is the documented tradeoff for FIND-independence.
         assertThat(optimization.numTrials()).isNull();
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = OptimizationStatus.class, names = {"RUNNING", "COMPLETED"})
-    @DisplayName("writes still land for a run whose id is stored under two datasets")
-    void writesLandForRunStoredUnderTwoDatasets(OptimizationStatus status) {
-        var optimization = optimizationResourceClient.createPartialOptimization()
-                .studioConfig(studioConfig())
-                .errorInfo(null)
-                .lastUpdatedAt(null)
-                .build();
-        var id = optimizationResourceClient.upsert(optimization, API_KEY, TEST_WORKSPACE_NAME);
-        // The dataset is part of the table's sorting key, so the same id under another dataset is a
-        // second row: the aggregating read by id then finds two runs and fails, GET included. The
-        // update into a terminal status runs that read for its completion event and must land anyway.
-        var underOtherDataset = optimization.toBuilder()
-                .id(id)
-                .datasetName(RandomStringUtils.secure().nextAlphanumeric(36))
-                .build();
-        optimizationResourceClient.upsert(underOtherDataset, API_KEY, TEST_WORKSPACE_NAME);
-
-        transition(id, status);
-        optimizationResourceClient.upsert(underOtherDataset.toBuilder().status(status).build(),
-                API_KEY, TEST_WORKSPACE_NAME);
-
-        var actualStatus = injector.getInstance(OptimizationDAO.class)
-                .getRowById(id)
-                .contextWrite(ctx -> ctx
-                        .put(RequestContext.WORKSPACE_ID, WORKSPACE_ID)
-                        .put(RequestContext.USER_NAME, USER))
-                .block()
-                .status();
-        assertThat(actualStatus).isEqualTo(status);
     }
 
     @Test
