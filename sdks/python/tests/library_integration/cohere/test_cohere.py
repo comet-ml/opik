@@ -4,6 +4,7 @@ import json
 import weakref
 
 import httpx
+import pytest
 import respx
 
 import cohere
@@ -74,14 +75,31 @@ def _sse(*events: dict) -> bytes:
     return "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()
 
 
-def _stream_events(text: str = "Blue.", input_tokens: int = 5, output_tokens: int = 2):
+def _message_start_event() -> dict:
+    return {"type": "message-start", "id": "c1"}
+
+
+def _content_delta_event(text: str) -> dict:
+    return {
+        "type": "content-delta",
+        "index": 0,
+        "delta": {"message": {"content": {"text": text}}},
+    }
+
+
+def _message_end_event(finish_reason: str) -> dict:
+    return {
+        "type": "message-end",
+        "id": "c1",
+        "delta": {"finish_reason": finish_reason},
+    }
+
+
+def _stream_events(*text: str, input_tokens: int = 5, output_tokens: int = 2):
+    """A text-only stream: one ``content-delta`` per fragment."""
     return (
-        {"type": "message-start", "id": "c1"},
-        {
-            "type": "content-delta",
-            "index": 0,
-            "delta": {"message": {"content": {"text": text}}},
-        },
+        _message_start_event(),
+        *(_content_delta_event(fragment) for fragment in text),
         {
             "type": "message-end",
             "id": "c1",
@@ -109,6 +127,73 @@ def _content_delta(text=None, thinking=None):
                 )
             )
         ),
+    )
+
+
+TOOL_PLAN = "I will call get_weather for Paris."
+TOOL_CALL = {
+    "id": "call_1",
+    "type": "function",
+    "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+}
+TOOL_CALL_2 = {
+    "id": "call_2",
+    "type": "function",
+    "function": {"name": "get_time", "arguments": '{"city": "Lyon"}'},
+}
+SINGLE_CALL_OUTPUT = {
+    "finish_reason": "TOOL_CALL",
+    "message": {
+        "role": "assistant",
+        "tool_plan": TOOL_PLAN,
+        "tool_calls": [TOOL_CALL],
+    },
+}
+
+
+def _tool_plan_delta_event(tool_plan: str) -> dict:
+    return {"type": "tool-plan-delta", "delta": {"message": {"tool_plan": tool_plan}}}
+
+
+def _tool_call_start_event(index, call_id: str, name: str) -> dict:
+    event = {
+        "type": "tool-call-start",
+        "delta": {
+            "message": {
+                "tool_calls": {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": ""},
+                }
+            }
+        },
+    }
+    if index is not None:
+        event["index"] = index
+    return event
+
+
+def _tool_call_arguments_delta_event(index, arguments: str) -> dict:
+    event = {
+        "type": "tool-call-delta",
+        "delta": {"message": {"tool_calls": {"function": {"arguments": arguments}}}},
+    }
+    if index is not None:
+        event["index"] = index
+    return event
+
+
+def _tool_call_stream_events():
+    """The SSE events Cohere sends for a single streamed tool call."""
+    return (
+        _message_start_event(),
+        _tool_plan_delta_event("I will call "),
+        _tool_plan_delta_event("get_weather for Paris."),
+        _tool_call_start_event(0, "call_1", "get_weather"),
+        _tool_call_arguments_delta_event(0, '{"city": '),
+        _tool_call_arguments_delta_event(0, '"Paris"}'),
+        {"type": "tool-call-end", "index": 0},
+        _message_end_event("TOOL_CALL"),
     )
 
 
@@ -187,7 +272,7 @@ def test_cohere_chat_stream__aggregates_into_one_span(respx_mock, fake_backend):
         return_value=httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            content=_sse(*_stream_events()),
+            content=_sse(*_stream_events("Blue.")),
         )
     )
     client = cohere.ClientV2(api_key="fake-api-key")
@@ -284,7 +369,7 @@ def test_cohere_async_chat_and_chat_stream__happyflow(respx_mock, fake_backend):
             httpx.Response(
                 200,
                 headers={"Content-Type": "text/event-stream"},
-                content=_sse(*_stream_events()),
+                content=_sse(*_stream_events("Blue.")),
             ),
         ]
     )
@@ -314,25 +399,174 @@ def test_cohere_async_chat_and_chat_stream__happyflow(respx_mock, fake_backend):
         assert tree.spans[0].usage is not None
 
 
-def test_aggregate__text_deltas__folded_into_one_message():
-    aggregated = chat_stream_aggregator.aggregate(
-        [
-            MessageStartV2ChatStreamResponse(type="message-start", id="c9"),
-            _content_delta(text="Blue, "),
-            _content_delta(text="because of scattering."),
-            MessageEndV2ChatStreamResponse(
-                type="message-end",
-                id="c9",
-                delta=ChatMessageEndEventDelta(finish_reason="COMPLETE"),
+@pytest.mark.parametrize(
+    "events, expected_output",
+    [
+        pytest.param(
+            _tool_call_stream_events(), SINGLE_CALL_OUTPUT, id="single-call-with-plan"
+        ),
+        pytest.param(
+            (
+                _message_start_event(),
+                _tool_plan_delta_event(""),
+                _content_delta_event("Blue."),
+                _message_end_event("COMPLETE"),
             ),
-        ]
+            {
+                "finish_reason": "COMPLETE",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "Blue."}],
+                    "tool_plan": "",
+                },
+            },
+            id="empty-tool-plan-with-text",
+        ),
+        pytest.param(
+            _stream_events("Blue, ", "because of scattering."),
+            {
+                "finish_reason": "COMPLETE",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "Blue, because of scattering."}
+                    ],
+                },
+            },
+            id="text-only",
+        ),
+        pytest.param(
+            (
+                _message_start_event(),
+                _tool_call_start_event(0, "call_1", "get_weather"),
+                _tool_call_start_event(1, "call_2", "get_time"),
+                _tool_call_arguments_delta_event(1, '{"city": "Lyon"}'),
+                _tool_call_arguments_delta_event(0, '{"city": '),
+                _tool_call_arguments_delta_event(0, '"Paris"}'),
+                _message_end_event("TOOL_CALL"),
+            ),
+            {
+                "finish_reason": "TOOL_CALL",
+                "message": {
+                    "role": "assistant",
+                    "tool_calls": [TOOL_CALL, TOOL_CALL_2],
+                },
+            },
+            id="interleaved-parallel-calls",
+        ),
+        pytest.param(
+            (
+                _message_start_event(),
+                _tool_call_start_event(2, "call_1", "get_weather"),
+                _tool_call_arguments_delta_event(2, '{"city": "Paris"}'),
+                _message_end_event("TOOL_CALL"),
+            ),
+            {
+                "finish_reason": "TOOL_CALL",
+                "message": {"role": "assistant", "tool_calls": [TOOL_CALL]},
+            },
+            id="sparse-index",
+        ),
+        pytest.param(
+            (
+                _message_start_event(),
+                _tool_call_start_event(-1, "call_1", "get_weather"),
+                _tool_call_arguments_delta_event(-1, '{"city": "Paris"}'),
+                _message_end_event("TOOL_CALL"),
+            ),
+            {
+                "finish_reason": "TOOL_CALL",
+                "message": {"role": "assistant", "tool_calls": [TOOL_CALL]},
+            },
+            id="negative-index",
+        ),
+        pytest.param(
+            (
+                _message_start_event(),
+                _tool_call_start_event(None, "call_1", "get_weather"),
+                _tool_call_arguments_delta_event(None, '{"city": "Paris"}'),
+                _tool_call_start_event(None, "call_2", "get_time"),
+                _tool_call_arguments_delta_event(None, '{"city": "Lyon"}'),
+                _message_end_event("TOOL_CALL"),
+            ),
+            {
+                "finish_reason": "TOOL_CALL",
+                "message": {
+                    "role": "assistant",
+                    "tool_calls": [TOOL_CALL, TOOL_CALL_2],
+                },
+            },
+            id="index-less-starts",
+        ),
+    ],
+)
+@respx.mock(base_url=BASE_URL)
+def test_cohere_chat_stream__tool_call__kept_in_span_output(
+    respx_mock, fake_backend, events, expected_output
+):
+    respx_mock.post(CHAT_ROUTE).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=_sse(*events),
+        )
     )
+    client = cohere.ClientV2(api_key="fake-api-key")
+    tracked = track_cohere(client)
 
-    assert aggregated.id == "c9"
-    assert aggregated.finish_reason == "COMPLETE"
-    assert aggregated.message["content"] == [
-        {"type": "text", "text": "Blue, because of scattering."}
+    list(tracked.chat_stream(model=MODEL, messages=[{"role": "user", "content": "hi"}]))
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == expected_output
+
+
+@respx.mock(base_url=BASE_URL)
+def test_cohere_async_chat_stream__tool_call__kept_in_span_output(
+    respx_mock, fake_backend
+):
+    respx_mock.post(CHAT_ROUTE).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=_sse(*_tool_call_stream_events()),
+        )
+    )
+    client = cohere.AsyncClientV2(api_key="fake-api-key")
+    tracked = track_cohere(client)
+
+    async def _exercise():
+        return [
+            event
+            async for event in tracked.chat_stream(
+                model=MODEL, messages=[{"role": "user", "content": "hi"}]
+            )
+        ]
+
+    events = asyncio.run(_exercise())
+    assert len(events) == len(_tool_call_stream_events())
+    assert [event.type for event in events] == [
+        event["type"] for event in _tool_call_stream_events()
     ]
+    plan_deltas = [e for e in events if e.type == "tool-plan-delta"]
+    assert [e.delta.message.tool_plan for e in plan_deltas] == [
+        "I will call ",
+        "get_weather for Paris.",
+    ]
+    start = next(e for e in events if e.type == "tool-call-start")
+    assert start.index == 0
+    assert start.delta.message.tool_calls.id == "call_1"
+    assert start.delta.message.tool_calls.function.name == "get_weather"
+    deltas = [e for e in events if e.type == "tool-call-delta"]
+    assert [e.index for e in deltas] == [0, 0]
+    assert (
+        "".join(e.delta.message.tool_calls.function.arguments for e in deltas)
+        == '{"city": "Paris"}'
+    )
+    opik.flush_tracker()
+
+    span = fake_backend.trace_trees[0].spans[0]
+    assert span.output == SINGLE_CALL_OUTPUT
 
 
 def test_aggregate__thinking_deltas__kept_separately_from_text():
