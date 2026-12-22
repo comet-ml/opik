@@ -103,6 +103,31 @@ def _batch_chunks(
     return chunks, body_bytes
 
 
+def _serialize_for_upload(
+    item: bulk_item.ExperimentItemBulkRecord,
+    index: int,
+    project_name: Optional[str],
+    validate: bool,
+) -> bytes:
+    if validate:
+        bulk_converters.validate_record(item, index, project_name)
+    rest_item = bulk_converters.to_rest_record(item)
+    try:
+        return bulk_converters.serialize_record(rest_item)
+    except bulk_converters.UnmeasurableRecordError as error:
+        # Refused rather than degraded, and refused here because this is where
+        # the item's index is still known. The eager pass reaches the same
+        # verdict for a re-iterable source, before anything is sent.
+        raise exceptions.ValidationError(
+            prefix="batch_upload_items",
+            failure_reasons=[
+                bulk_converters.unmeasurable_failure_reason(
+                    index, error, constants.EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB
+                )
+            ],
+        ) from error
+
+
 def _count_batches(sizes_MB: List[float]) -> int:
     """How many batches the sizes produce, by the same rule as the batching loop."""
     max_size_MB = constants.EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB
@@ -667,12 +692,14 @@ class Experiment:
                 # serialized and checked in the eager pass
                 payload = payloads[index]
             else:
-                payload = self._serialize_for_upload(
+                payload = _serialize_for_upload(
                     item, index, project_name, validate=sizes_MB is None
                 )
             size_MB = bulk_converters.size_MB(payload)
 
-            if sizes_MB is None and size_MB >= max_size_MB:
+            # Checked after the eager pass too: an anonymizer registered since then
+            # can return a larger record than the one that was measured.
+            if size_MB >= max_size_MB:
                 raise exceptions.ValidationError(
                     prefix="batch_upload_items",
                     failure_reasons=[
@@ -690,31 +717,6 @@ class Experiment:
 
         if batch:
             yield batch
-
-    @staticmethod
-    def _serialize_for_upload(
-        item: bulk_item.ExperimentItemBulkRecord,
-        index: int,
-        project_name: Optional[str],
-        validate: bool,
-    ) -> bytes:
-        if validate:
-            bulk_converters.validate_record(item, index, project_name)
-        rest_item = bulk_converters.to_rest_record(item)
-        try:
-            return bulk_converters.serialize_record(rest_item)
-        except bulk_converters.UnmeasurableRecordError as error:
-            # Refused rather than degraded, and refused here because this is where
-            # the item's index is still known. The eager pass reaches the same
-            # verdict for a re-iterable source, before anything is sent.
-            raise exceptions.ValidationError(
-                prefix="batch_upload_items",
-                failure_reasons=[
-                    bulk_converters.unmeasurable_failure_reason(
-                        index, error, constants.EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB
-                    )
-                ],
-            ) from error
 
     def get_items(
         self,

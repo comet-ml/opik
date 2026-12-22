@@ -1706,3 +1706,34 @@ def test_batch_upload_items__anonymizer_registered__runs_once_per_field(as_itera
 
     assert sorted(counting.calls) == ["input", "output"]
     assert _sent_dataset_item_ids(mock_rest_client) == ["dataset-item-id"]
+
+
+def test_batch_upload_items__anonymizer_registered_after_check__oversized_record_rejected():
+    class _Growing(anonymizer.Anonymizer):
+        def anonymize(self, data: Any, **kwargs: Any) -> Any:
+            return "y" * 2_000_000
+
+    validate_and_size = experiment_module.Experiment._validate_and_size
+
+    def _validate_then_register(self, *args: Any, **kwargs: Any) -> Any:
+        result = validate_and_size(self, *args, **kwargs)
+        opik.hooks.add_anonymizer(_Growing())
+        return result
+
+    record = _record(
+        trace=bulk_item.ExperimentItemBulkTrace(start_time=START_TIME, input={"q": "x"})
+    )
+    experiment, mock_rest_client = _create_experiment()
+    try:
+        with patch.object(constants, "EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB", 1.0):
+            with patch.object(
+                experiment_module.Experiment,
+                "_validate_and_size",
+                _validate_then_register,
+            ):
+                with pytest.raises(exceptions.ValidationError, match="at or above the"):
+                    experiment.batch_upload_items([record])
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert mock_rest_client.experiments.experiment_items_bulk.call_count == 0
