@@ -81,9 +81,10 @@ class LangChainUsage(pydantic.BaseModel):
         """Map to Gemini usage.
 
         Args:
-            output_tokens_include_thoughts: True for langchain-google-genai, which
-                adds the thoughts tokens into `output_tokens`. langchain-google-vertexai
-                reports only the candidates tokens there.
+            output_tokens_include_thoughts: True for langchain-google-genai 2.1.7 and
+                later, which add the thoughts tokens into `output_tokens`. Earlier
+                releases and langchain-google-vertexai report only the candidates
+                tokens there.
         """
         thoughts = (
             self.output_token_details.reasoning
@@ -92,7 +93,7 @@ class LangChainUsage(pydantic.BaseModel):
         )
         candidates = self.output_tokens
         if output_tokens_include_thoughts:
-            candidates -= thoughts or 0
+            candidates = max(0, candidates - (thoughts or 0))
         google_usage: Dict[str, Any] = {
             "prompt_token_count": self.input_tokens,
             "candidates_token_count": candidates,

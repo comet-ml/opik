@@ -1,8 +1,10 @@
+import functools
+import importlib.metadata
 import logging
 from typing import Any, Dict, Optional
 
 import opik
-from opik import llm_usage, logging_messages, _logging as opik_logging
+from opik import llm_usage, logging_messages, semantic_version, _logging as opik_logging
 from . import langchain_run_helpers
 from . import provider_usage_extractor_protocol
 from .langchain_run_helpers import langchain_usage
@@ -62,7 +64,7 @@ def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsa
         ):
             if isinstance(token_usage, langchain_usage.LangChainUsage):
                 gemini_usage_dict = token_usage.map_to_google_gemini_usage(
-                    output_tokens_include_thoughts=True
+                    output_tokens_include_thoughts=_output_tokens_include_thoughts()
                 )
                 return llm_usage.OpikUsage.from_google_dict(gemini_usage_dict)
 
@@ -87,6 +89,15 @@ def _try_get_token_usage(run_dict: Dict[str, Any]) -> Optional[llm_usage.OpikUsa
         )
 
     return None
+
+
+@functools.lru_cache
+def _output_tokens_include_thoughts() -> bool:
+    try:
+        version_str = importlib.metadata.version("langchain-google-genai")
+        return semantic_version.SemanticVersion.parse(version_str) >= "2.1.7"  # type: ignore
+    except Exception:
+        return False
 
 
 def _get_model_name(run_dict: Dict[str, Any]) -> Optional[str]:
