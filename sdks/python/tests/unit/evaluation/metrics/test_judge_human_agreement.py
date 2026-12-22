@@ -289,7 +289,12 @@ def test_score__invalid_input__raises_with_reason(judge, humans, message):
 
 @pytest.mark.parametrize(
     "judge,humans",
-    [(["a", "b"], [["a", "a"], ["b", "b"]]), ([True, 1], [[1, 1], [2, 2]])],
+    [
+        (["a", "b"], [["a", "a"], ["b", "b"]]),
+        ([True, 1], [[1, 1], [2, 2]]),
+        (np.array([True, False], dtype=bool), [[1, 1], [2, 2]]),
+        ([1, 2], np.array([[True, True], [False, False]], dtype=bool)),
+    ],
 )
 def test_score__ordinal_scale_with_non_numeric_labels__raises(judge, humans):
     with pytest.raises(MetricComputationError, match="numeric labels"):
