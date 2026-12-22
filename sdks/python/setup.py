@@ -105,7 +105,7 @@ setup(
             " or platform_machine != 'ARM64'"
             " or python_version >= '3.11')"
         ),
-        "jinja2",
+        "jinja2>=3.1.6",
         "jinja2<=3.1.6",
         "watchfiles>=1.0.0,<2.0.0",
         "watchfiles<=1.3.0",

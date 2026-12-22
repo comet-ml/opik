@@ -183,8 +183,10 @@ their cost, so check the key name your spans really use.
 - Each provider names usage differently. For example, Anthropic reports web searches as
   `server_tool_use.web_search_requests` and web fetches as `server_tool_use.web_fetch_requests`. The field picker
   offers Anthropic's web search key, quoted per 1K requests.
-- OpenAI's API doesn't report web searches in a response's usage. To price them, count them in your app (for example
-  the `web_search_call` items in a Responses output) and send that count under your own key.
+- OpenAI reports billable web searches in a response's `tool_usage`, not in its usage. The OpenAI integrations
+  (`track_openai` in Python, `trackOpenAI` in TypeScript, and the OpenAI Agents integration) log that count as
+  `web_search_requests`. For a response without `tool_usage`, they count its `search` actions. The field picker offers
+  that key too, quoted per 1K requests. If your app counts searches itself, send them under the same key.
 
 <Accordion title="Not sure what your spans should send?">
   Open a model in the Cost center and expand **What your spans should send**. It shows an example `usage` with every
@@ -210,7 +212,7 @@ named exactly like the field's usage key:
 
 <Tabs>
   <Tab title="Web searches on a hosted model">
-    OpenAI doesn't report web searches in its usage, so the app counts them and sends `web_search_requests`:
+    An app that calls OpenAI without one of Opik's integrations counts its web searches and sends `web_search_requests`:
 
 ```python wordWrap
 from opik import track, opik_context
@@ -321,6 +323,9 @@ format.
     preview, because Opik can't price it.
   - A usage key the file adds becomes a new field, named after its key (like "GPU (ms)" for `gpu_ms`). You can rename
     it later.
+  - A new field on one of the field picker's provider keys, like `web_search_requests`, needs its rate to say what it
+    is per, like `web_search_requests=10/1000` or `web_search_requests=0.01/1`. The picker quotes these keys per 1K, so
+    a bare rate is refused rather than read per 1K searches.
   - Units can be singular or plural, in any letter case.
 
   Examples of each format. All three price the same kind of models, so you can compare them side by side.
