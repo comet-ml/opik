@@ -498,3 +498,21 @@ def test_message_processor__anonymizer_connection_error__message_kept_for_replay
         message, status=db_manager.MessageStatus.failed
     )
     replay_manager.message_sent_failed.assert_not_called()
+
+
+def test_anonymize_message_in_place__anonymizer_registered_twice__second_registration_applied():
+    tagger = _TagAnonymizer("a")
+    late = _update_span_message(error_info=None, input={"note": "note"})
+    fresh = _update_span_message(error_info=None, input={"note": "note"})
+
+    opik.hooks.add_anonymizer(tagger)
+    try:
+        encoder_helpers.anonymize_message_in_place(late)
+        opik.hooks.add_anonymizer(tagger)
+        encoder_helpers.anonymize_message_in_place(late)
+        encoder_helpers.anonymize_message_in_place(fresh)
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert fresh.input == {"note": "noteaa"}
+    assert late.input == fresh.input
