@@ -284,6 +284,7 @@ class Span:
             source=self.source,
             config=self._config,
             environment=self._environment,
+            warn_on_dropped_float_usage=True,
         )
 
     def log_feedback_score(
@@ -353,6 +354,7 @@ def create_span(
     source: TraceSource = "sdk",
     config: Optional[opik_config.OpikConfig] = None,
     environment: Optional[str] = None,
+    warn_on_dropped_float_usage: bool = False,
 ) -> Span:
     span_id = span_id if span_id is not None else id_helpers.generate_id()
     start_time = (
@@ -364,6 +366,10 @@ def create_span(
         logger=LOGGER,
         provider=provider,
     )
+    if warn_on_dropped_float_usage:
+        validation_helpers.warn_once_if_float_usage_dropped(
+            usage=usage, parsed_usage=backend_compatible_usage
+        )
 
     if backend_compatible_usage is not None:
         metadata = helpers.add_usage_to_metadata(usage=usage, metadata=metadata)
@@ -441,6 +447,9 @@ def update_span(
         usage=usage,
         logger=LOGGER,
         provider=provider,
+    )
+    validation_helpers.warn_once_if_float_usage_dropped(
+        usage=usage, parsed_usage=backend_compatible_usage
     )
 
     if backend_compatible_usage is not None:
