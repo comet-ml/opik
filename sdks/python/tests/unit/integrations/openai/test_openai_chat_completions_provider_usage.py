@@ -85,7 +85,6 @@ def _client(base_url: str, usage: Dict[str, Any]) -> openai.OpenAI:
             "openrouter.ai",
             {
                 **LOGGED_TOKEN_USAGE,
-                "original_usage.is_byok": 0,
                 "original_usage.prompt_tokens_details.cached_tokens": 0,
                 "original_usage.completion_tokens_details.reasoning_tokens": 0,
             },
