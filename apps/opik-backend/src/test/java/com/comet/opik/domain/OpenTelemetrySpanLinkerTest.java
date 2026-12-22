@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,7 +60,8 @@ class OpenTelemetrySpanLinkerTest {
     }
 
     private ParsedOtelSpan parsed(Span span, OpikIdAttributes opikIds, String projectName) {
-        return ParsedOtelSpan.builder().span(span).opikIds(opikIds).projectName(projectName).build();
+        return ParsedOtelSpan.builder().span(span).opikIds(opikIds).projectName(projectName)
+                .explicitMetadataKeys(Set.of()).build();
     }
 
     private Span span(Span parent) {

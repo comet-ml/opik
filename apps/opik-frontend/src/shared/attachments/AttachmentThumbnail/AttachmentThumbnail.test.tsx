@@ -41,3 +41,18 @@ describe("PDF thumbnails for dataset values", () => {
     expect(screen.getByRole("link")).toHaveAttribute("href", url);
   });
 });
+
+describe("CSV thumbnails", () => {
+  it.each([
+    [`${window.location.origin}/files/data.csv`, 1],
+    ["https://external.example/data.csv", 0],
+  ])("opens the preview only for allowed domains: %s", (url, calls) => {
+    const csv = { type: ATTACHMENT_TYPE.CSV, name: "data.csv", url };
+    const onExpand = vi.fn();
+    render(<AttachmentThumbnail previewData={csv} onExpand={onExpand} />, {
+      wrapper: TooltipProvider,
+    });
+    fireEvent.click(screen.getByText("data.csv"));
+    expect(onExpand).toHaveBeenCalledTimes(calls);
+  });
+});

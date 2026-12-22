@@ -1049,4 +1049,78 @@ class CustomModelPriceValidatorTest {
                 problem(2, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
                 problem(2, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'ollama:local'"))));
     }
+
+    private static ModelPriceChange change(CustomModelPrice before, CustomModelPrice after) {
+        return ModelPriceChange.builder()
+                .before(ModelPriceRow.builder()
+                        .id(UUID.randomUUID())
+                        .price(before)
+                        .createdAt(Instant.EPOCH)
+                        .createdBy("admin")
+                        .lastUpdatedAt(Instant.EPOCH)
+                        .lastUpdatedBy("admin")
+                        .build())
+                .after(ModelPriceDraft.builder().price(after).build())
+                .build();
+    }
+
+    private static List<Problem> savedPriceWarnings(List<Map<String, Object>> sentRows,
+            List<ModelPriceChange> changes) {
+        Result validation = validate(sentRows);
+        assertThat(validation.errors()).isEmpty();
+        return CustomModelPriceValidator.savedPriceWarnings(
+                sentRows.stream().map(row -> (JsonNode) JsonUtils.valueToTree(row)).toList(), validation.rows(),
+                changes);
+    }
+
+    private static CustomRate rate(String fieldKey, String rate) {
+        return CustomRate.builder().fieldKey(fieldKey).rate(new BigDecimal(rate)).build();
+    }
+
+    @Test
+    void savedPriceWarningsFlagEachPriceMovedOverThreeTimesOrUnderAThirdOfItsSavedValue() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("0.12"), new BigDecimal("0.6")).toBuilder()
+                .cacheReadPerMillion(new BigDecimal("0.06"))
+                .cacheWritePerMillion(new BigDecimal("0.3"))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1.2",
+                "output_price", "0.19", "cache_read_price", "0.18", "cache_write_price", "0.1");
+        var other = row("model", customName(), "provider", "openai", "kind", "fixed", "input_price", "1");
+        var updated = validate(sent).rows().getFirst().price();
+
+        var warnings = savedPriceWarnings(List.of(other, sent), List.of(change(saved, updated)));
+
+        assertThat(warnings).containsExactly(
+                problem(1, "input_price", Code.FAR_FROM_SAVED,
+                        "Input price changed from 0.12 to 1.2 per 1M tokens, over 3 times the saved price"),
+                problem(1, "output_price", Code.FAR_FROM_SAVED,
+                        "Output price changed from 0.6 to 0.19 per 1M tokens, under a third of the saved price"));
+    }
+
+    @Test
+    void savedPriceWarningsSkipAPriceThatWasOrBecomesUnsetOrFree() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("2"), BigDecimal.ZERO);
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "output_price", "8",
+                "cache_read_price", "5");
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated)))).isEmpty();
+    }
+
+    @Test
+    void savedPriceWarningsNameACustomRateByItsPlaceInTheSentRow() {
+        String model = customName();
+        var saved = fixed(model, "openai", BigDecimal.ONE, null).toBuilder()
+                .customRates(List.of(rate("web_searches", "10"), rate("images", "0.04")))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1", "custom_rates",
+                List.of(row("field_key", "web_searches", "rate", "12"), row("field_key", "images", "rate", "0.4")));
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated))))
+                .containsExactly(problem(0, "custom_rates[1].rate", Code.FAR_FROM_SAVED,
+                        "The images rate changed from 0.04 to 0.4, over 3 times the saved rate"));
+    }
 }

@@ -1,4 +1,6 @@
+import itertools
 import logging
+import math
 from contextlib import contextmanager
 from typing import Any, Dict, List
 from unittest import mock
@@ -15,6 +17,7 @@ from opik.evaluation import (
     metrics,
     samplers,
     score_statistics,
+    scorers,
 )
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
@@ -2499,6 +2502,131 @@ def test_evaluate__2_trials_lead_to_2_experiment_items_per_dataset_item(
         assert_equal(EXPECTED_TRACE_DATASET_ITEM_2, trace)
 
 
+@pytest.mark.parametrize("trial_count", [1, 3])
+def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_trial(
+    fake_backend, trial_count
+):
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="stable-item", input={"message": "say hello"}, reference="hello"
+            ),
+            dataset_item.DatasetItem(
+                id="flaky-item", input={"message": "say bye"}, reference="bye"
+            ),
+        ]
+    )
+    flaky_answers = itertools.cycle(["bye", "not bye"])
+
+    def say_task(dataset_item: Dict[str, Any]):
+        if dataset_item["input"]["message"] == "say hello":
+            return {"output": "hello"}
+        return {"output": next(flaky_answers)}
+
+    mock_rest_client = mock.Mock()
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="the-experiment-name",
+        dataset_name="the-dataset-name",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+    mock_create_experiment = mock.Mock(return_value=real_experiment)
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        result = evaluation.evaluate(
+            dataset=mock_dataset,
+            task=say_task,
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            trial_count=trial_count,
+            experiment_scoring_functions=[
+                scorers.consistency.flakiness(metric_name="equals_metric")
+            ],
+        )
+
+    scores = {score.name: score for score in result.experiment_scores}
+    update_experiment = mock_rest_client.experiments.update_experiment
+
+    if trial_count == 1:
+        assert all(score.scoring_failed for score in scores.values())
+        update_experiment.assert_not_called()
+        return
+
+    rate = scores["equals_metric_flaky_item_rate"]
+    assert rate.value == 0.5
+    assert rate.metadata["items"] == 2
+    # The flaky item scores 1, 0, 1 across its trials; the stable one adds 0.
+    assert scores["equals_metric_trial_std"].value == pytest.approx(
+        (1 / math.sqrt(3)) / 2
+    )
+    logged = update_experiment.call_args.kwargs["experiment_scores"]
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_flaky_item_rate": 0.5,
+        "equals_metric_trial_std": pytest.approx((1 / math.sqrt(3)) / 2),
+    }
+
+
+def test_evaluate__versus_baseline_scorer__compares_with_the_earlier_run(
+    fake_backend,
+):
+    item_ids = [f"item-{number}" for number in range(6)]
+    mock_rest_client = mock.Mock()
+    mock_create_experiment = mock.Mock(
+        side_effect=lambda **_: experiment.Experiment(
+            id="experiment-id",
+            name="the-experiment-name",
+            dataset_name="the-dataset-name",
+            rest_client=mock_rest_client,
+            streamer=mock.Mock(),
+            experiments_client=mock.Mock(),
+        )
+    )
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    def run(answer, experiment_scoring_functions=None):
+        with patch_evaluation_dependencies(
+            mock_create_experiment, mock_get_experiment_url_by_id
+        ):
+            return evaluation.evaluate(
+                dataset=create_mock_dataset(
+                    items=[
+                        dataset_item.DatasetItem(id=item_id, reference="yes")
+                        for item_id in item_ids
+                    ]
+                ),
+                task=lambda _: {"output": answer},
+                experiment_name="the-experiment-name",
+                scoring_metrics=[metrics.Equals()],
+                task_threads=1,
+                experiment_scoring_functions=experiment_scoring_functions,
+            )
+
+    baseline = run("no")
+    run(
+        "yes",
+        [
+            scorers.comparison.versus_baseline(
+                metric_name="equals_metric", baseline=baseline.test_results
+            )
+        ],
+    )
+
+    logged = mock_rest_client.experiments.update_experiment.call_args.kwargs[
+        "experiment_scores"
+    ]
+    # All 6 items went from 0 to 1. Only 2 of the 64 sign patterns go that far.
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_vs_baseline": 1.0,
+        "equals_metric_vs_baseline_p_value": 2 / 64,
+    }
+
+
 def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(
     fake_backend,
 ):
@@ -3449,6 +3577,25 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
         batch_size=helpers_module.EVALUATION_STREAM_DATASET_BATCH_SIZE,
         filter_string=None,
     )
+
+
+def test_evaluate__empty_dataset_item_ids__selects_no_items(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version,
+            task=lambda _: {"output": "unused"},
+            dataset_item_ids=[],
+        )
+
+    assert list(evaluate_task.call_args.kwargs["items_iter"]) == []
+    assert evaluate_task.call_args.kwargs["total_items"] == 0
+    stream.assert_not_called()
 
 
 def test_evaluate__falls_back_to_non_streaming_with_dataset_sampler(fake_backend):

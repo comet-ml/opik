@@ -1,5 +1,6 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.infrastructure.llm.customllm.CustomLlmModelNameChecker;
 import com.google.common.base.Suppliers;
 import lombok.Builder;
 import lombok.NonNull;
@@ -120,11 +121,31 @@ class ModelPriceResolver {
         }
         Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
         Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
+        Supplier<Map<String, NameForm>> plainSpellings = lazyCustomProviderPlainSpellings(modelName, spellings);
         return lookupOrders.stream()
-                .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, gatewaySpellings, true))
+                .map(lookupOrder -> findCustom(layers, lookupOrder, spellings, gatewaySpellings, plainSpellings,
+                        true))
                 .flatMap(Optional::stream)
                 .map(CustomMatch::row)
                 .distinct()
+                .toList();
+    }
+
+    /**
+     * The providers, sorted, under which the organization has a row a span named {@code modelName} would match: the
+     * rows a span with no provider misses, as it only reaches {@link CustomModelPrice#ANY_PROVIDER} rows.
+     */
+    List<String> rowProvidersOf(@NonNull String modelName, @NonNull PriceLayers layers) {
+        if (!layers.hasRows()) {
+            return List.of();
+        }
+        Map<String, NameForm> spellings = spellings(ModelPriceTable.parseModelName(modelName));
+        Map<String, NameForm> plainSpellings = customProviderPlainSpellings(modelName, spellings);
+        return layers.rowProviders().stream()
+                .filter(provider -> findCustomUnder(layers, provider, spellings, true, row -> true)
+                        .or(() -> findCustomUnder(layers, provider, plainSpellings, true, row -> true))
+                        .isPresent())
+                .sorted()
                 .toList();
     }
 
@@ -159,7 +180,9 @@ class ModelPriceResolver {
         }
         Map<String, NameForm> spellings = spellings(name);
         Supplier<Map<String, NameForm>> gatewaySpellings = lazyGatewaySpellings(modelName, spellings);
-        Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, gatewaySpellings, followAliases);
+        Supplier<Map<String, NameForm>> plainSpellings = lazyCustomProviderPlainSpellings(modelName, spellings);
+        Optional<CustomMatch> custom = findCustom(layers, lookupOrder, spellings, gatewaySpellings, plainSpellings,
+                followAliases);
         if (custom.isPresent() && custom.get().row().kind() == CustomModelPrice.Kind.ALIAS) {
             CustomMatch alias = custom.get();
             Optional<PriceMatch> target = resolveAliasTarget(alias.row(), resolvedProvider, layers);
@@ -272,7 +295,8 @@ class ModelPriceResolver {
     }
 
     private Optional<CustomMatch> findCustom(PriceLayers layers, List<String> lookupOrder,
-            Map<String, NameForm> spellings, Supplier<Map<String, NameForm>> gatewaySpellings, boolean followAliases) {
+            Map<String, NameForm> spellings, Supplier<Map<String, NameForm>> gatewaySpellings,
+            Supplier<Map<String, NameForm>> plainSpellings, boolean followAliases) {
         if (!layers.hasRows()) {
             return Optional.empty();
         }
@@ -286,7 +310,12 @@ class ModelPriceResolver {
                 return match;
             }
         }
-        return findCustomUnder(layers, CustomModelPrice.ANY_PROVIDER, spellings, followAliases, row -> true);
+        return findCustomUnder(layers, CustomModelPrice.ANY_PROVIDER, spellings, followAliases, row -> true)
+                .or(() -> Stream.concat(lookupOrder.stream(), Stream.of(CustomModelPrice.ANY_PROVIDER))
+                        .map(provider -> findCustomUnder(layers, provider, plainSpellings.get(), followAliases,
+                                row -> true))
+                        .flatMap(Optional::stream)
+                        .findFirst());
     }
 
     private Optional<CustomMatch> findCustomUnder(PriceLayers layers, String provider,
@@ -341,6 +370,27 @@ class ModelPriceResolver {
         Map<String, NameForm> gatewaySpellings = new LinkedHashMap<>(spellings(modelName));
         gatewaySpellings.keySet().removeAll(spellings.keySet());
         return gatewaySpellings;
+    }
+
+    private Supplier<Map<String, NameForm>> lazyCustomProviderPlainSpellings(String modelName,
+            Map<String, NameForm> spellings) {
+        return Suppliers.memoize(() -> customProviderPlainSpellings(modelName, spellings));
+    }
+
+    // The playground and experiments log a custom provider's model by the id Opik routes it with,
+    // custom-llm/<provider name>/<model>, while the online evaluation judge logs the <model> the provider answers with.
+    // So the id is also looked up by the key that <model> has, after every other lookup, so a row named as the span
+    // wins. Without a provider name (custom-llm/<model>) one more segment is dropped, which is how a row named <model>
+    // is keyed anyway.
+    private Map<String, NameForm> customProviderPlainSpellings(String modelName, Map<String, NameForm> spellings) {
+        if (!CustomLlmModelNameChecker.isCustomLlmModel(modelName)) {
+            return Map.of();
+        }
+        String afterPrefix = modelName.substring(CustomLlmModelNameChecker.CUSTOM_LLM_MODEL_PREFIX.length());
+        String plainKey = ModelPriceTable.parseModelName(ModelPriceTable.parseModelName(afterPrefix));
+        Map<String, NameForm> plainSpellings = new LinkedHashMap<>(spellings(plainKey));
+        plainSpellings.keySet().removeAll(spellings.keySet());
+        return plainSpellings;
     }
 
     private boolean isNamedUnderItsProvider(CustomModelPrice row) {

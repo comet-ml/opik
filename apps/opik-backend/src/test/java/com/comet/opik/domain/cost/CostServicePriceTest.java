@@ -125,6 +125,33 @@ class CostServicePriceTest {
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
     }
 
+    private record PricingInput(String modelName, String provider, Map<String, Integer> usage, JsonNode metadata) {
+    }
+
+    @Test
+    void aBatchPricerPricesEverySpanAsPricingItAloneDoes() {
+        var layers = layers(fixed("gpt-5-mini", "openai", "1.00", "10.00"));
+        var inputs = List.of(
+                new PricingInput("gpt-5-mini", "openai", usage(1000, 0, 500), null),
+                new PricingInput("gpt-4o", "openai", usage(2000, 100, 300), null),
+                new PricingInput("gpt-5-mini", "openai", usage(3000, 0, 700), null),
+                new PricingInput("openai/gpt-4o", null, usage(500, 0, 50), null),
+                new PricingInput("gpt-4o", "openai", usage(10, 0, 10), null),
+                new PricingInput("", null, null, HALF_A_DOLLAR_METADATA),
+                new PricingInput("gpt-5-mini", "openai", usage(1000, 0, 500), null));
+        var expected = inputs.stream()
+                .map(input -> CostService.price(input.modelName(), input.provider(), input.usage(), input.metadata(),
+                        layers, PriceLookupCaller.SPAN))
+                .toList();
+
+        var pricer = CostService.batchPricer(layers, PriceLookupCaller.SPAN);
+        var actual = inputs.stream()
+                .map(input -> pricer.price(input.modelName(), input.provider(), input.usage(), input.metadata()))
+                .toList();
+
+        assertThat(actual).isEqualTo(expected);
+    }
+
     @Test
     void priceWithoutAMatchingRowUsesTheBuiltInList() {
         var priced = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null,

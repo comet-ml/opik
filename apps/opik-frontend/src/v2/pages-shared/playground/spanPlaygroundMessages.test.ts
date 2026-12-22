@@ -214,8 +214,89 @@ describe("getPlaygroundMessagesFromInput", () => {
       ]);
     });
 
+    it("reads a Bedrock Converse system prompt and text blocks once", () => {
+      const input = {
+        system: [{ text: "You are a pirate." }],
+        messages: [
+          { role: "user", content: [{ text: "Hi" }] },
+          { role: "assistant", content: [{ text: "Ahoy!" }] },
+        ],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        { role: "system", content: "You are a pirate." },
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "Ahoy!" },
+      ]);
+    });
+
+    it("leaves Anthropic thinking out of the assistant message", () => {
+      const input = {
+        system: "Be brief.",
+        messages: [
+          { role: "user", content: "Hi" },
+          {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "A greeting.", signature: "sig" },
+              { type: "text", text: "Hello!" },
+            ],
+          },
+        ],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        { role: "system", content: "Be brief." },
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "Hello!" },
+      ]);
+    });
+
     it("ignores a system prompt when there are no messages", () => {
       expect(getPlaygroundMessagesFromInput({ system: "Hi" })).toEqual([]);
+    });
+  });
+
+  describe("GenAI system instructions", () => {
+    it("loads the system instructions as the one system message", () => {
+      const input = {
+        messages: [
+          {
+            role: "user",
+            parts: [{ type: "text", content: "Summarise the ticket" }],
+          },
+        ],
+        input: "Summarise the ticket",
+        text_without_html: "Summarise the ticket",
+        stream: false,
+        "gen_ai.system_instructions": [
+          { type: "text", content: "You are a support assistant." },
+          { type: "text", content: "Answer in one paragraph." },
+        ],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        {
+          role: "system",
+          content: "You are a support assistant.\n\nAnswer in one paragraph.",
+        },
+        { role: "user", content: "Summarise the ticket" },
+      ]);
+    });
+    it("keeps a system message from messages after the system instructions", () => {
+      const input = {
+        messages: [
+          { role: "system", content: "Sys A" },
+          { role: "user", content: "hi" },
+        ],
+        "gen_ai.system_instructions": [{ type: "text", content: "Sys B" }],
+      };
+
+      expect(getPlaygroundMessagesFromInput(input)).toEqual([
+        { role: "system", content: "Sys B" },
+        { role: "system", content: "Sys A" },
+        { role: "user", content: "hi" },
+      ]);
     });
   });
 

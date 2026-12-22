@@ -14,6 +14,8 @@ import org.apache.commons.lang3.StringUtils;
 import javax.annotation.Nullable;
 
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -61,25 +63,55 @@ class PriceLookupMetrics {
 
     Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
             @NonNull PriceLayers layers, @NonNull PriceLookupCaller caller) {
+        return resolveForProvider(modelName, resolvedProvider, layers, caller, new HashMap<>());
+    }
+
+    /**
+     * Like {@link #resolveForProvider(String, Optional, PriceLayers, PriceLookupCaller)}, answering from
+     * {@code matches} when it already holds the model and provider. Every lookup is counted, a cached one included, so
+     * the counter keeps counting spans; only a lookup that runs the resolver is timed, so the duration keeps measuring
+     * the resolver.
+     */
+    Optional<PriceMatch> resolveForProvider(@Nullable String modelName, @NonNull Optional<String> resolvedProvider,
+            @NonNull PriceLayers layers, @NonNull PriceLookupCaller caller,
+            @NonNull Map<List<Object>, Optional<PriceMatch>> matches) {
         // Most spans name no model: counting them as lookups would bury the real misses under source none.
         if (StringUtils.isBlank(modelName)) {
             return Optional.empty();
         }
-        long start = System.nanoTime();
-        Optional<PriceMatch> match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
-        double seconds = (System.nanoTime() - start) / 1e9;
         CallerAttributes attributes = callerAttributes.get(caller);
-        if (match.isEmpty()) {
-            duration.record(seconds, attributes.noPriceSource());
-            lookups.add(1, attributes.noPrice());
-        } else if (match.get().customRow() != null) {
-            duration.record(seconds, attributes.organizationSource());
-            lookups.add(1, attributes.organizationMatches().get(match.get().nameForm()));
-        } else {
-            duration.record(seconds, attributes.builtInSource());
-            lookups.add(1, attributes.builtInMatches().get(match.get().nameForm()));
+        List<Object> key = List.of(modelName, resolvedProvider);
+        Optional<PriceMatch> match = matches.get(key);
+        if (match == null) {
+            long start = System.nanoTime();
+            match = ModelPriceResolver.resolveForProvider(modelName, resolvedProvider, layers);
+            duration.record((System.nanoTime() - start) / 1e9, attributesOf(match, attributes).source());
+            matches.put(key, match);
         }
+        lookups.add(1, attributesOf(match, attributes).lookup());
         return match;
+    }
+
+    /** The source a match came from, decided once: the duration's attributes and the counter's, with the name form. */
+    private MatchAttributes attributesOf(Optional<PriceMatch> match, CallerAttributes attributes) {
+        if (match.isEmpty()) {
+            return MatchAttributes.builder().source(attributes.noPriceSource()).lookup(attributes.noPrice()).build();
+        }
+        var nameForm = match.get().nameForm();
+        return match.get().customRow() != null
+                ? MatchAttributes.builder()
+                        .source(attributes.organizationSource())
+                        .lookup(attributes.organizationMatches().get(nameForm))
+                        .build()
+                : MatchAttributes.builder()
+                        .source(attributes.builtInSource())
+                        .lookup(attributes.builtInMatches().get(nameForm))
+                        .build();
+    }
+
+    /** A match's attributes: {@code source} for the duration histogram, {@code lookup} for the counter. */
+    @Builder(toBuilder = true)
+    private record MatchAttributes(@NonNull Attributes source, @NonNull Attributes lookup) {
     }
 
     static void publishGauges(@NonNull Meter meter, @NonNull BooleanSupplier modelPricesEnabled) {
@@ -94,7 +126,7 @@ class PriceLookupMetrics {
                 .buildWithCallback(measurement -> measurement.record(modelPricesEnabled.getAsBoolean() ? 1 : 0));
     }
 
-    // Built once per caller at start-up, so a lookup allocates nothing for its metrics.
+    // Built once per caller at start-up, so a lookup builds no attribute sets.
     @Builder
     private record CallerAttributes(
             @NonNull Attributes organizationSource,

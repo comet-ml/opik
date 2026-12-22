@@ -118,6 +118,22 @@ def test_split_list_into_batches__batch_after_an_oversized_item__still_pays_for_
         assert len(serialized) <= 20
 
 
+@pytest.mark.parametrize("empty_item", [[], {}])
+def test_split_list_into_batches__empty_containers__serialized_batch_stays_under_limit(
+    empty_item,
+):
+    six_bytes_mb = 6 / fake_message_factory.ONE_MEGABYTE
+
+    batches = sequence_splitter.split_into_batches(
+        [empty_item, empty_item], max_payload_size_MB=six_bytes_mb
+    )
+
+    assert batches == [[empty_item], [empty_item]]
+    for batch in batches:
+        serialized = json.dumps(batch, separators=(",", ":")).encode("utf-8")
+        assert len(serialized) <= 6
+
+
 def test_split_list_into_batches__empty_list():
     items = []
     batches = sequence_splitter.split_into_batches(

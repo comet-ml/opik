@@ -216,9 +216,7 @@ class AuthenticationResourceTest {
         @Test
         void useMisroutedReactService__thenReturnServerError() {
             // The 404 -> 403 mapping is narrowed to EM's error envelope on purpose. A misconfigured
-            // reactService URL must not be reported as an entitlement decision: 403 counts as "not
-            // authenticated", which would let the PUBLIC_ENDPOINTS reads continue with Visibility.PUBLIC.
-            // The message is Dropwizard's generated one and carries an incident id, so only the status is
+            // reactService URL must not be reported as an entitlement decision. The message is Dropwizard's generated one and carries an incident id, so only the status is
             // asserted here.
             String workspaceName = UUID.randomUUID().toString();
             mockTargetWorkspace(okApikey, workspaceName, WORKSPACE_ID);

@@ -336,3 +336,48 @@ def test_a_metric_whose_every_score_is_nan_has_no_average_in_any_view(
     level, message = logger.log.call_args[0]
     assert level == logging.WARNING
     assert message == score_statistics.FAILED_SCORES_MESSAGE
+
+
+def test_calculate_aggregated_statistics__incomplete_failed_count__flags_statistics_and_warns_once(
+    logger: mock.Mock,
+):
+    results = [_result("item-0", 1, [_score("m", 0.75)])]
+
+    for _ in range(2):
+        statistics_by_name = score_statistics.calculate_aggregated_statistics(
+            results, failed_count_incomplete=True
+        )
+
+    stats = statistics_by_name["m"]
+    assert stats.mean == pytest.approx(0.75)
+    assert stats.failed_count == 0
+    assert stats.failed_count_incomplete is True
+    assert logger.log.call_args.args == (
+        logging.WARNING,
+        score_statistics.INCOMPLETE_FAILED_COUNTS_MESSAGE,
+    )
+
+
+def test_display_evaluation_scores_statistics__incomplete_failed_count__renders_incomplete_marker(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    eval_result = evaluation_result.EvaluationResult(
+        experiment_id="exp1",
+        dataset_id="dataset1",
+        experiment_name="experiment",
+        test_results=[_result("item-0", 1, [_score("hallucination", 0.75)])],
+        experiment_url="http://test.comet.com",
+        trial_count=2,
+        failed_count_incomplete=True,
+    )
+    output = io.StringIO()
+    console = report.console.Console(file=output, width=200)
+    monkeypatch.setattr(report.console, "Console", lambda: console)
+
+    report.display_evaluation_scores_statistics("dataset", eval_result)
+
+    rendered = output.getvalue()
+    row = next(line for line in rendered.splitlines() if "hallucination" in line)
+    cells = [cell.strip() for cell in re.split(r"[│┃]", row) if cell.strip()]
+    assert cells[0] == "hallucination"
+    assert cells[-1] == "0 (incomplete)"

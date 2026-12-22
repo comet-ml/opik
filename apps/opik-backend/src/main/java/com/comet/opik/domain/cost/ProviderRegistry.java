@@ -35,7 +35,11 @@ public class ProviderRegistry {
             "moonshotai", "moonshot",
             "z-ai", "zai",
             // The name in Together's API host, api.together.xyz.
-            "together", "together_ai");
+            "together", "together_ai",
+            // OTel GenAI semconv names OTel ingestion stores on spans as the provider they name, so organization rows
+            // saved under them before the rename keep pricing those spans.
+            "moonshot_ai", "moonshot",
+            "ibm.watsonx.ai", "watsonx");
 
     // Providers LiteLLM splits one vendor's models between: most Bedrock models are only under its Converse provider,
     // the newer Vertex Gemini models only under vertex_ai, and Cohere's chat models only under cohere_chat.

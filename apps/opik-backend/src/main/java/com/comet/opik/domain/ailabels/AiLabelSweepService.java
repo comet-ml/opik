@@ -51,6 +51,7 @@ public class AiLabelSweepService {
             ClickHouseErrorCodes.MEMORY_LIMIT_EXCEEDED, "MEMORY_LIMIT_EXCEEDED");
 
     private final AiLabelSweepDAO sweepDAO;
+    private final AiLabelWorkspaceService workspaceService;
     private final TransactionTemplate template;
     private final AiLabelsConfig config;
 
@@ -67,16 +68,19 @@ public class AiLabelSweepService {
     }
 
     @Inject
-    public AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
-            @NonNull @Config("aiLabels") AiLabelsConfig config) {
-        this(sweepDAO, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"), Clock.systemUTC());
+    public AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull AiLabelWorkspaceService workspaceService,
+            @NonNull TransactionTemplate template, @NonNull @Config("aiLabels") AiLabelsConfig config) {
+        this(sweepDAO, workspaceService, template, config, GlobalOpenTelemetry.get().getMeter("opik.ai_labels"),
+                Clock.systemUTC());
     }
 
     // No Meter binding exists to override in tests.
     @VisibleForTesting
-    AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull TransactionTemplate template,
-            @NonNull AiLabelsConfig config, @NonNull Meter meter, @NonNull Clock clock) {
+    AiLabelSweepService(@NonNull AiLabelSweepDAO sweepDAO, @NonNull AiLabelWorkspaceService workspaceService,
+            @NonNull TransactionTemplate template, @NonNull AiLabelsConfig config, @NonNull Meter meter,
+            @NonNull Clock clock) {
         this.sweepDAO = sweepDAO;
+        this.workspaceService = workspaceService;
         this.template = template;
         this.config = config;
         this.health = new FreshSnapshot<>(clock, () -> config.getHealthInterval().toJavaDuration());
@@ -123,12 +127,10 @@ public class AiLabelSweepService {
     /** The enabled workspaces split into N stable buckets by {@code murmur3_32(workspace_id) mod N}. */
     public List<List<String>> buckets() {
         int count = config.getSweep().getBuckets();
-        var workspaceIds = template.inTransaction(READ_ONLY,
-                handle -> handle.attach(AiLabelWorkspaceDAO.class).enabledWorkspaceIds());
         List<List<String>> buckets = IntStream.range(0, count)
                 .<List<String>>mapToObj(i -> new ArrayList<>())
                 .toList();
-        workspaceIds.forEach(workspaceId -> {
+        workspaceService.enabledWorkspaceIds().forEach(workspaceId -> {
             buckets.get(bucketOf(workspaceId, count)).add(workspaceId);
             enabledWorkspaceReads.add(1, Attributes.of(ErrorMetricsResolver.WORKSPACE_ID_KEY, workspaceId));
         });
