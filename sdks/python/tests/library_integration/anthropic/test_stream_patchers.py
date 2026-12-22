@@ -134,7 +134,15 @@ def restore_stream_patches():
 
     saved_methods = {}
     for cls in classes:
-        for name in ("__iter__", "__aiter__", "__enter__", "__aenter__"):
+        for name in (
+            "__iter__",
+            "__aiter__",
+            "__next__",
+            "__anext__",
+            "close",
+            "__enter__",
+            "__aenter__",
+        ):
             if hasattr(cls, name):
                 saved_methods[(cls, name)] = getattr(cls, name)
 
@@ -586,3 +594,177 @@ def test_sync_message_stream_early_exit_does_not_read_unread_sse_events(
     output = callback.call_args.kwargs["output"]
     assert output.id == "msg_1"
     assert output.content == []
+
+
+def _sse_body() -> bytes:
+    frames = []
+    for event in _raw_events():
+        data = json.dumps(event.model_dump(mode="json", warnings=False))
+        frames.append(f"event: {event.type}\ndata: {data}\n\n".encode())
+    return b"".join(frames)
+
+
+def _sse_response(request):
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=_sse_body()
+    )
+
+
+_CREATE_KWARGS = dict(
+    model="test-model",
+    max_tokens=16,
+    messages=[{"role": "user", "content": "hello"}],
+    stream=True,
+)
+
+
+def _sync_client() -> anthropic.Anthropic:
+    return anthropic.Anthropic(
+        api_key="test",
+        base_url="http://mock",
+        http_client=httpx.Client(transport=httpx.MockTransport(_sse_response)),
+    )
+
+
+def _async_client() -> anthropic.AsyncAnthropic:
+    return anthropic.AsyncAnthropic(
+        api_key="test",
+        base_url="http://mock",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_sse_response)),
+    )
+
+
+def test_sync_stream_read_with_next_runs_callback(restore_stream_patches):
+    client = _sync_client()
+    callback = mock.Mock()
+    stream = sp.patch_sync_stream(
+        client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=callback,
+    )
+
+    try:
+        events = []
+        while True:
+            try:
+                events.append(next(stream))
+            except StopIteration:
+                break
+    finally:
+        client.close()
+
+    assert len(events) == len(_raw_events())
+    callback.assert_called_once()
+    _assert_accumulated_message_matches(callback.call_args.kwargs["output"])
+
+
+@pytest.mark.asyncio
+async def test_async_stream_read_with_anext_runs_callback(restore_stream_patches):
+    client = _async_client()
+    callback = mock.Mock()
+    stream = sp.patch_async_stream(
+        await client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=callback,
+    )
+
+    try:
+        events = []
+        while True:
+            try:
+                events.append(await stream.__anext__())
+            except StopAsyncIteration:
+                break
+    finally:
+        await client.close()
+
+    assert len(events) == len(_raw_events())
+    callback.assert_called_once()
+    _assert_accumulated_message_matches(callback.call_args.kwargs["output"])
+
+
+def test_sync_stream_next_then_for_loop_shares_one_span(restore_stream_patches):
+    client = _sync_client()
+    callback = mock.Mock()
+    stream = sp.patch_sync_stream(
+        client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=callback,
+    )
+
+    try:
+        first = next(stream)
+        rest = list(stream)
+    finally:
+        client.close()
+
+    assert first.type == "message_start"
+    assert len(rest) == len(_raw_events()) - 1
+    callback.assert_called_once()
+    _assert_accumulated_message_matches(callback.call_args.kwargs["output"])
+
+
+def test_sync_stream_closed_after_next_runs_callback_once(restore_stream_patches):
+    client = _sync_client()
+    callback = mock.Mock()
+    stream = sp.patch_sync_stream(
+        client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=callback,
+    )
+
+    try:
+        assert next(stream).type == "message_start"
+        stream.close()
+        stream.close()
+    finally:
+        client.close()
+
+    callback.assert_called_once()
+    assert callback.call_args.kwargs["output"].id is not None
+
+
+@pytest.mark.asyncio
+async def test_async_stream_closed_after_anext_runs_callback_once(
+    restore_stream_patches,
+):
+    client = _async_client()
+    callback = mock.Mock()
+    stream = sp.patch_async_stream(
+        await client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=callback,
+    )
+
+    try:
+        assert (await stream.__anext__()).type == "message_start"
+        await stream.close()
+        await stream.close()
+    finally:
+        await client.close()
+
+    callback.assert_called_once()
+    assert callback.call_args.kwargs["output"].id is not None
+
+
+def test_untracked_stream_next_is_unchanged(restore_stream_patches):
+    client = _sync_client()
+    sp.patch_sync_stream(
+        client.messages.create(**_CREATE_KWARGS),
+        span_to_end=None,
+        trace_to_end=None,
+        finally_callback=mock.Mock(),
+    )
+
+    try:
+        untracked = client.messages.create(**_CREATE_KWARGS)
+        assert next(untracked).type == "message_start"
+        assert "opik_events" not in untracked.__dict__
+        untracked.close()
+    finally:
+        client.close()
