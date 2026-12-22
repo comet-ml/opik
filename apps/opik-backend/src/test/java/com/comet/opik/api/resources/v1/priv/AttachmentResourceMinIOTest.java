@@ -49,6 +49,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -337,17 +338,23 @@ class AttachmentResourceMinIOTest {
                 Arguments.of(limit, true));
     }
 
-    @Test
-    @DisplayName("Direct upload rejects a gzip-encoded body that inflates past the size limit")
-    void directUploadRejectsGzipBodyInflatingPastSizeLimit() throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Direct upload rejects a gzip-encoded or chunked body one byte over the size limit")
+    void directUploadRejectsBodyOverSizeLimit(boolean gzipEncoded) throws IOException {
         var trace = createTrace();
         var traceId = traceResourceClient.createTrace(trace, API_KEY, TEST_WORKSPACE);
         var projectId = projectService.findByNames(WORKSPACE_ID, List.of(trace.projectName())).getFirst().id();
-        var body = gzip(new byte[(int) maxRequestSizeBytes + 1]);
-        assertThat((long) body.length).isLessThan(maxRequestSizeBytes);
+        var attachmentInfo = attachmentInfo(trace.projectName(), traceId);
+        var data = new byte[(int) maxRequestSizeBytes + 1];
 
-        attachmentResourceClient.uploadAttachmentGzip(attachmentInfo(trace.projectName(), traceId), body, API_KEY,
-                TEST_WORKSPACE, 413);
+        if (gzipEncoded) {
+            var body = gzip(data);
+            assertThat((long) body.length).isLessThan(maxRequestSizeBytes);
+            attachmentResourceClient.uploadAttachmentGzip(attachmentInfo, body, API_KEY, TEST_WORKSPACE, 413);
+        } else {
+            attachmentResourceClient.uploadAttachmentChunked(attachmentInfo, data, API_KEY, TEST_WORKSPACE, 413);
+        }
 
         var page = attachmentResourceClient.attachmentList(projectId, EntityType.TRACE, traceId, baseURIEncoded,
                 API_KEY, TEST_WORKSPACE, 200);

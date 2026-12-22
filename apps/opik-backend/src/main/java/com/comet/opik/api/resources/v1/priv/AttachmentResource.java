@@ -146,11 +146,11 @@ public class AttachmentResource {
         return Response.noContent().build();
     }
 
-    // Reads one byte past the limit to tell a body of exactly the limit from a larger one.
+    // Reads past the limit to tell a body of exactly the limit from a larger one.
     private byte[] readBody(InputStream inputStream) throws IOException {
-        long maxSize = jacksonConfig.getMaxRequestSizeBytes();
-        byte[] data = inputStream.readNBytes((int) Math.min(maxSize + 1, Integer.MAX_VALUE));
-        if (data.length > maxSize) {
+        int maxSize = Math.toIntExact(jacksonConfig.getMaxRequestSizeBytes());
+        byte[] data = inputStream.readNBytes(maxSize);
+        if (inputStream.read() != -1) {
             throw new ClientErrorException(
                     "Request body exceeds the maximum allowed size of %d bytes".formatted(maxSize),
                     Response.Status.REQUEST_ENTITY_TOO_LARGE);

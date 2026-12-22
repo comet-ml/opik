@@ -17,6 +17,7 @@ import jakarta.ws.rs.core.Response;
 import org.apache.commons.io.IOUtils;
 import ru.vyarus.dropwizard.guice.test.ClientSupport;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -102,11 +103,23 @@ public class AttachmentResourceClient {
         }
     }
 
-    /**
-     * Sends a body already gzip-encoded with the JDK client: the shared Jersey client would encode it a second time.
-     */
+    // The shared Jersey client would gzip an already encoded body a second time.
     public void uploadAttachmentGzip(AttachmentInfo attachmentInfo, byte[] gzipBody,
             String apiKey, String workspaceName, int expectedStatus) {
+        uploadAttachment(attachmentInfo, HttpRequest.BodyPublishers.ofByteArray(gzipBody), "gzip", apiKey,
+                workspaceName, expectedStatus);
+    }
+
+    // A stream has no known length, so it goes out chunked, without Content-Length.
+    public void uploadAttachmentChunked(AttachmentInfo attachmentInfo, byte[] data,
+            String apiKey, String workspaceName, int expectedStatus) {
+        uploadAttachment(attachmentInfo,
+                HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(data)), "identity", apiKey,
+                workspaceName, expectedStatus);
+    }
+
+    private void uploadAttachment(AttachmentInfo attachmentInfo, HttpRequest.BodyPublisher body,
+            String contentEncoding, String apiKey, String workspaceName, int expectedStatus) {
         var uri = client.target(RESOURCE_PATH.formatted(baseURI))
                 .path("upload")
                 .queryParam("file_name", attachmentInfo.fileName())
@@ -119,8 +132,8 @@ public class AttachmentResourceClient {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_OCTET_STREAM)
-                .header(HttpHeaders.CONTENT_ENCODING, "gzip")
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(gzipBody))
+                .header(HttpHeaders.CONTENT_ENCODING, contentEncoding)
+                .PUT(body)
                 .build();
         try (var httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
             var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
