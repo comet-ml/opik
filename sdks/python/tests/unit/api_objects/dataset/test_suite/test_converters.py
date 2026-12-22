@@ -431,8 +431,7 @@ def test_from_jsonl_file__utf8_bom__first_item_parsed():
     """Files saved by Excel/Notepad/PowerShell start with a UTF-8 BOM."""
     with tempfile.NamedTemporaryFile(mode="wb", delete=False) as f:
         f.write(
-            b'\xef\xbb\xbf{"data": {"question": "Q1"}}\n'
-            b'{"data": {"question": "Q2"}}\n'
+            b'\xef\xbb\xbf{"data": {"question": "Q1"}}\n{"data": {"question": "Q2"}}\n'
         )
         path = f.name
 
