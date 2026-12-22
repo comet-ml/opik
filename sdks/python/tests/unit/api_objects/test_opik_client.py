@@ -361,6 +361,24 @@ def test_opik_client__log_traces_feedback_scores__no_valid_scores():
         mock_streamer.put.assert_not_called()
 
 
+def test_opik_client__log_traces_feedback_scores__non_finite_value__only_finite_scores_logged(
+    fake_backend,
+):
+    opik_client_ = opik_client.Opik(project_name="test-project")
+    trace = opik_client_.trace(name="trace-name")
+
+    opik_client_.log_traces_feedback_scores(
+        scores=[
+            {"id": trace.id, "name": "accuracy", "value": 0.5},
+            {"id": trace.id, "name": "correlation", "value": float("nan")},
+        ]
+    )
+    opik_client_.flush()
+
+    trace_tree = fake_backend.trace_trees[0]
+    assert [score.name for score in trace_tree.feedback_scores] == ["accuracy"]
+
+
 class TestOpikClientCreateDataset:
     """Tests for Opik.create_dataset() method."""
 
