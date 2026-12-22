@@ -28,11 +28,14 @@ export const recursiveShallowCopy = <T>(
     if (Array.isArray(value)) {
       return value.map((item) => recursiveShallowCopy(item, onPath)) as T;
     }
-    const copy: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      copy[key] = recursiveShallowCopy(item, onPath);
-    }
-    return copy as T;
+    // fromEntries defines each key as data, so an own "__proto__" key is kept
+    // rather than setting the copy's prototype
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        recursiveShallowCopy(item, onPath),
+      ]),
+    ) as T;
   } finally {
     onPath.delete(value);
   }

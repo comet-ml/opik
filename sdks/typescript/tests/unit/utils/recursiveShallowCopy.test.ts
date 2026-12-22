@@ -47,6 +47,16 @@ describe("recursiveShallowCopy", () => {
     expect(copy.self).toBe(value);
   });
 
+  it("keeps an own __proto__ key as data", () => {
+    const value = JSON.parse('{"__proto__": {"role": "admin"}, "name": "x"}');
+
+    const copy = recursiveShallowCopy(value);
+
+    expect(Object.keys(copy)).toEqual(["__proto__", "name"]);
+    expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+    expect(JSON.stringify(copy)).toBe(JSON.stringify(value));
+  });
+
   it("copies a value that appears twice without being cyclic", () => {
     const shared = { id: 1 };
     const copy = recursiveShallowCopy({ first: shared, second: shared });
