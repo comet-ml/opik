@@ -48,8 +48,10 @@ FROM docker:29.10.1@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a
 
 # tini (PID 1 reaper) + python3 are the runtime-only OS deps. The buildx and compose CLI plugins are never
 # run here (the executor uses the Docker SDK; the entrypoint only needs docker info/load) and only carry CVEs.
-# hadolint ignore=DL3017,DL3018
-RUN apk upgrade --no-cache && apk add --no-cache tini python3 && \
+# hadolint ignore=DL3018
+RUN apk add --no-cache tini python3 \
+      busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35 \
+      openssl=3.5.10-r0 libssl3=3.5.10-r0 libcrypto3=3.5.10-r0 && \
     rm -rf /usr/local/libexec/docker/cli-plugins /usr/local/bin/docker-compose
 
 WORKDIR /opt/opik-python-backend
