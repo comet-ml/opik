@@ -75,9 +75,10 @@ def display_experiment_results(
     # Create test results rows
     score_rows: List[console.RenderableType] = []
     for name, avg_score in average_scores.items():
-        score_line = text.Text(f"{name}: {avg_score} (avg)", style="green bold")
+        # Each part keeps its own style, so " - N failed" stays plain red.
+        score_line = text.Text.assemble((f"{name}: {avg_score} (avg)", "green bold"))
         if failed_scores[name] > 0:
-            score_line += text.Text(f" - {failed_scores[name]} failed", style="red")
+            score_line.append(f" - {failed_scores[name]} failed", style="red")
         score_rows.append(score_line)
 
     # Add experiment scores if available
@@ -86,12 +87,13 @@ def display_experiment_results(
             if score.scoring_failed:
                 score_rows.append(text.Text(f"{score.name}: failed", style="red"))
                 # Failed experiment scores aren't logged to the experiment, so this
-                # summary is often the only place their reason can be seen.
-                if score.reason:
+                # summary is often the only place their reason can be seen. A custom
+                # scoring function may set a non-string reason, which must not make
+                # the summary raise.
+                reason = "" if score.reason is None else str(score.reason).strip()
+                if reason:
                     score_rows.append(
-                        padding.Padding(
-                            text.Text(score.reason, style="dim"), (0, 0, 0, 2)
-                        )
+                        padding.Padding(text.Text(reason, style="dim"), (0, 0, 0, 2))
                     )
             else:
                 score_rows.append(
