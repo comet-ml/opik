@@ -51,7 +51,6 @@ class _CachedPrompt:
 class PromptCache:
     def __init__(self, max_size: int = _MAX_CACHE_SIZE) -> None:
         self._lock = threading.Lock()
-        self._refresh_lock = threading.Lock()
         self._entries: collections.OrderedDict[_CacheKey, _CachedPrompt] = (
             collections.OrderedDict()
         )
@@ -107,8 +106,6 @@ class PromptCache:
             if entry.refresh_callback is None and refresh_callback is not None:
                 # Inherited through a fork, see _reset_after_fork.
                 entry.refresh_callback = refresh_callback
-                if time.monotonic() >= self._refresh_not_before:
-                    self._refresh_stale_entries()
                 self._ensure_refresh_thread_started()
             return entry.prompt
 
@@ -152,27 +149,25 @@ class PromptCache:
             self._stop_event.wait(interval)
 
     def _refresh_stale_entries(self) -> None:
-        # One refresh at a time, or an older response could overwrite a newer one.
-        with self._refresh_lock:
-            with self._lock:
-                entries = list(self._entries.values())
-            for entry in entries:
-                if self._stop_event.is_set():
-                    break
-                if not entry.is_stale() or entry.refresh_callback is None:
-                    continue
-                try:
-                    new_prompt = entry.refresh_callback()
-                    if new_prompt is not None:
-                        with self._lock:
-                            entry.prompt = new_prompt
-                            entry.last_fetch = time.monotonic()
-                except Exception:
-                    logger.debug(
-                        "Background prompt cache refresh failed for prompt %r",
-                        entry.prompt.name,
-                        exc_info=True,
-                    )
+        with self._lock:
+            entries = list(self._entries.values())
+        for entry in entries:
+            if self._stop_event.is_set():
+                break
+            if not entry.is_stale() or entry.refresh_callback is None:
+                continue
+            try:
+                new_prompt = entry.refresh_callback()
+                if new_prompt is not None:
+                    with self._lock:
+                        entry.prompt = new_prompt
+                        entry.last_fetch = time.monotonic()
+            except Exception:
+                logger.debug(
+                    "Background prompt cache refresh failed for prompt %r",
+                    entry.prompt.name,
+                    exc_info=True,
+                )
 
     def _stop_refresh_thread(self) -> None:
         with self._lock:
@@ -197,19 +192,17 @@ class PromptCache:
 
         Threads do not survive ``fork()``, so nothing refreshes these prompts in the
         child. Their callbacks belong to the parent and are dropped: the first time the
-        child reads a prompt, ``get_or_fetch`` gives it a new one, refreshes it if it is
-        stale and starts the thread.
+        child reads a prompt, ``get_or_fetch`` gives it a new one and starts the thread.
+        It returns the inherited copy at once, even a stale one, like in the parent.
 
         A client created before the fork still shares its open connections with the
         parent. The cache cannot tell which client a child uses, so no child refreshes
-        anything until these connections have expired, even with a client of its own:
-        until then, ``get_or_fetch`` returns the inherited copy, stale or not.
+        anything until these connections have expired, even with a client of its own.
 
-        The locks and the event are replaced because a parent thread may have held them
+        The lock and the event are replaced because a parent thread may have held them
         at fork time.
         """
         self._lock = threading.Lock()
-        self._refresh_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread = None
         self._refresh_not_before = (

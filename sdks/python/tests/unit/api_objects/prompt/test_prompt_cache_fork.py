@@ -57,16 +57,20 @@ FORK_SCRIPT = textwrap.dedent(
 
     def child(connection):
         client = opik.Opik()
-        for expected in ("v1", "v2", "v3"):
-            connection.recv()
+
+        def read_until(name, expected):
             deadline = time.monotonic() + 15
-            template = client.get_prompt("greeting").prompt
+            template = client.get_prompt(name).prompt
             while template != expected and time.monotonic() < deadline:
                 time.sleep(0.05)
-                template = client.get_prompt("greeting").prompt
-            connection.send(template)
-        # Never read since the fork: the first read must not return the old version.
-        connection.send(client.get_prompt("farewell").prompt)
+                template = client.get_prompt(name).prompt
+            return template
+
+        for expected in ("v1", "v2", "v3"):
+            connection.recv()
+            connection.send(read_until("greeting", expected))
+        # First read since the fork, when the refresh thread is already running.
+        connection.send(read_until("farewell", "v3"))
         connection.close()
 
     client = opik.Opik()

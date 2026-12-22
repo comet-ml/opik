@@ -7,7 +7,7 @@ from unittest import mock
 
 import pytest
 
-from opik import config as opik_config
+from opik import config as opik_config, httpx_client
 from opik.api_objects.prompt import prompt_cache
 from opik.api_objects.prompt.prompt_cache import (
     PromptCache,
@@ -171,41 +171,33 @@ class TestBackgroundRefresh:
 
             assert cache._thread.is_alive()
 
-    def test_refresh__two_readers_at_once__older_response_does_not_win(self, cache):
-        slow_key = ("slow", None, None, "text")
-        other_key = ("other", None, None, "text")
-        # No callback, like the prompts a forked child inherits: the first read that
-        # brings one refreshes the stale prompts in the thread of the reader.
-        for key in (slow_key, other_key):
-            cache.get_or_fetch(key, _make_mock_prompt, ttl_seconds=0)
+    def test_get_or_fetch__inherited_prompt_and_backend_hangs__returns_cached_copy(
+        self, cache
+    ):
+        key = ("p", None, None, "text")
+        inherited, newer = _make_mock_prompt(), _make_mock_prompt()
+        cache.get_or_fetch(key, lambda: inherited, ttl_seconds=0)
+        cache._stop_refresh_thread()
+        with mock.patch.object(httpx_client, "KEEPALIVE_EXPIRY_SECONDS", 0):
+            cache._reset_after_fork()
+        backend_answers = threading.Event()
+        refreshed = threading.Event()
 
-        older, newer = _make_mock_prompt(), _make_mock_prompt()
-        older_requested = threading.Event()
-        older_released = threading.Event()
+        def hanging_refresh():
+            backend_answers.wait(timeout=5)
+            refreshed.set()
+            return newer
 
-        def refresh_slow():
-            if older_requested.is_set():
-                return newer
-            older_requested.set()
-            older_released.wait(timeout=5)
-            return older
+        result = cache.get_or_fetch(key, mock.Mock(), 0, hanging_refresh)
 
-        slow_reader = threading.Thread(
-            target=cache.get_or_fetch, args=(slow_key, mock.Mock(), 0, refresh_slow)
-        )
-        other_reader = threading.Thread(
-            target=cache.get_or_fetch,
-            args=(other_key, mock.Mock(), 0, _make_mock_prompt),
-        )
-        slow_reader.start()
-        assert older_requested.wait(timeout=5)
-        other_reader.start()
-        other_reader.join(timeout=0.5)  # time to refresh both prompts if it can
-        older_released.set()
-        slow_reader.join(timeout=5)
-        other_reader.join(timeout=5)
+        assert result is inherited
+        assert not refreshed.is_set()
 
-        assert cache.get(slow_key) is newer
+        backend_answers.set()
+        deadline = time.monotonic() + 5
+        while cache.get(key) is not newer and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cache.get(key) is newer
 
 
 class TestGetOrFetch:
