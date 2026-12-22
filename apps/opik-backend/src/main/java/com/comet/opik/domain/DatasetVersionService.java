@@ -29,6 +29,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.util.retry.Retry;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import ru.vyarus.guicey.jdbi3.tx.TransactionTemplate;
 
@@ -403,6 +404,7 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
 
         String versionHash = CommitUtils.getCommit(newVersionId);
 
+        // Wait for the new ClickHouse rows before opening the metadata transaction.
         DatasetVersionDiffStats diffStats;
         if (baseVersionId == null) {
             diffStats = new DatasetVersionDiffStats(itemsTotal, 0, 0, 0);
@@ -627,7 +629,23 @@ class DatasetVersionServiceImpl implements DatasetVersionService {
 
     static DatasetVersionDiffStats calculateDeltaDiff(List<DatasetItemIdAndHash> fromItems,
             Mono<List<DatasetItemIdAndHash>> read, int expected, DatasetVersioningConfig.ZeroRowsRetry retry) {
-        return calculateDiffStatistics(fromItems, read.block());
+        var toItems = read.map(items -> {
+            if (items.size() < expected) {
+                throw new IncompleteVersionException(expected, items.size());
+            }
+            return items;
+        }).retryWhen(Retry.backoff(retry.maxAttempts(), retry.minBackoff().toJavaDuration())
+                .maxBackoff(retry.maxBackoff().toJavaDuration())
+                .filter(IncompleteVersionException.class::isInstance)
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
+                .block();
+        return calculateDiffStatistics(fromItems, toItems);
+    }
+
+    private static final class IncompleteVersionException extends IllegalStateException {
+        IncompleteVersionException(int expected, int actual) {
+            super("Expected %d dataset items but only %d were visible".formatted(expected, actual));
+        }
     }
 
     private Mono<List<DatasetItemIdAndHash>> getItems(UUID datasetId, UUID versionId, String userName,
