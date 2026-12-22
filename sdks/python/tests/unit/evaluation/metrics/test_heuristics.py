@@ -580,9 +580,8 @@ def test_corpus_bleu__empty_sequences__raise_metric_error(
 def test_sentence_bleu__weight_only_on_orders_longer_than_candidate__matches_nltk(
     candidate, reference
 ):
-    # A 3-word candidate has no 4-grams. Truncating [0, 0, 0, 1] to its length
-    # left all-zero weights, so the score was the brevity penalty alone (1.0
-    # for the first pair).
+    # A 3-word candidate has no 4-grams, so the 4-gram-only weight must still
+    # go through NLTK smoothing rather than reduce to the brevity penalty.
     nltk_bleu_score = pytest.importorskip("nltk").translate.bleu_score
     weights = [0.0, 0.0, 0.0, 1.0]
     metric = SentenceBLEU(weights=weights, track=False)
