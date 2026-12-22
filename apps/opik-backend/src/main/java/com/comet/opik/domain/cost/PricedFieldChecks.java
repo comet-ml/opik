@@ -65,7 +65,7 @@ class PricedFieldChecks {
     record ParsedRates(@NonNull List<CustomRate> rates, boolean omitted) {
     }
 
-    ParsedRates parseRates(int index, JsonNode row, boolean customRatesEnabled, List<Problem> errors) {
+    ParsedRates parseRates(int index, JsonNode row, List<Problem> errors) {
         JsonNode value = row.get(CUSTOM_RATES);
         if (value == null || value.isNull()) {
             return ParsedRates.builder().rates(List.of()).omitted(true).build();
@@ -73,14 +73,6 @@ class PricedFieldChecks {
         if (!value.isArray()) {
             errors.add(problem(index, CUSTOM_RATES, Code.NOT_A_LIST, "custom_rates must be a list"));
             return ParsedRates.builder().rates(List.of()).omitted(false).build();
-        }
-        if (!customRatesEnabled) {
-            if (!value.isEmpty()) {
-                errors.add(problem(index, CUSTOM_RATES, Code.CUSTOM_RATES_DISABLED,
-                        "Custom rates are off for this organization, so a row can't set them"));
-            }
-            // An empty list keeps the saved rates too: while the toggle is off they are hidden, not cleared.
-            return ParsedRates.builder().rates(List.of()).omitted(true).build();
         }
         if (value.size() > MAX_RATES_PER_ROW) {
             errors.add(problem(index, CUSTOM_RATES, Code.TOO_MANY_RATES,
@@ -155,13 +147,7 @@ class PricedFieldChecks {
     }
 
     /** The fields to save, or empty when any has an error. */
-    List<ModelPriceField> parseFields(@NonNull List<JsonNode> nodes, boolean customRatesEnabled,
-            List<Problem> errors) {
-        if (!customRatesEnabled) {
-            errors.add(problem(null, FIELDS, Code.CUSTOM_RATES_DISABLED,
-                    "Custom rates are off for this organization, so fields can't be saved"));
-            return List.of();
-        }
+    List<ModelPriceField> parseFields(@NonNull List<JsonNode> nodes, List<Problem> errors) {
         if (nodes.size() > MAX_FIELDS) {
             errors.add(problem(null, FIELDS, Code.TOO_MANY_FIELDS,
                     "At most %d fields can be saved, got %d".formatted(MAX_FIELDS, nodes.size())));

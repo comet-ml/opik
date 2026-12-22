@@ -119,7 +119,7 @@ class CostServicePriceTest {
     @MethodSource("organizationPrices")
     void priceUsesTheOrganizationsRows(String description, String modelName, String provider,
             Map<String, Integer> usage, PriceLayers layers, String expectedCost) {
-        var priced = CostService.price(modelName, provider, usage, null, layers);
+        var priced = CostService.price(modelName, provider, usage, null, layers, PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
@@ -141,10 +141,10 @@ class CostServicePriceTest {
                 new PricingInput("gpt-5-mini", "openai", usage(1000, 0, 500), null));
         var expected = inputs.stream()
                 .map(input -> CostService.price(input.modelName(), input.provider(), input.usage(), input.metadata(),
-                        layers))
+                        layers, PriceLookupCaller.SPAN))
                 .toList();
 
-        var pricer = CostService.batchPricer(layers);
+        var pricer = CostService.batchPricer(layers, PriceLookupCaller.SPAN);
         var actual = inputs.stream()
                 .map(input -> pricer.price(input.modelName(), input.provider(), input.usage(), input.metadata()))
                 .toList();
@@ -155,7 +155,7 @@ class CostServicePriceTest {
     @Test
     void priceWithoutAMatchingRowUsesTheBuiltInList() {
         var priced = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null,
-                layers(fixed("gpt-4o", "openai", "1.00", "1.00")));
+                layers(fixed("gpt-4o", "openai", "1.00", "1.00")), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.00125");
         assertThat(priced.source()).isEqualTo(CostSource.BUILT_IN);
@@ -174,7 +174,7 @@ class CostServicePriceTest {
     void priceOfARowWithTwoSlashesSkipsSpansWithAnotherNameAfterTheirFirstSlash(String description,
             String spanModel, String modelName) {
         var priced = CostService.price(spanModel, "vllm", usage(1000, 0, 500), null,
-                layers(fixed("my-org/fine-tune/" + modelName, "vllm", "1.00", "2.00")));
+                layers(fixed("my-org/fine-tune/" + modelName, "vllm", "1.00", "2.00")), PriceLookupCaller.SPAN);
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
@@ -204,7 +204,7 @@ class CostServicePriceTest {
     @MethodSource("rowsNamedLikeAModelPricedPerUnit")
     void priceOfAModelPricedPerUnitIgnoresARowsTokenRates(String description, String modelName,
             Map<String, Integer> usage, PriceLayers layers, String expectedCost) {
-        var priced = CostService.price(modelName, "openai", usage, null, layers);
+        var priced = CostService.price(modelName, "openai", usage, null, layers, PriceLookupCaller.SPAN);
 
         assertPriced(priced, new PricedCost(new BigDecimal(expectedCost), CostSource.BUILT_IN));
     }
@@ -214,7 +214,7 @@ class CostServicePriceTest {
         String aliasName = customName();
 
         var priced = CostService.price(aliasName, "openai", Map.of("input_characters", 1000), null,
-                layers(alias(aliasName, "openai", "tts-1", "openai")));
+                layers(alias(aliasName, "openai", "tts-1", "openai")), PriceLookupCaller.SPAN);
 
         assertPriced(priced, new PricedCost(new BigDecimal("0.015"), CostSource.ORGANIZATION));
     }
@@ -224,11 +224,12 @@ class CostServicePriceTest {
     void priceOfAnAnyProviderAliasUsesItsTargetUnderTheSpansProvider(String spanProvider) {
         String aliasName = customName();
         var builtIn = CostService.price("gpt-5-mini", spanProvider, usage(1000, 0, 500), null,
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
 
         var priced = CostService.price(aliasName, spanProvider, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
-                        CustomModelPrice.SPAN_PROVIDER)));
+                        CustomModelPrice.SPAN_PROVIDER)),
+                PriceLookupCaller.SPAN);
 
         assertThat(builtIn.source()).isEqualTo(CostSource.BUILT_IN);
         assertPriced(priced, new PricedCost(builtIn.cost(), CostSource.ORGANIZATION));
@@ -239,11 +240,13 @@ class CostServicePriceTest {
     @ValueSource(strings = {"anthropic", "llm-gateway.example.com"})
     void priceOfAnAnyProviderAliasUsesTheTargetsOnlyProviderUnderAProviderWithoutTheTarget(String spanProvider) {
         String aliasName = customName();
-        var openai = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null, PriceLayers.BUILT_IN_ONLY);
+        var openai = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null, PriceLayers.BUILT_IN_ONLY,
+                PriceLookupCaller.SPAN);
 
         var priced = CostService.price(aliasName, spanProvider, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, "gpt-5-mini",
-                        CustomModelPrice.SPAN_PROVIDER)));
+                        CustomModelPrice.SPAN_PROVIDER)),
+                PriceLookupCaller.SPAN);
 
         assertPriced(priced, new PricedCost(openai.cost(), CostSource.ORGANIZATION));
     }
@@ -255,7 +258,8 @@ class CostServicePriceTest {
 
         var priced = CostService.price(aliasName, null, usage(1000, 0, 500), null,
                 layers(alias(aliasName, CustomModelPrice.ANY_PROVIDER, target, CustomModelPrice.SPAN_PROVIDER),
-                        fixed(target, "vllm", "1.00", "2.00"), fixed(target, "ollama:local", "3.00", "4.00")));
+                        fixed(target, "vllm", "1.00", "2.00"), fixed(target, "ollama:local", "3.00", "4.00")),
+                PriceLookupCaller.SPAN);
 
         assertPriced(priced, new PricedCost(BigDecimal.ZERO, CostSource.NONE));
     }
@@ -263,7 +267,7 @@ class CostServicePriceTest {
     @Test
     void priceOfAModelBilledPerCharacterKeepsItsMetadataCostOverAFixedRow() {
         var priced = CostService.price("tts-1", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                layers(fixed("tts-1", "openai", "1.00", "1.00")));
+                layers(fixed("tts-1", "openai", "1.00", "1.00")), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.5");
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);
@@ -279,7 +283,7 @@ class CostServicePriceTest {
                 .build();
 
         var priced = CostService.price("tts-1", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                layers(audioOnly));
+                layers(audioOnly), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.5");
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);
@@ -288,7 +292,7 @@ class CostServicePriceTest {
     @Test
     void priceKeepsAFreeOrganizationPriceOverTheMetadataCost() {
         var priced = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                layers(fixed("gpt-5-mini", "openai", "0", "0")));
+                layers(fixed("gpt-5-mini", "openai", "0", "0")), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
@@ -314,7 +318,7 @@ class CostServicePriceTest {
     void priceOfASpanWithoutUsageKeepsItsMetadataCostOverAnOrganizationRow(String description,
             Map<String, Integer> usage) {
         var priced = CostService.price("gpt-5-mini", "openai", usage, HALF_A_DOLLAR_METADATA,
-                layers(fixed("gpt-5-mini", "openai", "1.00", "10.00")));
+                layers(fixed("gpt-5-mini", "openai", "1.00", "10.00")), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.5");
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);
@@ -323,7 +327,8 @@ class CostServicePriceTest {
     @Test
     void priceOfAnAliasToAFreeOrganizationRowIsFree() {
         var priced = CostService.price("aide-gpt-5-mini", "azure", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                layers(alias("aide-gpt-5-mini", "azure", "aide-free", "azure"), fixed("aide-free", "azure", "0", "0")));
+                layers(alias("aide-gpt-5-mini", "azure", "aide-free", "azure"), fixed("aide-free", "azure", "0", "0")),
+                PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);
@@ -332,7 +337,8 @@ class CostServicePriceTest {
     @Test
     void priceOfAnAliasToARowThatPricesNothingUsesTheSpansBuiltInPrice() {
         var priced = CostService.price("gpt-5-mini", "openai", usage(1000, 0, 500), null,
-                layers(alias("gpt-5-mini", "openai", "aide-unlisted", "openai"), withoutRates("aide-unlisted")));
+                layers(alias("gpt-5-mini", "openai", "aide-unlisted", "openai"), withoutRates("aide-unlisted")),
+                PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.00125");
         assertThat(priced.source()).isEqualTo(CostSource.BUILT_IN);
@@ -341,7 +347,7 @@ class CostServicePriceTest {
     @Test
     void priceOfARowThatPricesNothingFallsBackToTheMetadataCost() {
         var priced = CostService.price("aide-unlisted", "openai", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                layers(withoutRates("aide-unlisted")));
+                layers(withoutRates("aide-unlisted")), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.5");
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);
@@ -350,7 +356,7 @@ class CostServicePriceTest {
     @Test
     void priceOfAnUnpricedModelFallsBackToTheMetadataCost() {
         var priced = CostService.price("aide-gpt-5-mini", "azure", usage(1000, 0, 500), HALF_A_DOLLAR_METADATA,
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0.5");
         assertThat(priced.source()).isEqualTo(CostSource.METADATA);
@@ -359,7 +365,7 @@ class CostServicePriceTest {
     @Test
     void priceOfAnUnpricedModelWithoutMetadataHasNoSource() {
         var priced = CostService.price("aide-gpt-5-mini", "azure", usage(1000, 0, 500), null,
-                PriceLayers.BUILT_IN_ONLY);
+                PriceLayers.BUILT_IN_ONLY, PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo("0");
         assertThat(priced.source()).isEqualTo(CostSource.NONE);
@@ -397,7 +403,7 @@ class CostServicePriceTest {
                 .cacheWritePerMillion(new BigDecimal("40000"))
                 .build();
 
-        var priced = CostService.price(model, provider, usage, null, layers(row));
+        var priced = CostService.price(model, provider, usage, null, layers(row), PriceLookupCaller.SPAN);
 
         assertThat(priced.cost()).isEqualByComparingTo(expectedCost);
         assertThat(priced.source()).isEqualTo(CostSource.ORGANIZATION);

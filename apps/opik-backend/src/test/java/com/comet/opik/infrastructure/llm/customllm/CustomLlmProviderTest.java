@@ -9,6 +9,7 @@ import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
 import com.comet.opik.infrastructure.llm.LlmTestClients;
 import com.comet.opik.infrastructure.llm.MediaContentUtils;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -75,6 +76,7 @@ class CustomLlmProviderTest {
     private static final ProviderBaseUrlGuard RELAXED_GUARD = ProviderBaseUrlGuard.builder()
             .mode(DestinationGuard.Mode.RELAXED)
             .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .allowedCidrs(AllowedCidrs.NONE)
             .build();
     private static final String COMPLETION_STREAM = """
             data: {"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 0, "model": "llama3.2", \

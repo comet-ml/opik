@@ -40,7 +40,6 @@ import {
   fieldsOf,
   groupLoadedHistory,
   organizationListOf,
-  withoutCustomRates,
   providersOf,
   sortCatalog,
 } from "@/lib/model-prices";
@@ -53,7 +52,6 @@ import CustomFieldsButton from "./CustomFieldsButton";
 import PricesTable, {
   DEFAULT_COLUMNS_ORDER,
   DEFAULT_SELECTED_COLUMNS,
-  PRICE_COLUMNS,
   withFieldColumns,
   withFieldColumnsOrder,
 } from "./PricesTable";
@@ -101,17 +99,14 @@ const CostCenterTab: React.FC = () => {
     () => historyPages?.pages.flatMap((page) => page.content) ?? [],
     [historyPages],
   );
-  const customRatesEnabled = Boolean(list?.custom_rates_enabled);
   const history = useMemo(
     () =>
       groupLoadedHistory(
-        customRatesEnabled
-          ? historyEntries
-          : withoutCustomRates(historyEntries),
+        historyEntries,
         hasOlderHistory,
         builtInLookup(builtIns),
       ),
-    [historyEntries, customRatesEnabled, hasOlderHistory, builtIns],
+    [historyEntries, hasOlderHistory, builtIns],
   );
 
   const [search, setSearch] = useState("");
@@ -389,9 +384,8 @@ const CostCenterTab: React.FC = () => {
   const fields = useMemo(() => fieldsOf(list), [list]);
   const rateOf = useMemo(() => appliedRateLookup(catalog), [catalog]);
   const priceColumns = useMemo(
-    () =>
-      customRatesEnabled ? withFieldColumns(fields, rateOf) : PRICE_COLUMNS,
-    [customRatesEnabled, fields, rateOf],
+    () => withFieldColumns(fields, rateOf),
+    [fields, rateOf],
   );
   const shownColumnsOrder = useMemo(
     () => withFieldColumnsOrder(columnsOrder, priceColumns),
@@ -485,21 +479,19 @@ const CostCenterTab: React.FC = () => {
             <ExportToButton
               disabled={visible.length === 0}
               tooltipContent="Nothing to export"
-              getData={() => toExportRows(sorted, customRatesEnabled, fields)}
-              getCsvData={() =>
-                toCsvExportRows(sorted, fields, customRatesEnabled)
-              }
+              getData={() => toExportRows(sorted, fields)}
+              getCsvData={() => toCsvExportRows(sorted, fields)}
               generateFileName={(extension) => `model-prices.${extension}`}
             />
             <PriceColumnsButton
-              fields={customRatesEnabled ? fields : []}
+              fields={fields}
               columns={priceColumns}
               selectedColumns={selectedColumns}
               onSelectionChange={setSelectedColumns}
               order={shownColumnsOrder}
               onOrderChange={setColumnsOrder}
             />
-            {customRatesEnabled && list && (
+            {list && (
               <CustomFieldsButton fields={list.fields ?? []} rows={list.rows} />
             )}
             {historyEntries.length > 0 && (
@@ -539,7 +531,6 @@ const CostCenterTab: React.FC = () => {
           }}
           canEdit={canEdit}
           onRemove={removeEntry}
-          customRatesEnabled={customRatesEnabled}
         />
         {visible.length > 0 && (
           <div className="pt-4">

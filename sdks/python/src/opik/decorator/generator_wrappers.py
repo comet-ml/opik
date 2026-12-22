@@ -318,6 +318,10 @@ class SyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         return self._resume(lambda: self._generator.throw(*args))
 
     def _resume(self, step: Callable[[], YieldType]) -> YieldType:
+        # Re-entering a finished span would pop the caller's span on exit.
+        if self._span_finished:
+            return step()
+
         try:
             self._iteration_started = True
             self._ensure_span_and_trace_created()
@@ -413,6 +417,9 @@ class AsyncTrackedGenerator(BaseTrackedGenerator[YieldType]):
         return await self._resume(lambda: self._generator.athrow(*args))
 
     async def _resume(self, step: Callable[[], Awaitable[YieldType]]) -> YieldType:
+        if self._span_finished:
+            return await step()
+
         try:
             self._iteration_started = True
             self._ensure_span_and_trace_created()

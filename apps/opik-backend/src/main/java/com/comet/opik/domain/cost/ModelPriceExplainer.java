@@ -29,7 +29,8 @@ class ModelPriceExplainer {
     // Never fails, like the pricing it explains: a span whose breakdown can't be built must not fail a whole batch.
     CustomModelPriceResolution explain(@NonNull CustomModelPriceResolveRequest request, @NonNull PriceLayers layers) {
         Map<String, Integer> usage = Optional.ofNullable(request.usage()).orElse(Map.of());
-        PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers);
+        PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers,
+                PriceLookupCaller.RESOLVE);
         var resolution = CustomModelPriceResolution.builder()
                 .model(request.model())
                 .provider(request.provider())
