@@ -52,13 +52,14 @@ class TopicRunStore {
     private final ProjectService projectService;
     private final IdGenerator idGenerator;
     private final TopicsMetrics metrics;
+    private final TopicsAnalytics analytics;
     private final WorkspaceNameService workspaceNames;
 
     @Inject
     TopicRunStore(@NonNull @Config("topics") TopicsConfig config, @NonNull TransactionTemplate template,
             @NonNull TraceTopicsDAO traceTopicsDAO, @NonNull ProjectService projectService,
             @NonNull IdGenerator idGenerator, @NonNull TopicsMetrics metrics,
-            @NonNull WorkspaceNameService workspaceNames) {
+            @NonNull TopicsAnalytics analytics, @NonNull WorkspaceNameService workspaceNames) {
         this.runConfig = config.getRun();
         this.storageConfig = config.getStorage();
         this.template = template;
@@ -66,6 +67,7 @@ class TopicRunStore {
         this.projectService = projectService;
         this.idGenerator = idGenerator;
         this.metrics = metrics;
+        this.analytics = analytics;
         this.workspaceNames = workspaceNames;
     }
 
@@ -160,14 +162,14 @@ class TopicRunStore {
             return dao.endCancelled(workspaceId, projectId, runId, Instant.now()) == 1
                     ? dao.findRunError(workspaceId, projectId, runId).orElse(null)
                     : null;
-        })).flatMap(code -> countFailed(workspaceId, code).thenReturn(code));
+        })).flatMap(code -> countFailed(workspaceId, projectId, runId, code).thenReturn(code));
     }
 
     /** {@code queued -> failed} with {@code cancelled}: its project or workspace left. */
     Mono<Boolean> dropQueued(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull UUID runId,
             @NonNull TopicProject.CancelReason reason) {
         return write(dao -> dao.dropQueued(workspaceId, projectId, runId, reason, Instant.now()))
-                .flatMap(dropped -> counted(dropped, workspaceId, RunError.CANCELLED));
+                .flatMap(dropped -> counted(dropped, workspaceId, projectId, runId, RunError.CANCELLED));
     }
 
     /**
@@ -176,26 +178,31 @@ class TopicRunStore {
      */
     Mono<Boolean> dropUnclaimed(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull UUID runId) {
         return write(dao -> dao.dropUnclaimed(workspaceId, projectId, runId, Instant.now()))
-                .flatMap(dropped -> counted(dropped, workspaceId, RunError.CANCELLED));
+                .flatMap(dropped -> counted(dropped, workspaceId, projectId, runId, RunError.CANCELLED));
     }
 
     /** {@code running | cancelling -> failed} with {@code abandoned}, when its heartbeat is older than {@code before}. */
     Mono<Boolean> abandon(@NonNull InFlightRun run, @NonNull Instant before) {
         return write(dao -> dao.abandon(run.workspaceId(), run.projectId(), run.runId(), before, Instant.now()))
-                .flatMap(abandoned -> counted(abandoned, run.workspaceId(), RunError.ABANDONED));
+                .flatMap(abandoned -> counted(abandoned, run.workspaceId(), run.projectId(), run.runId(),
+                        RunError.ABANDONED));
     }
 
     /** {@code moved}, after counting the failed run when the write moved its row. */
-    private Mono<Boolean> counted(boolean moved, String workspaceId, RunError code) {
-        return moved ? countFailed(workspaceId, code).thenReturn(true) : Mono.just(false);
+    private Mono<Boolean> counted(boolean moved, String workspaceId, UUID projectId, UUID runId, RunError code) {
+        return moved ? countFailed(workspaceId, projectId, runId, code).thenReturn(true) : Mono.just(false);
     }
 
-    /** Counts a failed run its pod did not end itself. On boundedElastic: the workspace name may be an HTTP call. */
-    private Mono<Void> countFailed(String workspaceId, RunError code) {
+    /**
+     * Counts a failed run its pod did not end itself, and sends its analytics event. On boundedElastic: the workspace
+     * name may be an HTTP call.
+     */
+    private Mono<Void> countFailed(String workspaceId, UUID projectId, UUID runId, RunError code) {
         return Mono.fromRunnable(
                 () -> metrics.run(workspace(workspaceId), TopicProject.RunStatus.FAILED, code.getValue()))
                 .subscribeOn(Schedulers.boundedElastic())
-                .then();
+                .then()
+                .doOnSuccess(ignored -> analytics.runFailed(workspaceId, projectId, runId));
     }
 
     /** The workspace with its name, on boundedElastic: the name may be an HTTP call. */
@@ -254,6 +261,10 @@ class TopicRunStore {
                 metrics.run(workspace, TopicProject.RunStatus.FAILED, code.getValue());
             }
             return updated == 1;
+        }).doOnNext(marked -> {
+            if (marked) {
+                analytics.runFailed(workspace.id(), projectId, runId);
+            }
         });
     }
 

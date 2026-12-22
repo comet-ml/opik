@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { AxiosError } from "axios";
-import useModelPrices from "@/api/model-prices/useModelPrices";
+import useModelPriceCatalog from "@/api/model-prices/useModelPriceCatalog";
 import useModelPricesReplaceMutation from "@/api/model-prices/useModelPricesReplaceMutation";
 import { useToast } from "@/ui/use-toast";
 import {
@@ -9,6 +9,8 @@ import {
   ModelPriceReplaceResult,
   SAVE_ERROR_MESSAGES,
   classifySaveError,
+  organizationListOf,
+  withUnratedFieldsDropped,
 } from "@/lib/model-prices";
 
 export type SaveOutcome =
@@ -24,31 +26,40 @@ export type SaveOutcome =
 
 export const SAVE_FAILURE_TITLE = "Prices not saved";
 
+const SAVED_MESSAGE = "A new version is saved.";
+
 export const failureMessageOf = (outcome: SaveOutcome) =>
   outcome.kind === "conflict" || outcome.kind === "failed"
     ? outcome.message
     : undefined;
 
-const useSaveModelPrices = ({ toastFailures = true } = {}) => {
+type SaveOptions = {
+  toastFailures?: boolean;
+  subject?: string;
+};
+
+const useSaveModelPrices = ({
+  toastFailures = true,
+  subject = "Prices",
+}: SaveOptions = {}) => {
   const { toast } = useToast();
-  const { refetch } = useModelPrices();
+  const { data: catalog, refetch } = useModelPriceCatalog();
   const { mutateAsync, isPending } = useModelPricesReplaceMutation();
 
   const send = useCallback(
     async (
       request: ModelPriceReplace,
       dryRun: boolean,
-      savedNote?: string,
     ): Promise<SaveOutcome> => {
+      // A caller that sends fields decides them itself, and may match the backend's problems to them by place.
+      const sent =
+        catalog && !request.fields
+          ? withUnratedFieldsDropped(request, organizationListOf(catalog))
+          : request;
       try {
-        const result = await mutateAsync({ request, dryRun });
+        const result = await mutateAsync({ request: sent, dryRun });
         if (result.saved) {
-          const saved = `Prices saved as version ${result.version}`;
-          toast(
-            savedNote
-              ? { title: saved, description: savedNote }
-              : { description: saved },
-          );
+          toast({ description: SAVED_MESSAGE });
           return { kind: "saved", result };
         }
         return { kind: "previewed", result };
@@ -67,7 +78,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
             : SAVE_ERROR_MESSAGES[failure.kind];
         if (toastFailures) {
           toast({
-            title: SAVE_FAILURE_TITLE,
+            title: `${subject} not saved`,
             description: message,
             variant: "destructive",
           });
@@ -78,7 +89,7 @@ const useSaveModelPrices = ({ toastFailures = true } = {}) => {
         };
       }
     },
-    [mutateAsync, refetch, toast, toastFailures],
+    [catalog, mutateAsync, refetch, toast, toastFailures, subject],
   );
 
   return { send, isSaving: isPending };

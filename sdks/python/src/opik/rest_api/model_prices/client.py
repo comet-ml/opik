@@ -4,10 +4,13 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.custom_model_price_catalog import CustomModelPriceCatalog
 from ..types.custom_model_price_history_page import CustomModelPriceHistoryPage
 from ..types.custom_model_price_list import CustomModelPriceList
 from ..types.custom_model_price_replace_result import CustomModelPriceReplaceResult
 from ..types.custom_model_price_resolution import CustomModelPriceResolution
+from ..types.custom_model_price_resolutions import CustomModelPriceResolutions
+from ..types.custom_model_price_resolve_request import CustomModelPriceResolveRequest
 from ..types.json_node import JsonNode
 from .raw_client import AsyncRawModelPricesClient, RawModelPricesClient
 
@@ -58,6 +61,7 @@ class ModelPricesClient:
         *,
         rows: typing.Sequence[JsonNode],
         dry_run: typing.Optional[bool] = None,
+        fields: typing.Optional[typing.Sequence[JsonNode]] = OMIT,
         expected_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceReplaceResult:
@@ -70,6 +74,9 @@ class ModelPricesClient:
             The whole list after the change; rows left out are deleted
 
         dry_run : typing.Optional[bool]
+
+        fields : typing.Optional[typing.Sequence[JsonNode]]
+            The whole list of priced fields after the change; absent keeps the saved fields, empty deletes them
 
         expected_version : typing.Optional[int]
             The version the rows were read at; a newer list answers 409 and saves nothing
@@ -90,8 +97,37 @@ class ModelPricesClient:
         }], )
         """
         _response = self._raw_client.replace_model_prices(
-            rows=rows, dry_run=dry_run, expected_version=expected_version, request_options=request_options
+            rows=rows,
+            dry_run=dry_run,
+            fields=fields,
+            expected_version=expected_version,
+            request_options=request_options,
         )
+        return _response.data
+
+    def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CustomModelPriceCatalog:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceCatalog
+            Model price catalog
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.model_prices.find_model_price_catalog()
+        """
+        _response = self._raw_client.find_model_price_catalog(request_options=request_options)
         return _response.data
 
     def find_model_price_history(
@@ -133,6 +169,7 @@ class ModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceResolution:
         """
@@ -146,6 +183,9 @@ class ModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -162,8 +202,40 @@ class ModelPricesClient:
         client.model_prices.resolve_model_price(model='model', )
         """
         _response = self._raw_client.resolve_model_price(
-            model=model, provider=provider, usage=usage, request_options=request_options
+            model=model, provider=provider, usage=usage, list_version=list_version, request_options=request_options
         )
+        return _response.data
+
+    def resolve_model_prices(
+        self,
+        *,
+        items: typing.Sequence[CustomModelPriceResolveRequest],
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> CustomModelPriceResolutions:
+        """
+        resolve for up to 100 spans, priced with one load of the prices, in the order sent
+
+        Parameters
+        ----------
+        items : typing.Sequence[CustomModelPriceResolveRequest]
+            Up to 100 spans, priced with one load of the prices
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceResolutions
+            The price that applies to each span
+
+        Examples
+        --------
+        from Opik import OpikApi
+        from Opik import CustomModelPriceResolveRequest
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.model_prices.resolve_model_prices(items=[CustomModelPriceResolveRequest(model='model', )], )
+        """
+        _response = self._raw_client.resolve_model_prices(items=items, request_options=request_options)
         return _response.data
 
 
@@ -215,6 +287,7 @@ class AsyncModelPricesClient:
         *,
         rows: typing.Sequence[JsonNode],
         dry_run: typing.Optional[bool] = None,
+        fields: typing.Optional[typing.Sequence[JsonNode]] = OMIT,
         expected_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceReplaceResult:
@@ -227,6 +300,9 @@ class AsyncModelPricesClient:
             The whole list after the change; rows left out are deleted
 
         dry_run : typing.Optional[bool]
+
+        fields : typing.Optional[typing.Sequence[JsonNode]]
+            The whole list of priced fields after the change; absent keeps the saved fields, empty deletes them
 
         expected_version : typing.Optional[int]
             The version the rows were read at; a newer list answers 409 and saves nothing
@@ -250,8 +326,40 @@ class AsyncModelPricesClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.replace_model_prices(
-            rows=rows, dry_run=dry_run, expected_version=expected_version, request_options=request_options
+            rows=rows,
+            dry_run=dry_run,
+            fields=fields,
+            expected_version=expected_version,
+            request_options=request_options,
         )
+        return _response.data
+
+    async def find_model_price_catalog(
+        self, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> CustomModelPriceCatalog:
+        """
+        Every model the organization can price with: its rows by model and provider, then the built-in prices no row replaces, by provider and model, each with its type and the rates a new span pays. Only the built-in prices, at version 0, when the workspace has no organization
+
+        Parameters
+        ----------
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceCatalog
+            Model price catalog
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.model_prices.find_model_price_catalog()
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.find_model_price_catalog(request_options=request_options)
         return _response.data
 
     async def find_model_price_history(
@@ -298,6 +406,7 @@ class AsyncModelPricesClient:
         model: str,
         provider: typing.Optional[str] = OMIT,
         usage: typing.Optional[typing.Dict[str, int]] = OMIT,
+        list_version: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> CustomModelPriceResolution:
         """
@@ -311,6 +420,9 @@ class AsyncModelPricesClient:
 
         usage : typing.Optional[typing.Dict[str, int]]
             A span's usage, with the keys an SDK sends; empty prices nothing
+
+        list_version : typing.Optional[int]
+            Prices with the organization's rows as they were at this list version, as a span stamped with it was; 0 for built-in prices only. Absent prices with the current list
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -330,6 +442,41 @@ class AsyncModelPricesClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.resolve_model_price(
-            model=model, provider=provider, usage=usage, request_options=request_options
+            model=model, provider=provider, usage=usage, list_version=list_version, request_options=request_options
         )
+        return _response.data
+
+    async def resolve_model_prices(
+        self,
+        *,
+        items: typing.Sequence[CustomModelPriceResolveRequest],
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> CustomModelPriceResolutions:
+        """
+        resolve for up to 100 spans, priced with one load of the prices, in the order sent
+
+        Parameters
+        ----------
+        items : typing.Sequence[CustomModelPriceResolveRequest]
+            Up to 100 spans, priced with one load of the prices
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        CustomModelPriceResolutions
+            The price that applies to each span
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        from Opik import CustomModelPriceResolveRequest
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.model_prices.resolve_model_prices(items=[CustomModelPriceResolveRequest(model='model', )], )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.resolve_model_prices(items=items, request_options=request_options)
         return _response.data

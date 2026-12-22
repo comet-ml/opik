@@ -1,4 +1,5 @@
 import json
+import typing
 from typing import List, Dict, Callable, Optional
 from unittest import mock
 
@@ -321,6 +322,29 @@ class TestBackendValueToPythonValue:
     def test_collections__deserialized_correctly(self, value, py_type, expected):
         assert type_helpers.backend_value_to_python_value(value, py_type) == expected
 
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ("9007199254740993", 9007199254740993),
+            ("-9223372036854775807", -9223372036854775807),
+            (" 12345678901234567 ", 12345678901234567),
+        ],
+        ids=["above_2_pow_53", "negative_64_bit", "surrounding_whitespace"],
+    )
+    def test_int__large_integer_string__exact_value(self, value, expected):
+        result = type_helpers.backend_value_to_python_value(value, int)
+        assert result == expected
+        assert type(result) is int
+
+    @pytest.mark.parametrize(
+        "value",
+        ["inf", "-inf", "nan", "1e400", float("inf"), float("nan")],
+        ids=["inf", "minus_inf", "nan", "overflow_str", "inf_float", "nan_float"],
+    )
+    def test_int__non_finite_value__raises_type_error(self, value):
+        with pytest.raises(TypeError, match="not a finite number"):
+            type_helpers.backend_value_to_python_value(value, int)
+
     def test_none__returns_none(self):
         assert type_helpers.backend_value_to_python_value(None, str) is None
 
@@ -361,6 +385,8 @@ class TestRoundTrip:
             ("hello", str),
             (42, int),
             (0, int),
+            (2**53 + 1, int),
+            (-(2**63) + 1, int),
             (0.6, float),
             (0.0, float),
             (True, bool),
@@ -370,6 +396,8 @@ class TestRoundTrip:
             "str",
             "int",
             "int_zero",
+            "int_above_2_pow_53",
+            "int_negative_64_bit",
             "float",
             "float_zero",
             "bool_true",
@@ -391,8 +419,21 @@ class TestUnwrapOptional:
             (Optional[int], int),
             (Optional[float], float),
             (Optional[bool], bool),
+            (str | None, str),
+            (int | None, int),
+            (float | None, float),
+            (bool | None, bool),
         ],
-        ids=["Optional[str]", "Optional[int]", "Optional[float]", "Optional[bool]"],
+        ids=[
+            "Optional[str]",
+            "Optional[int]",
+            "Optional[float]",
+            "Optional[bool]",
+            "str | None",
+            "int | None",
+            "float | None",
+            "bool | None",
+        ],
     )
     def test_optional_primitives__returns_inner_type(self, py_type, expected):
         assert type_helpers.unwrap_optional(py_type) is expected
@@ -405,11 +446,13 @@ class TestUnwrapOptional:
     def test_non_optional__returns_none(self, py_type):
         assert type_helpers.unwrap_optional(py_type) is None
 
-    def test_union_with_multiple_types__returns_none(self):
-        # Union[str, int] is not Optional so must not be unwrapped
-        import typing
-
-        assert type_helpers.unwrap_optional(typing.Union[str, int]) is None
+    @pytest.mark.parametrize(
+        "py_type",
+        [typing.Union[str, int], typing.Union[str, int, None], str | int | None],
+        ids=["Union[str,int]", "Union[str,int,None]", "str | int | None"],
+    )
+    def test_union_with_multiple_types__returns_none(self, py_type):
+        assert type_helpers.unwrap_optional(py_type) is None
 
 
 class TestIsSupportedTypeOptional:
@@ -438,8 +481,38 @@ class TestPythonTypeToBackendTypeOptional:
             (Optional[int], "integer"),
             (Optional[float], "float"),
             (Optional[bool], "boolean"),
+            (int | None, "integer"),
         ],
-        ids=["Optional[str]", "Optional[int]", "Optional[float]", "Optional[bool]"],
+        ids=[
+            "Optional[str]",
+            "Optional[int]",
+            "Optional[float]",
+            "Optional[bool]",
+            "int | None",
+        ],
     )
     def test_optional_primitives__returns_inner_backend_type(self, py_type, expected):
         assert type_helpers.python_type_to_backend_type(py_type) == expected
+
+
+class TestOptionalValueConversion:
+    @pytest.mark.parametrize(
+        "py_type",
+        [Optional[int], int | None],
+        ids=["Optional[int]", "int | None"],
+    )
+    def test_optional_int__round_trip__recovers_original(self, py_type):
+        backend_value = type_helpers.python_value_to_backend_value(42, py_type)
+        restored = type_helpers.backend_value_to_python_value(backend_value, py_type)
+
+        assert backend_value == "42"
+        assert restored == 42
+
+    @pytest.mark.parametrize(
+        "py_type",
+        [Optional[int], int | None],
+        ids=["Optional[int]", "int | None"],
+    )
+    def test_optional_int__none__remains_none(self, py_type):
+        assert type_helpers.python_value_to_backend_value(None, py_type) is None
+        assert type_helpers.backend_value_to_python_value(None, py_type) is None

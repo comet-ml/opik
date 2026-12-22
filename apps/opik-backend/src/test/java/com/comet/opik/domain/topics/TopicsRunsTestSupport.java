@@ -3,10 +3,10 @@ package com.comet.opik.domain.topics;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsStage;
 import com.comet.opik.infrastructure.lock.LockService;
@@ -166,11 +166,7 @@ public final class TopicsRunsTestSupport {
     /** Opted in to ai-labels only, not listed in topics.enabledWorkspaces. */
     public String aiLabelsOnlyWorkspace() {
         var workspaceId = TopicsTestData.newId().toString();
-        template.inTransaction(WRITE, handle -> {
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(workspaceId, true,
-                    RandomStringUtils.secure().nextAlphanumeric(16));
-            return null;
-        });
+        AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), workspaceId, true);
         return workspaceId;
     }
 
@@ -299,14 +295,19 @@ public final class TopicsRunsTestSupport {
 
     /** Queues the project's nightly update for tomorrow's night through the night endpoint; its run id. */
     public UUID runNight(String workspaceId, UUID projectId) {
-        try (var response = client.target("%s/v1/internal/topics/projects/%s/night".formatted(baseUrl, projectId))
-                .queryParam("workspace_id", workspaceId)
-                .queryParam("night", tomorrow().toString())
-                .request(MediaType.APPLICATION_JSON_TYPE)
-                .post(Entity.json(""))) {
+        try (var response = night(workspaceId, projectId, tomorrow().toString())) {
             assertThat(response.getStatus()).isEqualTo(202);
             return UUID.fromString(response.readEntity(JsonNode.class).path("run_id").asText());
         }
+    }
+
+    /** The night endpoint's call for the project's nightly update of {@code night}. */
+    public Response night(String workspaceId, UUID projectId, String night) {
+        return client.target("%s/v1/internal/topics/projects/%s/night".formatted(baseUrl, projectId))
+                .queryParam("workspace_id", workspaceId)
+                .queryParam("night", night)
+                .request(MediaType.APPLICATION_JSON_TYPE)
+                .post(Entity.json(""));
     }
 
     /** Waits until the list's labelling run saved with the labels complete: no run of the project is in flight. */

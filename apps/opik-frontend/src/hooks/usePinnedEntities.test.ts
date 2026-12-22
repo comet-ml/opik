@@ -46,4 +46,40 @@ describe("usePinnedEntities", () => {
         .ids,
     ).toEqual([]);
   });
+
+  it("stores nothing until the first pin or unpin", () => {
+    const { result } = renderHook(() => usePinnedEntities("dashboards", "p1"));
+    const key = getPinnedEntitiesKey("dashboards", "ws", "p1");
+
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(result.current.hasStoredPins).toBe(false);
+
+    act(() => result.current.pin("a"));
+    act(() => result.current.unpin("a"));
+
+    expect(localStorage.getItem(key)).toBe("[]");
+    expect(result.current.hasStoredPins).toBe(true);
+  });
+
+  it("stores nothing when unpinning an id that was never pinned", () => {
+    const { result } = renderHook(() => usePinnedEntities("dashboards", "p1"));
+    const key = getPinnedEntitiesKey("dashboards", "ws", "p1");
+
+    act(() => result.current.unpin("a"));
+
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(result.current.hasStoredPins).toBe(false);
+  });
+
+  it("does not pin past the limit, even when pins land together", () => {
+    const { result } = renderHook(() => usePinnedEntities("dashboards", "p1"));
+
+    act(() => {
+      result.current.pin("a", 2);
+      result.current.pin("b", 2);
+      result.current.pin("c", 2);
+    });
+
+    expect(result.current.ids).toEqual(["b", "a"]);
+  });
 });

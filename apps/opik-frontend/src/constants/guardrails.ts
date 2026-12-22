@@ -2,6 +2,7 @@ import {
   Fingerprint,
   MessagesSquare,
   ShieldAlert,
+  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 
@@ -74,6 +75,7 @@ export const GUARDRAIL_RULE_TYPES_ORDER: GuardrailPolicyRuleType[] = [
   GuardrailTypes.PII,
   GuardrailTypes.TOPIC,
   GuardrailTypes.PROMPT_INJECTION,
+  GuardrailTypes.CUSTOM_CLASSIFIER,
 ];
 
 export const GuardrailRuleTypeLabelMap: Record<
@@ -83,6 +85,7 @@ export const GuardrailRuleTypeLabelMap: Record<
   [GuardrailTypes.PII]: "PII",
   [GuardrailTypes.TOPIC]: "Topic",
   [GuardrailTypes.PROMPT_INJECTION]: "Prompt injection",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: "Custom classifier",
 };
 
 export const GuardrailRuleTypeIconMap: Record<
@@ -92,6 +95,7 @@ export const GuardrailRuleTypeIconMap: Record<
   [GuardrailTypes.PII]: Fingerprint,
   [GuardrailTypes.TOPIC]: MessagesSquare,
   [GuardrailTypes.PROMPT_INJECTION]: ShieldAlert,
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: Sparkles,
 };
 
 export const GuardrailRuleTypeTagVariantMap: Record<
@@ -101,6 +105,7 @@ export const GuardrailRuleTypeTagVariantMap: Record<
   [GuardrailTypes.PII]: "purple",
   [GuardrailTypes.TOPIC]: "blue",
   [GuardrailTypes.PROMPT_INJECTION]: "red",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: "turquoise",
 };
 
 export const GuardrailRuleTypeDescriptionMap: Record<
@@ -113,6 +118,8 @@ export const GuardrailRuleTypeDescriptionMap: Record<
     "Checks whether the text is about the topics you allow, or about topics you restrict.",
   [GuardrailTypes.PROMPT_INJECTION]:
     "Detects attempts to manipulate the assistant, such as prompt injection and jailbreaks.",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]:
+    "A yes/no check you define: a prompt judged by Opik's model, or a model fine-tuned on your own labelled examples.",
 };
 
 export const GuardrailExecutionScopeLabelMap: Record<

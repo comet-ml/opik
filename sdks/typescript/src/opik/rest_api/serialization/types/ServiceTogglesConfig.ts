@@ -21,6 +21,8 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     exportEnabled: core.serialization.boolean(),
     costIntelligenceEnabled: core.serialization.boolean(),
     modelPricesEnabled: core.serialization.boolean(),
+    customRatesEnabled: core.serialization.boolean(),
+    customRatesOrganizations: core.serialization.string().optional(),
     datasetVersioningEnabled: core.serialization.boolean(),
     datasetExportEnabled: core.serialization.boolean(),
     demoDataEnabled: core.serialization.boolean(),
@@ -35,6 +37,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     ollieEnabled: core.serialization.boolean(),
     agentInsightsEnabled: core.serialization.boolean(),
     agentInsightsGuidanceEnabled: core.serialization.boolean(),
+    evaluationStartersEnabled: core.serialization.boolean(),
     projectHomepageEnabled: core.serialization.boolean(),
     annotationQueueAutomationEnabled: core.serialization.boolean(),
     eventBridgeAlertsEnabled: core.serialization.boolean(),
@@ -58,6 +61,8 @@ export declare namespace ServiceTogglesConfig {
         exportEnabled: boolean;
         costIntelligenceEnabled: boolean;
         modelPricesEnabled: boolean;
+        customRatesEnabled: boolean;
+        customRatesOrganizations?: string | null;
         datasetVersioningEnabled: boolean;
         datasetExportEnabled: boolean;
         demoDataEnabled: boolean;
@@ -72,6 +77,7 @@ export declare namespace ServiceTogglesConfig {
         ollieEnabled: boolean;
         agentInsightsEnabled: boolean;
         agentInsightsGuidanceEnabled: boolean;
+        evaluationStartersEnabled: boolean;
         projectHomepageEnabled: boolean;
         annotationQueueAutomationEnabled: boolean;
         eventBridgeAlertsEnabled: boolean;

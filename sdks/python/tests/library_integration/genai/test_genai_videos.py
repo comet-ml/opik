@@ -33,7 +33,8 @@ pytestmark = [
     pytest.mark.usefixtures("use_us_central1_for_veo"),
 ]
 
-VIDEO_MODEL = "veo-3.1-fast-generate-preview"
+# The GA id: Vertex returns 404 NOT_FOUND for veo-3.1-fast-generate-preview.
+VIDEO_MODEL = "veo-3.1-fast-generate-001"
 
 VIDEO_CONFIG = GenerateVideosConfig(
     duration_seconds=4,
@@ -625,7 +626,7 @@ def test_genai_client__generate_videos_with_upload_videos_disabled__no_attachmen
         end_time=ANY_BUT_NONE,
         last_updated_at=ANY_BUT_NONE,
         project_name="genai-video-test-no-upload",
-        attachments=[],  # No attachments when upload_videos=False
+        attachments=None,  # The emulator gives None when nothing was attached
         spans=[
             SpanModel(
                 id=ANY_BUT_NONE,
@@ -644,7 +645,7 @@ def test_genai_client__generate_videos_with_upload_videos_disabled__no_attachmen
                 end_time=ANY_BUT_NONE,
                 project_name="genai-video-test-no-upload",
                 spans=[],
-                attachments=[],  # No attachments when upload_videos=False
+                attachments=None,  # The emulator gives None when nothing was attached
                 source="sdk",
             )
         ],

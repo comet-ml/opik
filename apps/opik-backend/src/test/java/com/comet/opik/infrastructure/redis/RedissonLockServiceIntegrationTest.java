@@ -123,18 +123,20 @@ class RedissonLockServiceIntegrationTest {
 
         Flux<String> valuesToAdd = Flux.just("A", "B", "C", "A", "B", "C", "A", "B", "C");
 
-        Flux<Void> actions = lockService.executeWithLock(lock, valuesToAdd
-                .flatMap(value -> {
-
-                    Mono<Void> objectMono = Mono.fromRunnable(() -> {
-                        if (!sharedList.contains(value)) {
-                            sharedList.add(value);
-                        }
-                    });
-
-                    return objectMono.subscribeOn(Schedulers.parallel());
-                }))
-                .repeat(5);
+        // The lock covers a whole stream, not its elements, so each stream runs its elements one at a time
+        // (concatMap). Five streams run at once on the parallel scheduler, each with a gap between its check and its
+        // add: only the lock keeps them from adding a value twice.
+        Flux<Void> actions = Flux.range(0, 5)
+                .flatMap(stream -> lockService.executeWithLock(lock, valuesToAdd
+                        .concatMap(value -> Mono.fromCallable(() -> !sharedList.contains(value))
+                                .delayElement(Duration.ofMillis(5))
+                                .doOnNext(absent -> {
+                                    if (absent) {
+                                        sharedList.add(value);
+                                    }
+                                })
+                                .then()
+                                .subscribeOn(Schedulers.parallel()))));
 
         StepVerifier.create(actions)
                 .expectSubscription()

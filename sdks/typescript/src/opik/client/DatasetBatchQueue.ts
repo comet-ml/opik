@@ -43,9 +43,12 @@ export class DatasetBatchQueue extends BatchQueue<DatasetWrite> {
    */
   protected async createEntities(datasets: DatasetWrite[]): Promise<void> {
     // Create datasets one by one since the API doesn't support batch creation
-    for (const dataset of datasets) {
-      await this.api.datasets.createDataset(dataset, this.api.requestOptions);
-    }
+    await this.sendOneByOne(
+      datasets.map((dataset) => [this.getId(dataset), dataset]),
+      async (_id, dataset) => {
+        await this.api.datasets.createDataset(dataset, this.api.requestOptions);
+      }
+    );
   }
 
   /**

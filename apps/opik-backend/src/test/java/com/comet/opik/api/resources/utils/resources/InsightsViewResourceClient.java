@@ -5,6 +5,7 @@ import com.comet.opik.api.Dashboard.DashboardPage;
 import com.comet.opik.api.DashboardScope;
 import com.comet.opik.api.DashboardUpdate;
 import com.comet.opik.api.DashboardWidgetQueryRequest;
+import com.comet.opik.api.PinnedInsightsViews;
 import com.comet.opik.api.filter.DashboardFilter;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.sorting.SortingField;
@@ -61,6 +62,28 @@ public class InsightsViewResourceClient {
                 .header(HttpHeaders.AUTHORIZATION, apiKey)
                 .header(WORKSPACE_HEADER, workspaceName)
                 .post(Entity.json(dashboard));
+    }
+
+    public Response callFindPinned(UUID projectId, String ids, String apiKey, String workspaceName) {
+        var target = client.target(RESOURCE_PATH.formatted(baseURI)).path("pinned");
+        if (projectId != null) {
+            target = target.queryParam("project_id", projectId);
+        }
+        if (ids != null) {
+            target = target.queryParam("insights_view_ids", ids);
+        }
+        return target.request()
+                .header(HttpHeaders.AUTHORIZATION, apiKey)
+                .header(WORKSPACE_HEADER, workspaceName)
+                .get();
+    }
+
+    public PinnedInsightsViews findPinned(UUID projectId, Set<UUID> ids, String apiKey, String workspaceName) {
+        try (var response = callFindPinned(projectId, ids == null ? null : JsonUtils.writeValueAsString(ids), apiKey,
+                workspaceName)) {
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+            return response.readEntity(PinnedInsightsViews.class);
+        }
     }
 
     public Dashboard createAndGet(String apiKey, String workspaceName) {

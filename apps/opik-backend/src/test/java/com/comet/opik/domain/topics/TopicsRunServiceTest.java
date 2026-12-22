@@ -16,6 +16,8 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.TopicsConfig;
+import com.comet.opik.infrastructure.bi.AnalyticsService;
+import com.comet.opik.infrastructure.bi.UsageReportService;
 import com.comet.opik.infrastructure.db.TransactionTemplateAsync;
 import com.comet.opik.infrastructure.inference.InferenceClient;
 import com.comet.opik.infrastructure.inference.InferenceJson;
@@ -112,6 +114,10 @@ class TopicsRunServiceTest {
                 .redisUrl(redis.getRedisURI())
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("inference.url", wireMock.server().baseUrl()),
                         new CustomConfig("inference.credential", "test-credential")))
@@ -170,6 +176,7 @@ class TopicsRunServiceTest {
         metricReader = InMemoryMetricReader.create();
         metrics = metrics(metricReader);
         store = new TopicRunStore(config, template, traceTopicsDAO, projectService, idGenerator, metrics,
+                new TopicsAnalytics(mock(AnalyticsService.class), mock(UsageReportService.class), template),
                 mock(WorkspaceNameService.class));
         service = serviceWith(FIXTURE_ALGORITHM);
         workspaceId = idGenerator.generateId().toString();

@@ -21,6 +21,7 @@ import com.comet.opik.domain.TraceService;
 import com.comet.opik.domain.threads.TraceThreadService;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.OrganizationResolver;
+import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.google.inject.ImplementedBy;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
@@ -261,8 +262,13 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     var pythonMono = Flux.fromIterable(pythonRules)
                             .flatMap(rule -> {
                                 if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
-                                    log.warn("Span-level Python evaluator is disabled, skipping rule '{}'",
-                                            rule.getId());
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                    return Mono.<Void>empty();
+                                }
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    UserLog.logPythonEvaluatorNotAllowed(
+                                            UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
+                                            workspaceId, rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<TraceToScoreUserDefinedMetricPython> messages = traces.stream()
@@ -273,6 +279,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span-level Python messages for rule '{}'", messages.size(),
@@ -350,8 +357,14 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                     // Enqueue Span Python evaluations (if enabled)
                     var pythonMono = Flux.fromIterable(spanPythonRules)
                             .flatMap(rule -> {
-                                if (!serviceTogglesConfig.isSpanUserDefinedMetricPythonEnabled()) {
-                                    log.warn("Span Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                if (!serviceTogglesConfig.isPythonEvaluatorEnabled()) {
+                                    log.warn("Python evaluator is disabled, skipping rule '{}'", rule.getId());
+                                    return Mono.<Void>empty();
+                                }
+                                if (!serviceTogglesConfig.isPythonEvaluatorAllowed(rule.getLastUpdatedBy())) {
+                                    UserLog.logPythonEvaluatorNotAllowed(
+                                            UserFacingLoggingFactory.getLogger(ManualEvaluationServiceImpl.class), log,
+                                            workspaceId, rule.getId());
                                     return Mono.<Void>empty();
                                 }
                                 List<SpanToScoreUserDefinedMetricPython> messages = spans.stream()
@@ -362,6 +375,7 @@ class ManualEvaluationServiceImpl implements ManualEvaluationService {
                                                 .code(rule.getCode())
                                                 .workspaceId(workspaceId)
                                                 .userName(userName)
+                                                .ruleLastUpdatedBy(rule.getLastUpdatedBy())
                                                 .build())
                                         .toList();
                                 log.info("Enqueued '{}' span Python messages for rule '{}'", messages.size(),

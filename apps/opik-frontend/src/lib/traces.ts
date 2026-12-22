@@ -16,6 +16,7 @@ import { JsonObject } from "@/types/shared";
 import { safelyParseJSON } from "@/lib/utils";
 import { detectBase64MimeType, IMAGE_CHARS_REGEX } from "@/lib/images";
 import {
+  GENAI_TEXT_PART_TYPES,
   GenAIPart,
   getGenAILabelPreview,
   getGenAIPartsPreview,
@@ -480,6 +481,9 @@ const prettifyOpenClawMessageLogic = (
   return undefined;
 };
 
+const OTEL_PROMPT_KEY = "gen_ai.prompt";
+const OTEL_COMPLETION_KEY = "gen_ai.completion";
+
 const prettifyCustomMessagingLogic = (
   message: object | string | undefined,
   config: PrettifyMessageConfig,
@@ -487,8 +491,12 @@ const prettifyCustomMessagingLogic = (
   if (!isObject(message)) return undefined;
 
   if (config.type === "input") {
-    if ("prompt" in message && isArray(message.prompt)) {
-      const userMessages = message.prompt.filter(
+    for (const prompt of [
+      get(message, "prompt"),
+      get(message, [OTEL_PROMPT_KEY]),
+    ]) {
+      if (!isArray(prompt)) continue;
+      const userMessages = prompt.filter(
         (m) =>
           isObject(m) &&
           "role" in m &&
@@ -525,6 +533,24 @@ const prettifyCustomMessagingLogic = (
         if (lastTextPart && "text" in lastTextPart) {
           return lastTextPart.text;
         }
+      }
+    }
+
+    const completion = get(message, [OTEL_COMPLETION_KEY]);
+    if (isArray(completion)) {
+      const lastAssistantMessage = findLast(
+        completion,
+        (m) =>
+          isObject(m) &&
+          "role" in m &&
+          m.role === "assistant" &&
+          "content" in m &&
+          isString(m.content) &&
+          m.content !== "",
+      );
+
+      if (lastAssistantMessage && "content" in lastAssistantMessage) {
+        return lastAssistantMessage.content;
       }
     }
 
@@ -682,7 +708,7 @@ const parsePartialGenAIPart = (partString: string): GenAIPart => {
 };
 
 /**
- * The visible start of a text or reasoning part whose `content` string truncation cut off, followed
+ * The visible start of a text-bearing part (text, reasoning, transcription, compaction) whose `content` string truncation cut off, followed
  * by an ellipsis, or the whole content when the cut came after its closing quote. An escape sequence
  * cut at the end is dropped so the rest still unescapes. With `assumeText`, a part whose `type` was
  * cut off (it comes after `content`) counts as text unless it carries a media modality or its content
@@ -694,7 +720,7 @@ const getCutTextPartPreview = (
 ): string | undefined => {
   const part = parsePartialGenAIPart(partString);
   const isText = isGenAIPart(part)
-    ? ["text", "reasoning"].includes(part.type)
+    ? GENAI_TEXT_PART_TYPES.includes(part.type)
     : assumeText && isUndefined(part.modality);
   if (!isText) {
     return undefined;

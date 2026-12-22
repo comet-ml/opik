@@ -1,7 +1,9 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.grouping.GroupBy;
 import com.comet.opik.domain.filter.JsonPathUtils;
+import io.r2dbc.spi.Statement;
 import jakarta.inject.Singleton;
 import jakarta.ws.rs.BadRequestException;
 import lombok.NonNull;
@@ -36,16 +38,10 @@ public class GroupingQueryBuilder {
      */
     private static final String VALID_JSON_KEY_REGEXP = "^\\$(?:\\.(?:[A-Za-z0-9_]+)|\\[\\d+\\]|\\['(?:[^'\\\\]|\\\\.)*'\\])*$";
     public static final String DUMMY_JSON_KEY = "$.__dummy__";
-    public static final String JSON_FIELD = "JSON_VALUE(%s, '%s')";
 
     public void addGroupingTemplateParams(@NonNull List<GroupBy> groups, @NonNull ST template) {
-        List<String> groupings = groups.stream()
-                .map(group -> switch (group.type()) {
-                    case DICTIONARY -> JSON_FIELD.formatted(group.field(), getKeyAndValidate(group));
-                    case STRING -> group.field();
-                    case LIST -> "arrayJoin(if(empty(%s), [''], %s))".formatted(group.field(), group.field());
-                    default -> throw new BadRequestException("Unsupported grouping field type: " + group.type());
-                })
+        List<String> groupings = IntStream.range(0, groups.size())
+                .mapToObj(i -> toGroupingExpression(groups.get(i), i))
                 .toList();
 
         String groupByClause = String.join(", ", groupings);
@@ -57,8 +53,30 @@ public class GroupingQueryBuilder {
         template.add("groupSelects", groupBySelect);
     }
 
-    private String getKeyAndValidate(GroupBy group) {
+    // The dictionary key is passed as a bind parameter, the same way the filter and sorting builders do it.
+    // The placeholder index matches the group's position, so it lines up with the group_<i> alias and with the
+    // bind loop in bindGroupingKeys.
+    private static String toGroupingExpression(GroupBy group, int index) {
+        return switch (group.type()) {
+            case DICTIONARY -> "JSON_VALUE(%s, :group_key_%s)".formatted(group.field(), index);
+            case STRING -> group.field();
+            case LIST -> "arrayJoin(if(empty(%s), [''], %s))".formatted(group.field(), group.field());
+            default -> throw new BadRequestException("Unsupported grouping field type: " + group.type());
+        };
+    }
 
+    /**
+     * Binds the dictionary grouping keys for the placeholders emitted by
+     * {@link #addGroupingTemplateParams(List, ST)}. Iterates the same groups in the same order, so each
+     * {@code :group_key_<i>} is bound to the validated key for the group at that index.
+     */
+    public static void bindGroupingKeys(@NonNull Statement statement, @NonNull List<GroupBy> groups) {
+        IntStream.range(0, groups.size())
+                .filter(i -> groups.get(i).type() == FieldType.DICTIONARY)
+                .forEach(i -> statement.bind("group_key_" + i, getKeyAndValidate(groups.get(i))));
+    }
+
+    private static String getKeyAndValidate(GroupBy group) {
         String key = JsonPathUtils.toRootedJsonPath(group.key());
         return isValidJsonPath(key) ? key : DUMMY_JSON_KEY;
     }

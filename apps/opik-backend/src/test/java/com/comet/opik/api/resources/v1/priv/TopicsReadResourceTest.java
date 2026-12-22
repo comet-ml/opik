@@ -6,6 +6,7 @@ import com.comet.opik.api.ProjectTopics.OtherStats;
 import com.comet.opik.api.ProjectTopics.TopicStats;
 import com.comet.opik.api.Source;
 import com.comet.opik.api.VisibilityMode;
+import com.comet.opik.api.resources.utils.AiLabelsTestUtils;
 import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ConfigOverrides;
@@ -24,7 +25,6 @@ import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.api.resources.utils.resources.ProjectResourceClient;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
-import com.comet.opik.domain.ailabels.AiLabelWorkspaceDAO;
 import com.comet.opik.domain.topics.Topic;
 import com.comet.opik.domain.topics.TopicDAO;
 import com.comet.opik.domain.topics.TopicEmbedding;
@@ -158,6 +158,10 @@ class TopicsReadResourceTest {
                 }))
                 .customConfigs(List.of(
                         new CustomConfig("databaseAnalyticsDataModel.traceColumnsNonNullable", "true"),
+                        // A short async-insert busy window: each small insert would otherwise wait out the buffer
+                        // window from config-test.yml. The inserts stay async and waited-for.
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMaxMs", "5"),
+                        new CustomConfig("databaseAnalytics.asyncInsertBusyTimeoutMinMs", "1"),
                         new CustomConfig("databaseAnalyticsDataModel.tracesDistributedWrapEnabled", "true"),
                         new CustomConfig("aiLabels.enabled", "true"),
                         new CustomConfig("inference.url", wireMock.server().baseUrl()),
@@ -196,7 +200,7 @@ class TopicsReadResourceTest {
         this.cacheManager = injector.getInstance(CacheManager.class);
         this.opikConfig = opikConfig;
         this.topics = new TopicsReadTestUtils(wireMock.server(), client, baseUrl,
-                new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory()), template, opikConfig);
+                new ProjectResourceClient(client, baseUrl, PodamFactoryUtils.newPodamFactory()), opikConfig);
     }
 
     @AfterAll
@@ -370,10 +374,10 @@ class TopicsReadResourceTest {
         template.inTransaction(WRITE, handle -> {
             handle.attach(TopicDAO.class).insertTopics(List.of(live));
             saveRun(handle, caller.workspaceId(), projectId, ID_GENERATOR.generateId(), savedAt);
-            // In ai-labels, not yet in topics.enabledWorkspaces: disabled.
-            handle.attach(AiLabelWorkspaceDAO.class).upsert(caller.workspaceId(), true, "test");
             return null;
         });
+        // In ai-labels, not yet in topics.enabledWorkspaces: disabled.
+        AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), caller.workspaceId(), true);
         attempt(caller.workspaceId(), projectId, TopicProject.RunStatus.RUNNING,
                 Instant.now().truncatedTo(ChronoUnit.MICROS));
 
@@ -672,10 +676,7 @@ class TopicsReadResourceTest {
             case "unstaged" -> topics.optIn(caller.workspaceId());
             case "ai-labels-off" -> {
                 topics.optIn(caller.workspaceId());
-                template.inTransaction(WRITE, handle -> {
-                    handle.attach(AiLabelWorkspaceDAO.class).upsert(caller.workspaceId(), false, "test");
-                    return null;
-                });
+                AiLabelsTestUtils.setEnabled(opikConfig.getAiLabels(), caller.workspaceId(), false);
             }
             default -> topics.optIn(caller.workspaceId(), TopicsStage.fromConfigName(listed).orElseThrow());
         }

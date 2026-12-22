@@ -42,6 +42,9 @@ class CustomModelPriceValidatorTest {
             Saved as '%s', without the spaces or invisible characters at its ends""";
     private static final String PROVIDER_UNPRICED_MESSAGE = """
             No built-in price is filed under '%s', so only these rows price its spans""";
+    private static final String ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE = """
+            Spans with no provider, or on one that doesn't price '%s', get no price from this alias, as no single \
+            provider prices it under that name. Pick the provider to price it like""";
 
     private static String customName() {
         return "team-" + RandomStringUtils.secure().nextAlphanumeric(32).toLowerCase(Locale.ROOT);
@@ -79,7 +82,7 @@ class CustomModelPriceValidatorTest {
 
     private static Result validate(List<?> rows) {
         List<JsonNode> nodes = rows.stream().map(JsonUtils::valueToTree).toList();
-        return CustomModelPriceValidator.validate(nodes);
+        return CustomModelPriceValidator.validate(nodes, null, true);
     }
 
     private static CustomModelPrice fixed(String model, String provider, BigDecimal input, BigDecimal output) {
@@ -103,7 +106,8 @@ class CustomModelPriceValidatorTest {
     }
 
     private static ModelPriceDraft valid(CustomModelPrice price) {
-        return ModelPriceDraft.builder().price(price).build();
+        // Rows sent without custom_rates keep the saved ones.
+        return ModelPriceDraft.builder().price(price).customRatesOmitted(true).build();
     }
 
     private static Problem problem(Integer row, String field, Code code, String message) {
@@ -409,7 +413,8 @@ class CustomModelPriceValidatorTest {
                 input.toPlainString(), "output_price", outputText, "note", note));
 
         assertResult(result, accepted(List.of(ModelPriceDraft.builder().price(fixed(model, "openai", input, output))
-                .note(note).build()), problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
+                .note(note).customRatesOmitted(true).build()),
+                problem(0, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(model, "'openai'"))));
     }
 
     private static Stream<Arguments> invalidRows() {
@@ -456,8 +461,8 @@ class CustomModelPriceValidatorTest {
                         "kind", Code.UNKNOWN_KIND, "The kind is fixed or alias, got '%s'".formatted(echoedLongText)),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1, longText, 1),
                         echoedLongText, Code.UNKNOWN_FIELD, "Unknown field '%s'".formatted(echoedLongText)),
-                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed"),
-                        null, Code.NO_PRICE, "A fixed row needs at least one price"),
+                Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "custom_rates", List.of()),
+                        null, Code.NO_PRICE, "A fixed row needs at least one price or custom rate"),
                 Arguments.of(row("model", "gpt-5-mini", "kind", "fixed", "input_price", 1,
                         "alias_of", target("gpt-4o", null)),
                         "alias_of", Code.FIELD_NOT_FOR_KIND, "A fixed row can't have alias_of"),
@@ -692,6 +697,34 @@ class CustomModelPriceValidatorTest {
     }
 
     @Test
+    void validateCountsATargetPricedByARowNamedUnderTheGatewayAsPriced() {
+        String target = "acme/%s".formatted(customName());
+
+        var result = validate(
+                row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target(target, "openrouter")),
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "fixed",
+                        "input_price",
+                        BigDecimal.ONE));
+
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void validateRejectsATargetThatAnAliasNamedUnderTheGatewayWouldPrice() {
+        String target = "acme/%s".formatted(customName());
+
+        var result = validate(
+                row("model", customName(), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target(target, "openrouter")),
+                row("model", "openrouter/%s".formatted(target), "provider", "openrouter", "kind", "alias", "alias_of",
+                        target("gpt-5-mini", "openai")));
+
+        assertThat(result.errors()).containsExactly(problem(0, "alias_of", Code.ALIAS_TARGET_IS_ALIAS,
+                "'openrouter/%s' is an alias too: point this row at a model with a price".formatted(target)));
+    }
+
+    @Test
     void validateReportsOnlyTheTargetsOwnErrorWhenAnAliasPointsAtAnInvalidRow() {
         String aliasName = customName();
         String targetName = customName();
@@ -771,6 +804,7 @@ class CustomModelPriceValidatorTest {
                                 "input_price", gpt5MiniInput, "note", note)),
                         List.of(ModelPriceDraft.builder().price(fixed("gpt-5-mini", "openai", gpt5MiniInput, null))
                                 .note(note)
+                                .customRatesOmitted(true)
                                 .build()),
                         List.of()));
     }
@@ -925,5 +959,159 @@ class CustomModelPriceValidatorTest {
             assertThat(validate(sharedTarget).isValid()).isTrue();
             assertThat(validate(ownTargets).errors()).hasSize(CustomModelPriceValidator.MAX_ROWS);
         });
+    }
+
+    @Test
+    void validateAcceptsAnAnyProviderAliasToAModelOneProviderPricesWithoutAWarning() {
+        String aliasName = customName();
+
+        var result = validate(row("model", aliasName, "kind", "alias", "alias_of", target("gpt-4o", null)));
+
+        assertResult(result, accepted(List.of(valid(alias(aliasName, ANY_PROVIDER, "gpt-4o", SPAN_PROVIDER)))));
+    }
+
+    private static Stream<Arguments> anyProviderAliasTargetsWithoutOneProvider() {
+        String severalProvidersAlias = customName();
+        String target = customName();
+        BigDecimal vllmInput = randomPrice();
+        BigDecimal ollamaInput = randomPrice();
+        String looserSpellingAlias = customName();
+        String looserSpelling = "gpt-4o-2099-01-01";
+        return Stream.of(
+                Arguments.of("several providers price the target", List.of(
+                        row("model", severalProvidersAlias, "kind", "alias", "alias_of", target(target, null)),
+                        row("model", target, "provider", "vllm", "kind", "fixed", "input_price", vllmInput),
+                        row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price",
+                                ollamaInput)),
+                        accepted(List.of(valid(alias(severalProvidersAlias, ANY_PROVIDER, target, SPAN_PROVIDER)),
+                                valid(fixed(target, "vllm", vllmInput, null)),
+                                valid(fixed(target, "ollama:local", ollamaInput, null))),
+                                problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                                        ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(target)),
+                                problem(1, "provider", Code.PROVIDER_UNPRICED,
+                                        PROVIDER_UNPRICED_MESSAGE.formatted("vllm")),
+                                problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'vllm'")),
+                                problem(2, "provider", Code.PROVIDER_UNPRICED,
+                                        PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
+                                problem(2, "model", Code.NO_BASE,
+                                        NO_BASE_MESSAGE.formatted(target, "'ollama:local'")))),
+                Arguments.of("only a looser spelling of the target is priced", List.of(
+                        row("model", looserSpellingAlias, "kind", "alias", "alias_of", target(looserSpelling, null))),
+                        accepted(List.of(valid(alias(looserSpellingAlias, ANY_PROVIDER, looserSpelling,
+                                SPAN_PROVIDER))),
+                                problem(0, "alias_of.provider", Code.ALIAS_TARGET_NEEDS_PROVIDER,
+                                        ALIAS_TARGET_NEEDS_PROVIDER_MESSAGE.formatted(looserSpelling)))));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("anyProviderAliasTargetsWithoutOneProvider")
+    void validateWarnsThatAnAnyProviderAliasPricesNoSpanWithoutAProvider(String description,
+            List<Map<String, Object>> rows, Result expected) {
+        assertResult(validate(rows), expected);
+    }
+
+    @Test
+    void validateGivesAnAnyProviderAliasWithAnErrorNoProviderWarning() {
+        String aliasName = customName();
+
+        var result = validate(row("model", aliasName, "kind", "alias", "alias_of", target(aliasName, null)));
+
+        assertResult(result, rejected(List.of(problem(0, "alias_of", Code.ALIAS_TARGET_IS_ITSELF,
+                "An alias row can't price like itself"))));
+    }
+
+    @Test
+    void validateDoesNotWarnAboutAnAliasWhoseTargetNamesItsProvider() {
+        String aliasName = customName();
+        String target = customName();
+        BigDecimal vllmInput = randomPrice();
+        BigDecimal ollamaInput = randomPrice();
+
+        var result = validate(
+                row("model", aliasName, "kind", "alias", "alias_of", target(target, "vllm")),
+                row("model", target, "provider", "vllm", "kind", "fixed", "input_price", vllmInput),
+                row("model", target, "provider", "ollama:local", "kind", "fixed", "input_price", ollamaInput));
+
+        assertResult(result, accepted(List.of(valid(alias(aliasName, ANY_PROVIDER, target, "vllm")),
+                valid(fixed(target, "vllm", vllmInput, null)),
+                valid(fixed(target, "ollama:local", ollamaInput, null))),
+                problem(1, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("vllm")),
+                problem(1, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'vllm'")),
+                problem(2, "provider", Code.PROVIDER_UNPRICED, PROVIDER_UNPRICED_MESSAGE.formatted("ollama:local")),
+                problem(2, "model", Code.NO_BASE, NO_BASE_MESSAGE.formatted(target, "'ollama:local'"))));
+    }
+
+    private static ModelPriceChange change(CustomModelPrice before, CustomModelPrice after) {
+        return ModelPriceChange.builder()
+                .before(ModelPriceRow.builder()
+                        .id(UUID.randomUUID())
+                        .price(before)
+                        .createdAt(Instant.EPOCH)
+                        .createdBy("admin")
+                        .lastUpdatedAt(Instant.EPOCH)
+                        .lastUpdatedBy("admin")
+                        .build())
+                .after(ModelPriceDraft.builder().price(after).build())
+                .build();
+    }
+
+    private static List<Problem> savedPriceWarnings(List<Map<String, Object>> sentRows,
+            List<ModelPriceChange> changes) {
+        Result validation = validate(sentRows);
+        assertThat(validation.errors()).isEmpty();
+        return CustomModelPriceValidator.savedPriceWarnings(
+                sentRows.stream().map(row -> (JsonNode) JsonUtils.valueToTree(row)).toList(), validation.rows(),
+                changes);
+    }
+
+    private static CustomRate rate(String fieldKey, String rate) {
+        return CustomRate.builder().fieldKey(fieldKey).rate(new BigDecimal(rate)).build();
+    }
+
+    @Test
+    void savedPriceWarningsFlagEachPriceMovedOverThreeTimesOrUnderAThirdOfItsSavedValue() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("0.12"), new BigDecimal("0.6")).toBuilder()
+                .cacheReadPerMillion(new BigDecimal("0.06"))
+                .cacheWritePerMillion(new BigDecimal("0.3"))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1.2",
+                "output_price", "0.19", "cache_read_price", "0.18", "cache_write_price", "0.1");
+        var other = row("model", customName(), "provider", "openai", "kind", "fixed", "input_price", "1");
+        var updated = validate(sent).rows().getFirst().price();
+
+        var warnings = savedPriceWarnings(List.of(other, sent), List.of(change(saved, updated)));
+
+        assertThat(warnings).containsExactly(
+                problem(1, "input_price", Code.FAR_FROM_SAVED,
+                        "Input price changed from 0.12 to 1.2 per 1M tokens, over 3 times the saved price"),
+                problem(1, "output_price", Code.FAR_FROM_SAVED,
+                        "Output price changed from 0.6 to 0.19 per 1M tokens, under a third of the saved price"));
+    }
+
+    @Test
+    void savedPriceWarningsSkipAPriceThatWasOrBecomesUnsetOrFree() {
+        String model = customName();
+        var saved = fixed(model, "openai", new BigDecimal("2"), BigDecimal.ZERO);
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "output_price", "8",
+                "cache_read_price", "5");
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated)))).isEmpty();
+    }
+
+    @Test
+    void savedPriceWarningsNameACustomRateByItsPlaceInTheSentRow() {
+        String model = customName();
+        var saved = fixed(model, "openai", BigDecimal.ONE, null).toBuilder()
+                .customRates(List.of(rate("web_searches", "10"), rate("images", "0.04")))
+                .build();
+        var sent = row("model", model, "provider", "openai", "kind", "fixed", "input_price", "1", "custom_rates",
+                List.of(row("field_key", "web_searches", "rate", "12"), row("field_key", "images", "rate", "0.4")));
+        var updated = validate(sent).rows().getFirst().price();
+
+        assertThat(savedPriceWarnings(List.of(sent), List.of(change(saved, updated))))
+                .containsExactly(problem(0, "custom_rates[1].rate", Code.FAR_FROM_SAVED,
+                        "The images rate changed from 0.04 to 0.4, over 3 times the saved rate"));
     }
 }

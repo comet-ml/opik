@@ -14,7 +14,6 @@ import com.github.tomakehurst.wiremock.client.MappingBuilder;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.matching.RequestPatternBuilder;
-import com.google.inject.OutOfScopeException;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.ServiceUnavailableException;
@@ -135,7 +134,7 @@ class RemoteOrganizationResolverTest {
         organizationName = RandomStringUtils.secure().nextAlphanumeric(10);
         apiKey = UUID.randomUUID().toString();
         requestContext = request(CometCredentials.apiKey(apiKey));
-        resolver = new RemoteOrganizationResolver(() -> requestContext, client, cache, true);
+        resolver = new RemoteOrganizationResolver(client, cache, true);
     }
 
     @Nested
@@ -144,7 +143,7 @@ class RemoteOrganizationResolverTest {
         @Test
         void requestThatNeverAsksTouchesNeitherCometNorTheCache() {
             var untouchedCache = mock(WorkspaceOrganizationCache.class);
-            resolver = new RemoteOrganizationResolver(() -> requestContext, client, untouchedCache, true);
+            resolver = new RemoteOrganizationResolver(client, untouchedCache, true);
             stubApiKey(organization(organizationId, false));
 
             Mono.just("span").contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext)).block();
@@ -178,9 +177,6 @@ class RemoteOrganizationResolverTest {
         @Test
         void lookupOffTheRequestThreadStillUsesTheCallersCredential() {
             stubApiKey(organization(organizationId, false));
-            resolver = new RemoteOrganizationResolver(() -> {
-                throw new OutOfScopeException("Not in a request");
-            }, client, cache, true);
 
             var found = Mono.just("span")
                     .publishOn(Schedulers.boundedElastic())
@@ -364,7 +360,7 @@ class RemoteOrganizationResolverTest {
             var failingCache = spy(cache);
             var redisError = "ERR on key opik:workspace-organization:%s".formatted(workspaceId);
             doReturn(Mono.error(new RedisException(redisError))).when(failingCache).retryLater(workspaceId);
-            resolver = new RemoteOrganizationResolver(() -> requestContext, client, failingCache, true);
+            resolver = new RemoteOrganizationResolver(client, failingCache, true);
             stubApiKey(organization(organizationId, false));
             ask();
             wireMock.server().resetAll();
@@ -633,7 +629,7 @@ class RemoteOrganizationResolverTest {
         void isNeverKeptLongerThanAnAnswer() {
             var keptForLessThanTheRetryWindow = new WorkspaceOrganizationCache(redissonClient.reactive(), FRESH_FOR,
                     FRESH_FOR, FRESH_FOR.multipliedBy(2), LOOKUP_POLL_INTERVAL, clock);
-            resolver = new RemoteOrganizationResolver(() -> requestContext, client, keptForLessThanTheRetryWindow,
+            resolver = new RemoteOrganizationResolver(client, keptForLessThanTheRetryWindow,
                     true);
             stubApiKey(serverError());
 
@@ -739,11 +735,16 @@ class RemoteOrganizationResolverTest {
     @Nested
     class RequireOrganizationAdmin {
 
+        private Mono<String> requireOrganizationAdmin() {
+            return resolver.requireOrganizationAdmin()
+                    .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, requestContext));
+        }
+
         @Test
         void adminGetsTheOrganization() {
             stubApiKey(organization(organizationId, true));
 
-            StepVerifier.create(resolver.requireOrganizationAdmin())
+            StepVerifier.create(requireOrganizationAdmin())
                     .expectNext(organizationId)
                     .verifyComplete();
         }
@@ -764,7 +765,7 @@ class RemoteOrganizationResolverTest {
         void isRefusedWith403(String name, Given<ResponseDefinitionBuilder> answer, String message) {
             stubApiKey(answer.of(RemoteOrganizationResolverTest.this));
 
-            StepVerifier.create(resolver.requireOrganizationAdmin())
+            StepVerifier.create(requireOrganizationAdmin())
                     .expectErrorSatisfies(error -> assertForbidden(error, message))
                     .verify();
         }
@@ -774,7 +775,7 @@ class RemoteOrganizationResolverTest {
             stubApiKey(organization(organizationId, true));
             ask();
 
-            StepVerifier.create(resolver.requireOrganizationAdmin().then(resolver.requireOrganizationAdmin()))
+            StepVerifier.create(requireOrganizationAdmin().then(requireOrganizationAdmin()))
                     .expectNext(organizationId)
                     .verifyComplete();
 
@@ -785,7 +786,7 @@ class RemoteOrganizationResolverTest {
         void cometErrorIsServiceUnavailable() {
             stubApiKey(serverError());
 
-            StepVerifier.create(resolver.requireOrganizationAdmin())
+            StepVerifier.create(requireOrganizationAdmin())
                     .expectErrorSatisfies(error -> {
                         assertThat(error)
                                 .isExactlyInstanceOf(ServiceUnavailableException.class)
@@ -801,7 +802,7 @@ class RemoteOrganizationResolverTest {
             stubApiKey(serverError());
 
             var logs = LogCaptureUtils.logEventsOf(
-                    () -> StepVerifier.create(resolver.requireOrganizationAdmin()).expectError().verify());
+                    () -> StepVerifier.create(requireOrganizationAdmin()).expectError().verify());
 
             assertThat(logs).filteredOn(line -> line.startsWith("Comet organization call failed"))
                     .containsExactly("""
@@ -814,7 +815,7 @@ class RemoteOrganizationResolverTest {
         void callerWithoutCometCredentialsIsRefusedWithoutAskingComet() {
             requestContext = request(null);
 
-            StepVerifier.create(resolver.requireOrganizationAdmin())
+            StepVerifier.create(requireOrganizationAdmin())
                     .expectErrorSatisfies(error -> assertForbidden(error,
                             RemoteOrganizationResolver.UNKNOWN_ORGANIZATION))
                     .verify();
@@ -823,20 +824,16 @@ class RemoteOrganizationResolverTest {
 
         @Test
         void jobOutsideARequestIsRefusedWithoutAskingComet() {
-            var jobResolver = new RemoteOrganizationResolver(() -> {
-                throw new OutOfScopeException("Not in a request");
-            }, client, cache, true);
-
             var logs = LogCaptureUtils.logEventsOf(() -> StepVerifier
-                    .create(jobResolver.requireOrganizationAdmin().contextWrite(job(organizationId)))
+                    .create(resolver.requireOrganizationAdmin().contextWrite(job(organizationId)))
                     .expectErrorSatisfies(error -> assertForbidden(error,
                             RemoteOrganizationResolver.UNKNOWN_ORGANIZATION))
                     .verify());
 
             assertThat(wireMock.server().getAllServeEvents()).isEmpty();
-            assertThat(logs).anySatisfy(line -> assertThat(line)
-                    .startsWith("Organization admin check outside a request, so there is no caller to check")
-                    .contains("OutOfScopeException"));
+            assertThat(logs)
+                    .contains(
+                            "Organization admin check without a caller in the context, so there is no caller to check");
         }
     }
 
@@ -846,7 +843,7 @@ class RemoteOrganizationResolverTest {
         private final WorkspaceOrganizationCache untouchedCache = mock(WorkspaceOrganizationCache.class);
 
         private RemoteOrganizationResolver offResolver() {
-            return new RemoteOrganizationResolver(() -> requestContext, client, untouchedCache, false);
+            return new RemoteOrganizationResolver(client, untouchedCache, false);
         }
 
         @Test

@@ -109,8 +109,8 @@ public class TopicsConfig {
         @DecimalMin("0.0") @DecimalMax("1.0") private double otherGate;
 
         /**
-         * Two topics whose centres have at least this cosine are one theme: a first build and every night merge them.
-         * Above 1 turns merging off.
+         * A discovery run and every nightly update merge two topics whose centres have at least this cosine. Above 1
+         * (at most 2) turns merging off, as config.yml does by default.
          */
         @JsonProperty
         @DecimalMin("0.0") @DecimalMax("2.0") private double mergeCosine;

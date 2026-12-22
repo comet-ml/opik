@@ -85,7 +85,7 @@ class AnnotationQueueRoutingSubscriberTest {
 
     private UUID projectId;
     private UUID queueId;
-    private Filter scoreFilter;
+    private TraceFilter scoreFilter;
     private AnnotationQueueRoutingSubscriber subscriber;
 
     @BeforeEach
@@ -335,7 +335,7 @@ class AnnotationQueueRoutingSubscriberTest {
         void routesTheOtherGroupsWhenOneSearchFails() {
             UUID traceId = GENERATOR.generate();
             UUID secondQueueId = GENERATOR.generate();
-            Filter otherFilter = scoreFilter.build("0.9");
+            Filter otherFilter = scoreFilter.toBuilder().value("0.9").build();
             givenTraces(traceId);
             givenLoggingSource(traceId);
             when(automationService.findEnabledByProjects(WORKSPACE_ID, Set.of(projectId),

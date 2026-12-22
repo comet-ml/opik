@@ -630,6 +630,7 @@ def _evaluate_task(
     experiment_scoring_functions: List[ExperimentScoreFunction],
     source: TraceSource,
     error_tolerance: ErrorTolerance,
+    display_results: bool = True,
 ) -> evaluation_result.EvaluationResult:
     start_time = time.time()
 
@@ -666,7 +667,7 @@ def _evaluate_task(
         test_results=test_results,
     )
 
-    if verbose >= 1:
+    if verbose >= 1 and display_results:
         report.display_experiment_results(
             dataset.name, total_time, test_results, computed_experiment_scores
         )
@@ -674,7 +675,7 @@ def _evaluate_task(
     experiment_url = _get_experiment_url(
         client, experiment_id=experiment.id, dataset_id=dataset.id
     )
-    if experiment_url is not None:
+    if experiment_url is not None and display_results:
         report.display_experiment_link(experiment_url=experiment_url)
 
     client.flush()
@@ -695,7 +696,7 @@ def _evaluate_task(
         experiment_scores=computed_experiment_scores,
     )
 
-    if verbose >= 2:
+    if verbose >= 2 and display_results:
         report.display_evaluation_scores_statistics(
             dataset_name=dataset.name,
             evaluation_results=evaluation_result_,
@@ -1071,7 +1072,9 @@ def evaluate_prompt(
 
         messages: A list of prompt messages to evaluate.
 
-        model: The name of the model to use for evaluation. Defaults to "gpt-3.5-turbo".
+        model: The name of the model to use for evaluation, or an OpikBaseModel
+            instance. If omitted, uses the central default model (override with
+            `OPIK_DEFAULT_LLM`).
 
         scoring_metrics: List of metrics to calculate during evaluation.
             The LLM input and output will be passed as arguments to each metric `score(...)` method.
@@ -1142,7 +1145,7 @@ def evaluate_prompt(
     experiment_scoring_functions = (
         [] if experiment_scoring_functions is None else experiment_scoring_functions
     )
-    if isinstance(model, str):
+    if model is None or isinstance(model, str):
         opik_model = models_factory.get(model_name=model)
     elif not isinstance(model, base_model.OpikBaseModel):
         raise ValueError("`model` must be either a string or an OpikBaseModel instance")
@@ -1569,7 +1572,12 @@ def evaluate_resume(
     Returns:
         ``EvaluationResult`` representing the full experiment after this
         resume call. ``test_results`` spans both reconstructed prior items
-        and items executed by this call.
+        and items executed by this call. When any prior completed items are
+        reconstructed, ``failed_count_incomplete`` is set to ``True`` on the
+        returned ``EvaluationResult`` and any derived ``ScoreStatistics``
+        because the backend does not persist failed score records (so
+        ``failed_count`` only reflects failures from items scored after
+        resume).
 
     Raises:
         opik.exceptions.ExperimentNotFound: when the experiment does not exist.
@@ -1612,6 +1620,8 @@ def evaluate_resume(
         dataset_=context.dataset,
     )
 
+    start_time = time.time()
+
     new_result = _evaluate_task(
         client=client,
         experiment=context.experiment,
@@ -1631,6 +1641,7 @@ def evaluate_resume(
         # resume state, so a resumed run does not silently become stricter than
         # the run it continues.
         error_tolerance=context.error_tolerance,
+        display_results=False,
     )
 
     merged = evaluation_result.merge_resume_results(
@@ -1651,6 +1662,25 @@ def evaluate_resume(
     if merged_scores:
         context.experiment.log_experiment_scores(score_results=merged_scores)
     merged.experiment_scores = merged_scores
+
+    total_time = time.time() - start_time
+
+    if verbose >= 1:
+        report.display_experiment_results(
+            context.dataset.name,
+            total_time,
+            merged.test_results,
+            merged_scores,
+        )
+
+    if merged.experiment_url is not None:
+        report.display_experiment_link(experiment_url=merged.experiment_url)
+
+    if verbose >= 2:
+        report.display_evaluation_scores_statistics(
+            dataset_name=context.dataset.name,
+            evaluation_results=merged,
+        )
 
     return merged
 

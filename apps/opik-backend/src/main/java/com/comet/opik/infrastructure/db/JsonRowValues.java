@@ -30,6 +30,12 @@ import java.util.Map;
 public class JsonRowValues {
 
     /**
+     * The longest payload JSON, as bounded by {@link TruncationUtils#isSlimSameAndShort}, held in memory to fill both
+     * of its columns from one serialization. A longer payload streams into each column from its node, as before.
+     */
+    static final int MAX_SHARED_PAYLOAD_CHARS = 16_384;
+
+    /**
      * A blank column name is as wrong as a null one -- {@code node.put("", value)} produces a row
      * ClickHouse rejects with a message naming no column, which is a long way from the call site.
      * {@code @NonNull} cannot see that, so it is checked rather than annotated.
@@ -138,6 +144,13 @@ public class JsonRowValues {
         checkField(field);
         checkField(slimField);
         if (value != null && value.isContainerNode()) {
+            if (TruncationUtils.isSlimSameAndShort(value, MAX_SHARED_PAYLOAD_CHARS)) {
+                // Its slim JSON is its full JSON, and short: serialized once, the text fills both columns.
+                var json = new RawValue(value.toString());
+                node.putRawValue(field, json);
+                node.putRawValue(slimField, json);
+                return;
+            }
             node.putRawValue(field, new RawValue(TruncationUtils.fullJsonSerializable(value)));
             node.putRawValue(slimField, new RawValue(TruncationUtils.slimJsonSerializable(value)));
             return;

@@ -46,26 +46,24 @@ jobs:
 
       - name: Commit files
         if: steps.check_changes.outputs.has_changes == 'true'
-        env:
-          ACTOR: ${{ github.actor }}
         run: |
           set -ex
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "GitHub Actions (${ACTOR})"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git add apps/opik-backend/src/main/resources/model_prices_and_context_window.json
           git add apps/opik-frontend/src/data/model_prices_and_context_window.json
           git add apps/opik-backend/src/main/resources/model_prices_openrouter.json
           git add apps/opik-frontend/src/data/model_prices_openrouter.json
           git commit -m "[NA] [BE] Update model prices file"
 
-      # comet-ci App token: checks don't run on a PR that GITHUB_TOKEN opens.
-      - name: Mint comet-ci App token
+      # comet-public-ci App token: checks don't run on a PR that GITHUB_TOKEN opens.
+      - name: Mint comet-public-ci App token
         id: app-token
         if: steps.check_changes.outputs.has_changes == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.COMET_PUBLIC_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_PUBLIC_CI_APP_PRIVATE_KEY }}
           owner: comet-ml
           repositories: opik
           permission-contents: write
