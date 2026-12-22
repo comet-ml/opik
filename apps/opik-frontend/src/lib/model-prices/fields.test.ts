@@ -221,6 +221,11 @@ describe("priced fields", () => {
       })?.code,
     ).toBe("reserved_key");
     expect(
+      validateFieldKey("gen_ai.usage.cache_write.input_tokens", {
+        forField: true,
+      })?.code,
+    ).toBe("reserved_key");
+    expect(
       validateFieldKey("promptTokens", { forField: false }),
     ).toBeUndefined();
     expect(validateFieldKey("web search", { forField: true })?.code).toBe(
