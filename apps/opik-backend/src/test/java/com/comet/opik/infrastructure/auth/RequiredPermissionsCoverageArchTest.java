@@ -35,8 +35,11 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
  * <p>
  * A permission read-only roles hold is no better on a write. Read-only roles and auditors hold every
  * {@code *_VIEW} permission and {@code ANNOTATION_QUEUE_RESULTS_EXPORT}, so a write gated only by those is open to
- * them all the same: Diagnostics runs and Daily Report generation were once gated by {@code PROJECT_DATA_VIEW}
- * alone.
+ * them all the same.
+ * <p>
+ * The Read role also holds {@code ANNOTATION_QUEUE_ANNOTATE} and {@code AGENT_PLAYGROUND_USE}, and this check
+ * leaves them out on purpose: they are Read's writes (annotating queue items, driving a local runner), and auditors
+ * don't hold them. So a write gated by them passes this check and stays open to the Read role, by design.
  * <p>
  * Two rules follow, over every mutating endpoint the auth filter authenticates ({@code v1/private} and the
  * authenticated {@code v1/internal} resources):
@@ -228,7 +231,8 @@ class RequiredPermissionsCoverageArchTest {
     }
 
     /**
-     * The permissions read-only roles hold for reading. Exporting annotation results is reading them.
+     * The permissions read-only roles hold for reading. Exporting annotation results is reading them. The Read
+     * role's two writes are left out, see the class Javadoc.
      */
     private static boolean isHeldByReadOnlyRoles(WorkspaceUserPermission permission) {
         return permission.name().endsWith("_VIEW")

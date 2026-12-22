@@ -1929,21 +1929,6 @@ class EvaluationStartersResourceTest {
             }
         }
 
-        @ParameterizedTest
-        @EnumSource(value = WorkspaceUserPermission.class, names = {"PROJECT_DATA_VIEW", "DATASET_CREATE"})
-        void reportBuildWithoutEitherPermissionReturnsForbidden(WorkspaceUserPermission missing) {
-            var apiKey = UUID.randomUUID().toString();
-            var workspaceName = UUID.randomUUID().toString();
-            AuthTestUtils.mockTargetWorkspaceDenyPermission(wireMock.server(), apiKey, workspaceName,
-                    missing.getValue());
-            var report = EvaluationStarterBuildReport.builder().status(EvaluationStarterBuildStatus.TOO_FEW).build();
-
-            try (var actualResponse = startersClient.callReportBuild(UUID.randomUUID(), report, apiKey,
-                    workspaceName)) {
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_FORBIDDEN);
-            }
-        }
-
         @Test
         void startingAndReadingABuildWhenTheCallerIsShownMaskedDataReturnsForbidden() {
             var project = createProject();

@@ -359,7 +359,7 @@ const SignalsPage: React.FC<{ showClosed?: boolean }> = ({
   };
 
   const layout = columnsOverflow ? LAYOUT.scrolling : LAYOUT.fitted;
-  const canEditGuidance = guidanceEnabled && canConfigure;
+  const canEditGuidance = guidanceEnabled && canUseDiagnostics;
   const headerControls = getHeaderControls({
     showClosed,
     canConfigure,
