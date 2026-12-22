@@ -1009,6 +1009,9 @@ navigation:
               - page: Guardrails AI
                 path: ./docs-v2/integrations/guardrails-ai.mdx
                 slug: guardrails-ai
+              - page: External validation receipts
+                path: ./docs-v2/integrations/external-validation-receipts.mdx
+                slug: external-validation-receipts
           - page: Opik Python SDK
             path: ./docs-v2/integrations/python-sdk.mdx
             slug: python-sdk
@@ -1633,6 +1636,9 @@ redirects:
     permanent: true
   - source: "/docs/opik/cookbook/guardrails-ai"
     destination: "/docs/opik/integrations/guardrails-ai"
+    permanent: true
+  - source: "/docs/opik/cookbook/external_validation_receipts"
+    destination: "/docs/opik/integrations/external-validation-receipts"
     permanent: true
   - source: "/docs/opik/cookbook/haystack"
     destination: "/docs/opik/integrations/haystack"

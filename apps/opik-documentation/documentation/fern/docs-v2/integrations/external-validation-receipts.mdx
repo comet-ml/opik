@@ -1,0 +1,118 @@
+---
+headline: Attach external validation receipts to Opik traces and spans
+og:description: Keep complete validation evidence in your own store and attach a compact, verifiable reference to Opik trace and span metadata.
+og:site_name: Opik Documentation
+og:title: External Validation Receipts - Opik
+title: External Validation Receipts
+---
+
+# External validation receipts
+
+A validation receipt records why an AI-generated result passed or failed an external, deterministic or policy-based gate. Opik can store a compact reference to that receipt on the trace and span, while the complete evidence artifact remains in your application's controlled evidence store.
+
+This pattern works with any external validator. It does not require an Opik SDK extension.
+
+## When to use this pattern
+
+Use it when your application performs checks outside the model call—for example JSON Schema validation, business-rule checks, custom deterministic oracles, or an external policy decision—and you want reviewers to find the result next to the model trace.
+
+## Install and configure
+
+```bash
+pip install --upgrade opik
+```
+
+Configure the SDK for your hosted or local Opik deployment using the [Python SDK quickstart](/docs/opik/integrations/python-sdk).
+
+## Attach a compact receipt reference
+
+The following example uses the existing `opik_context` APIs. It deliberately attaches only an allow-listed projection of the receipt, not the complete payload or raw prompt/output.
+
+```python
+import hashlib
+import json
+import uuid
+
+import opik
+from opik import opik_context
+
+opik.configure(use_local=False)
+
+def sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+def validate_output(raw_output: str) -> dict:
+    try:
+        value = json.loads(raw_output)
+    except json.JSONDecodeError:
+        return {"verdict": "FAIL", "issue_codes": ["invalid_json"]}
+
+    issues = []
+    if not isinstance(value, dict):
+        issues.append("expected_object")
+    elif not isinstance(value.get("id"), str) or not value["id"]:
+        issues.append("id_required")
+
+    return {"verdict": "PASS" if not issues else "FAIL", "issue_codes": issues}
+
+@opik.track(name="validated-output-pipeline")
+def run_pipeline(raw_output: str):
+    result = validate_output(raw_output)
+    receipt = {
+        "receipt_id": str(uuid.uuid4()),
+        "schema_version": "example-1.0",
+        "verdict": result["verdict"],
+        "issue_codes": result["issue_codes"],
+        "output_sha256": sha256_text(raw_output),
+        "risk_tier": "MEDIUM",
+    }
+    canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"))
+    receipt_digest = sha256_text(canonical)
+
+    metadata = {
+        "validation_receipt_id": receipt["receipt_id"],
+        "validation_receipt_sha256": receipt_digest,
+        "validation_schema_version": receipt["schema_version"],
+        "validation_verdict": receipt["verdict"],
+        "validation_issue_codes": receipt["issue_codes"],
+        "risk_tier": receipt["risk_tier"],
+        "output_sha256": receipt["output_sha256"],
+    }
+    opik_context.update_current_span(
+        metadata=metadata,
+        tags=[f"validation:{receipt['verdict'].lower()}"],
+    )
+    opik_context.update_current_trace(
+        metadata={"validation_receipt_id": receipt["receipt_id"]},
+        tags=["external-validation"],
+    )
+
+    # Store the complete receipt in your own protected evidence store.
+    return {"verdict": receipt["verdict"], "receipt_id": receipt["receipt_id"]}
+```
+
+For a complete runnable example, see the [external validation receipts notebook](https://github.com/comet-ml/opik/blob/main/apps/opik-documentation/documentation/docs/cookbook/external_validation_receipts.ipynb).
+
+## Recommended metadata fields
+
+Prefer compact, stable fields such as:
+
+| Field | Purpose |
+|---|---|
+| `validation_receipt_id` | Lookup key for the full receipt |
+| `validation_receipt_sha256` | Integrity reference for the canonical receipt |
+| `validation_schema_version` | Receipt format version |
+| `validation_verdict` | Validator outcome, such as PASS or FAIL |
+| `policy_gate_decision` | Application gate decision, if one exists |
+| `risk_tier` | Application-assigned risk classification |
+| `validation_issue_codes` | Stable, machine-readable failure codes |
+
+Only include fields that your application actually captures. Do not invent a model version, policy decision, approver, or risk tier if the system has not recorded it.
+
+## Integrity is not provenance
+
+A SHA-256 digest can detect a changed payload only if the expected digest is retained independently. It does not prove who produced the receipt or when it was created. For stronger provenance, sign receipts with a managed key and retain the public key and key-rotation history in a separately controlled system.
+
+Keep raw prompts, raw model outputs, secrets, and sensitive human-review notes out of trace metadata. Opik is the trace and discovery layer in this pattern; your controlled evidence store remains the authoritative location for the complete receipt.
+
+This integration pattern helps make validation outcomes observable. It does not by itself certify compliance with ISO/IEC 42001, the EU AI Act, or any other framework.
