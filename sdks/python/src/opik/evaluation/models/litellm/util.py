@@ -89,16 +89,18 @@ def apply_model_specific_filters(
             warn,
         )
 
-    if vendor_model_name(model_name).startswith(("gpt-5", "gpt-6")):
-        _apply_gpt5_filters(params, already_warned, warn)
-        return
-
+    # Bedrock first: its temperature handling must run before the generic
+    # vendor gpt-5/gpt-6 check below.
     if _is_bedrock_openai_gpt_model(model_name):
         _apply_gpt5_filters(params, already_warned, warn)
         # Bedrock Converse rejects the temperature field for these models at any
         # value, 1 included; the OpenAI-format routes (e.g. bedrock_mantle/) accept
         # only the default while reasoning is on. Omitting it gives the default (1).
         params.pop("temperature", None)
+        return
+
+    if vendor_model_name(model_name).startswith(("gpt-5", "gpt-6")):
+        _apply_gpt5_filters(params, already_warned, warn)
         return
 
     if normalized_model_name.startswith("dashscope/"):
@@ -213,10 +215,29 @@ def _normalize_model_name(model_name: str) -> str:
 
 def vendor_model_name(model_name: str) -> str:
     """The vendor's own model name behind a routing prefix, e.g.
-    openrouter/openai/gpt-6-luna -> gpt-6-luna."""
+    openrouter/openai/gpt-6-luna -> gpt-6-luna,
+    bedrock/us.anthropic.claude-sonnet-4-6 -> claude-sonnet-4-6,
+    vertex_ai/claude-sonnet-4-6 -> claude-sonnet-4-6."""
     for route in _ROUTING_PREFIXES:
         if model_name.startswith(route):
             return _normalize_model_name(model_name[len(route) :])
+    if model_name.startswith(("bedrock/", "bedrock_mantle/")):
+        rest = model_name.split("/", 1)[1]
+        if rest.startswith("converse/"):
+            rest = rest[len("converse/") :]
+        # Strip an optional region segment and the dot vendor, e.g.
+        # us.anthropic.claude-sonnet-4-6 -> claude-sonnet-4-6 and
+        # openai.gpt-5.6-sol -> gpt-5.6-sol.
+        for vendor in ("anthropic.", "openai."):
+            index = rest.find(vendor)
+            if index == 0 or (
+                index > 0 and rest[:index].endswith(".") and "/" not in rest[:index]
+            ):
+                rest = rest[index + len(vendor) :]
+                break
+        return rest
+    if model_name.startswith("vertex_ai/"):
+        return _normalize_model_name(model_name[len("vertex_ai/") :])
     return _normalize_model_name(model_name)
 
 
