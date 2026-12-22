@@ -61,6 +61,10 @@ public class LlmProviderTokenAuthConfig {
     @JsonProperty
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.STRICT;
 
+    /**
+     * Private ranges that token URLs may still reach when {@link #destinationGuard} is {@code strict}, for token
+     * endpoints behind a private link. Empty by default.
+     */
     @JsonProperty
     @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;
 }

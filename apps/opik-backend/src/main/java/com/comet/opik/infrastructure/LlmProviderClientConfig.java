@@ -82,6 +82,11 @@ public class LlmProviderClientConfig {
      */
     @NotNull private DestinationGuard.Mode destinationGuard;
 
+    /**
+     * Private ranges that provider base URLs may still reach when {@link #destinationGuard} is {@code strict}, for
+     * providers behind a private link. Empty by default.
+     */
+    @Builder.Default
     @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;
 
     /**
@@ -97,6 +102,11 @@ public class LlmProviderClientConfig {
      */
     @NotNull private DestinationGuard.Mode videoUrlDestinationGuard;
 
+    /**
+     * Private ranges that media URLs may still reach when {@link #videoUrlDestinationGuard} is {@code strict}. Empty by
+     * default.
+     */
+    @Builder.Default
     @NotNull private AllowedCidrs videoUrlDestinationGuardAllowedCidrs = AllowedCidrs.NONE;
 
     /**

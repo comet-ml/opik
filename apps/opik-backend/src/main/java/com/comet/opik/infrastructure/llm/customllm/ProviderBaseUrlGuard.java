@@ -42,14 +42,14 @@ public class ProviderBaseUrlGuard {
 
     @Builder(toBuilder = true)
     private ProviderBaseUrlGuard(@NonNull DestinationGuard.Mode mode, @NonNull DestinationGuard.Scheme scheme,
-            AllowedCidrs allowedCidrs) {
+            @NonNull AllowedCidrs allowedCidrs) {
         this.mode = mode;
         this.scheme = scheme;
-        this.allowedCidrs = Objects.requireNonNullElse(allowedCidrs, AllowedCidrs.NONE);
+        this.allowedCidrs = allowedCidrs;
         this.destinationGuard = DestinationGuard.builder()
                 .mode(mode)
                 .scheme(scheme)
-                .allowedCidrs(this.allowedCidrs)
+                .allowedCidrs(allowedCidrs)
                 .build();
     }
 

@@ -84,6 +84,10 @@ public class WebhookConfig implements StreamConfiguration {
     @Builder.Default
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.RELAXED;
 
+    /**
+     * Private ranges that webhook URLs may still reach when {@link #destinationGuard} is {@code STRICT}. Empty by
+     * default. Kept apart from the LLM provider lists: any workspace user can point a webhook anywhere.
+     */
     @Valid @JsonProperty
     @Builder.Default
     @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;

@@ -29,7 +29,7 @@ class DestinationGuardTest {
 
     private final DestinationGuard strictWithAllowedCidrs = DestinationGuard.builder()
             .mode(DestinationGuard.Mode.STRICT)
-            .allowedCidrs(AllowedCidrs.parse("10.20.30.0/24,fd12:3456::/64"))
+            .allowedCidrs(AllowedCidrs.parse("10.20.30.0/24,172.16.8.0/22,fd12:3456::/64"))
             .build();
 
     @ParameterizedTest
@@ -153,10 +153,12 @@ class DestinationGuardTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "https://10.20.30.1/v1",
+            "https://10.20.30.0/v1",
             "https://10.20.30.255/v1",
+            "https://172.16.8.0/v1",
+            "https://172.16.11.255/v1",
             "https://[fd12:3456::1]/v1",
-            "https://[::ffff:10.20.30.40]/v1",
+            "https://[::ffff:10.20.30.40]/v1", // IPv4-mapped, matched by the IPv4 range
     })
     @DisplayName("allowed CIDRs: strict mode accepts a private destination inside a listed range")
     void allowedCidrsAcceptInsideRanges(String url) {
@@ -167,7 +169,10 @@ class DestinationGuardTest {
     @ValueSource(strings = {
             "https://10.20.31.1/v1",
             "https://10.20.29.255/v1",
+            "https://172.16.7.255/v1",
+            "https://172.16.12.0/v1",
             "https://[fd12:3457::1]/v1",
+            "https://[fd12::a14:1e28]/v1", // ends in the bits of 10.20.30.40, but isn't IPv4-mapped
             "https://127.0.0.1/v1",
             "https://169.254.169.254/latest/meta-data",
             "https://[64:ff9b::a14:1e28]/v1", // NAT64 of 10.20.30.40
@@ -175,7 +180,8 @@ class DestinationGuardTest {
     })
     @DisplayName("allowed CIDRs: everything outside the listed ranges is refused as before")
     void allowedCidrsStillRefuseOutsideRanges(String url) {
-        assertThatThrownBy(() -> strictWithAllowedCidrs.validate(url)).isInstanceOf(DestinationGuardException.class);
+        assertThatThrownBy(() -> strictWithAllowedCidrs.validate(url))
+                .isExactlyInstanceOf(DestinationGuardException.class);
     }
 
     @Test
@@ -186,7 +192,7 @@ class DestinationGuardTest {
         var publicAddress = InetAddress.getByName("8.8.8.8");
 
         assertThatThrownBy(() -> withResolvedAddresses(listed, unlisted).validate("https://provider.internal/v1"))
-                .isInstanceOf(DestinationGuardException.class)
+                .isExactlyInstanceOf(DestinationGuardException.class)
                 .hasMessageContaining("provider.internal")
                 .hasMessageNotContaining("10.0.0.1");
         assertThat(withResolvedAddresses(listed, publicAddress).lookup("provider.internal"))
