@@ -344,6 +344,21 @@ from opik.api_objects.opik_query_language import OpikQueryLanguage
             "tags is_not_empty",
             [{"field": "tags", "operator": "is_not_empty", "value": ""}],
         ),
+        ('name != "test"', [{"field": "name", "operator": "!=", "value": "test"}]),
+        ('name!="test"', [{"field": "name", "operator": "!=", "value": "test"}]),
+        ('name !="test"', [{"field": "name", "operator": "!=", "value": "test"}]),
+        ("duration!=5", [{"field": "duration", "operator": "!=", "value": "5"}]),
+        (
+            'metadata.model!="gpt-4"',
+            [
+                {
+                    "field": "metadata",
+                    "key": "model",
+                    "operator": "!=",
+                    "value": "gpt-4",
+                }
+            ],
+        ),
     ],
 )
 def test_trace_oql__valid_filters(filter_string, expected):
@@ -390,6 +405,11 @@ def test_trace_oql__valid_filters(filter_string, expected):
             'comments contains "something"',
             r"Operator contains is not supported for field comments.*",
         ),
+        (
+            'comments!="something"',
+            r"Operator != is not supported for field comments.*",
+        ),
+        ('name ! "test"', r"Operator ! is not supported for field name.*"),
         # Incomplete filters must raise ValueError (not IndexError)
         ("duration >", r"Incomplete filter string.*"),
         ("duration >=", r"Incomplete filter string.*"),

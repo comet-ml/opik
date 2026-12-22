@@ -1,18 +1,18 @@
 import React from "react";
+import upperFirst from "lodash/upperFirst";
 import {
   CostLine,
   ModelPriceResolution,
+  UnitCostLine,
   UsageHint,
   describeMismatch,
   describeVersionChange,
   needsBuiltInPrices,
   priceTypeOf,
-  visibleLines,
 } from "@/lib/model-prices";
 import { formatExactCost } from "@/lib/money";
-import { cn } from "@/lib/utils";
 import useBuiltInPrices from "@/api/model-prices/useBuiltInPrices";
-import { CostNote } from "./CostCard";
+import { CostNote, CostSection } from "./CostCard";
 import CostLinesTable from "./CostLinesTable";
 import PriceTypeBadge from "./PriceTypeBadge";
 
@@ -27,60 +27,69 @@ const spansText = (spans: PricedSpanCounts, count = spans.total) => {
   return spans.total === 1 ? "this span" : "these spans";
 };
 
-const statusText = (spans: PricedSpanCounts) => {
-  const pronoun = spans.total === 1 ? "it" : "they";
-  if (spans.changed) return `Changed since ${pronoun} ran`;
-  if (spans.unrecorded) return `Not recorded when ${pronoun} ran`;
-  return "Still current";
+// Said only when the prices shown aren't simply today's prices the spans ran at.
+const statusOf = (spans: PricedSpanCounts, showsPricesUsed: boolean) => {
+  const subject = upperFirst(spansText(spans));
+  if (showsPricesUsed) {
+    return spans.changed ? `${subject} ran at these prices.` : undefined;
+  }
+  if (spans.changed) {
+    return `These are today's prices. ${subject} ran at different ones.`;
+  }
+  if (spans.unrecorded) {
+    return `These are today's prices. Opik didn't record the ones ${spansText(spans)} ran at.`;
+  }
+  return undefined;
 };
 
 type PriceDetailsProps = {
   resolution: ModelPriceResolution;
   lines: CostLine[];
+  units: UnitCostLine[];
   today: number;
   spans: PricedSpanCounts;
   fromVersions: number[];
   showsPricesUsed: boolean;
   mismatch?: UsageHint[];
   notice?: React.ReactNode;
-  className?: string;
+  title?: React.ReactNode;
+  // Today's prices, when the lines show the billed ones.
+  todayResolution?: ModelPriceResolution;
+  builtInChanged?: boolean;
 };
 
 const PriceDetails: React.FC<PriceDetailsProps> = ({
   resolution,
   lines,
+  units,
   today,
   spans,
   fromVersions,
   showsPricesUsed,
   mismatch,
   notice,
-  className,
+  title,
+  todayResolution = resolution,
+  builtInChanged = false,
 }) => {
   const { data: builtIns } = useBuiltInPrices({
     enabled: needsBuiltInPrices(resolution),
   });
-  const versionChange = describeVersionChange(fromVersions, resolution);
+  const versionChange = describeVersionChange(fromVersions, todayResolution);
   const hasPrice = resolution.cost_source !== "none";
-  const todayNote = `The rates below are today's: ${spansText(
-    spans,
-  )} would cost ${formatExactCost(today)} now.`;
+  const todayCost = formatExactCost(today);
+  const todayNote = showsPricesUsed
+    ? `${upperFirst(spansText(spans))} would cost ${todayCost} at today's prices.`
+    : `The rates below are today's: ${spansText(spans)} would cost ${todayCost} now.`;
 
-  return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-muted-slate">
-          {showsPricesUsed
-            ? `Prices used when ${spansText(spans)} ran`
-            : "Today's prices"}
-        </span>
-        <PriceTypeBadge tag={priceTypeOf(resolution, builtIns)} />
-        <span className="text-muted-slate">· {statusText(spans)}</span>
-      </div>
+  const status = statusOf(spans, showsPricesUsed);
+  const tag = priceTypeOf(resolution, builtIns);
+  const notes = (
+    <>
       {notice}
       {spans.changed > 0 && (
         <CostNote variant="warning">
-          {`Prices changed since ${spansText(spans, spans.changed)} ran${
+          {`${builtInChanged ? "Built-in prices" : "Prices"} changed since ${spansText(spans, spans.changed)} ran${
             versionChange ? ` (${versionChange})` : ""
           }. ${todayNote}`}
         </CostNote>
@@ -93,14 +102,43 @@ const PriceDetails: React.FC<PriceDetailsProps> = ({
           )} used. ${todayNote}`}
         </CostNote>
       )}
-      {hasPrice && resolution.lines.length > 0 ? (
-        <CostLinesTable lines={visibleLines(lines)} />
-      ) : (
-        <CostNote>No price applies to this model today.</CostNote>
-      )}
+    </>
+  );
+  const lineItems = (
+    <>
+      <CostLinesTable resolution={resolution} breakdown={{ lines, units }} />
       {hasPrice && mismatch && (
         <CostNote>{describeMismatch(mismatch)}</CostNote>
       )}
+    </>
+  );
+
+  if (title) {
+    return (
+      <>
+        <CostSection>
+          <div className="flex items-center justify-between gap-3">
+            {title}
+            <PriceTypeBadge tag={tag} />
+          </div>
+          {status && (
+            <span className="comet-body-xs text-muted-slate">{status}</span>
+          )}
+          {notes}
+        </CostSection>
+        <CostSection>{lineItems}</CostSection>
+      </>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="comet-body-xs flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PriceTypeBadge tag={tag} />
+        {status && <span className="text-muted-slate">{status}</span>}
+      </div>
+      {notes}
+      {lineItems}
     </div>
   );
 };

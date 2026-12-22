@@ -83,9 +83,12 @@ def display_experiment_results(
     # Add experiment scores if available
     if experiment_scores:
         for score in experiment_scores:
-            score_strings += text.Text(
-                f"{score.name}: {score.value:.4f}", style="green bold"
-            )
+            if score.scoring_failed:
+                score_strings += text.Text(f"{score.name}: failed", style="red")
+            else:
+                score_strings += text.Text(
+                    f"{score.name}: {score.value:.4f}", style="green bold"
+                )
             score_strings += text.Text("\n")
 
     aligned_test_results = align.Align.left(score_strings)
@@ -166,13 +169,18 @@ def display_evaluation_scores_statistics(
     # Add rows for each metric
     for name, stats in aggregated_view.aggregated_scores.items():
         std_value = f"{stats.std:.4f}" if stats.std is not None else "N/A"
+        failed_display = (
+            f"{stats.failed_count} (incomplete)"
+            if stats.failed_count_incomplete
+            else str(stats.failed_count)
+        )
         stats_table.add_row(
             name,
             f"{stats.mean:.4f}",
             f"{stats.min:.4f}",
             f"{stats.max:.4f}",
             std_value,
-            str(stats.failed_count),
+            failed_display,
         )
 
     # Create a panel with the table inside

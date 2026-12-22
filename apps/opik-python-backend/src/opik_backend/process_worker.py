@@ -652,6 +652,11 @@ def worker_process_main(connection: Connection, isolate: bool = False) -> None:
     # A forked worker inherits the parent's SIGTERM handler, which would run the parent's
     # cleanup here; terminate_worker expects SIGTERM to simply end the worker.
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    # A worker forked from the backend copies its memory, job credential keys included; it never decrypts one.
+    # Looked up, not imported: a worker whose parent never loaded the module has no keys to drop.
+    job_credentials = sys.modules.get("opik_backend.job_credentials")
+    if job_credentials is not None:
+        job_credentials.forget_keys()
 
     if isolate:
         try:

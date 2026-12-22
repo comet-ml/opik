@@ -21,6 +21,10 @@ vi.mock("@/contexts/feature-toggles-provider", () => ({
   useIsFeatureEnabled: () => isEnabled(),
 }));
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+}));
+
 const THREAD_TRACES = [{ id: "trace-1" }, { id: "trace-2" }];
 
 const page = (content: object[]) => ({

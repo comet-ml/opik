@@ -334,7 +334,13 @@ Once your Hugging Face datasets are converted and uploaded to Opik, you can view
 
 ## Feedback Scores and Evaluation
 
-Once your Hugging Face datasets are in Opik, you can evaluate your LLM applications using Opik's evaluation framework:
+Once your Hugging Face datasets are in Opik, you can evaluate your LLM applications using Opik's evaluation framework.
+
+LLM-as-a-judge metrics such as `Hallucination` call an LLM through LiteLLM, which the SDK ships as the optional `evaluation` extra, so install it first:
+
+```bash
+pip install "opik[evaluation]"
+```
 
 ```python wordWrap
 from opik.evaluation import evaluate

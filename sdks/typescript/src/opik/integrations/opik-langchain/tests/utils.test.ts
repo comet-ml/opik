@@ -7,11 +7,29 @@ import {
   inputFromChainValues,
   extractCallArgs,
   usageFromLLMResult,
+  getMessageContent,
 } from "../src/utils";
 import { Serialized } from "@langchain/core/load/serializable";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
 
 describe("Utils", () => {
+  describe("getMessageContent", () => {
+    it("should log tool messages with the tool role, name and tool_call_id", () => {
+      const message = new ToolMessage({
+        content: "42",
+        tool_call_id: "call_1",
+        name: "get_weather",
+      });
+
+      const result = getMessageContent(message);
+
+      expect(result.role).toBe("tool");
+      expect(result.name).toBe("get_weather");
+      expect(result.tool_call_id).toBe("call_1");
+      expect(result.content).toBe("42");
+    });
+  });
+
   describe("cleanObject", () => {
     it("should remove undefined and null values", () => {
       const input = {
@@ -270,10 +288,170 @@ describe("Utils", () => {
       expect(usageFromLLMResult(generations)).toEqual(expected);
     });
 
+    it("should keep cached, audio and reasoning tokens as original usage", () => {
+      // What ChatOpenAI returns for a call with a cached prompt.
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: 2006,
+                output_tokens: 300,
+                total_tokens: 2306,
+                input_token_details: { audio: 0, cache_read: 1920 },
+                output_token_details: { audio: 0, reasoning: 256 },
+              },
+            }),
+          },
+        ],
+      ];
+
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: 2006,
+        completion_tokens: 300,
+        total_tokens: 2306,
+        "original_usage.prompt_tokens": 2006,
+        "original_usage.completion_tokens": 300,
+        "original_usage.total_tokens": 2306,
+        "original_usage.prompt_tokens_details.cached_tokens": 1920,
+        "original_usage.cache_read_input_tokens": 1920,
+        "original_usage.prompt_tokens_details.audio_tokens": 0,
+        "original_usage.completion_tokens_details.reasoning_tokens": 256,
+        "original_usage.completion_tokens_details.audio_tokens": 0,
+      });
+    });
+
+    // The call's real counts are random, so a case can't pass because of the
+    // particular numbers. The cache is read from Anthropic's usage, which keeps
+    // one copy, whatever LangChain's usage says.
+    const anthropicCases = [
+      {
+        name: "not streamed, input counts the cache",
+        streamed: false,
+        cache: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "not streamed, input leaves out the cache",
+        streamed: false,
+        cache: true,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "streamed, input counts the cache",
+        streamed: true,
+        cache: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "streamed, input leaves out a cache larger than it",
+        streamed: true,
+        cache: true,
+        smallInput: true,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "streamed, cache counts doubled in LangChain's usage",
+        streamed: true,
+        cache: true,
+        doubled: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+      {
+        name: "not streamed, no cache used",
+        streamed: false,
+        cache: false,
+        lcInput: (n: number) => n,
+      },
+      {
+        name: "not streamed, with the 5 minute and 1 hour split of cache writes",
+        streamed: false,
+        cache: true,
+        split: true,
+        lcInput: (n: number, r: number, c: number) => n + r + c,
+      },
+    ];
+
+    it.each(anthropicCases)("should log ChatAnthropic usage: $name", (kase) => {
+      const split = "split" in kase && kase.split;
+      const small = "smallInput" in kase && kase.smallInput;
+      const doubled = "doubled" in kase && kase.doubled;
+      const newInput = randomBetween(1, 500);
+      const read = kase.cache ? randomBetween(small ? 501 : 1, 5000) : 0;
+      const created = kase.cache ? randomBetween(0, 5000) : 0;
+      const output = randomBetween(1, 500);
+      const lcInput = kase.lcInput(newInput, read, created);
+      const lcFactor = doubled ? 2 : 1;
+      const fiveMinutes = split ? Math.floor(created / 2) : undefined;
+
+      const generations = [
+        [
+          {
+            text: "Hi",
+            message: new AIMessage({
+              content: "Hi",
+              usage_metadata: {
+                input_tokens: lcInput,
+                output_tokens: output,
+                total_tokens: lcInput + output,
+                input_token_details: {
+                  cache_creation: created * lcFactor,
+                  cache_read: read * lcFactor,
+                },
+              },
+              response_metadata: {
+                usage: {
+                  // A streamed message keeps Anthropic's usage without it.
+                  ...(kase.streamed ? {} : { input_tokens: newInput }),
+                  cache_creation_input_tokens: created,
+                  cache_read_input_tokens: read,
+                  ...(split
+                    ? {
+                        cache_creation: {
+                          ephemeral_5m_input_tokens: fiveMinutes,
+                          ephemeral_1h_input_tokens: created - fiveMinutes!,
+                        },
+                      }
+                    : {}),
+                },
+              },
+            }),
+          },
+        ],
+      ];
+
+      const prompt = newInput + read + created;
+      expect(usageFromLLMResult(generations)).toEqual({
+        prompt_tokens: prompt,
+        completion_tokens: output,
+        total_tokens: prompt + output,
+        "original_usage.prompt_tokens": prompt,
+        "original_usage.completion_tokens": output,
+        "original_usage.total_tokens": prompt + output,
+        "original_usage.prompt_tokens_details.cached_tokens": read,
+        "original_usage.cache_read_input_tokens": read,
+        "original_usage.cache_creation_input_tokens": created,
+        ...(split
+          ? {
+              "original_usage.cache_creation.ephemeral_5m_input_tokens":
+                fiveMinutes,
+              "original_usage.cache_creation.ephemeral_1h_input_tokens":
+                created - fiveMinutes!,
+            }
+          : {}),
+      });
+    });
+
     it("should read tokenUsage from llmOutput", () => {
       expect(
         usageFromLLMResult([[{ text: "Hi" }]], {
-          tokenUsage: { promptTokens: 10, completionTokens: 4, totalTokens: 14 },
+          tokenUsage: {
+            promptTokens: 10,
+            completionTokens: 4,
+            totalTokens: 14,
+          },
         })
       ).toEqual(expected);
     });
@@ -295,3 +473,7 @@ describe("Utils", () => {
     });
   });
 });
+
+function randomBetween(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}

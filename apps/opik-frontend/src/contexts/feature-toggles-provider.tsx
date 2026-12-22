@@ -24,6 +24,7 @@ const DEFAULT_STATE: FeatureToggles = {
   // deployed. Keep them always available regardless of backend config.
   [FeatureToggleKeys.GUARDRAILS_ENABLED]: true,
   [FeatureToggleKeys.GUARDRAILS_VALIDATIONS_ENABLED]: false,
+  [FeatureToggleKeys.GUARDRAILS_FINE_TUNING_ENABLED]: false,
   [FeatureToggleKeys.TOGGLE_OPIK_AI_ENABLED]: false,
   [FeatureToggleKeys.WELCOME_WIZARD_ENABLED]: false,
   [FeatureToggleKeys.EXPORT_ENABLED]: true,
@@ -36,6 +37,8 @@ const DEFAULT_STATE: FeatureToggles = {
   [FeatureToggleKeys.AGENT_INSIGHTS_GUIDANCE_ENABLED]: false,
   [FeatureToggleKeys.PROJECT_HOMEPAGE_ENABLED]: false,
   [FeatureToggleKeys.ANNOTATION_QUEUE_AUTOMATION_ENABLED]: false,
+  // Matches the backend default, so a backend that omits the key never shows the Studio as limited.
+  [FeatureToggleKeys.OPTIMIZATION_STUDIO_RUNS_ENABLED]: true,
   [FeatureToggleKeys.EVENT_BRIDGE_ALERTS_ENABLED]: false,
   [FeatureToggleKeys.COST_INTELLIGENCE_ENABLED]: false,
   [FeatureToggleKeys.MODEL_PRICES_ENABLED]: false,

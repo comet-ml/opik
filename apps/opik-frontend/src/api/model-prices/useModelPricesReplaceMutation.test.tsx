@@ -4,9 +4,9 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import useModelPricesReplaceMutation from "./useModelPricesReplaceMutation";
 import {
+  MODEL_PRICE_CATALOG_KEY,
   MODEL_PRICE_HISTORY_KEY,
   MODEL_PRICE_RESOLVE_KEY,
-  MODEL_PRICES_KEY,
 } from "@/api/api";
 
 const { put } = vi.hoisted(() => ({ put: vi.fn() }));
@@ -38,17 +38,47 @@ const invalidatedKeys = (invalidate: { mock: { calls: unknown[][] } }) =>
   );
 
 describe("useModelPricesReplaceMutation", () => {
-  it("refreshes the list, the history and the explained prices after a save", async () => {
+  it("refreshes the catalog, the history and the explained prices after a save", async () => {
     put.mockResolvedValueOnce({ data: { saved: true, version: 3 } });
     const { result, invalidate } = setup();
 
     await act(() => result.current.mutateAsync({ request, dryRun: false }));
 
     expect(invalidatedKeys(invalidate)).toEqual([
-      MODEL_PRICES_KEY,
+      MODEL_PRICE_CATALOG_KEY,
       MODEL_PRICE_HISTORY_KEY,
       MODEL_PRICE_RESOLVE_KEY,
     ]);
+  });
+
+  it("keeps a save pending until the catalog is reloaded, so the next save sends the new version", async () => {
+    put.mockResolvedValueOnce({ data: { saved: true, version: 3 } });
+    const { result, invalidate } = setup();
+    let finishReload = () => {};
+    invalidate.mockImplementation(((filters: { queryKey: unknown[] }) =>
+      filters.queryKey[0] === MODEL_PRICE_CATALOG_KEY
+        ? new Promise<void>((resolve) => {
+            finishReload = resolve;
+          })
+        : Promise.resolve()) as typeof invalidate);
+    let isDone = false;
+
+    const saving = result.current
+      .mutateAsync({ request, dryRun: false })
+      .then(() => {
+        isDone = true;
+      });
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(isDone).toBe(false);
+    expect(result.current.isPending).toBe(true);
+
+    await act(async () => {
+      finishReload();
+      await saving;
+    });
+    expect(isDone).toBe(true);
   });
 
   it("refreshes the history when someone else saved first", async () => {

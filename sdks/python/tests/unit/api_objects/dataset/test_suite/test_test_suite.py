@@ -164,6 +164,21 @@ class TestEvaluatorValidation:
         call_args = mock_dataset.__internal_api__insert_items_as_dataclasses__.call_args
         assert call_args[1]["deduplication"] is deduplication
 
+    @pytest.mark.parametrize("reserved_key", ["description", "source"])
+    def test_insert__data_key_reserved_for_item_field__raises_without_inserting(
+        self, reserved_key
+    ):
+        mock_dataset = _create_mock_dataset()
+        suite = test_suite.TestSuite(
+            name="test_suite",
+            dataset_=mock_dataset,
+        )
+
+        with pytest.raises(ValueError, match=f"reserved.*'{reserved_key}'"):
+            suite.insert([{"data": {"input": "test", reserved_key: "faq"}}])
+
+        mock_dataset.__internal_api__insert_items_as_dataclasses__.assert_not_called()
+
     def test_resolve_evaluators__with_both_assertions_and_evaluators__raises_value_error(
         self,
     ):
@@ -212,6 +227,41 @@ class TestEvaluatorValidation:
 
         assert result is not None
         assert result == []
+
+    @pytest.mark.parametrize(
+        "assertions",
+        ["Response is polite", ["Response is polite", 1]],
+        ids=["string", "non_string_item"],
+    )
+    def test_resolve_evaluators__assertions_not_list_of_strings__raises_type_error(
+        self, assertions
+    ):
+        with pytest.raises(
+            TypeError, match="suite-level assertions must be a list of strings"
+        ):
+            validators.resolve_evaluators(
+                assertions=assertions,
+                evaluators=None,
+                context="suite-level assertions",
+            )
+
+    def test_sync__file_with_string_global_assertions__raises_type_error(
+        self, tmp_path
+    ):
+        sync_file = tmp_path / "suite.json"
+        sync_file.write_text(
+            json.dumps({"global_assertions": "The agent is polite.", "items": []})
+        )
+        mock_dataset = _create_mock_dataset()
+        suite = test_suite.TestSuite(
+            name="test_suite",
+            dataset_=mock_dataset,
+        )
+
+        with pytest.raises(TypeError, match="must be a list of strings"):
+            suite.sync(sync_file)
+
+        assert mock_dataset.mock_calls == []
 
 
 class TestValidateSuiteItems:
@@ -286,6 +336,33 @@ class TestValidateSuiteItems:
             validators.validate_suite_items(
                 [
                     {"data": {"q": "Hello"}, "assertions": "not a list"},
+                ]
+            )
+
+    @pytest.mark.parametrize(
+        "reserved_key",
+        [
+            "id",
+            "trace_id",
+            "span_id",
+            "source",
+            "description",
+            "evaluators",
+            "execution_policy",
+        ],
+    )
+    def test_data_key_reserved_for_item_field__raises_value_error(self, reserved_key):
+        with pytest.raises(
+            ValueError,
+            match=(
+                rf"Item at index 1 'data' has keys that are reserved "
+                rf".*'{reserved_key}'"
+            ),
+        ):
+            validators.validate_suite_items(
+                [
+                    {"data": {"q": "Hello"}},
+                    {"data": {"q": "Hello", reserved_key: "value"}},
                 ]
             )
 

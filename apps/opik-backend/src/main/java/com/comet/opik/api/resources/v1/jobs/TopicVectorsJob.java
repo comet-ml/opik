@@ -129,7 +129,8 @@ public class TopicVectorsJob extends Job implements InterruptableJob {
      * so it never reaches the lock service, which would take a Redis error for a lock held by another pod.
      */
     Mono<Void> tickIfDue(Instant start) {
-        return Mono.defer(() -> lockService.lockUsingToken(TICK_LOCK, tickSlot()))
+        return Mono.defer(() -> lockService.lockUsingToken(TICK_LOCK,
+                tickSlot(config.getVectors().getTickInterval().toJavaDuration())))
                 .flatMap(due -> due
                         ? tickService.tick(start).doOnSuccess(__ -> count(RAN)).then()
                         : Mono.<Void>fromRunnable(() -> {
@@ -162,8 +163,7 @@ public class TopicVectorsJob extends Job implements InterruptableJob {
     }
 
     /** One interval, less a margin for trigger jitter, so the pod whose trigger comes next is never one tick late. */
-    Duration tickSlot() {
-        var interval = config.getVectors().getTickInterval().toJavaDuration();
+    static Duration tickSlot(Duration interval) {
         var margin = interval.dividedBy(10);
         return interval.minus(margin.compareTo(MAX_TICK_JITTER) < 0 ? margin : MAX_TICK_JITTER);
     }

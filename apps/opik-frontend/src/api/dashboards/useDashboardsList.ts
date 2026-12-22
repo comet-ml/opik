@@ -12,6 +12,7 @@ import { processFilters } from "@/lib/filters";
 
 type UseDashboardsListParams = {
   workspaceName: string;
+  ids?: string[];
   sorting?: Sorting;
   search?: string;
   filters?: Filter[];
@@ -29,6 +30,7 @@ const getDashboardsList = async (
   { signal }: QueryFunctionContext,
   {
     workspaceName,
+    ids,
     sorting,
     search,
     filters,
@@ -40,6 +42,7 @@ const getDashboardsList = async (
     signal,
     params: {
       workspace_name: workspaceName,
+      ...(ids && { dashboard_ids: JSON.stringify(ids) }),
       ...processSorting(sorting),
       ...(search && { name: search }),
       ...processFilters(filters),

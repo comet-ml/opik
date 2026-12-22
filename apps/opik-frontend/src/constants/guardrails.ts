@@ -2,6 +2,7 @@ import {
   Fingerprint,
   MessagesSquare,
   ShieldAlert,
+  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 
@@ -74,6 +75,7 @@ export const GUARDRAIL_RULE_TYPES_ORDER: GuardrailPolicyRuleType[] = [
   GuardrailTypes.PII,
   GuardrailTypes.TOPIC,
   GuardrailTypes.PROMPT_INJECTION,
+  GuardrailTypes.CUSTOM_CLASSIFIER,
 ];
 
 export const GuardrailRuleTypeLabelMap: Record<
@@ -83,6 +85,7 @@ export const GuardrailRuleTypeLabelMap: Record<
   [GuardrailTypes.PII]: "PII",
   [GuardrailTypes.TOPIC]: "Topic",
   [GuardrailTypes.PROMPT_INJECTION]: "Prompt injection",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: "Custom classifier",
 };
 
 export const GuardrailRuleTypeIconMap: Record<
@@ -92,6 +95,7 @@ export const GuardrailRuleTypeIconMap: Record<
   [GuardrailTypes.PII]: Fingerprint,
   [GuardrailTypes.TOPIC]: MessagesSquare,
   [GuardrailTypes.PROMPT_INJECTION]: ShieldAlert,
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: Sparkles,
 };
 
 export const GuardrailRuleTypeTagVariantMap: Record<
@@ -101,6 +105,7 @@ export const GuardrailRuleTypeTagVariantMap: Record<
   [GuardrailTypes.PII]: "purple",
   [GuardrailTypes.TOPIC]: "blue",
   [GuardrailTypes.PROMPT_INJECTION]: "red",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]: "turquoise",
 };
 
 export const GuardrailRuleTypeDescriptionMap: Record<
@@ -113,6 +118,8 @@ export const GuardrailRuleTypeDescriptionMap: Record<
     "Checks whether the text is about the topics you allow, or about topics you restrict.",
   [GuardrailTypes.PROMPT_INJECTION]:
     "Detects attempts to manipulate the assistant, such as prompt injection and jailbreaks.",
+  [GuardrailTypes.CUSTOM_CLASSIFIER]:
+    "A yes/no check you define: a prompt judged by Opik's model, or a model fine-tuned on your own labelled examples.",
 };
 
 export const GuardrailExecutionScopeLabelMap: Record<
@@ -143,19 +150,22 @@ export const GuardrailExecutionScopeTagVariantMap: Record<
     "gray",
 };
 
-/** The PII classes a policy can detect: the ones the guardrails check supports. */
+/**
+ * The PII classes offered for a policy, in the order the form lists them. The backend also accepts BANK_ACCOUNT,
+ * GOVERNMENT_ID and NRP, which are not offered yet; a policy that holds one keeps it (the form lists it with the
+ * others).
+ */
 export const POLICY_PII_ENTITIES: PiiSupportedEntities[] = [
-  PiiSupportedEntities.CREDIT_CARD,
-  PiiSupportedEntities.PHONE_NUMBER,
+  PiiSupportedEntities.PERSON,
   PiiSupportedEntities.EMAIL_ADDRESS,
+  PiiSupportedEntities.PHONE_NUMBER,
+  PiiSupportedEntities.LOCATION,
+  PiiSupportedEntities.CREDIT_CARD,
   PiiSupportedEntities.IBAN_CODE,
   PiiSupportedEntities.IP_ADDRESS,
-  PiiSupportedEntities.NRP,
-  PiiSupportedEntities.LOCATION,
-  PiiSupportedEntities.PERSON,
+  PiiSupportedEntities.URL,
   PiiSupportedEntities.CRYPTO,
   PiiSupportedEntities.MEDICAL_LICENSE,
-  PiiSupportedEntities.URL,
 ];
 
 export const PIIEntitiesLabelMap: Partial<
@@ -164,12 +174,14 @@ export const PIIEntitiesLabelMap: Partial<
   [PiiSupportedEntities.CREDIT_CARD]: "Credit card number",
   [PiiSupportedEntities.PHONE_NUMBER]: "Phone number",
   [PiiSupportedEntities.EMAIL_ADDRESS]: "Email",
-  [PiiSupportedEntities.IBAN_CODE]: "Bank account number",
+  [PiiSupportedEntities.BANK_ACCOUNT]: "Bank account or routing number",
+  [PiiSupportedEntities.IBAN_CODE]: "IBAN",
   [PiiSupportedEntities.IP_ADDRESS]: "IP address",
-  [PiiSupportedEntities.NRP]: "National Registration Plate",
+  [PiiSupportedEntities.NRP]: "Vehicle registration plate",
   [PiiSupportedEntities.LOCATION]: "Address",
   [PiiSupportedEntities.PERSON]: "Name",
+  [PiiSupportedEntities.GOVERNMENT_ID]: "Government ID",
   [PiiSupportedEntities.CRYPTO]: "Cryptocurrency",
-  [PiiSupportedEntities.MEDICAL_LICENSE]: "Medical license",
+  [PiiSupportedEntities.MEDICAL_LICENSE]: "Medical license (US)",
   [PiiSupportedEntities.URL]: "URL",
 };

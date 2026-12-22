@@ -17,6 +17,7 @@ import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.jdbi.v3.sqlobject.statement.UseRowMapper;
 import org.jdbi.v3.stringtemplate4.UseStringTemplateEngine;
 
 import java.time.Instant;
@@ -67,6 +68,13 @@ interface ProjectDAO {
     @SqlQuery("SELECT MIN(created_at) FROM projects")
     @Nullable Instant findInstallationTime();
 
+    /**
+     * Every workspace with a project, so every one with traces. Installation-wide by design: its caller is the
+     * ai-labels job, which runs across workspaces. Read from an index alone, never the rows.
+     */
+    @SqlQuery("SELECT DISTINCT workspace_id FROM projects ORDER BY workspace_id")
+    List<String> findWorkspaceIds();
+
     @SqlQuery("SELECT id FROM projects WHERE workspace_id = :workspaceId")
     Set<UUID> findIdsByWorkspaceId(@Bind("workspaceId") String workspaceId);
 
@@ -101,6 +109,11 @@ interface ProjectDAO {
 
     @SqlQuery("SELECT * FROM projects WHERE workspace_id = :workspaceId AND name IN (<names>)")
     List<Project> findByNames(@Bind("workspaceId") String workspaceId, @BindList("names") Collection<String> names);
+
+    @SqlQuery("SELECT id, name FROM projects WHERE workspace_id = :workspaceId AND name IN (<names>)")
+    @UseRowMapper(ProjectIdNameRowMapper.class)
+    List<ProjectIdName> findIdNamesByNames(@Bind("workspaceId") String workspaceId,
+            @BindList("names") Collection<String> names);
 
     @SqlBatch("UPDATE projects SET last_updated_trace_at = :lastUpdatedAt " +
             "WHERE workspace_id = :workspace_id" +

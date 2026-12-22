@@ -14,13 +14,15 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     spanUserDefinedMetricPythonEnabled: core.serialization.boolean(),
     guardrailsEnabled: core.serialization.boolean(),
     guardrailsValidationsEnabled: core.serialization.boolean(),
-    guardrailsTrainingEnabled: core.serialization.boolean(),
+    guardrailsFineTuningEnabled: core.serialization.boolean(),
     opikAiEnabled: core.serialization.property("opikAIEnabled", core.serialization.boolean()),
     alertsEnabled: core.serialization.boolean(),
     welcomeWizardEnabled: core.serialization.boolean(),
     exportEnabled: core.serialization.boolean(),
     costIntelligenceEnabled: core.serialization.boolean(),
     modelPricesEnabled: core.serialization.boolean(),
+    customRatesEnabled: core.serialization.boolean(),
+    customRatesOrganizations: core.serialization.string().optional(),
     datasetVersioningEnabled: core.serialization.boolean(),
     datasetExportEnabled: core.serialization.boolean(),
     demoDataEnabled: core.serialization.boolean(),
@@ -35,6 +37,7 @@ export const ServiceTogglesConfig: core.serialization.ObjectSchema<
     ollieEnabled: core.serialization.boolean(),
     agentInsightsEnabled: core.serialization.boolean(),
     agentInsightsGuidanceEnabled: core.serialization.boolean(),
+    evaluationStartersEnabled: core.serialization.boolean(),
     projectHomepageEnabled: core.serialization.boolean(),
     annotationQueueAutomationEnabled: core.serialization.boolean(),
     eventBridgeAlertsEnabled: core.serialization.boolean(),
@@ -51,13 +54,15 @@ export declare namespace ServiceTogglesConfig {
         spanUserDefinedMetricPythonEnabled: boolean;
         guardrailsEnabled: boolean;
         guardrailsValidationsEnabled: boolean;
-        guardrailsTrainingEnabled: boolean;
+        guardrailsFineTuningEnabled: boolean;
         opikAIEnabled: boolean;
         alertsEnabled: boolean;
         welcomeWizardEnabled: boolean;
         exportEnabled: boolean;
         costIntelligenceEnabled: boolean;
         modelPricesEnabled: boolean;
+        customRatesEnabled: boolean;
+        customRatesOrganizations?: string | null;
         datasetVersioningEnabled: boolean;
         datasetExportEnabled: boolean;
         demoDataEnabled: boolean;
@@ -72,6 +77,7 @@ export declare namespace ServiceTogglesConfig {
         ollieEnabled: boolean;
         agentInsightsEnabled: boolean;
         agentInsightsGuidanceEnabled: boolean;
+        evaluationStartersEnabled: boolean;
         projectHomepageEnabled: boolean;
         annotationQueueAutomationEnabled: boolean;
         eventBridgeAlertsEnabled: boolean;

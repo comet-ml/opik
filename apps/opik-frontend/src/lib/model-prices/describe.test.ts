@@ -1,6 +1,8 @@
 import type { ModelPriceHistoryEntry, ModelPriceRow } from "./types";
 import {
   describeChanges,
+  describeHistoryEntry,
+  describeRemoval,
   describeReplaceResult,
   describeRowPrice,
   groupHistory,
@@ -194,6 +196,96 @@ describe("describe", () => {
     ]);
   });
 
+  it("calls removing an override restoring its defaults, and removing anything else a removal", () => {
+    const deleted = (before: ModelPriceRow): ModelPriceHistoryEntry => ({
+      list_version: 4,
+      row_id: before.model,
+      action: "deleted",
+      before,
+      after: null,
+      created_at: "2026-11-04T10:00:00Z",
+      created_by: "maria",
+    });
+    const noBuiltIn = () => undefined;
+
+    expect(describeHistoryEntry(deleted(GPT_4O), hasBuiltIn)).toBe(
+      "restored the defaults of gpt-4o on openai",
+    );
+    expect(describeHistoryEntry(deleted(GPT_4O), noBuiltIn)).toBe(
+      "removed gpt-4o on openai",
+    );
+    expect(describeHistoryEntry(deleted(ALIAS), hasBuiltIn)).toBe(
+      "removed bifrost/gpt-4o on any provider",
+    );
+  });
+
+  it("says what each rate in a dry-run result is quoted per, for saved and new fields", () => {
+    const searches = {
+      field_key: "web_search_requests",
+      label: "Web searches",
+      category: "request" as const,
+      unit: "request" as const,
+      rate_per: 1000,
+    };
+    const fee = {
+      field_key: "platform_fee",
+      label: "Platform fee",
+      category: "other" as const,
+      unit: "unit" as const,
+      rate_per: 1,
+    };
+    const rated = (
+      ...custom_rates: { field_key: string; rate: string }[]
+    ): ModelPriceRow => ({ ...GPT_4O, custom_rates });
+
+    expect(
+      describeReplaceResult(
+        {
+          version: 7,
+          saved: false,
+          created: [
+            {
+              model: "acme-search",
+              provider: "",
+              kind: "fixed",
+              custom_rates: [
+                { field_key: "web_search_requests", rate: "0.01" },
+              ],
+            },
+          ],
+          updated: [
+            {
+              before: rated({ field_key: "web_search_requests", rate: "10" }),
+              after: rated(
+                { field_key: "web_search_requests", rate: "12" },
+                { field_key: "platform_fee", rate: "0.5" },
+                { field_key: "unknown_key", rate: "2" },
+              ),
+            },
+            {
+              before: rated({ field_key: "web_search_requests", rate: "10" }),
+              after: rated(),
+            },
+          ],
+          deleted: [],
+          unchanged: 0,
+          fields_created: [fee],
+          warnings: [],
+        },
+        hasBuiltIn,
+        [searches],
+      ),
+    ).toMatchObject({
+      created: [
+        "acme-search on any provider: built-in token prices, if any · web_search_requests $0.01 per 1K requests",
+      ],
+      updated: [
+        "gpt-4o on openai: rate platform_fee not set → $0.5 per unit, rate unknown_key not set → 2, rate web_search_requests $10 → $12 per 1K requests",
+        "gpt-4o on openai: rate web_search_requests $10 per 1K requests → removed",
+      ],
+    });
+  });
+
   it("describes a dry-run result", () => {
     expect(
       describeReplaceResult(
@@ -216,6 +308,9 @@ describe("describe", () => {
       ],
       updated: ["gpt-4o on openai: input 2 → 1.9"],
       deleted: ["old on openai"],
+      fieldsCreated: [],
+      fieldsUpdated: [],
+      fieldsDeleted: [],
     });
   });
 });
@@ -290,5 +385,16 @@ describe("groupLoadedHistory", () => {
       [4, 1, 1],
       [3, 1, 1],
     ]);
+  });
+});
+
+describe("describeRemoval", () => {
+  it("says a row's custom rates go with it", () => {
+    expect(describeRemoval(true, true)).toBe(
+      "Spans saved after this use Opik's built-in price for this model. Its custom rates are removed too. Spans already saved keep their cost.",
+    );
+    expect(describeRemoval(false)).toBe(
+      "Spans saved after this won't have a price for this model. Spans already saved keep their cost.",
+    );
   });
 });

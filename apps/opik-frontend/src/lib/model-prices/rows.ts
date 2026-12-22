@@ -1,4 +1,9 @@
-import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceRate,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
 
 const DECIMAL = /^-?(\d+\.?\d*|\.\d+)$/;
@@ -20,6 +25,45 @@ export const canonicalPrice = (value?: string | null): string => {
   return negative && plain !== "0" ? `-${plain}` : plain;
 };
 
+export const shiftDecimalLeft = (digits: string, places: number) => {
+  const [integer, fraction = ""] = digits.split(".");
+  const padded = integer.padStart(places + 1, "0");
+  const head = padded.slice(0, padded.length - places);
+  const tail = padded.slice(padded.length - places) + fraction;
+  return canonicalPrice(`${head}.${tail}`);
+};
+
+// Whole numbers in BigInt, so the product is exact: as floats, 0.07 * 3 is 0.21000000000000002.
+export const multipliedBy = (digits: string, factor: number) => {
+  const [integer, fraction = ""] = digits.split(".");
+  const product = (BigInt(integer + fraction) * BigInt(factor))
+    .toString()
+    .padStart(fraction.length + 1, "0");
+  const point = product.length - fraction.length;
+  return canonicalPrice(`${product.slice(0, point)}.${product.slice(point)}`);
+};
+
+export const isPriceEdited = (
+  base?: string | null,
+  mine?: string | null,
+): boolean => canonicalPrice(mine) !== canonicalPrice(base);
+
+// Rates in one order with canonical numbers, so two lists that bill the same compare equal.
+export const byFieldKey = (
+  left: { field_key: string },
+  right: { field_key: string },
+) => left.field_key.localeCompare(right.field_key);
+
+export const canonicalRates = (
+  rates?: ModelPriceRate[] | null,
+): ModelPriceRate[] =>
+  (rates ?? [])
+    .map((rate) => ({
+      field_key: text(rate.field_key),
+      rate: canonicalPrice(rate.rate),
+    }))
+    .sort(byFieldKey);
+
 export const toEditableRow = (row: ModelPriceRow): ModelPriceRow => {
   const editable: ModelPriceRow = {
     model: text(row.model),
@@ -38,6 +82,11 @@ export const toEditableRow = (row: ModelPriceRow): ModelPriceRow => {
         editable[field] = price;
       }
     });
+    // A row sent without custom_rates keeps its saved rates, so only a list the row carries is sent, even an
+    // empty one, which clears them. An alias bills its target's rates and keeps none.
+    if (Array.isArray(row.custom_rates)) {
+      editable.custom_rates = canonicalRates(row.custom_rates);
+    }
   }
   const note = text(row.note);
   if (note) {
@@ -52,6 +101,7 @@ const EDITABLE_FIELDS: (keyof ModelPriceRow)[] = [
   "kind",
   ...PRICE_FIELDS,
   "alias_of",
+  "custom_rates",
   "note",
 ];
 
@@ -61,6 +111,11 @@ const comparable = (row: ModelPriceRow, field: keyof ModelPriceRow) => {
       text(row.alias_of?.model),
       text(row.alias_of?.provider),
     ]);
+  }
+  if (field === "custom_rates") {
+    return row.kind === "alias"
+      ? "[]"
+      : JSON.stringify(canonicalRates(row.custom_rates));
   }
   const value = row[field] as string | null | undefined;
   return (PRICE_FIELDS as string[]).includes(field)
@@ -81,10 +136,17 @@ export const changedFields = (
   return changes;
 };
 
-export const isSameRow = (left: ModelPriceRow, right: ModelPriceRow) =>
-  JSON.stringify(toEditableRow(left)) === JSON.stringify(toEditableRow(right));
+// No rates and an empty list bill the same, so they're the same row.
+const comparableRow = (row: ModelPriceRow) => {
+  const editable = toEditableRow(row);
+  if (editable.custom_rates?.length === 0) delete editable.custom_rates;
+  return JSON.stringify(editable);
+};
 
-export const identityOf = (row: ModelPriceRow) =>
+export const isSameRow = (left: ModelPriceRow, right: ModelPriceRow) =>
+  comparableRow(left) === comparableRow(right);
+
+export const identityOf = (row: Pick<ModelPriceRow, "model" | "provider">) =>
   `${text(row.model).toLowerCase()}|${text(row.provider).toLowerCase()}`;
 
 // Opik prices a span by the model name after its first "/", so "azure/gpt-4.1-mini" and "gpt-4.1-mini" on
@@ -125,13 +187,22 @@ export const vendorPriceKeyOf = (
 
 type RowPrices = Partial<Record<PriceField, string | null>>;
 
-// The backend bills a cache rate that a row with a free input leaves out at 0,
-// not at the built-in rate: a cache rate of 0 can't be saved, so this is how a
-// model is made fully free.
+export const isFreeInput = (inputPrice?: string | null) =>
+  canonicalPrice(inputPrice) === "0";
+
+// The backend bills a cache rate that a row with a free input leaves out or
+// sets to 0 at 0, not at the built-in rate.
 export const isFreeCache = (row: RowPrices, field: PriceField) =>
   CACHE_FIELDS.includes(field) &&
-  !canonicalPrice(row[field]) &&
-  canonicalPrice(row.input_price) === "0";
+  ["", "0"].includes(canonicalPrice(row[field])) &&
+  isFreeInput(row.input_price);
+
+// A fixed row needs a token price or a custom rate, so one that shows neither has rates the list leaves out while
+// custom rates are off, and pricing skips it until they're back on.
+export const isSetAside = (row: ModelPriceRow) =>
+  row.kind === "fixed" &&
+  !row.custom_rates?.length &&
+  PRICE_FIELDS.every((field) => !canonicalPrice(row[field]));
 
 export const inheritedPrice = (
   builtIn: BuiltInPrice | undefined,
@@ -141,3 +212,13 @@ export const inheritedPrice = (
   const price = builtIn?.[field];
   return price && isFreeCache(row, field) ? "0" : price;
 };
+
+// With custom rates off the server leaves them out, so a fixed row with no token price is one its rates alone price:
+// saving or deleting it as shown would drop rates it still has.
+export const isSetAsideRow = (
+  row: ModelPriceRow | undefined,
+  customRatesEnabled: boolean | undefined,
+) =>
+  !customRatesEnabled &&
+  row?.kind === "fixed" &&
+  PRICE_FIELDS.every((field) => !canonicalPrice(row[field]));

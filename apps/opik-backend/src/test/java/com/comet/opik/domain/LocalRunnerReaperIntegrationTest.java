@@ -7,7 +7,9 @@ import com.comet.opik.api.runner.LocalRunner;
 import com.comet.opik.api.runner.LocalRunnerJobResultRequest;
 import com.comet.opik.api.runner.LocalRunnerJobStatus;
 import com.comet.opik.api.runner.RunnerType;
+import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.LocalRunnerConfig;
+import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.bi.AnalyticsService;
 import com.comet.opik.infrastructure.redis.StringRedisClient;
@@ -96,7 +98,7 @@ class LocalRunnerReaperIntegrationTest {
         analyticsService = Mockito.mock(AnalyticsService.class);
         runnerService = new RunnerServiceImpl(stringRedis, idGenerator, projectService, runnerConfig,
                 () -> endpointJobService, () -> connectBridgeService, () -> requestContext,
-                analyticsService);
+                analyticsService, connectEnabledFeatureFlags());
         endpointJobService = new EndpointJobServiceImpl(stringRedis, redisClient.reactive(), idGenerator,
                 runnerService, runnerConfig, Mockito.mock(AnalyticsService.class));
     }
@@ -395,5 +397,11 @@ class LocalRunnerReaperIntegrationTest {
 
             assertThat(jobMap.get("status")).isEqualTo("completed");
         }
+    }
+
+    private static FeatureFlags connectEnabledFeatureFlags() {
+        OpikConfiguration configuration = new OpikConfiguration();
+        configuration.getServiceToggles().setOpikConnectEnabled(true);
+        return new FeatureFlags(configuration);
     }
 }

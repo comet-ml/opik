@@ -24,9 +24,15 @@ FAILED_TO_EXTRACT_TOKEN_USAGE_FROM_PRESUMABLY_LANGCHAIN_GROQ_LLM_RUN = "Failed t
 
 FAILED_TO_EXTRACT_TOKEN_USAGE_FROM_PRESUMABLY_LANGCHAIN_GOOGLE_LLM_RUN = "Failed to extract token usage from presumably Google LLM langchain run. The run dictionary: %s"
 
+FAILED_TO_EXTRACT_TOKEN_USAGE_FROM_PRESUMABLY_LANGCHAIN_OLLAMA_LLM_RUN = (
+    "Failed to extract token usage from presumably Ollama LLM langchain run."
+)
+
 UNEXPECTED_EXCEPTION_ON_SPAN_CREATION_FOR_TRACKED_FUNCTION = "Unexpected exception happened when tried to create a span for function %s.\nInputs: %s\nError message: %s"
 
 UNEXPECTED_EXCEPTION_ON_SPAN_FINALIZATION_FOR_TRACKED_FUNCTION = "Unexpected exception happened when tried to finalize span.\nOutput: %s\nError message: %s"
+
+UNEXPECTED_EXCEPTION_ON_START_MESSAGE = "Unexpected exception happened when tried to log the start of %s.\nError message: %s"
 
 FAILED_TO_AGGREGATE_GENERATORS_YIELDED_VALUES_WITH_PROVIDED_AGGREGATOR_IN_TRACKED_FUNCTION = "Failed to aggregate generators yielded values with provided aggregator. Values: %s, generator %s"
 
@@ -73,6 +79,12 @@ PARSE_API_KEY_EMPTY_EXPECTED_ATTRIBUTES = (
 )
 
 PARSE_API_KEY_TOO_MANY_PARTS = "Too many parts (%d) found in the Opik API key"
+
+PARSE_API_KEY_MALFORMED_ATTRIBUTES = (
+    "Can not parse the attributes encoded in the Opik API key, so the Opik URL "
+    "is not taken from the key. Check that the key was copied in full, or set "
+    "the URL with `url_override` or the OPIK_URL_OVERRIDE environment variable"
+)
 
 LLM_PROVIDER_RATE_LIMIT_ERROR_DETECTED_IN_EVALUATE_FUNCTION = "LLM provider rate limit error detected. We recommend reducing the amount of parallel requests by setting `task_threads` evaluation parameter to a smaller number"
 

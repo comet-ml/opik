@@ -7,13 +7,15 @@ export interface ServiceTogglesConfig {
     spanUserDefinedMetricPythonEnabled: boolean;
     guardrailsEnabled: boolean;
     guardrailsValidationsEnabled: boolean;
-    guardrailsTrainingEnabled: boolean;
+    guardrailsFineTuningEnabled: boolean;
     opikAiEnabled: boolean;
     alertsEnabled: boolean;
     welcomeWizardEnabled: boolean;
     exportEnabled: boolean;
     costIntelligenceEnabled: boolean;
     modelPricesEnabled: boolean;
+    customRatesEnabled: boolean;
+    customRatesOrganizations?: string;
     datasetVersioningEnabled: boolean;
     datasetExportEnabled: boolean;
     demoDataEnabled: boolean;
@@ -28,6 +30,7 @@ export interface ServiceTogglesConfig {
     ollieEnabled: boolean;
     agentInsightsEnabled: boolean;
     agentInsightsGuidanceEnabled: boolean;
+    evaluationStartersEnabled: boolean;
     projectHomepageEnabled: boolean;
     annotationQueueAutomationEnabled: boolean;
     eventBridgeAlertsEnabled: boolean;
