@@ -225,18 +225,15 @@ class OpenTelemetrySpansMapper {
      */
     static List<com.comet.opik.api.Span> withoutDoubleCountedUsage(List<com.comet.opik.api.Span> spans,
             List<SpanUsageNode> storedSpans) {
-        Map<UUID, UUID> parentIds = HashMap.newHashMap(spans.size() + storedSpans.size());
+        // The request's spans come last, so they replace their stored version
+        var nodes = Stream.concat(storedSpans.stream(), spans.stream().map(OpenTelemetrySpansMapper::toUsageNode))
+                .toList();
+        Map<UUID, UUID> parentIds = HashMap.newHashMap(nodes.size());
         Set<UUID> parentIdsOfUsage = new HashSet<>();
-        for (var span : storedSpans) {
-            parentIds.put(span.id(), span.parentSpanId());
-            if (span.hasUsage() && span.parentSpanId() != null) {
-                parentIdsOfUsage.add(span.parentSpanId());
-            }
-        }
-        for (var span : spans) {
-            parentIds.put(span.id(), span.parentSpanId());
-            if (hasUsage(span) && span.parentSpanId() != null) {
-                parentIdsOfUsage.add(span.parentSpanId());
+        for (var node : nodes) {
+            parentIds.put(node.id(), node.parentSpanId());
+            if (node.hasUsage() && node.parentSpanId() != null) {
+                parentIdsOfUsage.add(node.parentSpanId());
             }
         }
         if (parentIdsOfUsage.isEmpty()) {
@@ -266,6 +263,14 @@ class OpenTelemetrySpansMapper {
                 .filter(span -> hasUsage(span) && span.type() != SpanType.llm)
                 .map(com.comet.opik.api.Span::traceId)
                 .collect(Collectors.toSet());
+    }
+
+    private static SpanUsageNode toUsageNode(com.comet.opik.api.Span span) {
+        return SpanUsageNode.builder()
+                .id(span.id())
+                .parentSpanId(span.parentSpanId())
+                .hasUsage(hasUsage(span))
+                .build();
     }
 
     /** Zero counts are no usage: some instrumentations report them when the provider returns none. */
