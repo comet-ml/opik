@@ -44,6 +44,26 @@ describe("useUserApiKey", () => {
     expect(second.result.current).toBe("the-key");
     expect(getUserApiKey).toHaveBeenCalledTimes(1);
   });
+
+  it("shows no key once reloading it fails", async () => {
+    const getUserApiKey = vi
+      .fn()
+      .mockResolvedValueOnce("the-key")
+      .mockRejectedValueOnce(new Error("unavailable"));
+    givenPlugin(getUserApiKey);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result } = renderHook(() => useUserApiKey(), {
+      wrapper: wrapperFor(queryClient),
+    });
+    await waitFor(() => expect(result.current).toBe("the-key"));
+
+    await queryClient.refetchQueries({ queryKey: [USER_API_KEY_KEY] });
+
+    await waitFor(() => expect(result.current).toBe(""));
+  });
 });
 
 describe("useFetchUserApiKey", () => {

@@ -23,9 +23,12 @@ const userApiKeyQueryOptions = (getUserApiKey: GetUserApiKey | null) =>
 // Only the Comet plugin can answer; without it (OSS) there is no key and this stays "".
 export default function useUserApiKey(): string {
   const getUserApiKey = usePluginsStore((state) => state.getUserApiKey);
-  const { data } = useQuery(userApiKeyQueryOptions(getUserApiKey));
+  const { data, isRefetchError } = useQuery(
+    userApiKeyQueryOptions(getUserApiKey),
+  );
 
-  return data ?? "";
+  // The previous key stays shown while it reloads, but not once reloading fails.
+  return isRefetchError ? "" : (data ?? "");
 }
 
 // For code that needs the key at the moment of an action rather than on render.
