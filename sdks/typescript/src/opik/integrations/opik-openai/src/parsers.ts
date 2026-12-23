@@ -55,6 +55,15 @@ interface StreamedToolCall {
   };
 }
 
+interface StreamedChoice {
+  isText: boolean;
+  textChunks: string[];
+  toolCallChunks: ToolCallDelta[];
+  finishReason: string | null;
+}
+
+export type StreamedChoices = Map<number, StreamedChoice>;
+
 interface ModelMetadataResult {
   model: string | undefined;
   modelParameters: Record<string, unknown> | undefined;
@@ -175,6 +184,10 @@ export const parseCompletionOutput = (
   }
 
   if (isChoicesFormat(res)) {
+    if (res.choices.length > 1) {
+      return { choices: res.choices };
+    }
+
     const extracted = extractFromChoices(res);
     return typeof extracted === "string"
       ? { content: extracted }
@@ -574,6 +587,65 @@ export const buildStreamOutput = (
   return {
     ...(message ? { message } : {}),
     ...getToolCallOutput(toolCallChunks),
+  };
+};
+
+// With `n` > 1 the deltas of the choices arrive interleaved; `index` says which
+// choice each one continues.
+export const addChunkToChoices = (
+  streamedChoices: StreamedChoices,
+  rawChunk: unknown
+): void => {
+  const { choices } = (rawChunk ?? {}) as Partial<OpenAI.ChatCompletionChunk>;
+  if (!Array.isArray(choices)) return;
+
+  for (const choice of choices) {
+    const index = choice?.index ?? 0;
+    const streamed = streamedChoices.get(index) ?? {
+      isText: isTextChunk(choice),
+      textChunks: [],
+      toolCallChunks: [],
+      finishReason: null,
+    };
+
+    const parsed = parseChunk({ choices: [choice] });
+    streamed.textChunks.push(parsed.isToolCall ? parsed.text : parsed.data);
+    if (parsed.isToolCall) streamed.toolCallChunks.push(...parsed.data);
+    streamed.finishReason = choice?.finish_reason ?? streamed.finishReason;
+
+    streamedChoices.set(index, streamed);
+  }
+};
+
+export const buildChoicesOutput = (
+  streamedChoices: StreamedChoices
+): Record<string, unknown> => {
+  if (streamedChoices.size < 2) {
+    const [choice] = streamedChoices.values();
+    return buildStreamOutput(
+      choice?.textChunks ?? [],
+      choice?.toolCallChunks ?? []
+    );
+  }
+
+  // The same shape as the `choices` of a call that is not streamed.
+  return {
+    choices: [...streamedChoices.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([index, choice]) => {
+        const text = choice.textChunks.join("");
+        const finish_reason = choice.finishReason;
+        if (choice.isText) return { index, text, finish_reason };
+
+        const message = {
+          role: "assistant",
+          content: text || null,
+          ...(choice.toolCallChunks.length > 0
+            ? getToolCallOutput(choice.toolCallChunks)
+            : {}),
+        };
+        return { index, message, finish_reason };
+      }),
   };
 };
 

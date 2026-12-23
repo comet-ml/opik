@@ -1,12 +1,13 @@
 import type OpenAI from "openai";
 
 import {
-  buildStreamOutput,
-  parseChunk,
+  addChunkToChoices,
+  buildChoicesOutput,
   parseCompletionOutput,
   parseInputArgs,
   parseUsage,
   parseModelDataFromResponse,
+  type StreamedChoices,
 } from "./parsers";
 import {
   GenericMethod,
@@ -239,7 +240,6 @@ const processResponseChunk = (
 ): {
   output?: Record<string, unknown>;
   usageSource?: UsageSource;
-  chunkData: ReturnType<typeof parseChunk>;
   updatedObservationData: ObservationData;
 } => {
   let output;
@@ -272,12 +272,9 @@ const processResponseChunk = (
     usageSource = rawChunk as UsageSource;
   }
 
-  const chunkData = parseChunk(rawChunk);
-
   return {
     output,
     usageSource,
-    chunkData,
     updatedObservationData,
   };
 };
@@ -294,9 +291,7 @@ const createStreamTracer = (
   hasUserProvidedParent: boolean | undefined,
   initialObservationData: ObservationData
 ): StreamTracer => {
-  let textChunks: string[] = [];
-  let toolCallChunks: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[] =
-    [];
+  const streamedChoices: StreamedChoices = new Map();
   let usageSource: UsageSource | undefined = undefined;
   let outputFromChunks: Record<string, unknown> | null = null;
   let observationData = { ...initialObservationData };
@@ -306,7 +301,6 @@ const createStreamTracer = (
       const {
         output,
         usageSource: chunkUsageSource,
-        chunkData,
         updatedObservationData,
       } = processResponseChunk(rawChunk, observationData);
 
@@ -314,12 +308,7 @@ const createStreamTracer = (
       if (chunkUsageSource?.usage) usageSource = chunkUsageSource;
       observationData = updatedObservationData;
 
-      if (chunkData.isToolCall) {
-        toolCallChunks = [...toolCallChunks, ...chunkData.data];
-        if (chunkData.text) textChunks = [...textChunks, chunkData.text];
-      } else {
-        textChunks = [...textChunks, chunkData.data as string];
-      }
+      addChunkToChoices(streamedChoices, rawChunk);
     },
     fail: (error) =>
       handleError(error, rootTracer, observationData, {
@@ -327,7 +316,7 @@ const createStreamTracer = (
       }),
     finish: () => {
       const finalOutput =
-        outputFromChunks ?? buildStreamOutput(textChunks, toolCallChunks);
+        outputFromChunks ?? buildChoicesOutput(streamedChoices);
 
       const usageData = parseUsage(usageSource);
 
