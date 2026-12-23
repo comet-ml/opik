@@ -175,6 +175,9 @@ jobs:
                 mkdir -p "$SCHEMA_SNAPSHOT_DIR"
                 (cd "$SCHEMA_SNAPSHOT_DIR" && find . -maxdepth 1 -name '*.sql' -exec sha256sum {} + | sort) > "$RUNNER_TEMP/clickhouse-schema-restored.txt"
 
+            # The unit tests run in 2 JVMs. A class still runs alone in its JVM, so two classes can only clash on what is
+            # outside it: a fixed port or a fixed file name. Only the unit job sets forkCount here: on the command line
+            # it would override the one that the integration groups get from the pom.
             - name: Run ${{ matrix.name }}
               env:
                 TESTCONTAINERS_REUSE_ENABLE: true
@@ -190,9 +193,9 @@ jobs:
                 -Dtest="${{ matrix.tests }}"
                 -Dmaven.test.failure.ignore=true
                 -Dsurefire.rerunFailingTestsCount=3
-                -DforkCount="${{ matrix.forkCount }}"
                 -Djunit.jupiter.execution.timeout.testable.method.default="${{ matrix.testTimeout }}"
                 -Dopik.test.databasePerFork="$DATABASE_PER_FORK"
+                ${{ matrix.name == 'Unit Tests' && '-DforkCount=2' || '' }}
 
             # Only on pushes to main: pull requests read the caches of main, and a copy for each pull request would
             # push the caches of other workflows out of the store. The first job to finish saves it.
