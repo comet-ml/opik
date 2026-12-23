@@ -87,18 +87,18 @@ def stream_dataset_items(
             with retry_decorator.errors_handled_by_caller(Exception):
                 return rest_stream_parser.read_and_parse_stream(
                     stream=rest_client.datasets.stream_dataset_items(
-                    dataset_name=dataset_name,
-                    project_name=project_name,
-                    last_retrieved_id=last_retrieved_id,
-                    steam_limit=batch_size,
-                    filters=filters,
-                    dataset_version=dataset_version,
-                ),
-                item_class=rest_dataset_item_read.DatasetItem,
-                nb_samples=nb_samples,
-                dropped_records_out=dropped_records,
-                last_id_out=page_last_id,
-            )
+                        dataset_name=dataset_name,
+                        project_name=project_name,
+                        last_retrieved_id=last_retrieved_id,
+                        steam_limit=batch_size,
+                        filters=filters,
+                        dataset_version=dataset_version,
+                    ),
+                    item_class=rest_dataset_item_read.DatasetItem,
+                    nb_samples=nb_samples,
+                    dropped_records_out=dropped_records,
+                    last_id_out=page_last_id,
+                )
 
         dataset_items = _fetch_batch()
 
