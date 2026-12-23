@@ -79,17 +79,12 @@ public class AgentInsightsReportPublisher {
             log.debug("Publishing Agent Insights report trigger: reportId='{}', project='{}', workspace='{}'",
                     reportId, projectId, workspaceId);
 
-            RStreamReactive<String, AgentInsightsReportMessage> stream = redisson.getStream(
-                    config.getStreamName(), config.getCodec());
-
             // Stamped before the run is on the stream, so the subscriber can't consume it (and clear the stamp)
             // before the stamp lands and overwrites the clear.
             markEnqueued(workspaceId, projectId, guidanceVersion, reportId);
 
-            return stream.add(RedisStreamUtils.buildAddArgs(
-                    AgentInsightsReportConfig.PAYLOAD_FIELD, message, config))
+            return publish(message)
                     .publishOn(Schedulers.boundedElastic())
-                    .map(streamMessageId -> reportId)
                     .doOnError(throwable -> {
                         log.error("Failed to publish Agent Insights report trigger: reportId='{}', project='{}'",
                                 reportId, projectId, throwable);
@@ -97,6 +92,36 @@ public class AgentInsightsReportPublisher {
                         clearStamp(workspaceId, projectId, guidanceVersion, reportId);
                     });
         }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /**
+     * Enqueues a skill reviews run for the nightly sweep, completing empty when skill reviews are off. Unlike
+     * Diagnostics it reads no guidance and stamps no job row: it has neither.
+     */
+    public Mono<String> enqueueSkillReviews(@NonNull UUID projectId, @NonNull String workspaceId,
+            @NonNull Instant periodStart, @NonNull Instant periodEnd) {
+        if (!serviceToggles.isSkillReviewsActive()) {
+            log.debug("Skill reviews are disabled, ignoring trigger for project '{}'", projectId);
+            return Mono.empty();
+        }
+
+        return publish(AgentInsightsReportMessage.builder()
+                .reportId(idGenerator.generateId().toString())
+                .projectId(projectId)
+                .workspaceId(workspaceId)
+                .periodStart(periodStart)
+                .periodEnd(periodEnd)
+                .triggerSource(AgentInsightsMetrics.SCHEDULED)
+                .reportType(AgentInsightsReportType.SKILL_REVIEWS)
+                .build());
+    }
+
+    /** Puts the message on the stream and returns its report id. */
+    private Mono<String> publish(AgentInsightsReportMessage message) {
+        RStreamReactive<String, AgentInsightsReportMessage> stream = redisson.getStream(
+                config.getStreamName(), config.getCodec());
+        return stream.add(RedisStreamUtils.buildAddArgs(AgentInsightsReportConfig.PAYLOAD_FIELD, message, config))
+                .map(streamMessageId -> message.reportId());
     }
 
     /**

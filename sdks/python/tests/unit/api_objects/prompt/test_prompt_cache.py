@@ -1,12 +1,13 @@
 """Unit tests for the prompt client-side cache."""
 
+import threading
 import time
 from typing import Optional
 from unittest import mock
 
 import pytest
 
-from opik import config as opik_config
+from opik import config as opik_config, httpx_client
 from opik.api_objects.prompt import prompt_cache
 from opik.api_objects.prompt.prompt_cache import (
     PromptCache,
@@ -169,6 +170,34 @@ class TestBackgroundRefresh:
             cache._refresh_stale_entries()
 
             assert cache._thread.is_alive()
+
+    def test_get_or_fetch__inherited_prompt_and_backend_hangs__returns_cached_copy(
+        self, cache
+    ):
+        key = ("p", None, None, "text")
+        inherited, newer = _make_mock_prompt(), _make_mock_prompt()
+        cache.get_or_fetch(key, lambda: inherited, ttl_seconds=0)
+        cache._stop_refresh_thread()
+        with mock.patch.object(httpx_client, "KEEPALIVE_EXPIRY_SECONDS", 0):
+            cache._reset_after_fork()
+        backend_answers = threading.Event()
+        refreshed = threading.Event()
+
+        def hanging_refresh():
+            backend_answers.wait(timeout=5)
+            refreshed.set()
+            return newer
+
+        result = cache.get_or_fetch(key, mock.Mock(), 0, hanging_refresh)
+
+        assert result is inherited
+        assert not refreshed.is_set()
+
+        backend_answers.set()
+        deadline = time.monotonic() + 5
+        while cache.get(key) is not newer and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cache.get(key) is newer
 
 
 class TestGetOrFetch:

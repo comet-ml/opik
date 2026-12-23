@@ -311,6 +311,19 @@ databaseAnalyticsReadOnlyFreeFormExtendedSql:
   #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
   socketTimeout: ${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_SOCKET_TIMEOUT:-200s}
 
+# Description: credentials for the Cost Intelligence read-only free-form SQL ClickHouse user (skill reviews).
+# Only used when serviceToggles.skillReviewsEnabled is on.
+databaseAnalyticsReadOnlyCostIntelligenceSql:
+  #  Default: comet_readonly_cost_intelligence_sql_user
+  #  Description: The read-only username used to connect to the server
+  username: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER:-comet_readonly_cost_intelligence_sql_user}
+  #  Default: opik
+  #  Description: The read-only user password used to connect to the server
+  password: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS:-opik}
+  #  Default: 200s
+  #  Description: Socket read timeout, kept above the profile's max_execution_time (180s) so the server cap fires first
+  socketTimeout: ${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_SOCKET_TIMEOUT:-200s}
+
 # Custom Charts. The ClickHouse credentials it runs as are in databaseAnalyticsReadOnlyFreeFormExtendedSql instead:
 # those describe a database connection and keep the same shape as the account Agent Insights uses.
 customCharts:
@@ -399,6 +412,11 @@ health:
     # Non-critical for the same reason as the check above: Custom Charts is opt-in, and when it is off the probe
     # reports healthy without querying ClickHouse.
     - name: clickhouse-readonly-freeform-extended-sql
+      critical: false
+      type: ready
+    # Non-critical for the same reason: skill reviews are opt-in, and when off the probe reports healthy without
+    # querying ClickHouse.
+    - name: clickhouse-readonly-cost-intelligence-sql
       critical: false
       type: ready
     # Toggle-gated (databaseAnalytics.clusterHealthCheckEnabled). When the toggle is off the probe reports healthy
@@ -675,8 +693,17 @@ cipxTokenValidation:
   # Description: Whether to accept CIPX device tokens as a credential
   enabled: ${CIPX_TOKEN_VALIDATION_ENABLED:-false}
   # Default: http://ai-cost-backend
-  # Description: Base URL of the cost-api service that validates device tokens; the validator endpoint is appended to it. The in-cluster service name, not the public front door: the validator is reached only from inside the cluster
+  # Description: Base URL of the cost-api service that validates device tokens; the validator endpoint is appended to it. The in-cluster service name, not the public front door: the validator is reached only from inside the cluster. Skill reviews (serviceToggles.skillReviewsEnabled) forward to the same service with the caller's API key, whether or not enabled is set
   url: ${CIPX_TOKEN_VALIDATION_URL:-http://ai-cost-backend}
+
+# Calls forwarded to cost-api for the skill library and skill reviews. The base URL is cipxTokenValidation.url.
+costIntelligenceSkills:
+  # Default: 5s
+  # Description: Maximum time to open a connection to cost-api. Between 100ms and 30s
+  connectTimeout: ${COST_INTELLIGENCE_SKILLS_CONNECT_TIMEOUT:-5s}
+  # Default: 30s
+  # Description: Maximum time between bytes of a cost-api response. Between 100ms and 2m
+  readTimeout: ${COST_INTELLIGENCE_SKILLS_READ_TIMEOUT:-30s}
 
 # The admin server: Dropwizard's tasks (log level, gc), /healthcheck, /metrics, /threads and /ping, on the port of
 # server.adminConnectors. The probes use /health-check on the application port, which stays.
@@ -1466,7 +1493,7 @@ agentInsightsReport:
   # Description: Platform BE endpoint that triggers Agent Insights report generation on the Ollie pod
   triggerUrl: ${AGENT_INSIGHTS_REPORT_TRIGGER_URL:-http://react-svc:8080/opik/ollie/generate-agent-insights}
   # Default: 0 5 0 * * ? (daily at 00:05 UTC)
-  # Description: Quartz cron expression (UTC) for the daily Agent Insights report sweep
+  # Description: Quartz cron expression (UTC) for the daily sweep, which queues the Agent Insights reports and the skill reviews runs
   schedule: ${AGENT_INSIGHTS_REPORT_SCHEDULE:-'0 5 0 * * ?'}
   # Default: 0 */10 * * * ? (every 10 minutes)
   # Description: Quartz cron expression (UTC) for the Agent Insights auto-first-run sweep, which runs the first diagnostic for projects enrolled in the rollout (auto_first_run_enrolled set) once they pass the trace threshold
@@ -1480,8 +1507,11 @@ agentInsightsReport:
   # Default: 3
   # Description: Times an automatic first run that timed out (claimed longer ago than autoFirstRunTimeout, with neither a scan nor a failure) is run again before giving up. 0 records the timeout but never retries. Between 0 and 10.
   autoFirstRunMaxRetries: ${AGENT_INSIGHTS_REPORT_AUTO_FIRST_RUN_MAX_RETRIES:-3}
+  # Default: 3
+  # Description: Maximum skill reviews runs the daily sweep queues per workspace, for its most flagged projects. Comet pays for each run. Between 1 and 100.
+  skillReviewsMaxProjectsPerWorkspace: ${AGENT_INSIGHTS_REPORT_SKILL_REVIEWS_MAX_PROJECTS_PER_WORKSPACE:-3}
   # Default: 5m
-  # Description: Timeout for the daily Agent Insights report job sweep (distributed lock hold time)
+  # Description: Timeout for the daily sweep, Agent Insights reports and skill reviews together (distributed lock hold time)
   jobTimeout: ${AGENT_INSIGHTS_REPORT_JOB_TIMEOUT:-5m}
   # Default: 5s
   # Description: How long to wait to acquire the distributed lock before giving up the sweep
@@ -2290,6 +2320,11 @@ serviceToggles:
   #   ones included) are sent without guidance. Close notes are accepted either way; the UI hides "Close as not
   #   useful" and the other guidance controls when it is off.
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether skill reviews are enabled, effective only while ollieEnabled is on. Gates the nightly skill
+  #   reviews sweep, the Cost Intelligence query route and the skill library forwarding routes (501 when off). The
+  #   account behind the query route is provisioned separately (ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED).
+  skillReviewsEnabled: ${TOGGLE_SKILL_REVIEWS_ENABLED:-"false"}
   # Default: false
   # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
   #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the

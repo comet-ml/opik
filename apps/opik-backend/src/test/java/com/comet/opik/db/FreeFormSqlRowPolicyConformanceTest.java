@@ -26,6 +26,7 @@ import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -39,6 +40,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.ext.TestDropwizardAppExtension;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
@@ -67,6 +69,13 @@ class FreeFormSqlRowPolicyConformanceTest {
             .getDatabaseAnalyticsReadOnlyFreeFormSql();
     private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig EXTENDED = TestConfigUtils.loadConfigTest()
             .getDatabaseAnalyticsReadOnlyFreeFormExtendedSql();
+
+    private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig COST_INTELLIGENCE = TestConfigUtils
+            .loadConfigTest().getDatabaseAnalyticsReadOnlyCostIntelligenceSql();
+    /** The Cost Intelligence account's own tables; every one carries project_id and is bound to workspace and project. */
+    private static final List<String> COST_INTELLIGENCE_TABLES = List.of("cipx_session_skill_flags",
+            "cipx_session_skills", "cipx_session_tasks", "cipx_session_chapters", "cipx_session_analysis",
+            "cipx_spends", "cipx_spend_blocks", "cipx_trace_identities");
 
     /** The pinned settings and their values, as both the provisioning script and users.xml set them. */
     private static final Map<String, String> PINNED = Map.ofEntries(
@@ -267,6 +276,62 @@ class FreeFormSqlRowPolicyConformanceTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("costIntelligenceTables")
+    @DisplayName("the Cost Intelligence account reads only its workspace and project, never '*' or another workspace")
+    void costIntelligenceTablesAreScoped(String table) {
+        String workspace = UUID.randomUUID().toString();
+        String otherWorkspace = UUID.randomUUID().toString();
+        String project = UUID.randomUUID().toString();
+        String otherProject = UUID.randomUUID().toString();
+        for (var scope : new String[][]{{workspace, project}, {workspace, otherProject},
+                {otherWorkspace, project}}) {
+            admin.queryAll("INSERT INTO %s.%s (workspace_id, project_id) VALUES ('%s', '%s')"
+                    .formatted(DATABASE_NAME, table, scope[0], scope[1]));
+        }
+        String count = "SELECT count() FROM %s.%s".formatted(DATABASE_NAME, table);
+        try (var account = client(COST_INTELLIGENCE)) {
+            assertThat(single(account, count, workspace, project)).as(table).isEqualTo("1");
+            assertThat(single(account, count, workspace, "*")).as("no project").isEqualTo("0");
+            assertThat(single(account, count + " WHERE workspace_id = '%s'".formatted(otherWorkspace), workspace,
+                    project)).as("another workspace").isEqualTo("0");
+            assertThat(single(account, "SELECT (%s)".formatted(count), workspace, project)).as("scalar subquery")
+                    .isEqualTo("1");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}.{1}")
+    @CsvSource({"cipx_trace_identities, user_email", "cipx_trace_identities, user_display_name",
+            "cipx_trace_identities, device_id", "traces, metadata", "traces, created_by", "traces, last_updated_by",
+            "spans, created_by", "spans, last_updated_by", "spans, tags"})
+    @DisplayName("the Cost Intelligence account can't read the columns that say who a person is")
+    void costIntelligencePersonalColumnsAreDenied(String table, String column) {
+        var project = data.a1();
+        try (var account = client(COST_INTELLIGENCE)) {
+            assertThatThrownBy(() -> single(account, "SELECT count(%s) FROM %s.%s".formatted(column, DATABASE_NAME,
+                    table), project.workspace().id(), project.id().toString()))
+                    .hasStackTraceContaining("ACCESS_DENIED");
+        }
+    }
+
+    @Test
+    @DisplayName("the Cost Intelligence account reads traces and spans bound to workspace and project")
+    void costIntelligenceTracesAndSpans() {
+        var project = data.a1();
+        try (var account = client(COST_INTELLIGENCE)) {
+            for (var table : List.of("traces", "spans")) {
+                String count = "SELECT count() FROM %s.%s".formatted(DATABASE_NAME, table);
+                assertThat(single(account, count, project.workspace().id(), project.id().toString())).as(table)
+                        .isEqualTo(expected(table, false));
+                assertThat(single(account, count, project.workspace().id(), "*")).as(table).isEqualTo("0");
+            }
+        }
+    }
+
+    static List<String> costIntelligenceTables() {
+        return COST_INTELLIGENCE_TABLES;
+    }
+
     static List<String> extendedProjectBoundTables() {
         return EXTENDED_PROJECT_BOUND_TABLES;
     }
@@ -332,7 +397,7 @@ class FreeFormSqlRowPolicyConformanceTest {
     }
 
     static List<DatabaseAnalyticsReadOnlyFreeFormSqlConfig> accounts() {
-        return List.of(STANDARD, EXTENDED);
+        return List.of(STANDARD, EXTENDED, COST_INTELLIGENCE);
     }
 
     private Client client(DatabaseAnalyticsReadOnlyFreeFormSqlConfig account) {
