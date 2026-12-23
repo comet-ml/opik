@@ -5,6 +5,7 @@ import com.comet.opik.api.AlertEventType;
 import com.comet.opik.api.resources.v1.events.webhooks.WebhookPublisher;
 import com.comet.opik.domain.WorkspaceNameService;
 import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.utils.Offload;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -72,21 +73,38 @@ public class AlertWebhookSender {
             return Mono.empty();
         }
 
-        String resolvedWorkspaceName = workspaceName;
-        RuntimeException workspaceNameFailure = null;
-        if (StringUtils.isBlank(workspaceName)) {
+        return resolveWorkspaceName(alert, workspaceId, workspaceName)
+                .flatMap(resolved -> send(alert, workspaceId, eventType, eventIds, payloads, userNames, triggerKey,
+                        triggeredAt, hasWebhookUrl, resolved));
+    }
+
+    private record ResolvedName(String name, RuntimeException failure) {
+    }
+
+    private Mono<ResolvedName> resolveWorkspaceName(Alert alert, String workspaceId, String workspaceName) {
+        if (StringUtils.isNotBlank(workspaceName)) {
+            return Mono.just(new ResolvedName(workspaceName, null));
+        }
+        // Cached lookup that falls back to a sync HTTP call
+        return Offload.blocking(() -> {
             try {
-                resolvedWorkspaceName = workspaceNameService.getWorkspaceName(workspaceId,
-                        config.getAuthentication().getReactService().url());
+                return new ResolvedName(workspaceNameService.getWorkspaceName(workspaceId,
+                        config.getAuthentication().getReactService().url()), null);
             } catch (RuntimeException exception) {
                 // EventBridge still gets the event without a name; the webhook keeps failing on it as before, and
                 // the job logs that failure
                 log.debug("Failed to resolve workspace name for workspaceId='{}', alertId='{}'",
                         workspaceId, alert.id(), exception);
-                resolvedWorkspaceName = null;
-                workspaceNameFailure = exception;
+                return new ResolvedName(null, exception);
             }
-        }
+        });
+    }
+
+    private Mono<Void> send(Alert alert, String workspaceId, AlertEventType eventType, List<String> eventIds,
+            List<String> payloads, List<String> userNames, String triggerKey, Instant triggeredAt,
+            boolean hasWebhookUrl, ResolvedName resolved) {
+        String resolvedWorkspaceName = resolved.name();
+        RuntimeException workspaceNameFailure = resolved.failure();
         String eventBridgeWorkspaceName = resolvedWorkspaceName;
         Map<String, Object> payload = buildPayload(alert, eventType, eventIds, payloads, userNames);
 
@@ -113,7 +131,7 @@ public class AlertWebhookSender {
         }
 
         if (workspaceNameFailure != null) {
-            throw workspaceNameFailure;
+            return Mono.error(workspaceNameFailure);
         }
 
         log.info("Sending webhook for alertName='{}', alertId='{}', eventCount='{}', payloadCount='{}'",
