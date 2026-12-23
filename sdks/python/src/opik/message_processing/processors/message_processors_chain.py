@@ -23,6 +23,10 @@ def create_message_processors_chain(
     unauthorized_message_types_registry: permissions.UnauthorizedMessageTypeRegistry,
     data_loss_tracker: data_loss.DataLossTracker,
     max_payload_size_mb: Optional[float] = None,
+    hf_bucket_uri: Optional[str] = None,
+    hf_bucket_token: Optional[str] = None,
+    hf_bucket_staging_dir: Optional[str] = None,
+    hf_bucket_sync_interval_seconds: float = 30.0,
 ) -> message_processors.ChainedMessageProcessor:
     """
     Creates a chain of message processors by combining an online processor and a
@@ -63,7 +67,22 @@ def create_message_processors_chain(
     # is not active by default - will be activated during evaluation
     local = local_emulator_message_processor.LocalEmulatorMessageProcessor(active=False)
 
-    return message_processors.ChainedMessageProcessor(processors=[online, local])
+    processors = [online, local]
+    if hf_bucket_uri:
+        from opik.integrations.huggingface.hf_bucket_processor import (
+            HFBucketMessageProcessor,
+        )
+
+        processors.append(
+            HFBucketMessageProcessor(
+                bucket_uri=hf_bucket_uri,
+                token=hf_bucket_token,
+                staging_dir=hf_bucket_staging_dir,
+                sync_interval_seconds=hf_bucket_sync_interval_seconds,
+            )
+        )
+
+    return message_processors.ChainedMessageProcessor(processors=processors)
 
 
 def toggle_local_emulator_message_processor(

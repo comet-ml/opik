@@ -138,6 +138,10 @@ setup(
             "fastapi>=0.100.0",
             "uvicorn>=0.23.0",
         ],
+        "hf": [
+            "huggingface_hub>=1.0.0",
+            "pyarrow>=15.0.0",
+        ],
         # LLM-as-a-judge metrics, evaluate_prompt and the simulated user call LLMs
         # through LiteLLM. Most users only trace, so it is not a core requirement.
         "evaluation": [

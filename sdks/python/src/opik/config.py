@@ -134,6 +134,18 @@ class OpikConfig(pydantic_settings.BaseSettings):
     api_key: Optional[str] = None
     """Opik API key. This is not required if you are running against open source Opik installation"""
 
+    hf_bucket_uri: Optional[str] = None
+    """Optional Hugging Face Bucket URI for exporting traces, spans, and feedback."""
+
+    hf_bucket_token: Optional[str] = None
+    """Hugging Face token for Bucket uploads. Defaults to the locally stored token."""
+
+    hf_bucket_sync_interval_seconds: float = 30.0
+    """Interval between background Hugging Face Bucket synchronization attempts."""
+
+    hf_bucket_staging_dir: Optional[str] = None
+    """Local staging directory for Hugging Face Bucket Parquet exports."""
+
     default_flush_timeout: Optional[int] = None
     """
     Maximum time to wait when flushing Opik messages queues (in seconds).
