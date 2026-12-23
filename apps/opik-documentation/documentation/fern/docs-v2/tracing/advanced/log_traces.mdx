@@ -196,6 +196,7 @@ Once you have installed and configured the Opik SDK, you can start using it to t
 
         ```bash wordWrap
         npm install opik-vercel
+        npm install @ai-sdk/otel # AI SDK 7 only
         ```
       </Step>
       <Step>
@@ -212,7 +213,8 @@ Once you have installed and configured the Opik SDK, you can start using it to t
 
         ```ts wordWrap
         import { openai } from "@ai-sdk/openai";
-        import { generateText } from "ai";
+        import { OpenTelemetry } from "@ai-sdk/otel";
+        import { generateText, registerTelemetry } from "ai";
         import { NodeSDK } from "@opentelemetry/sdk-node";
         import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
         import { OpikExporter } from "opik-vercel";
@@ -223,6 +225,8 @@ Once you have installed and configured the Opik SDK, you can start using it to t
           instrumentations: [getNodeAutoInstrumentations()],
         });
         sdk.start();
+        // AI SDK 7 only: leave out this call and the @ai-sdk/otel import on AI SDK 6 and older
+        registerTelemetry(new OpenTelemetry());
 
         // Your AI SDK calls with telemetry enabled
         const result = await generateText({
