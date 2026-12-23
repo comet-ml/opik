@@ -241,16 +241,15 @@ public class OnlineScoringSpanSampler {
         }
         var projectIds = spans.stream().map(Span::projectId).collect(Collectors.toSet());
         var projectNamesById = projectService.findIdToNameByIds(workspaceId, projectIds);
+        var unresolvedProjectIds = projectIds.stream()
+                .filter(projectId -> projectNamesById.get(projectId) == null)
+                .toList();
+        if (!unresolvedProjectIds.isEmpty()) {
+            log.warn("Could not resolve the project names of updated spans, projectIds '{}', workspace '{}'",
+                    unresolvedProjectIds, workspaceId);
+        }
         return spans.stream()
-                .map(span -> {
-                    var projectName = projectNamesById.get(span.projectId());
-                    if (projectName == null) {
-                        log.warn(
-                                "Could not resolve the project name of a span, projectId '{}', spanId '{}', workspace '{}'",
-                                span.projectId(), span.id(), workspaceId);
-                    }
-                    return span.toBuilder().projectName(projectName).build();
-                })
+                .map(span -> span.toBuilder().projectName(projectNamesById.get(span.projectId())).build())
                 .toList();
     }
 
