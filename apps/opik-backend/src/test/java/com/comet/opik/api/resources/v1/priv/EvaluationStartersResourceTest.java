@@ -17,6 +17,9 @@ import com.comet.opik.api.EvaluationStarterCase;
 import com.comet.opik.api.EvaluationStarterCheck;
 import com.comet.opik.api.EvaluationStarterCheckKind;
 import com.comet.opik.api.EvaluationStarterFlow;
+import com.comet.opik.api.EvaluationStarterGuide;
+import com.comet.opik.api.EvaluationStarterGuide.Candidate;
+import com.comet.opik.api.EvaluationStarterGuide.Signal;
 import com.comet.opik.api.EvaluationStarterOffer;
 import com.comet.opik.api.EvaluationStarterOption;
 import com.comet.opik.api.EvaluationStarterProposal;
@@ -77,6 +80,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
@@ -178,6 +182,7 @@ class EvaluationStartersResourceTest {
                         .runtimeInfo(wireMock.runtimeInfo())
                         .customConfigs(List.of(
                                 new CustomConfig("serviceToggles.evaluationStartersEnabled", "true"),
+                                new CustomConfig("serviceToggles.evaluationStarterBuildsEnabled", "true"),
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
                                 // Lets a test log a trace whose id is dated far ahead, as older data can be.
                                 new CustomConfig("uuidValidation.auditOnly", "true"),
@@ -246,6 +251,7 @@ class EvaluationStartersResourceTest {
     @AfterEach
     void resetToggles() {
         serviceToggles.setEvaluationStartersEnabled(true);
+        serviceToggles.setEvaluationStarterBuildsEnabled(true);
         serviceToggles.setOllieEnabled(true);
     }
 
@@ -375,6 +381,15 @@ class EvaluationStartersResourceTest {
 
     private static EvaluationStarterCase traceCase(UUID traceId) {
         return EvaluationStarterCase.builder().traceId(traceId).reason(randomText()).build();
+    }
+
+    private static EvaluationStarterProposal tracesProposal(UUID projectId, EvaluationStarter starter,
+            List<EvaluationStarterCase> cases) {
+        return codeProposal(projectId, starter).toBuilder().flow(null).cases(cases).build();
+    }
+
+    private static Candidate candidate(Trace trace, Signal signal) {
+        return Candidate.builder().traceId(trace.id()).signal(signal).build();
     }
 
     private static EvaluationStarterProposal codeProposal(UUID projectId, EvaluationStarter starter) {
@@ -813,6 +828,53 @@ class EvaluationStartersResourceTest {
                         "This idempotency key was used for another create");
             }
             assertThat(datasetsOf(project.id())).hasSize(1);
+        }
+
+        @Test
+        void createFromProposalWhenItsKeyWasUsedForAnotherNameReturnsConflict() {
+            var project = createProject();
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
+            var key = UUID.randomUUID().toString();
+            EvaluationStarterBuild firstBuild;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                firstBuild = actualResponse.readEntity(EvaluationStarterBuild.class);
+            }
+
+            try (var actualResponse = startersClient.callCreateFromProposal(
+                    codeProposal(project.id(), EvaluationStarter.GROUNDED), key, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_CONFLICT,
+                        "This idempotency key was used for another create");
+            }
+            assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(firstBuild.datasetId());
+        }
+
+        @Test
+        void createFromProposalWhenTheSetOfItsKeyWasDeletedCreatesItAgain() {
+            var project = createProject();
+            var proposal = codeProposal(project.id(), EvaluationStarter.GROUNDED);
+            var key = UUID.randomUUID().toString();
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                datasetResourceClient.deleteDataset(
+                        actualResponse.readEntity(EvaluationStarterBuild.class).datasetId(), API_KEY, TEST_WORKSPACE);
+            }
+
+            EvaluationStarterBuild secondBuild;
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_CREATED);
+                secondBuild = actualResponse.readEntity(EvaluationStarterBuild.class);
+            }
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, key, API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                assertThat(actualResponse.readEntity(EvaluationStarterBuild.class)).isEqualTo(secondBuild);
+            }
+
+            assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(secondBuild.datasetId());
         }
 
         @Test
@@ -1404,6 +1466,258 @@ class EvaluationStartersResourceTest {
     }
 
     @Nested
+    @DisplayName("Guide")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class GetGuide {
+
+        private EvaluationStarterGuide guide(EvaluationStarter starter, List<Candidate> candidates) {
+            return EvaluationStarterGuide.builder()
+                    .id(starter)
+                    .name(starter.getTitle())
+                    .type(starter.getType())
+                    .pick(starter.getPick())
+                    .check(starter.getCheck())
+                    .maxCases(MAX_CASES)
+                    .candidates(candidates)
+                    .build();
+        }
+
+        @Test
+        void getGuideOfFindAndFixListsTracesWithAnErrorFirst() {
+            var project = createProject();
+            var older = trace(project).toBuilder().errorInfo(factory.manufacturePojo(ErrorInfo.class)).build();
+            var newer = trace(project);
+            var experiment = trace(project).toBuilder()
+                    .source(Source.EXPERIMENT)
+                    .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                    .build();
+            traceResourceClient.batchCreateTraces(List.of(older, newer, experiment), API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.FIND_AND_FIX, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.FIND_AND_FIX,
+                    List.of(candidate(older, Signal.ERROR), candidate(newer, Signal.RECENT))));
+        }
+
+        @Test
+        void getGuideOfFindAndFixLeavesRoomForTracesWithoutAnError() {
+            var project = createProject();
+            var healthy = createTraces(project, 2);
+            var failed = IntStream.range(0, 16)
+                    .mapToObj(index -> trace(project).toBuilder()
+                            .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                            .build())
+                    .toList();
+            traceResourceClient.batchCreateTraces(failed, API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.FIND_AND_FIX, API_KEY,
+                    TEST_WORKSPACE);
+
+            var signals = actualGuide.candidates().stream().map(Candidate::signal).toList();
+            assertThat(signals).filteredOn(Signal.ERROR::equals).hasSize(15);
+            assertThat(actualGuide.candidates()).filteredOn(entry -> entry.signal() == Signal.RECENT)
+                    .extracting(Candidate::traceId)
+                    .containsExactlyInAnyOrderElementsOf(healthy.stream().map(Trace::id).toList());
+        }
+
+        @Test
+        void getGuideOfRightToolsListsFailedToolCallsFirst() {
+            var project = createProject();
+            var traces = createTraces(project, 3);
+            var failed = span(project, traces.get(0), SpanType.tool).toBuilder()
+                    .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                    .build();
+            var called = span(project, traces.get(1), SpanType.tool);
+            // An error of another span type is no failed tool call.
+            var llm = span(project, traces.get(2), SpanType.llm).toBuilder()
+                    .errorInfo(factory.manufacturePojo(ErrorInfo.class))
+                    .build();
+            spanResourceClient.batchCreateSpans(List.of(failed, called, llm), API_KEY, TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.RIGHT_TOOLS, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualGuide).isEqualTo(guide(EvaluationStarter.RIGHT_TOOLS, List.of(
+                    candidate(traces.get(0), Signal.FAILED_TOOL_CALL),
+                    candidate(traces.get(1), Signal.TOOL_CALL),
+                    candidate(traces.get(2), Signal.RECENT))));
+        }
+
+        @Test
+        void getGuideOfRemembersListsTheLastLaterTurnsOfEachThread() {
+            var project = createProject();
+            createTraces(project, 1);
+            Instant base = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+            var threads = Stream.of(1, 2, 4)
+                    .map(turns -> {
+                        String threadId = randomText();
+                        return IntStream.range(0, turns)
+                                .mapToObj(turn -> trace(project).toBuilder()
+                                        .threadId(threadId)
+                                        .startTime(base.plusSeconds(turn * 10L))
+                                        .endTime(base.plusSeconds(turn * 10L + 5))
+                                        .build())
+                                .toList();
+                    })
+                    .toList();
+            traceResourceClient.batchCreateTraces(threads.stream().flatMap(List::stream).toList(), API_KEY,
+                    TEST_WORKSPACE);
+
+            var actualGuide = startersClient.getGuide(project.id(), EvaluationStarter.REMEMBERS, API_KEY,
+                    TEST_WORKSPACE);
+
+            assertThat(actualGuide.candidates()).containsExactlyInAnyOrder(
+                    candidate(threads.get(1).get(1), Signal.LATER_TURN),
+                    candidate(threads.get(2).get(2), Signal.LATER_TURN),
+                    candidate(threads.get(2).get(3), Signal.LATER_TURN));
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = EvaluationStarter.class, mode = EnumSource.Mode.EXCLUDE, names = {"FIND_AND_FIX",
+                "RIGHT_TOOLS", "REMEMBERS"})
+        void getGuideOfAStarterWithoutASignalListsRecentTraces(EvaluationStarter starter) {
+            var project = createProject();
+            var trace = createTraces(project, 1).getFirst();
+
+            var actualGuide = startersClient.getGuide(project.id(), starter, API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualGuide).isEqualTo(guide(starter, List.of(candidate(trace, Signal.RECENT))));
+        }
+
+        @Test
+        void getGuideWithAnUnknownStarterReturnsBadRequest() {
+            var project = createProject();
+            String unknown = randomText();
+
+            try (var actualResponse = startersClient.callGetGuide(project.id(), unknown, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "Unknown evaluation starter: '%s'".formatted(unknown));
+            }
+        }
+
+        @Test
+        void getGuideWhenProjectOfAnotherWorkspaceReturnsNotFound() {
+            var project = createProject(OTHER_API_KEY, OTHER_WORKSPACE);
+
+            try (var actualResponse = startersClient.callGetGuide(project.id(),
+                    EvaluationStarter.GROUNDED.getId(), API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("Create from traces the client picked")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class CreateFromPickedTraces {
+
+        @Test
+        void createWithoutABuildMakesATestSuiteFromTheTraces() {
+            var project = createProject();
+            var conversation = createConversation(project);
+            var picked = traceCase(conversation.third().id()).toBuilder().assertions(List.of(randomText())).build();
+            var proposal = tracesProposal(project.id(), EvaluationStarter.REMEMBERS, List.of(picked));
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(actualBuild.flow()).isEqualTo(EvaluationStarterFlow.TRACES);
+            assertThat(actualBuild.status()).isEqualTo(EvaluationStarterBuildStatus.ACCEPTED);
+            assertThat(actualBuild.harness()).isEqualTo(proposal.harness());
+            assertProposal(actualBuild, proposal.cases(), proposal.checks());
+            var item = itemOfTrace(items(actualBuild.datasetId()), conversation.third());
+            assertThat(item.data().get("question")).isEqualTo(conversation.third().input().get("question"));
+            assertThat(item.data().get("earlier_turns")).isEqualTo(JsonUtils.valueToTree(
+                    List.of(turn(conversation.first()), turn(conversation.second()))));
+            assertAssertionEvaluator(item.evaluators(), picked.assertions());
+        }
+
+        @Test
+        void createWithoutABuildMakesADatasetFromTheTraces() {
+            var project = createProject();
+            var trace = createTraces(project, 1).getFirst();
+            var proposal = tracesProposal(project.id(), EvaluationStarter.FIND_AND_FIX,
+                    List.of(traceCase(trace.id())));
+
+            var actualBuild = startersClient.createFromProposal(proposal, API_KEY, TEST_WORKSPACE);
+
+            assertThat(itemOfTrace(items(actualBuild.datasetId()), trace).data())
+                    .isEqualTo(Map.of("input", trace.input(), "recorded_output", trace.output()));
+        }
+
+        @Test
+        void createWithoutABuildWhenBuildsAreOffStillWorks() {
+            var project = createProject();
+            serviceToggles.setEvaluationStarterBuildsEnabled(false);
+            serviceToggles.setOllieEnabled(false);
+
+            var actualBuild = startersClient.createFromProposal(tracesProposal(project.id(),
+                    EvaluationStarter.GROUNDED, List.of(loggedTraceCase(project))), API_KEY, TEST_WORKSPACE);
+
+            assertThat(datasetsOf(project.id())).extracting(Dataset::id).containsExactly(actualBuild.datasetId());
+        }
+
+        @Test
+        void createWhenATraceIsNotTheProjectsReturnsBadRequestAndLeavesNoSet() {
+            var project = createProject();
+            var cases = List.of(loggedTraceCase(project), loggedTraceCase(createProject()));
+
+            try (var actualResponse = startersClient.callCreateFromProposal(
+                    tracesProposal(project.id(), EvaluationStarter.GROUNDED, cases), API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "Some proposed traces are not in this project, missing '1'");
+            }
+            assertThat(datasetsOf(project.id())).isEmpty();
+        }
+
+        @Test
+        void createWhenATraceIsNotTheApplicationsReturnsBadRequestAndLeavesNoSet() {
+            var project = createProject();
+            var trace = trace(project).toBuilder().source(Source.PLAYGROUND).build();
+            traceResourceClient.batchCreateTraces(List.of(trace), API_KEY, TEST_WORKSPACE);
+
+            try (var actualResponse = startersClient.callCreateFromProposal(tracesProposal(project.id(),
+                    EvaluationStarter.GROUNDED, List.of(traceCase(trace.id()))), API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST,
+                        "Some proposed traces were not logged by the application, count '1'");
+            }
+            assertThat(datasetsOf(project.id())).isEmpty();
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource
+        void createWhenInvalidReturnsBadRequest(String name, UnaryOperator<EvaluationStarterProposal> change,
+                String expectedMessage) {
+            var project = createProject();
+            var proposal = change.apply(tracesProposal(project.id(), EvaluationStarter.GROUNDED,
+                    List.of(traceCase(ID_GENERATOR.generateId()))));
+
+            try (var actualResponse = startersClient.callCreateFromProposal(proposal, API_KEY, TEST_WORKSPACE)) {
+                assertError(actualResponse, HttpStatus.SC_BAD_REQUEST, expectedMessage);
+            }
+            assertThat(datasetsOf(project.id())).isEmpty();
+        }
+
+        static Stream<Arguments> createWhenInvalidReturnsBadRequest() {
+            UnaryOperator<EvaluationStarterProposal> withABuild = proposal -> proposal.toBuilder()
+                    .flow(EvaluationStarterFlow.TRACES)
+                    .buildId(ID_GENERATOR.generateId())
+                    .build();
+            UnaryOperator<EvaluationStarterProposal> mixed = proposal -> proposal.toBuilder()
+                    .cases(List.of(proposal.cases().getFirst(), codeCase()))
+                    .build();
+            UnaryOperator<EvaluationStarterProposal> repeated = proposal -> proposal.toBuilder()
+                    .cases(List.of(proposal.cases().getFirst(), proposal.cases().getFirst()))
+                    .build();
+            return Stream.of(
+                    Arguments.of("with a build", withABuild, "Flow 'traces' takes no 'build_id'"),
+                    Arguments.of("with a case written out", mixed,
+                            "Each case of this flow needs 'trace_id', flow 'traces'"),
+                    Arguments.of("with a trace twice", repeated, "A trace can be a case only once, repeated '1'"));
+        }
+    }
+
+    @Nested
     @DisplayName("Builds")
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     class Builds {
@@ -1847,6 +2161,8 @@ class EvaluationStartersResourceTest {
 
             List<Supplier<jakarta.ws.rs.core.Response>> calls = List.of(
                     () -> startersClient.callGetOffer(project.id(), API_KEY, TEST_WORKSPACE),
+                    () -> startersClient.callGetGuide(project.id(), EvaluationStarter.GROUNDED.getId(), API_KEY,
+                            TEST_WORKSPACE),
                     () -> startersClient.callDismiss(project.id(), API_KEY, TEST_WORKSPACE),
                     () -> startersClient.callUndoDismissal(project.id(), API_KEY, TEST_WORKSPACE),
                     () -> startersClient.callCreateFromProposal(
@@ -1864,25 +2180,27 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void getOfferWhenOllieIsOffReadsUnavailable() {
+        void getOfferWhenOllieIsOffStillOffersStarters() {
             var project = createProject();
             createTraces(project, MIN_TRACES);
             serviceToggles.setOllieEnabled(false);
 
             var actualOffer = startersClient.getOffer(project.id(), API_KEY, TEST_WORKSPACE);
 
-            assertThat(actualOffer.state()).isEqualTo(EvaluationStarterOffer.State.UNAVAILABLE);
+            assertThat(actualOffer.state()).isEqualTo(EvaluationStarterOffer.State.STARTERS);
         }
 
-        @Test
-        void startBuildWhenOllieIsOffReturnsConflict() {
+        @ParameterizedTest
+        @CsvSource({"false, true", "true, false"})
+        void startBuildWhenOllieOrBuildsAreOffReturnsConflict(boolean ollieEnabled, boolean buildsEnabled) {
             var project = createProject();
-            serviceToggles.setOllieEnabled(false);
+            serviceToggles.setOllieEnabled(ollieEnabled);
+            serviceToggles.setEvaluationStarterBuildsEnabled(buildsEnabled);
 
             try (var actualResponse = startersClient.callStartBuild(
                     starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY, TEST_WORKSPACE)) {
                 assertError(actualResponse, HttpStatus.SC_CONFLICT,
-                        "Builds from traces are off on this deployment: write the cases from the code");
+                        "Builds are off on this deployment: pick the traces with the starter's guide, or write the cases from the code");
             }
         }
 
@@ -1915,6 +2233,8 @@ class EvaluationStartersResourceTest {
 
             List<Supplier<jakarta.ws.rs.core.Response>> calls = List.of(
                     () -> startersClient.callGetOffer(projectId, apiKey, workspaceName),
+                    () -> startersClient.callGetGuide(projectId, EvaluationStarter.GROUNDED.getId(), apiKey,
+                            workspaceName),
                     () -> startersClient.callDismiss(projectId, apiKey, workspaceName),
                     () -> startersClient.callUndoDismissal(projectId, apiKey, workspaceName),
                     () -> startersClient.callCreateFromProposal(

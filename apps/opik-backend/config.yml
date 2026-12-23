@@ -2292,9 +2292,14 @@ serviceToggles:
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
   # Default: false
   # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
-  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
-  #   offer reads 'unavailable' and cases come from the code.
+  #   answers 404, as on a deployment without the feature.
   evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether Ollie may build a starter's cases, effective only with evaluationStartersEnabled and
+  #   ollieEnabled. When false, starting a build returns 409; everything else works, as a client can pick the traces
+  #   itself. Turn it on only where the Ollie pod serves /evaluation-starters/generate: a build started without it
+  #   never answers and times out.
+  evaluationStarterBuildsEnabled: ${TOGGLE_EVALUATION_STARTER_BUILDS_ENABLED:-"false"}
   # Default: false
   # Description: Whether Opik Connect (`opik connect`: a local daemon that runs bridge commands from Ollie on the
   #   user's machine) is available. When false, connect pairing is refused, connected connect runners are told to
