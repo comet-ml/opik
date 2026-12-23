@@ -119,15 +119,16 @@ public class WebhookHttpClient {
         }
     }
 
-    /**
-     * A guard refusal's message names the host at most, so it's logged with its {@link #REFUSED_HINT}. Any other
-     * failure is logged by type only: a connection failure's message can carry the destination URL.
-     */
     public static String loggableFailure(@NonNull Throwable throwable) {
+        // a guard refusal names the host at most, any other failure's message can carry the destination URL
         var refusal = ExceptionUtils.throwableOfType(throwable, DestinationGuardException.class);
-        return refusal != null
-                ? refusal.getMessage()
-                : "error type '%s'".formatted(ProviderFailures.rootType(throwable));
+        if (refusal == null) {
+            return "error type '%s'".formatted(ProviderFailures.rootType(throwable));
+        }
+        // refused at connect time, when the host resolved to a public address in validateDestination
+        return refusal instanceof NonPublicDestinationException
+                ? refusal.getMessage() + REFUSED_HINT
+                : refusal.getMessage();
     }
 
     private Mono<String> performWebhookRequest(WebhookEvent<?> event, String jsonPayload,

@@ -15,9 +15,12 @@ import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.log.UserFacingLoggingFactory;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.infrastructure.net.DestinationGuardException;
+import com.comet.opik.infrastructure.net.NonPublicDestinationException;
+import com.comet.opik.infrastructure.net.RefusedHostException;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.dropwizard.util.DataSize;
 import io.dropwizard.util.Duration;
+import jakarta.ws.rs.ProcessingException;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.test.StepVerifier;
 
+import java.net.ConnectException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
@@ -227,6 +231,23 @@ class WebhookSubscriberTest {
                 .noneMatch(line -> line.contains(token));
         assertThat(actualUserFacingLogs).anyMatch(line -> line.contains(WebhookHttpClient.REFUSED_HINT))
                 .noneMatch(line -> line.contains(token));
+    }
+
+    @Test
+    void loggableFailure_whenRefusedAtConnectTime_shouldAddTheHintOnce() {
+        var refusal = "destination was refused, it resolves to a private or internal address, host 'hooks.internal'";
+        var atConnectTime = new ProcessingException(
+                new RefusedHostException(refusal, new NonPublicDestinationException(refusal)));
+        var beforeConnecting = new DestinationGuardException(refusal + WebhookHttpClient.REFUSED_HINT,
+                new NonPublicDestinationException(refusal));
+
+        assertThat(WebhookHttpClient.loggableFailure(atConnectTime))
+                .isEqualTo(refusal + WebhookHttpClient.REFUSED_HINT);
+        assertThat(WebhookHttpClient.loggableFailure(beforeConnecting))
+                .isEqualTo(refusal + WebhookHttpClient.REFUSED_HINT);
+        assertThat(WebhookHttpClient.loggableFailure(
+                new ProcessingException(new ConnectException("refused: http://hooks.internal/services/secret"))))
+                .isEqualTo("error type 'ConnectException'");
     }
 
     /**

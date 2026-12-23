@@ -3,6 +3,7 @@ package com.comet.opik.api.resources.v1.events;
 import com.comet.opik.api.events.webhooks.WebhookEvent;
 import com.comet.opik.api.resources.v1.events.webhooks.WebhookHttpClient;
 import com.comet.opik.api.resources.v1.events.webhooks.slack.AlertPayloadAdapter;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.WebhookConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.net.LoggableUrl;
@@ -89,7 +90,7 @@ public class WebhookSubscriber extends BaseRedisSubscriber<WebhookEvent<?>> {
     private Mono<Void> handlePermanentFailure(@NonNull WebhookEvent<?> event, @NonNull Throwable throwable) {
         log.error("Webhook event '{}' permanently failed after all retries, event type '{}', url '{}', {}",
                 event.getId(), event.getEventType(), LoggableUrl.of(event.getUrl()),
-                WebhookHttpClient.loggableFailure(throwable));
+                WebhookHttpClient.loggableFailure(throwable), ProviderFailures.redacted(throwable));
 
         // TODO: Implement dead letter queue or notification mechanism for permanent failures
         // For now, we'll just log the failure and continue processing other events
