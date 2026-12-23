@@ -21,17 +21,14 @@ import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
-import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.CustomConfig;
 import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.domain.cost.BuiltInPricedField;
-import com.comet.opik.domain.cost.CostSource;
 import com.comet.opik.domain.cost.CustomModelPriceValidator;
 import com.comet.opik.domain.cost.ModelPriceField;
 import com.comet.opik.domain.cost.ModelPriceHistoryEntity;
 import com.comet.opik.domain.cost.PricedFieldUnit;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
-import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -91,21 +88,16 @@ class ModelPricesResourceCustomRatesTest {
                         .jdbcUrl(MYSQL.getJdbcUrl())
                         .databaseAnalyticsFactory(databaseAnalyticsFactory)
                         .redisUrl(REDIS.getRedisURI())
-                        .customConfigs(List.of(
-                                new CustomConfig("serviceToggles.modelPricesEnabled", "true"),
-                                new CustomConfig("serviceToggles.customRatesEnabled", "true")))
                         .build());
     }
 
     private String baseURI;
     private ClientSupport client;
-    private OpikConfiguration config;
 
     @BeforeAll
-    void beforeAll(ClientSupport client, OpikConfiguration config) {
+    void beforeAll(ClientSupport client) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
-        this.config = config;
 
         ClientSupportUtils.config(client);
     }
@@ -229,16 +221,6 @@ class ModelPricesResourceCustomRatesTest {
                 .post(Entity.json(Map.of("model", model, "provider", provider, "usage", usage)))) {
             assertThat(response.getStatus()).isEqualTo(200);
             return response.readEntity(CustomModelPriceResolution.class);
-        }
-    }
-
-    // The toggle is read on every request, so flipping it affects the next ones.
-    private void withCustomRatesOff(Runnable test) {
-        config.getServiceToggles().setCustomRatesEnabled(false);
-        try {
-            test.run();
-        } finally {
-            config.getServiceToggles().setCustomRatesEnabled(true);
         }
     }
 
@@ -443,24 +425,6 @@ class ModelPricesResourceCustomRatesTest {
                 .post(Entity.json(Map.of("items", items)))) {
             assertThat(response.getStatus()).isEqualTo(422);
         }
-    }
-
-    @Test
-    void rateOnlyRowSentBackWhileCustomRatesAreOffKeepsItsRates() {
-        String model = randomModel();
-        replace(List.of(rateOnly(model, "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
-
-        withCustomRatesOff(() -> {
-            var listed = new ArrayList<JsonNode>(asSent(find().rows()));
-            assertThat(listed).singleElement().satisfies(row -> assertThat(row.has("custom_rates")).isFalse());
-            listed.add(fixedWithRate(randomModel(), "1", WEB_SEARCHES, "1").without("custom_rates"));
-
-            assertThat(replace(listed, null).saved()).isTrue();
-        });
-
-        assertThat(find().rows()).filteredOn(row -> row.model().equals(model)).singleElement()
-                .extracting(row -> row.customRates())
-                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
     }
 
     @Test
@@ -707,52 +671,6 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
-    void rateOnlyRowPricesNothingWhileCustomRatesAreOff() {
-        replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
-
-        withCustomRatesOff(() -> {
-            var resolution = resolve("gpt-4o", Map.of("prompt_tokens", 1_000, WEB_SEARCHES, 3));
-
-            assertThat(resolution.costSource()).isEqualTo(CostSource.BUILT_IN);
-            assertThat(resolution.match().row()).isNull();
-            assertThat(resolution.unitLines()).isNull();
-        });
-    }
-
-    @Test
-    void rateOnlyRowStandsInForItsDefaultAndPricesNoOtherWhileCustomRatesAreOff() {
-        replace(List.of(rateOnly("gpt-4o", "openai", WEB_SEARCHES, "10")), List.of(webSearchesField()));
-        assertThat(catalog().entries()).filteredOn(entry -> entry.pricedBy() != null).isNotEmpty();
-
-        withCustomRatesOff(() -> {
-            var entries = catalog().entries();
-
-            assertThat(entries)
-                    .filteredOn(entry -> entry.model().equals("gpt-4o") && entry.provider().equals("openai"))
-                    .containsExactly(ModelPricesResourceCatalogTest.GPT_4O_DEFAULT.toBuilder()
-                            .row(find().rows().getFirst())
-                            .build());
-            assertThat(entries).filteredOn(entry -> entry.pricedBy() != null).isEmpty();
-        });
-    }
-
-    @Test
-    void replaceResultLeavesOutRatesWhileCustomRatesAreOff() {
-        String model = randomModel();
-        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
-
-        withCustomRatesOff(() -> {
-            var result = replace(List.of(fixedWithRate(model, "2", WEB_SEARCHES, "10").without("custom_rates")),
-                    null);
-
-            assertThat(result.updated()).singleElement().satisfies(change -> {
-                assertThat(change.before().customRates()).isNull();
-                assertThat(change.after().customRates()).isNull();
-            });
-        });
-    }
-
-    @Test
     void historyRecordsFieldChanges() {
         replace(List.of(), List.of(webSearchesField()));
 
@@ -765,7 +683,7 @@ class ModelPricesResourceCustomRatesTest {
     }
 
     @Test
-    void historyLeavesOutRatesAndFieldsWhileCustomRatesAreOff() {
+    void historyCarriesRatesAndFieldChanges() {
         String model = randomModel();
         long version = replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()))
                 .version();
@@ -781,18 +699,6 @@ class ModelPricesResourceCustomRatesTest {
                     assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
                     assertThat(entry.afterField().fieldKey()).isEqualTo(WEB_SEARCHES);
                 });
-
-        withCustomRatesOff(() -> assertThat(history(1, 2).content()).satisfiesExactlyInAnyOrder(
-                entry -> {
-                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.PRICE);
-                    assertThat(entry.after().model()).isEqualTo(model);
-                    assertThat(entry.after().customRates()).isNull();
-                },
-                entry -> {
-                    assertThat(entry.entity()).isEqualTo(ModelPriceHistoryEntity.FIELD);
-                    assertThat(entry.beforeField()).isNull();
-                    assertThat(entry.afterField()).isNull();
-                }));
     }
 
     @Test
@@ -823,31 +729,5 @@ class ModelPricesResourceCustomRatesTest {
             assertThat(response.getStatus()).isEqualTo(200);
             assertThat(response.readEntity(CustomModelPriceReplaceResult.class).saved()).isFalse();
         }
-    }
-
-    @Test
-    void catalogLeavesOutFieldsAndRatesWhileCustomRatesAreOff() {
-        String model = randomModel();
-        replace(List.of(fixedWithRate(model, "1", WEB_SEARCHES, "10")), List.of(webSearchesField()));
-
-        withCustomRatesOff(() -> {
-            JsonNode json;
-            try (var response = getCatalog()) {
-                assertThat(response.getStatus()).isEqualTo(200);
-                json = response.readEntity(JsonNode.class);
-            }
-            var catalog = JsonUtils.treeToValue(json, CustomModelPriceCatalog.class);
-
-            assertThat(json.has("fields")).isFalse();
-            assertThat(json.has("built_in_fields")).isFalse();
-            assertThat(json.get("custom_rates_enabled").asBoolean()).isFalse();
-            assertThat(catalogRows(catalog)).isEqualTo(find().rows());
-            assertThat(catalogRows(catalog)).singleElement()
-                    .satisfies(row -> assertThat(row.customRates()).isNull());
-            assertThat(replace(asSent(catalogRows(catalog)), null).saved()).isFalse();
-        });
-
-        assertThat(find().rows()).singleElement().extracting(CustomModelPriceRow::customRates)
-                .isEqualTo(List.of(CustomModelPriceRate.builder().fieldKey(WEB_SEARCHES).rate("10").build()));
     }
 }

@@ -8,7 +8,7 @@ public interface OrganizationResolver {
      * The organization of the current request or background job.
      * <p>
      * Emits the organization ID, or completes empty when it is unknown: the workspace has no Comet organization, the
-     * lookup is off or failed, or the context holds no workspace. It never errors, so callers can fall back to
+     * lookup failed, or the context holds no workspace. It never errors, so callers can fall back to
      * workspace-level behaviour. Without Comet it always emits the default organization.
      */
     Mono<String> organizationId();

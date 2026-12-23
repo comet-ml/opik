@@ -1,7 +1,8 @@
 import contextlib
+import contextvars
 import logging
 import os
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, Dict, Iterator, Optional, Tuple, Union
 
 from haystack import tracing
 
@@ -43,7 +44,9 @@ class OpikTracer(tracing.Tracer):
                 "To enable, set the HAYSTACK_CONTENT_TRACING_ENABLED environment variable to true "
                 "before importing Haystack."
             )
-        self._context: List[opik_span_bridge.OpikSpanBridge] = []
+        self._context: contextvars.ContextVar[
+            Tuple[opik_span_bridge.OpikSpanBridge, ...]
+        ] = contextvars.ContextVar("haystack_spans", default=())
         self._name = name
         self._project_name = project_name
         self.enforce_flush = (
@@ -70,14 +73,15 @@ class OpikTracer(tracing.Tracer):
         else:
             span = self._create_span_or_trace(operation_name, span_name)
 
-        self._context.append(span)
-
-        if tags:
-            span.set_tags(tags)
-
+        self._context.set((*self._active_spans(), span))
         try:
+            if tags:
+                span.set_tags(tags)
             yield span
         finally:
+            # An async pipeline can be closed in another task, where resetting
+            # a token from the original context would raise ValueError.
+            self._context.set(tuple(s for s in self._context.get() if s is not span))
             self._finalize_span(span)
 
     def _create_span_or_trace(
@@ -149,21 +153,27 @@ class OpikTracer(tracing.Tracer):
                         **span_or_trace_data.as_parameters
                     )
 
-            self._context.pop()
             if self.enforce_flush:
                 self.flush()
         except Exception as e:
             LOGGER.error("Failed to finalize span: %s", e, exc_info=True)
-            if self._context:
-                self._context.pop()
 
     def flush(self) -> None:
         """Flush the Opik client to send pending data."""
         self._opik_client.flush()
 
+    def _active_spans(self) -> Tuple[opik_span_bridge.OpikSpanBridge, ...]:
+        # Copies of the context can still hold spans finalized in another task.
+        return tuple(
+            span
+            for span in self._context.get()
+            if span.get_opik_span_or_trace_data().end_time is None
+        )
+
     def current_span(self) -> Optional[opik_span_bridge.OpikSpanBridge]:
         """Return the current active span."""
-        return self._context[-1] if self._context else None
+        spans = self._active_spans()
+        return spans[-1] if spans else None
 
     def get_project_url(self) -> Optional[str]:
         """Return the URL to the tracing data."""

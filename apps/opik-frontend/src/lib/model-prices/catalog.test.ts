@@ -410,14 +410,12 @@ describe("organizationListOf", () => {
         entries: API_ENTRIES,
         fields: [field],
         built_in_fields: [],
-        custom_rates_enabled: true,
       }),
     ).toEqual({
       version: 7,
       rows,
       fields: [field],
       built_in_fields: [],
-      custom_rates_enabled: true,
     });
   });
 });

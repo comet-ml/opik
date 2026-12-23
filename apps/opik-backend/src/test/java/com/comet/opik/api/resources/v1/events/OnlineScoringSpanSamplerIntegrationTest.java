@@ -35,6 +35,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -194,9 +195,8 @@ class OnlineScoringSpanSamplerIntegrationTest {
 
         spanSampler.onSpansCreated(event);
 
-        TestUtils.waitForMillis(300);
-
-        Mockito.verify(feedbackScoreService).scoreBatchOfSpans(captor.capture());
+        Awaitility.await().untilAsserted(
+                () -> Mockito.verify(feedbackScoreService).scoreBatchOfSpans(captor.capture()));
 
         assertThat(captor.getValue())
                 .usingRecursiveFieldByFieldElementComparator()

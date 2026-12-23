@@ -72,6 +72,7 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.google.common.collect.Sets;
 import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.HttpMethod;
@@ -2492,47 +2493,40 @@ class SpansResourceTest {
             var workspaceId = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, workspaceName, workspaceId, USER);
 
-            long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
-            long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
-            long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
-            long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
+            // The errors are of the FORMAT Values fast path: 26 CANNOT_PARSE_QUOTED_STRING, 27
+            // CANNOT_PARSE_INPUT_ASSERTION_FAILED, 43 ILLEGAL_TYPE_OF_ARGUMENT, 70 CANNOT_CONVERT_TYPE. system.errors
+            // counts them for the whole server, so another test JVM on it can move a counter during one attempt. An
+            // insert that raises them moves it in every attempt, so each attempt inserts again: the counters never go
+            // down. A failed insert fails the test at once.
+            Awaitility.await().atMost(30, TimeUnit.SECONDS).until(() -> {
+                var errorsBefore = readFastPathErrorCounts(templateAsync);
 
-            // Cover every null/non-null branch of the fields this PR touches in the span bulk insert:
-            // - endTime: null (row A) + non-null (row B)
-            // - lastUpdatedAt: null (row A) + non-null (row B)
-            // - usage: null (row A) + non-empty Map (row B)
-            // - totalEstimatedCost: null (row A, calculated path) + explicit BigDecimal (row B)
-            var rowA = podamFactory.manufacturePojo(Span.class).toBuilder()
-                    .endTime(null)
-                    .duration(null)
-                    .lastUpdatedAt(null)
-                    .usage(null)
-                    .totalEstimatedCost(null)
-                    .feedbackScores(null)
-                    .build();
-            var rowB = podamFactory.manufacturePojo(Span.class).toBuilder()
-                    .usage(Map.of("prompt_tokens", 12, "completion_tokens", 7))
-                    .totalEstimatedCost(new java.math.BigDecimal("0.000123456789"))
-                    .feedbackScores(null)
-                    .build();
+                // Cover every null/non-null branch of the nullable fields in the span bulk insert:
+                // - endTime: null (row A) + non-null (row B)
+                // - lastUpdatedAt: null (row A) + non-null (row B)
+                // - usage: null (row A) + non-empty Map (row B)
+                // - totalEstimatedCost: null (row A, calculated path) + explicit BigDecimal (row B)
+                var rowA = podamFactory.manufacturePojo(Span.class).toBuilder()
+                        .endTime(null)
+                        .duration(null)
+                        .lastUpdatedAt(null)
+                        .usage(null)
+                        .totalEstimatedCost(null)
+                        .feedbackScores(null)
+                        .build();
+                var rowB = podamFactory.manufacturePojo(Span.class).toBuilder()
+                        .usage(Map.of("prompt_tokens", 12, "completion_tokens", 7))
+                        .totalEstimatedCost(new java.math.BigDecimal("0.000123456789"))
+                        .feedbackScores(null)
+                        .build();
 
-            spanResourceClient.batchCreateSpans(List.of(rowA, rowB), API_KEY, workspaceName);
+                spanResourceClient.batchCreateSpans(List.of(rowA, rowB), API_KEY, workspaceName);
 
-            // The spans batch path writes JSONEachRow and so cannot reach the FORMAT Values
-            // fast-path at all. These counters stay as a guard against it regressing back to a
-            // Values-bound insert, which is what tripped them. See OPIK-5694.
-            assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
-                    .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
-                    .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
-                    .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
-                    .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
-                    .isZero();
+                // The spans batch path writes JSONEachRow and so cannot reach the FORMAT Values
+                // fast-path at all. These counters stay as a guard against it regressing back to a
+                // Values-bound insert, which is what tripped them. See OPIK-5694.
+                return Sets.difference(readFastPathErrorCounts(templateAsync), errorsBefore);
+            }, Set::isEmpty);
         }
 
         @MethodSource("com.comet.opik.api.resources.v1.priv.SpansResourceTest#invalidIds")
@@ -2564,18 +2558,15 @@ class SpansResourceTest {
             }
         }
 
-        private long readClickHouseErrorCount(TransactionTemplateAsync templateAsync, int errorCode) {
-            return templateAsync.nonTransaction(connection -> {
-                var statement = connection.createStatement(
-                        "SELECT value FROM system.errors WHERE code = :code");
-                statement.bind("code", errorCode);
-                return Mono.from(statement.execute())
-                        .flatMap(result -> Mono.from(result.map((row, meta) -> {
-                            Long value = row.get("value", Long.class);
-                            return value != null ? value : 0L;
-                        })))
-                        .defaultIfEmpty(0L);
-            }).block();
+        private Set<Map.Entry<Integer, Long>> readFastPathErrorCounts(TransactionTemplateAsync templateAsync) {
+            return templateAsync.nonTransaction(connection -> Flux
+                    .from(connection
+                            .createStatement("SELECT code, value FROM system.errors WHERE code IN (26, 27, 43, 70)")
+                            .execute())
+                    .flatMap(result -> result.map((row, meta) -> Map.entry(row.get("code", Integer.class),
+                            row.get("value", Long.class))))
+                    .collect(Collectors.toSet()))
+                    .block();
         }
     }
 

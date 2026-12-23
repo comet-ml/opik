@@ -16,7 +16,6 @@ import {
   CUSTOM_RATES_KEY,
   CUSTOM_RATE_UNITS_KEY,
   RatedUpload,
-  SKIPPED_RATES_NOTE,
   UploadedRate,
   describeUnitWithoutRate,
   readUploadedRates,
@@ -318,7 +317,7 @@ const entriesOf = (json: string): [string, unknown][] => {
 // savedRows are the organization's rows, whose rates a model that sets only LiteLLM's own rate keys keeps.
 export const parseLiteLlmUpload = (
   text: string,
-  fields?: ModelPriceFieldDef[],
+  fields: ModelPriceFieldDef[] = [],
   savedRows: ModelPriceRow[] = [],
 ): LiteLlmUpload => {
   let parsed: unknown;
@@ -348,7 +347,6 @@ export const parseLiteLlmUpload = (
   let zeroCachePrices = 0;
   let zeroRates = 0;
   const zeroRateKeys = new Set<string>();
-  let skippedRates = false;
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
@@ -403,10 +401,8 @@ export const parseLiteLlmUpload = (
     const zeroFieldKeys = new Set(
       zeroKeys.map((key) => LITELLM_RATE_KEYS[key].toLowerCase()),
     );
-    if (fields) {
-      zeroRates += zeroKeys.length;
-      zeroKeys.forEach((key) => zeroRateKeys.add(key));
-    }
+    zeroRates += zeroKeys.length;
+    zeroKeys.forEach((key) => zeroRateKeys.add(key));
     // Read with the custom rates, under LiteLLM's key so a problem names what the file says.
     const ownRates = Object.fromEntries(
       readKeys
@@ -414,11 +410,9 @@ export const parseLiteLlmUpload = (
         .map((key) => [key, entry[key]]),
     );
     const hasOwnRates = Object.keys(ownRates).length > 0;
-    const clearsSavedRate =
-      Boolean(fields) &&
-      savedRatesOf(row).some((rate) =>
-        zeroFieldKeys.has(rate.field_key.toLowerCase()),
-      );
+    const clearsSavedRate = savedRatesOf(row).some((rate) =>
+      zeroFieldKeys.has(rate.field_key.toLowerCase()),
+    );
     // A model left without custom_rates, or LiteLLM's keys for them, keeps its saved rates.
     const fileUnits = entry[CUSTOM_RATE_UNITS_KEY];
     const hasFileRates =
@@ -428,13 +422,7 @@ export const parseLiteLlmUpload = (
       const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
       const units = readUploadedUnits(fileUnits);
       const readErrors = [...own.errors, ...read.errors, ...units.errors];
-      if (!fields) {
-        skippedRates ||=
-          own.rates.length > 0 ||
-          read.rates.length > 0 ||
-          units.units.length > 0 ||
-          readErrors.length > 0;
-      } else if (readErrors.length) {
+      if (readErrors.length) {
         readErrors.forEach((error) => errors.push(`${model}: ${error}.`));
         return;
       } else if (!hasFileRates) {
@@ -490,21 +478,18 @@ export const parseLiteLlmUpload = (
       errors.push(`${model}: no price fields found.`);
     }
   });
-  const resolved = fields
-    ? resolveUploadedRates(
-        rated.filter(({ row }) => rows.includes(row)),
-        fields,
-      )
-    : undefined;
+  const resolved = resolveUploadedRates(
+    rated.filter(({ row }) => rows.includes(row)),
+    fields,
+  );
   return {
     rows,
-    errors: [...errors, ...(resolved?.errors ?? [])],
+    errors: [...errors, ...resolved.errors],
     notes: [
       ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
       ...(zeroRates ? [describeZeroRates(zeroRates, zeroRateKeys)] : []),
-      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
     ],
     warnings,
-    newFields: resolved?.newFields ?? [],
+    newFields: resolved.newFields,
   };
 };

@@ -18,21 +18,13 @@ import javax.annotation.Nullable;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.function.UnaryOperator;
 
 @Mapper
 public interface ModelPriceMapper {
 
     ModelPriceMapper INSTANCE = Mappers.getMapper(ModelPriceMapper.class);
 
-    /** Custom rates off, the list leaves out fields and every row's rates: they stay stored but price nothing. */
-    default CustomModelPriceList toList(@NonNull ModelPriceRows rows, boolean customRatesEnabled) {
-        if (!customRatesEnabled) {
-            return CustomModelPriceList.builder()
-                    .version(rows.version())
-                    .rows(rows.rows().stream().map(row -> toRow(row).toBuilder().customRates(null).build()).toList())
-                    .build();
-        }
+    default CustomModelPriceList toList(@NonNull ModelPriceRows rows) {
         return CustomModelPriceList.builder()
                 .version(rows.version())
                 .rows(rows.rows().stream().map(this::toRow).toList())
@@ -76,55 +68,45 @@ public interface ModelPriceMapper {
                 .build();
     }
 
-    default CustomModelPriceHistoryPage toHistoryPage(@NonNull ModelPriceHistoryPage page,
-            boolean customRatesEnabled) {
+    default CustomModelPriceHistoryPage toHistoryPage(@NonNull ModelPriceHistoryPage page) {
         return CustomModelPriceHistoryPage.builder()
                 .page(page.page())
                 .size(page.rows().size())
                 .total(page.total())
-                .content(page.rows().stream().map(row -> toHistoryEntry(row, customRatesEnabled)).toList())
+                .content(page.rows().stream().map(this::toHistoryEntry).toList())
                 .build();
     }
 
-    /**
-     * Custom rates off, an entry leaves out rates and fields, as {@link #toList} does. A field entry keeps its entity,
-     * so it still reads as a change to a field.
-     */
-    default CustomModelPriceHistoryEntry toHistoryEntry(@NonNull ModelPriceHistoryRow row,
-            boolean customRatesEnabled) {
-        UnaryOperator<CustomModelPriceRow> shown = shownRow(customRatesEnabled);
+    default CustomModelPriceHistoryEntry toHistoryEntry(@NonNull ModelPriceHistoryRow row) {
         return CustomModelPriceHistoryEntry.builder()
                 .listVersion(row.listVersion())
                 .rowId(row.rowId())
                 .action(row.action())
                 .entity(row.entity())
-                .before(row.before() == null ? null : shown.apply(toRow(row.before())))
-                .after(row.after() == null ? null : shown.apply(toRow(row.after())))
-                .beforeField(customRatesEnabled && row.beforeField() != null ? toField(row.beforeField()) : null)
-                .afterField(customRatesEnabled && row.afterField() != null ? toField(row.afterField()) : null)
+                .before(row.before() == null ? null : toRow(row.before()))
+                .after(row.after() == null ? null : toRow(row.after()))
+                .beforeField(row.beforeField() == null ? null : toField(row.beforeField()))
+                .afterField(row.afterField() == null ? null : toField(row.afterField()))
                 .createdAt(row.createdAt())
                 .createdBy(row.createdBy())
                 .build();
     }
 
-    /** Custom rates off, the rows leave out their rates, as {@link #toList} does. */
-    default CustomModelPriceReplaceResult toReplaceResult(@NonNull ModelPriceReplaceResult result,
-            boolean customRatesEnabled) {
+    default CustomModelPriceReplaceResult toReplaceResult(@NonNull ModelPriceReplaceResult result) {
         var diff = result.diff();
         var fieldDiff = result.fieldDiff();
         boolean fieldsChanged = !fieldDiff.isEmpty();
-        UnaryOperator<CustomModelPriceRow> shown = shownRow(customRatesEnabled);
         return CustomModelPriceReplaceResult.builder()
                 .version(result.version())
                 .saved(result.saved())
-                .created(diff.created().stream().map(this::toRow).map(shown).toList())
+                .created(diff.created().stream().map(this::toRow).toList())
                 .updated(diff.updated().stream()
                         .map(change -> CustomModelPriceChange.builder()
-                                .before(shown.apply(toRow(change.before())))
-                                .after(shown.apply(toRow(change.after())))
+                                .before(toRow(change.before()))
+                                .after(toRow(change.after()))
                                 .build())
                         .toList())
-                .deleted(diff.deleted().stream().map(this::toRow).map(shown).toList())
+                .deleted(diff.deleted().stream().map(this::toRow).toList())
                 .unchanged(diff.unchanged().size())
                 .fieldsCreated(fieldsChanged ? fieldDiff.created().stream().map(this::toField).toList() : null)
                 .fieldsUpdated(fieldsChanged
@@ -181,10 +163,6 @@ public interface ModelPriceMapper {
                                 .toList()
                         : null)
                 .build();
-    }
-
-    private static UnaryOperator<CustomModelPriceRow> shownRow(boolean customRatesEnabled) {
-        return customRatesEnabled ? UnaryOperator.identity() : row -> row.toBuilder().customRates(null).build();
     }
 
     // Strings, not JSON numbers: a DECIMAL(20,10) price can carry more digits than a JavaScript number keeps.
