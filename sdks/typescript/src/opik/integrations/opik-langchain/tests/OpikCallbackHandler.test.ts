@@ -370,6 +370,38 @@ describe("OpikCallbackHandler", () => {
         })
       );
     });
+
+    it.each([
+      ["google_genai", "google_ai"],
+      ["amazon_bedrock", "bedrock"],
+    ])(
+      "should log LangChain's %s provider under Opik's %s",
+      async (lsProvider, provider) => {
+        handler = new OpikCallbackHandler({ client: mockOpikClient });
+        const mockTrace = createMockTrace();
+        (mockOpikClient.trace as ReturnType<typeof vi.fn>).mockReturnValue(
+          mockTrace
+        );
+
+        await handler.handleChatModelStart(
+          {
+            lc: 1 as const,
+            type: "not_implemented" as const,
+            id: ["langchain", "chat_models", "TestChatModel"],
+          },
+          [[new HumanMessage("Hi")]],
+          "chat-run",
+          undefined,
+          undefined,
+          undefined,
+          { ls_provider: lsProvider, ls_model_name: "test-model" }
+        );
+
+        expect(mockTrace.span).toHaveBeenCalledWith(
+          expect.objectContaining({ provider, model: "test-model" })
+        );
+      }
+    );
   });
 
   describe("handleLLMEnd", () => {
