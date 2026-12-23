@@ -3,6 +3,7 @@ from typing import Optional
 
 from opik.file_upload import base_upload_manager
 from opik.rest_api import client as rest_api_client
+from opik import config as opik_config
 
 from . import (
     message_processors,
@@ -25,8 +26,10 @@ def create_message_processors_chain(
     max_payload_size_mb: Optional[float] = None,
     hf_bucket_uri: Optional[str] = None,
     hf_bucket_token: Optional[str] = None,
-    hf_bucket_staging_dir: Optional[str] = None,
-    hf_bucket_sync_interval_seconds: float = 30.0,
+    hf_bucket_staging_dir: str = opik_config.HF_BUCKET_STAGING_DIR_DEFAULT,
+    hf_bucket_sync_interval_seconds: float = (
+        opik_config.HF_BUCKET_SYNC_INTERVAL_SECONDS_DEFAULT
+    ),
 ) -> message_processors.ChainedMessageProcessor:
     """
     Creates a chain of message processors by combining an online processor and a
@@ -69,12 +72,10 @@ def create_message_processors_chain(
 
     processors = [online, local]
     if hf_bucket_uri:
-        from opik.integrations.huggingface.hf_bucket_processor import (
-            HFBucketMessageProcessor,
-        )
+        from opik.integrations.huggingface import hf_bucket_processor
 
         processors.append(
-            HFBucketMessageProcessor(
+            hf_bucket_processor.HFBucketMessageProcessor(
                 bucket_uri=hf_bucket_uri,
                 token=hf_bucket_token,
                 staging_dir=hf_bucket_staging_dir,
