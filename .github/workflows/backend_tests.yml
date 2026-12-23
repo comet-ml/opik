@@ -136,9 +136,10 @@ jobs:
               shell: bash
               run: |
                 # File lists, not times: Maven gives a downloaded file the date of the server copy.
-                # A *.lastUpdated file records a failed download, and would stop the groups from trying again.
+                # A *.lastUpdated file records a failed download, and would stop the groups from trying again. A *.tmp
+                # file is a download that did not end.
                 export LC_ALL=C
-                list_files() { (mkdir -p ~/.m2/repository && cd ~/.m2/repository && find . -type f ! -name '*.lastUpdated' | sort); }
+                list_files() { (mkdir -p ~/.m2/repository && cd ~/.m2/repository && find . -type f ! -name '*.lastUpdated' ! -name '*.tmp' | sort); }
                 list_files > "$RUNNER_TEMP/files-before.txt"
                 if ! timeout 8m mvn -B -ntp clean test -Dspotless.skip=true -Dresolve.skip=true -Dtest=OffloadConfigTest; then
                   echo "::warning::The Maven run failed or took over 8 minutes, so the test groups may download some dependencies themselves"
