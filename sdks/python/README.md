@@ -68,16 +68,11 @@ Install the optional exporter dependencies and configure an existing Bucket URI.
 ```bash
 pip install 'opik[hf]'
 hf auth login
+export OPIK_HF_BUCKET_URI='hf://buckets/your-org/opik-observability'
 ```
 
 ```python
 import opik
-
-opik.configure(
-    hf_bucket_uri="hf://buckets/your-org/opik-observability",
-    # Optional: defaults to ~/.opik/hf-export.
-    hf_bucket_staging_dir="/path/to/local/staging",
-)
 
 client = opik.Opik()
 # ... create traces and spans ...
@@ -86,7 +81,7 @@ client.flush()  # Also waits for staged Bucket files to upload.
 
 Trace, span, and trace/span feedback batches are exported to separate `traces/`, `spans/`, and `feedback/` paths. If an upload fails, staged files remain available for a later retry.
 
-Set `OPIK_HF_BUCKET_TOKEN` to pass a token directly; otherwise the exporter uses the token saved by `hf auth login`.
+Set `OPIK_HF_BUCKET_TOKEN` to pass a token directly; otherwise the exporter uses the token saved by `hf auth login`. Optional settings are `OPIK_HF_BUCKET_SYNC_INTERVAL_SECONDS` (defaults to `30`) and `OPIK_HF_BUCKET_STAGING_DIR` (defaults to `~/.opik/hf-export`). These are standard environment-backed SDK settings; `opik.configure()` remains for the SDK's interactive server and credential setup.
 
 ### Dynamic Tracing Control
 
