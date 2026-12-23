@@ -34,7 +34,7 @@ These skills run only when you ask for them by name: `/create-pr` in Claude Code
 | build-opik-integration | `build-opik-integration/` | Start building or updating an Opik SDK integration (Python or TypeScript) inside this repo; collects the inputs, then runs the opik-integrations skill. |
 | create-and-run-tests | `create-and-run-tests/` | Write tests for new or changed code and run only the relevant ones (new, updated or affected). |
 | create-initiative-epic | `create-initiative-epic/` | Create a quarterly pillar Epic in Jira for a strategic initiative, built from Notion PRDs and Figma designs. |
-| create-jira-ticket | `create-jira-ticket/` | Create a Jira ticket in the OPIK project following the standard template. |
+| create-jira-ticket | `create-jira-ticket/` | Create a Jira ticket in the OPIK project following the standard template; DND-only work goes in DND. |
 | create-pr | `create-pr/` | Create a GitHub pull request for the current branch with the Jira link, quality checks and the PR template filled in. |
 | generate-code-review-slack-command | `generate-code-review-slack-command/` | Generate a copyable Slack message for #code-review from the current branch's PR: Jira ticket, test environment link and per-component summaries. |
 | review-github-pr | `review-github-pr/` | Review an Opik GitHub PR (number, URL or the current branch's): fetch the diff, review it, present findings, and post the comments the user approves. |
