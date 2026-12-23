@@ -121,36 +121,38 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # comet-ci App token for the cross-repo dispatch; GITHUB_TOKEN can't reach comet-deployment.
-      - name: Mint comet-ci App token
+      # The relay App can only start workflows in comet-ml/opik-ci-relay, which starts the deploy.
+      - name: Mint relay App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OPIK_CI_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OPIK_CI_RELAY_APP_PRIVATE_KEY }}
           owner: comet-ml
-          repositories: comet-deployment
-          permission-contents: write
+          repositories: opik-ci-relay
+          permission-actions: write
 
       - name: Trigger deployment with base version
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           VERSION_NAME: ${{ needs.start.outputs.version }}
+          PR_NUMBER: ${{ github.event.number }}
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
-            const response = await github.rest.repos.createDispatchEvent({
+            const response = await github.rest.actions.createWorkflowDispatch({
               owner: 'comet-ml',
-              repo: 'comet-deployment',
-              event_type: 'deploy-opik-test-env',
-              client_payload: {
-                pr_number: '${{ github.event.number }}',
+              repo: 'opik-ci-relay',
+              workflow_id: 'deploy-test-env.yml',
+              ref: 'main',
+              inputs: {
+                pr_number: process.env.PR_NUMBER,
                 version_name: process.env.VERSION_NAME,
-                is_base_version: true
+                is_base_version: 'true'
               }
             });
             
-            console.log('✅ Repository dispatch sent successfully:', response.status);
+            console.log('✅ Deployment requested:', response.status);
             console.log('📦 Deploying base version:', process.env.VERSION_NAME);
             console.log('⚠️  Will skip if namespace already exists');
             console.log('📊 Monitor deployment progress: https://github.com/comet-ml/comet-deployment/actions/workflows/deploy_opik_adhoc_env.yaml');
@@ -182,36 +184,38 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # comet-ci App token for the cross-repo dispatch; GITHUB_TOKEN can't reach comet-deployment.
-      - name: Mint comet-ci App token
+      # The relay App can only start workflows in comet-ml/opik-ci-relay, which starts the deploy.
+      - name: Mint relay App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OPIK_CI_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OPIK_CI_RELAY_APP_PRIVATE_KEY }}
           owner: comet-ml
-          repositories: comet-deployment
-          permission-contents: write
+          repositories: opik-ci-relay
+          permission-actions: write
 
       - name: Trigger deployment with new version
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           VERSION_NAME: ${{ needs.build-apps.outputs.version }}
+          PR_NUMBER: ${{ github.event.number }}
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
-            const response = await github.rest.repos.createDispatchEvent({
+            const response = await github.rest.actions.createWorkflowDispatch({
               owner: 'comet-ml',
-              repo: 'comet-deployment',
-              event_type: 'deploy-opik-test-env',
-              client_payload: {
-                pr_number: '${{ github.event.number }}',
+              repo: 'opik-ci-relay',
+              workflow_id: 'deploy-test-env.yml',
+              ref: 'main',
+              inputs: {
+                pr_number: process.env.PR_NUMBER,
                 version_name: process.env.VERSION_NAME,
-                is_base_version: false
+                is_base_version: 'false'
               }
             });
             
-            console.log('✅ Repository dispatch sent successfully:', response.status);
+            console.log('✅ Deployment requested:', response.status);
             console.log('📦 Deploying new version:', process.env.VERSION_NAME);
             console.log('🔄 This will update the existing environment');
             console.log('📊 Monitor deployment progress: https://github.com/comet-ml/comet-deployment/actions/workflows/deploy_opik_adhoc_env.yaml');
