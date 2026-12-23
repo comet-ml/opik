@@ -18,6 +18,7 @@ The requests and what a good result does are in `evals.json`. Each item names th
 For each request, run 3 times **with** the skill and 3 times **without** it. Start a fresh session every time, so no run learns from another.
 
 1. Make two worktrees from the same commit, and commit the removal of the skill in one of them. Also remove any line in `AGENTS.md` or `CLAUDE.md` that points to Oort, so the agent is not sent to a missing file:
+
    ```bash
    git worktree add ../opik-with-skill
    git worktree add ../opik-without-skill
@@ -29,6 +30,7 @@ For each request, run 3 times **with** the skill and 3 times **without** it. Sta
    Committing matters: otherwise the removal shows up in every saved diff, and the reset in step 3 brings the skill back.
 2. In each worktree, open a new Claude Code session and paste the request exactly as written in `evals.json`. Say nothing else. If the agent asks a question, answer "Do what you think is best", so the run also tests what it does with no person available.
 3. When it finishes, save the diff and paste the agent's last message into a file next to it:
+
    ```bash
    git diff > ../runs/<id>-with-1.diff
    # and the last message as ../runs/<id>-with-1.md
