@@ -7,9 +7,10 @@ same shape a fresh ``evaluate()`` would have returned — we rebuild
 TestResult objects for items already completed by prior runs and merge them
 with the freshly-executed slice.
 
-Reconstruction is **read-only**: stored ``evaluation_task_output`` and
-``feedback_scores`` are copied from existing experiment items; metrics are
-not re-evaluated and no new feedback scores are written to the backend.
+Reconstruction is **read-only**: stored ``evaluation_task_output``,
+``feedback_scores`` and ``assertion_results`` are copied from existing
+experiment items; metrics are not re-evaluated and nothing is written to the
+backend.
 """
 
 import logging
@@ -17,6 +18,8 @@ from typing import List
 
 from ...api_objects.dataset import dataset
 from ...api_objects.experiment import experiment as experiment_module
+from ...api_objects.experiment import experiment_item
+from .. import rest_operations
 from .. import test_case as test_case_module
 from .. import test_result as test_result_module
 from ..metrics import score_result
@@ -39,9 +42,9 @@ def reconstruct_previous_test_results(
     non-None ``evaluation_task_output`` (i.e. the engine reached the
     happy-path-only line that writes ``trace.output``).
 
-    Reconstruction is read-only: stored ``evaluation_task_output`` and
-    ``feedback_scores`` are copied from existing experiment items; no
-    metrics are re-evaluated and no new feedback scores are written.
+    Reconstruction is read-only: stored ``evaluation_task_output``,
+    ``feedback_scores`` and ``assertion_results`` are copied from existing
+    experiment items; no metrics are re-evaluated and nothing is written.
 
     Experiment items whose dataset item has since been removed from the
     dataset are skipped with a debug log — same policy as
@@ -78,17 +81,41 @@ def reconstruct_previous_test_results(
                     task_output=task_output,
                     dataset_item_content=dataset_item_data,
                 ),
-                score_results=[
-                    score_result.ScoreResult(
-                        name=feedback["name"],
-                        value=feedback["value"],
-                        reason=feedback.get("reason"),
-                        category_name=feedback.get("category_name"),
-                    )
-                    for feedback in experiment_item_content.feedback_scores
-                ],
+                score_results=_stored_score_results(experiment_item_content),
                 trial_id=0,
             )
         )
 
     return results
+
+
+def _stored_score_results(
+    item: experiment_item.ExperimentItemContent,
+) -> List[score_result.ScoreResult]:
+    """
+    Rebuild the scores a completed run produced.
+
+    The backend stores assertion verdicts apart from feedback scores and never
+    returns the same one in both lists, so both have to be read. An entry
+    without a name or a verdict is skipped: it says neither passed nor failed.
+    """
+    scores = [
+        score_result.ScoreResult(
+            name=feedback["name"],
+            value=feedback["value"],
+            reason=feedback.get("reason"),
+            category_name=feedback.get("category_name"),
+        )
+        for feedback in item.feedback_scores
+    ]
+    assertions = [
+        score_result.ScoreResult(
+            name=assertion["value"],
+            value=assertion["passed"],
+            reason=assertion.get("reason"),
+            category_name=rest_operations.SUITE_ASSERTION_CATEGORY,
+        )
+        for assertion in item.assertion_results
+        if assertion.get("value") is not None and assertion.get("passed") is not None
+    ]
+    return scores + assertions

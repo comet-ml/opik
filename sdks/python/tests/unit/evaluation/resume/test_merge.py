@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
+from opik.evaluation.metrics import score_result
 from opik.evaluation.resume import merge
 
 
@@ -11,6 +14,7 @@ def _experiment_item(
     trace_id: str,
     evaluation_task_output,
     feedback_scores=None,
+    assertion_results=None,
 ):
     return SimpleNamespace(
         id=id,
@@ -18,6 +22,7 @@ def _experiment_item(
         trace_id=trace_id,
         evaluation_task_output=evaluation_task_output,
         feedback_scores=feedback_scores or [],
+        assertion_results=assertion_results or [],
     )
 
 
@@ -176,6 +181,71 @@ class TestReconstructPreviousTestResults:
         assert scores["equals_metric"].reason == "match"
         assert scores["custom_metric"].value == 0.42
         assert scores["custom_metric"].category_name == "ok"
+
+    def test_score_results_built_from_stored_assertion_results(self):
+        experiment = _experiment_with(
+            [
+                _experiment_item(
+                    dataset_item_id="a",
+                    trace_id="t-a",
+                    evaluation_task_output={"output": "ok"},
+                    feedback_scores=[{"name": "equals_metric", "value": 0.5}],
+                    assertion_results=[
+                        {"value": "is polite", "passed": True, "reason": "says please"},
+                        {"value": "is short", "passed": False, "reason": None},
+                    ],
+                ),
+            ]
+        )
+        dataset = _dataset_with([{"id": "a", "input": "v"}])
+
+        results = merge.reconstruct_previous_test_results(
+            experiment=experiment,
+            dataset_=dataset,
+        )
+
+        assert results[0].score_results == [
+            score_result.ScoreResult(name="equals_metric", value=0.5),
+            score_result.ScoreResult(
+                name="is polite",
+                value=True,
+                reason="says please",
+                category_name="suite_assertion",
+            ),
+            score_result.ScoreResult(
+                name="is short", value=False, category_name="suite_assertion"
+            ),
+        ]
+
+    @pytest.mark.parametrize(
+        "incomplete_assertion",
+        [
+            {"value": "is polite", "passed": None, "reason": None},
+            {"value": "is polite"},
+            {"value": None, "passed": True, "reason": None},
+        ],
+    )
+    def test_assertion_without_name_or_verdict__skipped_not_failed(
+        self, incomplete_assertion
+    ):
+        experiment = _experiment_with(
+            [
+                _experiment_item(
+                    dataset_item_id="a",
+                    trace_id="t-a",
+                    evaluation_task_output={"output": "ok"},
+                    assertion_results=[incomplete_assertion],
+                ),
+            ]
+        )
+        dataset = _dataset_with([{"id": "a", "input": "v"}])
+
+        results = merge.reconstruct_previous_test_results(
+            experiment=experiment,
+            dataset_=dataset,
+        )
+
+        assert results[0].score_results == []
 
     def test_dataset_item_removed__experiment_item_skipped(self):
         experiment = _experiment_with(
