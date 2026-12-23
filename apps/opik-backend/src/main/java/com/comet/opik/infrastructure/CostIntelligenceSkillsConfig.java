@@ -8,7 +8,6 @@ import lombok.Builder;
 
 import java.util.concurrent.TimeUnit;
 
-/** Timeouts of the calls forwarded to cost-api for the skill library and skill reviews. */
 @Builder(toBuilder = true)
 public record CostIntelligenceSkillsConfig(
         @NotNull @MinDuration(value = 100, unit = TimeUnit.MILLISECONDS) @MaxDuration(value = 30, unit = TimeUnit.SECONDS) Duration connectTimeout,
