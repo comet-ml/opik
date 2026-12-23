@@ -155,7 +155,7 @@ public class AlertResource {
 
         log.info("Got alerts on workspace_id '{}', count '{}'", workspaceId, alertPage.size());
 
-        return Response.ok(alertPage).build();
+        return Response.ok(alertPage.withMaskedHeaderValues()).build();
     }
 
     @GET
@@ -175,7 +175,7 @@ public class AlertResource {
 
         log.info("Found Alert by id '{}' on workspaceId '{}'", id, workspaceId);
 
-        return Response.ok().entity(alert).build();
+        return Response.ok().entity(alert.withMaskedHeaderValues()).build();
     }
 
     @POST

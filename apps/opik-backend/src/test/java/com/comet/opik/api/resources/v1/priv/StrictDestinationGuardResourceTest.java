@@ -21,6 +21,7 @@ import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.podam.PodamFactoryUtils;
+import com.comet.opik.utils.MaskedHeaderValues;
 import com.redis.testcontainers.RedisContainer;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -400,6 +401,6 @@ class StrictDestinationGuardResourceTest {
         assertThat(client.getById(expected.id(), workspaceName, apiKey, HttpStatus.SC_OK))
                 .usingRecursiveComparison()
                 .ignoringFields(IGNORED_FIELDS)
-                .isEqualTo(expected);
+                .isEqualTo(expected.toBuilder().headers(MaskedHeaderValues.mask(expected.headers())).build());
     }
 }
