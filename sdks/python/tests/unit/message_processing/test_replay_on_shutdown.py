@@ -436,3 +436,15 @@ class TestFlushReportsParkedMessages:
         ):
             assert st.flush(timeout=5) is False
         assert rm.database_manager.failed_messages_count() == 1
+
+    def test_flush__replay_database_unavailable__still_reports_success(
+        self, streamer_stack
+    ):
+        """A -1 count from the replay database must not turn a delivered flush
+        into a failure."""
+        st, rm, _ = streamer_stack
+
+        with mock.patch.object(
+            rm.database_manager, "failed_messages_count", return_value=-1
+        ):
+            assert st.flush(timeout=5) is True

@@ -373,6 +373,18 @@ class TestFlush:
             release.set()
             background.join(timeout=5)
 
+    def test_flush__replay_database_unavailable__returns_true(
+        self, manager: replay_manager.ReplayManager
+    ):
+        """failed_messages_count() returns -1 when the replay database is not
+        available. That is not a parked message, so flush must not fail."""
+        manager.set_replay_callback(mock.Mock())
+
+        with mock.patch.object(
+            manager.database_manager, "failed_messages_count", return_value=-1
+        ):
+            assert manager.flush(timeout=5) is True
+
 
 class TestLoopConnectionRestored:
     def test_loop__connection_restored__replays_failed_messages(

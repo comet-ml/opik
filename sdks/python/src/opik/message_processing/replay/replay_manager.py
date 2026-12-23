@@ -192,8 +192,21 @@ class ReplayManager(threading.Thread):
         return self.has_no_failed_messages()
 
     def has_no_failed_messages(self) -> bool:
-        """Whether no message is parked for replay."""
-        return self._db_manager.failed_messages_count() == 0
+        """Whether no message is known to be parked for replay.
+
+        Only a positive count means messages are parked.
+        ``failed_messages_count()`` returns -1 when the replay database is not
+        available (not initialized, closed, or failed), which says nothing
+        about parked messages.
+        """
+        parked = self._db_manager.failed_messages_count()
+        if parked > 0:
+            LOGGER.info(
+                "%d message(s) could not be delivered to the Opik server and are "
+                "parked, waiting for retry.",
+                parked,
+            )
+        return parked <= 0
 
     def _loop(self) -> None:
         sleep_time = self._next_tick_time - time.time()
