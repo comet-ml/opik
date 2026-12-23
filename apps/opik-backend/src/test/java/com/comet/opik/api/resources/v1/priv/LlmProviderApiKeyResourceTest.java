@@ -649,20 +649,24 @@ class LlmProviderApiKeyResourceTest {
 
     Stream<Arguments> headersThatCannotBeSentAreRejected() {
         return Stream.of(
-                arguments(named("a header without a value", "{\"X-Route\": null}"),
+                arguments(named("a header without a value", "headers"), "{\"X-Route\": null}",
                         "header value must not be null, header 'X-Route'"),
-                arguments(named("a header with a blank name", "{\" \": \"value\"}"),
+                arguments(named("a header with a blank name", "headers"), "{\" \": \"value\"}",
                         "header names must not be blank"),
-                arguments(named("names differing only in case", "{\"X-Route\": \"a\", \"x-route\": \"b\"}"),
+                arguments(named("names differing only in case", "headers"),
+                        "{\"X-Route\": \"a\", \"x-route\": \"b\"}",
                         "header names must differ in more than case, header 'x-route'"),
-                arguments(named("a host header", "{\"host\": \"other.example\"}"),
-                        "header 'host' can't be set, the URL sets it"));
+                arguments(named("a host header", "headers"), "{\"host\": \"other.example\"}",
+                        "header 'host' can't be set, the URL sets it"),
+                arguments(named("the API key sent as the host header", "configuration"),
+                        "{\"auth_header_name\": \" Host \"}",
+                        "header ' Host ' can't be set, the URL sets it"));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource
     @DisplayName("Create and update provider Api Key - headers that can't be sent are rejected")
-    void headersThatCannotBeSentAreRejected(String headers, String expectedMessage) {
+    void headersThatCannotBeSentAreRejected(String field, String value, String expectedMessage) {
         String workspaceName = UUID.randomUUID().toString();
         String apiKey = UUID.randomUUID().toString();
         mockTargetWorkspace(apiKey, workspaceName, UUID.randomUUID().toString());
@@ -670,9 +674,9 @@ class LlmProviderApiKeyResourceTest {
         var created = llmProviderApiKeyResourceClient.createProviderApiKey(createProviderApiKey(), apiKey,
                 workspaceName, HttpStatus.SC_CREATED);
         var createBody = JsonUtils.getMapper().<ObjectNode>valueToTree(createProviderApiKey());
-        createBody.set("headers", JsonUtils.getJsonNodeFromString(headers));
+        createBody.set(field, JsonUtils.getJsonNodeFromString(value));
         var updateBody = """
-                {"api_key": "%s", "headers": %s}""".formatted(UUID.randomUUID(), headers);
+                {"api_key": "%s", "%s": %s}""".formatted(UUID.randomUUID(), field, value);
 
         ErrorMessage actualCreateError;
         try (var response = llmProviderApiKeyResourceClient.createProviderApiKey(createBody.toString(), apiKey,

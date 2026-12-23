@@ -42,15 +42,20 @@ public class MaskedHeaderValues {
         var storedValues = MapUtils.emptyIfNull(stored);
         var unmasked = new HashMap<String, String>(headers.size());
         headers.forEach((name, value) -> {
-            if (HttpHeaders.HOST.equalsIgnoreCase(name)) {
-                throw new BadRequestException("header '%s' can't be set, the URL sets it".formatted(name));
-            }
+            validateNotHost(name);
             String storedValue = storedValues.get(name);
             boolean keepStored = validateIsStoredValue("header '%s'".formatted(name), value,
                     storedValue == null ? null : maskApiKey(storedValue), sameUrl);
             unmasked.put(name, keepStored ? storedValue : value);
         });
         return unmasked;
+    }
+
+    /** Stored values only go to the URL they were entered for, and the Host header would send them elsewhere. */
+    public static void validateNotHost(String headerName) {
+        if (HttpHeaders.HOST.equalsIgnoreCase(StringUtils.trim(headerName))) {
+            throw new BadRequestException("header '%s' can't be set, the URL sets it".formatted(headerName));
+        }
     }
 
     /**
