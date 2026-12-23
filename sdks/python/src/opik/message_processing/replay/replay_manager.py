@@ -168,18 +168,33 @@ class ReplayManager(threading.Thread):
         self._stop_running.set()
 
     def flush(self, timeout: Optional[float] = None) -> bool:
-        """Force replay of failed messages to the server, stopping between
-        batches once ``timeout`` seconds have passed. Whatever is left stays
-        parked for the next flush.
+        """Force replay of parked failed messages, bounded by ``timeout``.
 
-        Returns False if replay is still in progress or messages remain parked."""
-        return (
-            self._replay_failed_messages(timeout, wait_for_replay=True)
-            and self.has_no_failed_messages()
+        Returns True only when no failed messages remain afterwards. Returns
+        False if the replay raises an exception, is still in progress, the
+        timeout expires (including while waiting for a concurrent replay
+        that has claimed the last failed messages), or messages remain
+        parked in the DB.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        if not self._replay_failed_messages(timeout, wait_for_replay=True):
+            return False
+        remaining = (
+            None if deadline is None else max(0.0, deadline - time.monotonic())
         )
+        return self.has_no_failed_messages(timeout=remaining)
 
-    def has_no_failed_messages(self) -> bool:
-        return self._db_manager.failed_messages_count() == 0
+    def has_no_failed_messages(self, timeout: Optional[float] = None) -> bool:
+        """True when no failed messages remain, checked under the replay mutex.
+
+        The mutex-guarded check also waits out a concurrent replay that has
+        claimed the last failed messages, instead of seeing an empty DB and
+        reporting success while that replay may still fail. ``timeout``
+        bounds how long to wait for the mutex; expiry returns False.
+        """
+        if self._db_manager is None:
+            return True
+        return self._db_manager.has_no_failed_messages(timeout=timeout)
 
     def _loop(self) -> None:
         sleep_time = self._next_tick_time - time.time()
