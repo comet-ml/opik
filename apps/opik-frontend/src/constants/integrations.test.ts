@@ -5,6 +5,7 @@ import pydanticAICode from "@/integrations/integration-scripts/PydanticAI.py?raw
 import smolagentsCode from "@/integrations/integration-scripts/Smolagents.py?raw";
 import vercelAICode from "@/integrations/integration-scripts/VercelAI.py?raw";
 import evaluatePromptsCode from "@/v2/pages-shared/onboarding/EvaluationExamples/evaluation-scripts/EvaluatePrompts.py?raw";
+import optimizationDialogCode from "@/v2/pages/OptimizationsPage/AddOptimizationDialog/AddOptimizationDialog.tsx?raw";
 import { INTEGRATIONS } from "./integrations";
 
 // Checked against OpenAI's deprecations page on 2026-12-20.
@@ -14,8 +15,10 @@ const RETIRED_MODELS = [
   "gpt-4o-mini",
   "gpt-4",
   "gpt-5-mini",
+  "gpt-5-nano",
 ];
 const CURRENT_MODEL = "gpt-6-luna";
+const CURRENT_LITELLM_MODEL = `openai/${CURRENT_MODEL}`;
 
 const integrationCode = (id: string): string => {
   const integration = INTEGRATIONS.find((item) => item.id === id);
@@ -49,6 +52,8 @@ const OPENAI_MODEL_SNIPPETS: [string, string][] = [
     "ragas",
     "guardrailsai",
     "openrouter",
+    "langchain",
+    "llamaindex",
   ].map((id): [string, string] => [id, integrationCode(id)]),
   ...DISABLED_INTEGRATION_SNIPPETS,
   [ONBOARDING_SNIPPET, evaluatePromptsCode],
@@ -75,6 +80,17 @@ describe("published setup snippets", () => {
     expect(integrationCode("ragas")).toContain(
       `ChatOpenAI(model="${CURRENT_MODEL}", reasoning_effort="none")`,
     );
+  });
+
+  it("optimizer ChatPrompt snippets should name the current OpenAI model", () => {
+    const chatPrompts = optimizationDialogCode.match(
+      /ChatPrompt\([\s\S]*?\n\)/g,
+    );
+
+    expect(chatPrompts).toHaveLength(4);
+    chatPrompts?.forEach((chatPrompt) => {
+      expect(chatPrompt).toContain(`model="${CURRENT_LITELLM_MODEL}"`);
+    });
   });
 
   it.each(ALL_SNIPPETS)("%s should not name a retired model", (_, code) => {

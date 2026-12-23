@@ -63,6 +63,7 @@ from opik.evaluation.metrics import LevenshteinRatio
 
 # Define the prompt to optimize
 prompt = ChatPrompt(
+    model="openai/gpt-6-luna",
     system="Answer the question.",
     user="{question}", # This must match dataset field
 )
@@ -112,6 +113,7 @@ from opik.evaluation.metrics import LevenshteinRatio
 
 # Define the prompt to optimize
 prompt = ChatPrompt(
+    model="openai/gpt-6-luna",
     system="Answer the question.",
     user="{question}", # This must match dataset field
 )
@@ -162,6 +164,7 @@ from opik.evaluation.metrics import LevenshteinRatio
 
 # Define the prompt to optimize
 prompt = ChatPrompt(
+    model="openai/gpt-6-luna",
     system="Answer the question.",
     user="{question}", # This must match dataset field
 )
@@ -216,6 +219,7 @@ from opik.evaluation.metrics import LevenshteinRatio
 
 # Define the prompt to optimize
 prompt = ChatPrompt(
+    model="openai/gpt-6-luna",
     system="Answer the question.",
     user="{question}",  # This must match dataset field
 )
