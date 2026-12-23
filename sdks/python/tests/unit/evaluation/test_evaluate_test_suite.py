@@ -1,5 +1,6 @@
 """Unit tests for run_tests() and the internal test suite evaluation pipeline."""
 
+import json
 import threading
 import unittest.mock as mock
 
@@ -8,6 +9,8 @@ from opik.api_objects import opik_client
 from opik.api_objects.dataset import dataset_item
 from opik.api_objects.dataset.test_suite import test_suite
 from opik.evaluation import evaluator as evaluator_module
+from opik.evaluation.models import models_factory
+from opik.evaluation.suite_evaluators import LLMJudge
 
 from ...testlib import ANY_BUT_NONE, SpanModel, assert_equal
 from ...testlib.models import TraceModel
@@ -662,3 +665,67 @@ def test_run_tests__worker_threads_1__task_exception_propagates():
             return
 
     raise AssertionError("BoomError should have propagated to the caller")
+
+
+def test_run_tests__items_without_assertions__printed_pass_rate_matches_result(
+    fake_backend, capsys, monkeypatch
+):
+    monkeypatch.setenv("COLUMNS", "120")
+
+    def judge_reply(messages, **kwargs):
+        # The judge fails the one answer that says "rude".
+        verdict = {
+            "score": "rude" not in messages[-1]["content"],
+            "reason": "checked",
+            "confidence": 1.0,
+        }
+        return {"role": "assistant", "content": json.dumps({"assertion_1": verdict})}
+
+    judge_model = mock.Mock()
+    judge_model.generate_chat_completion.side_effect = judge_reply
+
+    mock_experiment = mock.Mock()
+    mock_experiment.prompts = None
+    mock_experiment.id = "exp-pass-rate"
+    mock_experiment.name = "pass-rate-experiment"
+
+    with (
+        mock.patch.object(models_factory, "get", return_value=judge_model),
+        mock.patch.object(
+            opik_client.Opik,
+            "create_experiment",
+            mock.Mock(return_value=mock_experiment),
+        ),
+        mock.patch.object(
+            url_helpers, "get_experiment_url_by_id", mock.Mock(return_value="any_url")
+        ),
+    ):
+        evaluator_item = dataset_item.EvaluatorItem(
+            name="llm_judge",
+            type="llm_judge",
+            config=LLMJudge(assertions=["Answer is civil"])
+            .to_config()
+            .model_dump(by_alias=True),
+        )
+        items = [
+            dataset_item.DatasetItem(
+                id="passes", answer="kind", evaluators=[evaluator_item]
+            ),
+            dataset_item.DatasetItem(
+                id="fails", answer="rude", evaluators=[evaluator_item]
+            ),
+            dataset_item.DatasetItem(id="unchecked-1", answer="kind"),
+            dataset_item.DatasetItem(id="unchecked-2", answer="kind"),
+        ]
+        result = evaluator_module.run_tests(
+            test_suite=_create_suite(_create_mock_dataset(items=items)),
+            task=lambda item: {"input": "question", "output": item["answer"]},
+            verbose=1,
+            worker_threads=1,
+            generate_report=False,
+        )
+
+    assert result.pass_rate == 0.5
+    output = capsys.readouterr().out
+    assert "Items passed:      3/4" in output
+    assert "Pass rate:         50.0% (1/2 items with assertions)" in output

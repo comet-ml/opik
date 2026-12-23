@@ -19,6 +19,21 @@ def _format_time(seconds: float) -> str:
     return f"{int(hours):02d}:{int(minutes):02d}:{int(seconds):02d}"
 
 
+def _format_pass_rate(suite_result: _result_mod.TestSuiteResult) -> str:
+    if suite_result.pass_rate is None:
+        return "N/A"
+    rate_value = f"{suite_result.pass_rate:.1%}"
+    checked = [
+        item_result.passed
+        for item_result in suite_result.item_results.values()
+        if item_result.has_assertions
+    ]
+    if len(checked) == suite_result.items_total:
+        return rate_value
+    # "Items passed" above counts every item, so say what this rate is out of.
+    return f"{rate_value} ({sum(checked)}/{len(checked)} items with assertions)"
+
+
 def display_suite_results(
     suite_result: _result_mod.TestSuiteResult,
     verbose: int,
@@ -55,7 +70,6 @@ def display_suite_results(
     nb_samples_text.stylize("bold", 0, 18)
     nb_samples_text = align.Align.left(nb_samples_text)
 
-    pass_rate = items_passed / items_total if items_total > 0 else None
     if items_total == 0:
         pass_style = "yellow bold"
         pass_label = "NO ITEMS"
@@ -73,8 +87,7 @@ def display_suite_results(
     items_text.stylize("bold", 0, 18)
     items_text = align.Align.left(items_text)
 
-    rate_value = f"{pass_rate:.1%}" if pass_rate is not None else "N/A"
-    rate_text = text.Text(f"Pass rate:         {rate_value}")
+    rate_text = text.Text(f"Pass rate:         {_format_pass_rate(suite_result)}")
     rate_text.stylize("bold", 0, 18)
     rate_text = align.Align.left(rate_text)
 
