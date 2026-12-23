@@ -228,7 +228,9 @@ class Streamer:
         flushed = (
             upload_flushed
             and self._all_done()
-            and self._fallback_replay_manager.has_no_failed_messages()
+            and self._fallback_replay_manager.has_no_failed_messages(
+                timeout=None if end_time is None else max(0.0, end_time - time.time())
+            )
             and replayed
         )
         LOGGER.debug(f"Streamer flushed completely: {flushed}")
