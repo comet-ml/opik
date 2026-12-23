@@ -34,7 +34,8 @@ const fakeOpenAI = (
 });
 
 const drainStream = async (
-  chunks: OpenAI.Chat.Completions.ChatCompletionChunk[]
+  chunks: OpenAI.Chat.Completions.ChatCompletionChunk[],
+  params: { n?: number } = {}
 ) => {
   const parent = { span: vi.fn(), update: vi.fn(), end: vi.fn() };
   const client = { flush: vi.fn(), trace: vi.fn() } as unknown as Opik;
@@ -48,6 +49,7 @@ const drainStream = async (
     model: "gpt-5.5",
     messages: [{ role: "user", content: "hi" }],
     stream: true,
+    ...params,
   });
   // draining the stream is what records the span
   const received: OpenAI.Chat.Completions.ChatCompletionChunk[] = [];
@@ -307,6 +309,23 @@ describe("trackOpenAI with several choices", () => {
       { role: "assistant", content: "a" },
       { role: "assistant", content: "b" },
     ]);
+  });
+
+  it("logs `choices` for n > 1 even when only one choice was streamed", async () => {
+    const { parent } = await drainStream(
+      [choiceChunk(0, { role: "assistant", content: "Hello" })],
+      { n: 2 }
+    );
+
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "Hello" },
+          finish_reason: null,
+        },
+      ],
+    });
   });
 
   it("keeps the streamed text of each legacy completion choice apart", async () => {

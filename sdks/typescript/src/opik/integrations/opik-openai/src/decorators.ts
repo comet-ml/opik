@@ -63,6 +63,8 @@ const wrapMethod = <T extends GenericMethod>(
     args[0] as unknown as Record<string, unknown>
   );
 
+  const requestedChoices = Number(modelParameters.n ?? 1);
+
   const finalMetadata = {
     ...configMetadata,
     ...modelParameters,
@@ -97,7 +99,12 @@ const wrapMethod = <T extends GenericMethod>(
       return traceEventStream(
         res as EventStream,
         chunkEvent,
-        createStreamTracer(rootTracer, hasUserProvidedParent, observationData)
+        createStreamTracer(
+          rootTracer,
+          hasUserProvidedParent,
+          observationData,
+          requestedChoices
+        )
       ) as ReturnType<T>;
     }
 
@@ -106,7 +113,8 @@ const wrapMethod = <T extends GenericMethod>(
         res,
         rootTracer,
         hasUserProvidedParent,
-        observationData
+        observationData,
+        requestedChoices
       );
     }
 
@@ -120,7 +128,8 @@ const wrapMethod = <T extends GenericMethod>(
                 result,
                 rootTracer,
                 hasUserProvidedParent,
-                observationData
+                observationData,
+                requestedChoices
               )
             );
           }
@@ -289,7 +298,8 @@ type StreamTracer = {
 const createStreamTracer = (
   rootTracer: OpikParent,
   hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData
+  initialObservationData: ObservationData,
+  requestedChoices: number
 ): StreamTracer => {
   const streamedChoices: StreamedChoices = new Map();
   let usageSource: UsageSource | undefined = undefined;
@@ -316,7 +326,8 @@ const createStreamTracer = (
       }),
     finish: () => {
       const finalOutput =
-        outputFromChunks ?? buildChoicesOutput(streamedChoices);
+        outputFromChunks ??
+        buildChoicesOutput(streamedChoices, requestedChoices);
 
       const usageData = parseUsage(usageSource);
 
@@ -339,7 +350,8 @@ function wrapAsyncIterable<T>(
   iterable: AsyncIterable<unknown>,
   rootTracer: OpikParent,
   hasUserProvidedParent: boolean | undefined,
-  initialObservationData: ObservationData
+  initialObservationData: ObservationData,
+  requestedChoices: number
 ): AsyncIterable<T> {
   async function* tracedOutputGenerator(): AsyncGenerator<
     unknown,
@@ -349,7 +361,8 @@ function wrapAsyncIterable<T>(
     const tracer = createStreamTracer(
       rootTracer,
       hasUserProvidedParent,
-      initialObservationData
+      initialObservationData,
+      requestedChoices
     );
     let failed = false;
 

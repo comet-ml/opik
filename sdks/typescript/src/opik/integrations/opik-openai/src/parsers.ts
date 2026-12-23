@@ -617,10 +617,13 @@ export const addChunkToChoices = (
   }
 };
 
+// A stream can stop before all `n` choices have started, and a legacy completion
+// returns several without `n` when it has several prompts, so check both.
 export const buildChoicesOutput = (
-  streamedChoices: StreamedChoices
+  streamedChoices: StreamedChoices,
+  requestedChoices: number
 ): Record<string, unknown> => {
-  if (streamedChoices.size < 2) {
+  if (requestedChoices < 2 && streamedChoices.size < 2) {
     const [choice] = streamedChoices.values();
     return buildStreamOutput(
       choice?.textChunks ?? [],
@@ -634,8 +637,8 @@ export const buildChoicesOutput = (
       .sort(([left], [right]) => left - right)
       .map(([index, choice]) => {
         const text = choice.textChunks.join("");
-        const finish_reason = choice.finishReason;
-        if (choice.isText) return { index, text, finish_reason };
+        const { finishReason } = choice;
+        if (choice.isText) return { index, text, finish_reason: finishReason };
 
         const message = {
           role: "assistant",
@@ -644,7 +647,7 @@ export const buildChoicesOutput = (
             ? getToolCallOutput(choice.toolCallChunks)
             : {}),
         };
-        return { index, message, finish_reason };
+        return { index, message, finish_reason: finishReason };
       }),
   };
 };
