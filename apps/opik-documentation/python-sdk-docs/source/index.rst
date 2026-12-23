@@ -208,6 +208,7 @@ You can learn more about the `opik` python SDK in the following sections:
    evaluation/evaluate_prompt
    evaluation/evaluate_experiment
    evaluation/evaluate_threads
+   evaluation/scorers
    evaluation/metrics/index
    message_processing_emulation/index
 
