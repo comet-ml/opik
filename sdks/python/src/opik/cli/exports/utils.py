@@ -3,6 +3,7 @@
 import csv
 import dataclasses
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -100,6 +101,24 @@ def should_skip_file(file_path: Path, force: bool) -> bool:
     return file_path.exists() and not force
 
 
+# Spreadsheets read a cell that starts with one of these as a formula, so a leading
+# quote keeps it text. Quotes already in front are counted, so removing one quote
+# gives back the exact value. Plain numbers such as "-0.5" stay as they are: a
+# spreadsheet reads them as the same number.
+_FORMULA_START = re.compile(r"'*[=+\-@\t\r]")
+_PLAIN_NUMBER = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
+
+
+def _as_spreadsheet_text(value: Any) -> Any:
+    if (
+        isinstance(value, str)
+        and _FORMULA_START.match(value)
+        and not _PLAIN_NUMBER.fullmatch(value)
+    ):
+        return f"'{value}"
+    return value
+
+
 def write_csv_data(
     data: Dict[str, Any],
     file_path: Path,
@@ -122,7 +141,10 @@ def write_csv_data(
             )
             csv_writer = csv.DictWriter(csv_file_handle, fieldnames=csv_fieldnames)
             csv_writer.writeheader()
-            csv_writer.writerows(csv_rows)
+            csv_writer.writerows(
+                {key: _as_spreadsheet_text(value) for key, value in row.items()}
+                for row in csv_rows
+            )
     except Exception as e:
         # Re-raise with more context
         raise RuntimeError(f"Failed to write CSV file {file_path}: {e}") from e

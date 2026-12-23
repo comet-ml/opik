@@ -216,6 +216,8 @@ opik export my-workspace my-project traces \
 opik export my-workspace my-project traces --format csv --path ./csv_data
 ```
 
+In CSV files, a text value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'`, so spreadsheet apps show it as text. Plain numbers such as `-0.5` are written as they are. JSON files keep every value unchanged.
+
 ### Import
 
 ```bash wordWrap
