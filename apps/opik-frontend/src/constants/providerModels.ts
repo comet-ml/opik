@@ -139,6 +139,14 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
 
   [PROVIDER_TYPE.ANTHROPIC]: [
     {
+      value: PROVIDER_MODEL_TYPE.CLAUDE_OPUS_5_6,
+      label: "Claude Opus 5.6",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.CLAUDE_SONNET_5_6,
+      label: "Claude Sonnet 5.6",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.CLAUDE_OPUS_5_5,
       label: "Claude Opus 5.5",
     },
@@ -314,6 +322,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "anthropic/claude-opus-5.5",
     },
     {
+      value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_6,
+      label: "anthropic/claude-opus-5.6",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_4_5,
       label: "anthropic/claude-sonnet-4.5",
     },
@@ -328,6 +340,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_5,
       label: "anthropic/claude-sonnet-5.5",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_6,
+      label: "anthropic/claude-sonnet-5.6",
     },
     {
       value: PROVIDER_MODEL_TYPE.BAIDU_ERNIE_5_5_FLASH_PREVIEW,
@@ -611,10 +627,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "ibm-granite/granite-4.2-8b",
     },
     {
-      value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_FLASH,
-      label: "inclusionai/ling-3.0-flash",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_1_FLASH,
       label: "inclusionai/ling-3.1-flash",
     },
@@ -827,6 +839,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "moonshotai/kimi-k3.1-pro",
     },
     {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K3_1_PRO_TEE,
+      label: "moonshotai/kimi-k3.1-pro:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_K3_TEE,
       label: "moonshotai/kimi-k3:tee",
     },
@@ -845,14 +861,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.NEX_AGI_NEX_IC,
       label: "nex-agi/nex-ic",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_4_405B,
-      label: "nousresearch/hermes-4-405b",
-    },
-    {
-      value: PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_NANO_30B_A3B,
-      label: "nvidia/nemotron-3-nano-30b-a3b",
     },
     {
       value:
@@ -1076,6 +1084,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "openai/gpt-6.2-astra-pro",
     },
     {
+      value: PROVIDER_MODEL_TYPE.OPENAI_GPT_6_2_CYBER,
+      label: "openai/gpt-6.2-cyber",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_6_2_SOL,
       label: "openai/gpt-6.2-sol",
     },
@@ -1130,6 +1142,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.PARTICLE_AI_PARTICLE_1,
       label: "particle-ai/particle-1",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.PARTICLE_AI_PARTICLE_1_FREE,
+      label: "particle-ai/particle-1:free",
     },
     {
       value: PROVIDER_MODEL_TYPE.PERCEPTRON_PERCEPTRON_MK1,
@@ -1408,10 +1424,6 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "scaledown/summarize",
     },
     {
-      value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FAST_FREE,
-      label: "scaledown/toolcall-fast:free",
-    },
-    {
       value: PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FREE,
       label: "scaledown/toolcall:free",
     },
@@ -1422,6 +1434,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.STEPFUN_STEP_5,
       label: "stepfun/step-5",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.SUBQUADRATIC_SUBQ_SAVANT_1_5,
+      label: "subquadratic/subq-savant-1.5",
     },
     {
       value: PROVIDER_MODEL_TYPE.TENCENT_HY_MT2_1_8B,
@@ -1470,6 +1486,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_2_SMALL,
       label: "thinkingmachines/inkling-2-small",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_2_SMALL_TEE,
+      label: "thinkingmachines/inkling-2-small:tee",
     },
     {
       value: PROVIDER_MODEL_TYPE.THINKINGMACHINES_INKLING_SMALL,
@@ -1604,6 +1624,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "z-ai/glm-5.3:free",
     },
     {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_3_TEE,
+      label: "z-ai/glm-5.3:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_5_4,
       label: "z-ai/glm-5.4",
     },
@@ -1676,6 +1700,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
       label: "~moonshotai/kimi-pro-latest",
     },
     {
+      value: PROVIDER_MODEL_TYPE.MOONSHOTAI_KIMI_PRO_LATEST_TEE,
+      label: "~moonshotai/kimi-pro-latest:tee",
+    },
+    {
       value: PROVIDER_MODEL_TYPE.OPENAI_GPT_ASTRA_LATEST,
       label: "~openai/gpt-astra-latest",
     },
@@ -1722,6 +1750,10 @@ export const PROVIDER_MODELS: PROVIDER_MODELS_TYPE = {
     {
       value: PROVIDER_MODEL_TYPE.Z_AI_GLM_LATEST_FREE,
       label: "~z-ai/glm-latest:free",
+    },
+    {
+      value: PROVIDER_MODEL_TYPE.Z_AI_GLM_LATEST_TEE,
+      label: "~z-ai/glm-latest:tee",
     },
   ],
 
@@ -2007,11 +2039,13 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_4_8_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_FAST,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_5_BATCH,
+    PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_6_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_OPUS_5_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_4,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_4_5_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_4_6_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_5_BATCH,
+    PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_6_BATCH,
     PROVIDER_MODEL_TYPE.ANTHROPIC_CLAUDE_SONNET_5_BATCH,
     PROVIDER_MODEL_TYPE.ARCEE_AI_AFM_4_5B,
     PROVIDER_MODEL_TYPE.ARCEE_AI_CODER_LARGE,
@@ -2120,6 +2154,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_2_6_1T_FREE,
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_2_6_FLASH,
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_2_6_FLASH_FREE,
+    PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_FLASH,
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_FLASH_FIN,
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_FLASH_FIN_FREE,
     PROVIDER_MODEL_TYPE.INCLUSIONAI_LING_3_0_FLASH_SANTE_FREE,
@@ -2253,10 +2288,12 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_3_LLAMA_3_1_405B,
     PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_3_LLAMA_3_1_405B_FREE,
     PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_3_LLAMA_3_1_70B,
+    PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_4_405B,
     PROVIDER_MODEL_TYPE.NOUSRESEARCH_HERMES_4_70B,
     PROVIDER_MODEL_TYPE.NVIDIA_LLAMA_3_1_NEMOTRON_70B_INSTRUCT,
     PROVIDER_MODEL_TYPE.NVIDIA_LLAMA_3_1_NEMOTRON_ULTRA_253B_V1,
     PROVIDER_MODEL_TYPE.NVIDIA_LLAMA_3_3_NEMOTRON_SUPER_49B_V1_5,
+    PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_NANO_30B_A3B,
     PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_NANO_30B_A3B_FREE,
     PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_SUPER_120B_A12B_FREE,
     PROVIDER_MODEL_TYPE.NVIDIA_NEMOTRON_3_ULTRA_550B_A55B_BATCH,
@@ -2363,7 +2400,6 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.OPENROUTER_HEALER_ALPHA,
     PROVIDER_MODEL_TYPE.OPENROUTER_HUNTER_ALPHA,
     PROVIDER_MODEL_TYPE.OPENROUTER_OWL_ALPHA,
-    PROVIDER_MODEL_TYPE.PARTICLE_AI_PARTICLE_1_FREE,
     PROVIDER_MODEL_TYPE.PERPLEXITY_SONAR_REASONING,
     PROVIDER_MODEL_TYPE.POOLSIDE_LAGUNA_M_1,
     PROVIDER_MODEL_TYPE.POOLSIDE_LAGUNA_M_1_FREE,
@@ -2427,6 +2463,7 @@ export const HIDDEN_PROVIDER_MODELS: HIDDEN_PROVIDER_MODELS_TYPE = {
     PROVIDER_MODEL_TYPE.SAO10K_L3_1_70B_HANAMI_X1,
     PROVIDER_MODEL_TYPE.SAO10K_L3_1_EURYALE_70B,
     PROVIDER_MODEL_TYPE.SAO10K_L3_3_EURYALE_70B,
+    PROVIDER_MODEL_TYPE.SCALEDOWN_TOOLCALL_FAST_FREE,
     PROVIDER_MODEL_TYPE.STEALTH_CROUTON_ALPHA,
     PROVIDER_MODEL_TYPE.STEALTH_OX_ALPHA,
     PROVIDER_MODEL_TYPE.STEALTH_SPACE_BUNNY_ALPHA,
