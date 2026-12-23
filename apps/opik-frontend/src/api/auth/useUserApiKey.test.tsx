@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { USER_API_KEY_KEY } from "@/api/api";
 import usePluginsStore from "@/store/PluginsStore";
 import useUserApiKey, { useFetchUserApiKey } from "./useUserApiKey";
 
@@ -69,5 +70,42 @@ describe("useFetchUserApiKey", () => {
     expect(getUserApiKey).not.toHaveBeenCalled();
     await expect(result.current()).resolves.toBe("the-key");
     expect(getUserApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the current key on every call", async () => {
+    const getUserApiKey = vi
+      .fn()
+      .mockResolvedValueOnce("first-key")
+      .mockResolvedValueOnce("second-key");
+    givenPlugin(getUserApiKey);
+
+    const { result } = renderHook(() => useFetchUserApiKey(), {
+      wrapper: wrapperFor(new QueryClient()),
+    });
+
+    await expect(result.current()).resolves.toBe("first-key");
+    await expect(result.current()).resolves.toBe("second-key");
+  });
+});
+
+describe("user API key cache", () => {
+  afterEach(() => {
+    givenPlugin(null);
+  });
+
+  it("is emptied once no component uses the key", async () => {
+    givenPlugin(vi.fn().mockResolvedValue("the-key"));
+    const queryClient = new QueryClient();
+
+    const { result, unmount } = renderHook(() => useUserApiKey(), {
+      wrapper: wrapperFor(queryClient),
+    });
+    await waitFor(() => expect(result.current).toBe("the-key"));
+
+    unmount();
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData([USER_API_KEY_KEY])).toBeUndefined(),
+    );
   });
 });
