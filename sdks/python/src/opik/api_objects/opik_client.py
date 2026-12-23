@@ -2525,7 +2525,7 @@ class Opik:
 
         return self._workspace
 
-    def _workspace_for_caches(self) -> str:
+    def _workspace_for_caches(self, timeout_in_seconds: Optional[int] = None) -> str:
         """Workspace name the process-wide prompt and config caches key this client by.
 
         With an API key, "default" stands for the key's own workspace, so it is
@@ -2538,12 +2538,15 @@ class Opik:
             or not self._config.api_key
         ):
             return self._workspace
+        lookup_timeout = _WORKSPACE_LOOKUP_TIMEOUT_SECONDS
+        if timeout_in_seconds is not None:
+            lookup_timeout = min(lookup_timeout, timeout_in_seconds)
         with self._cache_workspace_lock:
             if self._cache_workspace is None:
                 try:
                     self._cache_workspace = self._rest_client.check.get_workspace_name(
                         request_options={
-                            "timeout_in_seconds": _WORKSPACE_LOOKUP_TIMEOUT_SECONDS,
+                            "timeout_in_seconds": lookup_timeout,
                             "max_retries": 0,
                         }
                     ).workspace_name
@@ -3629,7 +3632,9 @@ class Opik:
             project_name=resolved_project,
             rest_client_=self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=functools.partial(
+                self._workspace_for_caches, timeout_in_seconds
+            ),
         )
         resolved_cls = type(fallback) if fallback is not None else Config
         return resolved_cls._get_or_create_from_backend(
@@ -3673,7 +3678,7 @@ class Opik:
             project_name=self._resolve_project_name(project_name),
             rest_client_=self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=self._workspace_for_caches,
         )
         return config._create_from_instance(manager, description)
 
@@ -3700,7 +3705,7 @@ class Opik:
             project_name=resolved_project,
             rest_client_=self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=self._workspace_for_caches,
         )
         manager.set_env(version=version, env=env)
 

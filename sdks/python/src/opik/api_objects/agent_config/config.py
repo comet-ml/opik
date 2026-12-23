@@ -22,12 +22,12 @@ class ConfigManager:
         project_name: str,
         rest_client_: rest_client.OpikApi,
         server_url: typing.Optional[str] = None,
-        workspace: typing.Optional[str] = None,
+        get_workspace: typing.Optional[typing.Callable[[], str]] = None,
     ) -> None:
         self._project_name = project_name
         self._rest_client = rest_client_
         self._server_url = server_url
-        self._workspace = workspace
+        self._get_workspace = get_workspace
 
     @property
     def project_name(self) -> str:
@@ -39,7 +39,8 @@ class ConfigManager:
 
     @property
     def workspace(self) -> typing.Optional[str]:
-        return self._workspace
+        """Workspace part of the cache key. Reading it may send a request."""
+        return self._get_workspace() if self._get_workspace else None
 
     @staticmethod
     def _resolve_fields_with_values(
@@ -237,7 +238,7 @@ class ConfigManager:
             None,
             version,
             server_url=self._server_url,
-            workspace=self._workspace,
+            workspace=self.workspace,
         )
         blueprint_id = cached.blueprint_id
         if blueprint_id is None:

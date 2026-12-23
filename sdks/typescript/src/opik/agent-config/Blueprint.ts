@@ -79,7 +79,9 @@ export class Blueprint {
       if (!v.value) continue;
 
       const promptDetail = await this._opik.api.prompts.getPromptByCommit(
-        v.value
+        v.value,
+        {},
+        this._opik.api.requestOptions
       );
       const versionDetail = promptDetail.requestedVersion;
       if (!versionDetail) continue;

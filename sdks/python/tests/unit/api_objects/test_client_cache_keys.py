@@ -198,6 +198,39 @@ def test_get_prompt__cache_not_used__no_workspace_lookup(getter):
     rest.check.get_workspace_name.assert_not_called()
 
 
+def test_create_config__cache_not_used__no_workspace_lookup():
+    rest = _rest_client("template", "model")
+    blueprint = rest.agent_configs.get_blueprint_by_env.return_value
+    rest.agent_configs.get_latest_blueprint.return_value = blueprint
+    rest.agent_configs.get_blueprint_by_id.return_value = blueprint
+    client = _client("default", rest, api_key="key")
+
+    client.create_config(AgentConfig())
+
+    rest.agent_configs.update_agent_config.assert_called_once()
+    rest.check.get_workspace_name.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "timeout_in_seconds, lookup_timeout", [(1, 1), (30, 5), (None, 5)]
+)
+def test_get_or_create_config__workspace_lookup__respects_the_timeout(
+    monkeypatch, timeout_in_seconds, lookup_timeout
+):
+    monkeypatch.setenv("OPIK_URL_OVERRIDE", HOST)
+    rest = _resolving_rest_client("template", "model", "workspace")
+    client = _client("default", rest, api_key="key")
+
+    with start_as_current_trace(name="request"):
+        client.get_or_create_config(
+            fallback=AgentConfig(), timeout_in_seconds=timeout_in_seconds
+        )
+
+    rest.check.get_workspace_name.assert_called_once_with(
+        request_options={"timeout_in_seconds": lookup_timeout, "max_retries": 0}
+    )
+
+
 def test_get_prompt__workspace_lookup_fails__reads_its_own_prompt():
     rest_a = _rest_client("template of a", "model-a")
     rest_a.check.get_workspace_name.side_effect = RuntimeError("unavailable")

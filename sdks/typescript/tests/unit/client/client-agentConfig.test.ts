@@ -256,7 +256,8 @@ describe("ConfigManager", () => {
       expect(retrieveProjectSpy).toHaveBeenCalledOnce();
       expect(getLatestBlueprintSpy).toHaveBeenCalledWith(
         "project-id-1",
-        expect.objectContaining({ maskId: undefined })
+        expect.objectContaining({ maskId: undefined }),
+        client.api.requestOptions
       );
       expect(blueprint).toBeInstanceOf(Blueprint);
     });
@@ -268,7 +269,8 @@ describe("ConfigManager", () => {
       expect(retrieveProjectSpy).not.toHaveBeenCalled();
       expect(getBlueprintByIdSpy).toHaveBeenCalledWith(
         "blueprint-id-1",
-        expect.objectContaining({ maskId: undefined })
+        expect.objectContaining({ maskId: undefined }),
+        client.api.requestOptions
       );
       expect(blueprint).toBeInstanceOf(Blueprint);
       expect(blueprint?.id).toBe("blueprint-id-1");
@@ -282,7 +284,8 @@ describe("ConfigManager", () => {
       expect(getBlueprintByEnvSpy).toHaveBeenCalledWith(
         "production",
         "project-id-1",
-        expect.objectContaining({ maskId: undefined })
+        expect.objectContaining({ maskId: undefined }),
+        client.api.requestOptions
       );
       expect(blueprint).toBeInstanceOf(Blueprint);
     });
@@ -293,7 +296,8 @@ describe("ConfigManager", () => {
 
       expect(getBlueprintByIdSpy).toHaveBeenCalledWith(
         "bp-1",
-        expect.objectContaining({ maskId: "mask-xyz" })
+        expect.objectContaining({ maskId: "mask-xyz" }),
+        client.api.requestOptions
       );
     });
 

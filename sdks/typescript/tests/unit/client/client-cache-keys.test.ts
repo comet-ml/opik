@@ -132,6 +132,34 @@ describe("prompt and config caches across clients", () => {
     expect(c.retrieve).not.toHaveBeenCalled();
   });
 
+  it("requests the config from the workspace set through a header", async () => {
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const workspace = new Headers(init?.headers).get("comet-workspace");
+      return String(url).endsWith("/projects/retrieve")
+        ? json({ id: "project-id", name: "agent" })
+        : json({
+            id: `bp-${workspace}`,
+            type: "blueprint",
+            values: [{ key: "model", value: `model of ${workspace}`, type: "string" }],
+          });
+    });
+    const options = { apiUrl: "http://127.0.0.1:9/api", projectName: "agent" };
+    const a = new Opik({ ...options, workspaceName: "default", headers: { "Comet-Workspace": "team-b" } });
+    const b = new Opik({ ...options, workspaceName: "team-b" });
+    const fallback = { model: "fallback" };
+
+    try {
+      expect((await insideTrack(() => a.getOrCreateConfig({ fallback }))).model).toBe("model of team-b");
+      const requests = fetchSpy.mock.calls.length;
+      expect((await insideTrack(() => b.getOrCreateConfig({ fallback }))).model).toBe("model of team-b");
+      expect(fetchSpy).toHaveBeenCalledTimes(requests);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("keeps config entries apart when a name contains the old separator", () => {
     const registry = getGlobalBlueprintRegistry();
 
