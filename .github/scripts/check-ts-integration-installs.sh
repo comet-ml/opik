@@ -17,6 +17,27 @@ pack() {
     echo "$work/$tarball"
 }
 
+# Fails if the published types of $1 import a package it does not declare:
+# users without that package would get broken types.
+check_types() {
+  node - "$1" <<'EOF'
+const { readFileSync } = require("node:fs");
+const name = process.argv[2];
+const dir = `node_modules/${name}`;
+const pkg = JSON.parse(readFileSync(`${dir}/package.json`, "utf8"));
+const declared = [name, ...Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies })];
+const types = readFileSync(`${dir}/${pkg.types}`, "utf8");
+const imports = [...types.matchAll(/(?:from|import)\s*\(?\s*["']([^"'.][^"']*)["']/g)];
+const undeclared = imports
+  .map(([, path]) => path)
+  .filter((path) => !declared.some((dep) => path === dep || path.startsWith(`${dep}/`)));
+if (undeclared.length > 0) {
+  console.error(`${name} types import undeclared packages: ${[...new Set(undeclared)].join(", ")}`);
+  process.exit(1);
+}
+EOF
+}
+
 # $1: package name, $2: its tarball, $3: README command
 check() {
   local args
@@ -30,7 +51,8 @@ check() {
     npm install --ignore-scripts --no-audit --no-fund "$opik" &&
     npm install --ignore-scripts --no-audit --no-fund "${args[@]}" &&
     node --input-type=module -e "await import('$1')" &&
-    node -e "require('$1')"
+    node -e "require('$1')" &&
+    check_types "$1"
 }
 
 # opik-vercel creates a client on import, which needs these to be set.
