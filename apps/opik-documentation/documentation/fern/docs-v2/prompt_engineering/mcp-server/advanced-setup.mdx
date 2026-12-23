@@ -18,7 +18,7 @@ Start from where your Opik runs:
 |---|---|---|
 | Opik Cloud (`www.comet.com`) | [Hosted](#hosted-server), or [local](#local-server) | Browser sign-in for the hosted server; an API key and workspace for the local one |
 | A dedicated or self-hosted Comet deployment, such as `https://<company>.comet-hosted.com` | [Hosted](#hosted-server) when your deployment runs it, otherwise [local](#self-hosted-and-dedicated-deployments) | The address you open Comet at. Browser sign-in for the hosted server; an API key and your workspace for the local one |
-| Open-source Opik, such as `http://localhost:5173` | [Local](#open-source-opik) | Your Opik URL; no API key |
+| Open-source Opik, such as `http://localhost:5173` | [Hosted](#open-source-opik) when your deployment serves it, otherwise [local](#open-source-opik) | Your Opik URL; no API key |
 
 `uvx opik mcp configure` checks whether your deployment runs the hosted server and
 uses it when it does. The hosted server does not take API keys: there are no
@@ -447,14 +447,24 @@ the full Opik REST base as well.
 
 ### Open-source Opik
 
-Open-source Opik, whether on your machine or your own Kubernetes cluster, has no
-hosted server: use the local server. Set `OPIK_URL` to the full Opik REST base,
-such as `http://localhost:5173/api`, and leave out `OPIK_API_KEY` and
-`OPIK_WORKSPACE`. Or let the CLI write it:
+Open-source Opik serves the MCP server at `<your Opik URL>/api/v1/mcp` when it
+runs it: `./opik.sh` does by default, and the Helm chart does with
+`opik-mcp.enabled` (see [MCP server](/self-host/configure/mcp-server)). It has no
+sign-in. The CLI registers it when your Opik serves it, and the local server
+otherwise:
 
 ```bash wordWrap
 uvx opik mcp configure --ai-client cursor --deployment local --url http://localhost:5173
 ```
+
+To add it by hand, use the URL with no headers:
+
+```bash
+claude mcp add --transport http opik-mcp http://localhost:5173/api/v1/mcp
+```
+
+For the local server, set `OPIK_URL` to the full Opik REST base, such as
+`http://localhost:5173/api`, and leave out `OPIK_API_KEY` and `OPIK_WORKSPACE`.
 
 ## From a script or CI
 

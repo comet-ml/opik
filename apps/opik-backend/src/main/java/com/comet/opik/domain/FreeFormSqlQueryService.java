@@ -61,12 +61,13 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  * project bounds are sent as ClickHouse server settings consumed by the restrictive row policies.
  *
  * <p>The post-run check verifies from the query's {@code system.query_log} entries and plan that every table it read
- * was read under a row policy ({@link FreeFormSqlPolicyCheck}). Its behavior depends on the configured mode:
+ * was read under a row policy, and that the query and its shard reads ran with the workspace and project requested
+ * ({@link FreeFormSqlPolicyCheck}). Its behavior depends on the configured mode:
  * <ul>
  * <li>{@code off}: the post-run check is skipped.</li>
  * <li>{@code audit}: the check reports its findings without withholding results.</li>
  * <li>{@code enforce}: results are returned only once the check passes, and are withheld on a violation,
- * a missing log entry or a failure.</li>
+ * a scope mismatch, a missing log entry or a failure.</li>
  * </ul>
  * Every outcome is counted in {@code opik.free_form_sql.post_run_check}, tagged by mode, outcome and operation.
  */
@@ -137,6 +138,7 @@ public class FreeFormSqlQueryService {
      * keeps intent explicit; the SETTINGS rejection tests fail loudly if a future ClickHouse version renames the node.
      */
     private static final Set<String> SETTINGS_AST_NODES = Set.of("Set");
+    private static final String RESOLVED_SETTINGS_NODE = "SETTINGS";
 
     private static final String TABLE_IDENTIFIER_AST_PREFIX = "TableIdentifier ";
     private static final String IDENTIFIER_AST_PREFIX = "Identifier ";
@@ -247,6 +249,7 @@ public class FreeFormSqlQueryService {
         VERIFIED("verified"),
         VIOLATION("violation"),
         LOG_MISSING("log_missing"),
+        SCOPE_MISMATCH("scope_mismatch"),
         CHECK_FAILED("check_failed"),
         SCALAR_READ("scalar_read");
 
@@ -304,6 +307,9 @@ public class FreeFormSqlQueryService {
                         throw mapExecutionError(error, call);
                     }
                     try {
+                        if (containsScopedSettings(queryTree)) {
+                            throw reject(Outcome.SETTINGS_CLAUSE, call, SETTINGS_CLAUSE_MESSAGE, null);
+                        }
                         if (containsForbiddenResolvedTable(account, queryTree)) {
                             throw reject(Outcome.FORBIDDEN_TABLE, call, ACCESS_DENIED_MESSAGE, null);
                         }
@@ -401,16 +407,29 @@ public class FreeFormSqlQueryService {
         String user = users.get(account);
         return freeFormSqlQueryDAO.explainPlan(account, workspaceId, projectScope, query)
                 .thenCompose(plan -> queryLogReader.entries(queryId, user)
-                        .thenApply(entries -> FreeFormSqlPolicyCheck.violation(database, user, entries, plan,
-                                subqueryReads)))
-                .thenApply(violation -> violation.map(found -> {
+                        .thenApply(entries -> checkEntries(account, user, workspaceId, projectScope, queryId,
+                                entries, plan, subqueryReads)));
+    }
+
+    private CheckOutcome checkEntries(FreeFormSqlAccount account, String user, String workspaceId,
+            String projectScope, String queryId, List<FreeFormSqlQueryLogEntry> entries, String plan,
+            FreeFormSqlSubqueries.SubqueryReads subqueryReads) {
+        var scopeMismatch = FreeFormSqlPolicyCheck.scopeMismatch(workspaceId, projectScope, entries);
+        if (scopeMismatch.isPresent()) {
+            // As loud as a missing policy: the query was bounded to a scope other than the caller's.
+            log.error("Free-form SQL post-run policy check found 'scope_mismatch', account '{}', query '{}', {}",
+                    account, queryId, scopeMismatch.get());
+            return CheckOutcome.SCOPE_MISMATCH;
+        }
+        return FreeFormSqlPolicyCheck.violation(database, user, entries, plan, subqueryReads)
+                .map(found -> {
                     // Not the query's fault: a row policy did not apply where it should. Loud on purpose. The query
                     // text is left out: it is the caller's, and the id finds it in query_log.
                     log.error("Free-form SQL post-run policy check found '{}' for account '{}', query '{}': {} ({})",
                             found.missingLog() ? "log_missing" : "violation", account, queryId, found.table(),
                             found.reason());
                     return found.missingLog() ? CheckOutcome.LOG_MISSING : CheckOutcome.VIOLATION;
-                }).orElse(CheckOutcome.VERIFIED));
+                }).orElse(CheckOutcome.VERIFIED);
     }
 
     /** Audit: runs the check and reports it; never throws, and never touches the request. */
@@ -485,6 +504,15 @@ public class FreeFormSqlQueryService {
 
     private static AnalyticsQueryResponse toResponse(List<JsonNode> rows) {
         return AnalyticsQueryResponse.builder().results(rows).build();
+    }
+
+    /**
+     * The resolved tree lists the settings a query or any of its subqueries changes for itself, on a line of their
+     * own. Such a setting applies to that subquery's reads only and is absent from the query log, which records the
+     * query-level ones, so the post-run check could not see a scope changed this way.
+     */
+    static boolean containsScopedSettings(List<String> queryTree) {
+        return queryTree.stream().map(FreeFormSqlQueryService::firstToken).anyMatch(RESOLVED_SETTINGS_NODE::equals);
     }
 
     private static boolean containsSetNode(List<String> nodeLabels) {

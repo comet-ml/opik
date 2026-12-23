@@ -17,7 +17,6 @@ import {
   CUSTOM_RATES_KEY,
   CUSTOM_RATE_UNITS_KEY,
   RatedUpload,
-  SKIPPED_RATES_NOTE,
   describeUnitWithoutRate,
   readUploadedRates,
   readUploadedUnits,
@@ -164,7 +163,9 @@ const isLineBreak = (input: string, i: number) =>
   input[i] === "\n" || (input[i] === "\r" && input[i + 1] !== "\n");
 
 // RFC 4180: a quoted field may hold commas, line breaks and "" for a quote.
-const readCsv = (text: string): { records: CsvRecord[]; isClosed: boolean } => {
+export const readCsv = (
+  text: string,
+): { records: CsvRecord[]; isClosed: boolean } => {
   const input = text.replace(/^\uFEFF/, "");
   const records: CsvRecord[] = [];
   let values: string[] = [];
@@ -215,7 +216,7 @@ const readCsv = (text: string): { records: CsvRecord[]; isClosed: boolean } => {
 
 export const parsePriceCsv = (
   text: string,
-  fields?: ModelPriceFieldDef[],
+  fields: ModelPriceFieldDef[] = [],
 ): LiteLlmUpload => {
   const { records: csv, isClosed } = readCsv(text);
   if (!isClosed) {
@@ -266,18 +267,17 @@ const hasText = (value: unknown) =>
   value !== undefined && value !== null && String(value).trim() !== "";
 
 // ratesOf gives a row's rates and units as the file has them, or undefined when the file leaves them out, which keeps
-// the saved ones. Rates are read only when fields are given, that is with custom rates on.
+// the saved ones.
 const parseRecords = (
   records: Record<string, string>[],
   lineOf: (index: number) => string,
   ratesOf: (index: number) => FileRates,
-  fields?: ModelPriceFieldDef[],
+  fields: ModelPriceFieldDef[],
 ): LiteLlmUpload => {
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
   const rated: RatedUpload[] = [];
   let skippedDefaults = 0;
-  let skippedRates = false;
   records.forEach((record, index) => {
     const model = cell(record, "model");
     if (!model) {
@@ -294,24 +294,18 @@ const parseRecords = (
     const fileRates = ratesOf(index);
     if (pricedLike) {
       const aliasRates =
-        fields && fileRates.rates !== undefined
+        fileRates.rates !== undefined
           ? readUploadedRates(fileRates.rates)
           : undefined;
       if (
         aliasRates?.rates.length ||
         aliasRates?.errors.length ||
-        (fields && hasText(fileRates.units))
+        hasText(fileRates.units)
       ) {
         errors.push(
           `${lineOf(index)} (${model}): an alias bills like the model it's priced like, so it can't have custom rates.`,
         );
         return;
-      }
-      if (
-        !fields &&
-        CUSTOM_RATES_COLUMNS.some((column) => cell(record, column))
-      ) {
-        skippedRates = true;
       }
       rows.push({
         model,
@@ -328,7 +322,7 @@ const parseRecords = (
     let priced = false;
     let invalid = false;
     let hasRates = false;
-    if (fields && (fileRates.rates !== undefined || hasText(fileRates.units))) {
+    if (fileRates.rates !== undefined || hasText(fileRates.units)) {
       const read = readUploadedRates(fileRates.rates);
       const units = readUploadedUnits(fileRates.units);
       const readErrors = [...read.errors, ...units.errors];
@@ -348,9 +342,6 @@ const parseRecords = (
           units: [...read.units, ...units.units],
         });
       }
-    } else if (CUSTOM_RATES_COLUMNS.some((column) => cell(record, column))) {
-      hasRates = cell(record, CUSTOM_RATES_COLUMN) !== "";
-      skippedRates = true;
     }
     PRICE_FIELDS.forEach((field) => {
       const column = priceColumnOf(field);
@@ -380,20 +371,15 @@ const parseRecords = (
       errors.push(`${where}: no price columns found.`);
     }
   });
-  const resolved = fields
-    ? resolveUploadedRates(
-        rated.filter(({ row }) => rows.includes(row)),
-        fields,
-      )
-    : undefined;
+  const resolved = resolveUploadedRates(
+    rated.filter(({ row }) => rows.includes(row)),
+    fields,
+  );
   return {
     rows,
-    errors: [...errors, ...(resolved?.errors ?? [])],
-    notes: [
-      ...(skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : []),
-      ...(skippedRates ? [SKIPPED_RATES_NOTE] : []),
-    ],
-    newFields: resolved?.newFields ?? [],
+    errors: [...errors, ...resolved.errors],
+    notes: skippedDefaults ? [describeSkippedDefaults(skippedDefaults)] : [],
+    newFields: resolved.newFields,
   };
 };
 
@@ -403,7 +389,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 // Export as JSON writes the same rows as Export as CSV, as an array of objects.
 const parseExportedJson = (
   text: string,
-  fields?: ModelPriceFieldDef[],
+  fields: ModelPriceFieldDef[],
 ): LiteLlmUpload => {
   let parsed: unknown;
   try {
@@ -453,7 +439,7 @@ const parseExportedJson = (
 
 export const parsePriceUpload = (
   text: string,
-  fields?: ModelPriceFieldDef[],
+  fields: ModelPriceFieldDef[] = [],
   savedRows?: ModelPriceRow[],
 ): LiteLlmUpload => {
   const start = text.trimStart();

@@ -39,6 +39,7 @@ import com.comet.opik.infrastructure.llm.vertexai.LlmProviderVertexAI;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIClientGenerator;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModelName;
 import com.comet.opik.infrastructure.llm.vertexai.VertexAIModule;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.comet.opik.podam.PodamFactoryUtils;
 import dev.langchain4j.data.message.SystemMessage;
@@ -79,6 +80,7 @@ class LlmProviderFactoryTest {
     private static final ProviderBaseUrlGuard RELAXED_GUARD = ProviderBaseUrlGuard.builder()
             .mode(DestinationGuard.Mode.RELAXED)
             .scheme(DestinationGuard.Scheme.PLAINTEXT_OR_TLS)
+            .allowedCidrs(AllowedCidrs.NONE)
             .build();
 
     private LlmProviderClientConfig llmProviderClientConfig;

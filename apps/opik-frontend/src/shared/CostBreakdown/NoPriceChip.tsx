@@ -3,8 +3,6 @@ import { Coins } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/ui/hover-card";
 import { tagVariants } from "@/ui/tag";
 import { cn } from "@/lib/utils";
-import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
-import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Span } from "@/types/traces";
 import NoPriceNote from "./NoPriceNote";
 
@@ -14,11 +12,7 @@ type NoPriceChipProps = {
 };
 
 const NoPriceChip: React.FC<NoPriceChipProps> = ({ spans, scope }) => {
-  const isModelPricesEnabled = useIsFeatureEnabled(
-    FeatureToggleKeys.MODEL_PRICES_ENABLED,
-  );
-
-  if (!isModelPricesEnabled || !spans.length) return null;
+  if (!spans.length) return null;
 
   return (
     <HoverCard openDelay={200}>

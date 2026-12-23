@@ -43,19 +43,24 @@ import com.comet.opik.domain.OptimizationStudioJobMessage;
 import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
+import com.comet.opik.infrastructure.OpikConfiguration;
+import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import com.google.common.eventbus.EventBus;
+import com.google.inject.Injector;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
 import org.apache.commons.collections4.SetUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -63,6 +68,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -184,9 +190,10 @@ class OptimizationsResourceTest {
     private ProjectResourceClient projectResourceClient;
     private TraceResourceClient traceResourceClient;
     private SpanResourceClient spanResourceClient;
+    private ServiceTogglesConfig serviceToggles;
 
     @BeforeAll
-    void beforeAll(ClientSupport client) {
+    void beforeAll(ClientSupport client, Injector injector) {
         this.baseURI = TestUtils.getBaseUrl(client);
         this.client = client;
 
@@ -206,6 +213,7 @@ class OptimizationsResourceTest {
         this.projectResourceClient = new ProjectResourceClient(this.client, baseURI, podamFactory);
         this.traceResourceClient = new TraceResourceClient(this.client, baseURI);
         this.spanResourceClient = new SpanResourceClient(this.client, baseURI);
+        this.serviceToggles = injector.getInstance(OpikConfiguration.class).getServiceToggles();
 
         mockTargetWorkspace(API_KEY, TEST_WORKSPACE_NAME, WORKSPACE_ID);
     }
@@ -263,6 +271,51 @@ class OptimizationsResourceTest {
 
     static Stream<Instant> getLastUpdatedAt() {
         return Stream.of(null, Instant.now());
+    }
+
+    @Nested
+    @DisplayName("Optimization Studio runs paused")
+    class StudioRunsPausedTest {
+
+        @BeforeEach
+        void pauseStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(false);
+        }
+
+        @AfterEach
+        void resumeStudioRuns() {
+            serviceToggles.setOptimizationStudioRunsEnabled(true);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @ValueSource(strings = {"POST", "PUT"})
+        @DisplayName("A new Studio run is refused with 503 before anything is saved or queued")
+        void newStudioRunIsRefused(String method) {
+            var optimization = optimizationResourceClient.createPartialOptimization()
+                    .studioConfig(optimizationResourceClient.createStudioConfig())
+                    .build();
+
+            try (var response = "POST".equals(method)
+                    ? optimizationResourceClient.callCreate(optimization, API_KEY, TEST_WORKSPACE_NAME)
+                    : optimizationResourceClient.callUpsert(optimization, API_KEY, TEST_WORKSPACE_NAME)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_SERVICE_UNAVAILABLE);
+                assertThat(response.readEntity(ErrorMessage.class)).isEqualTo(new ErrorMessage(
+                        HttpStatus.SC_SERVICE_UNAVAILABLE, OptimizationsResource.STUDIO_RUNS_PAUSED));
+            }
+
+            optimizationResourceClient.get(optimization.id(), API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_NOT_FOUND);
+            assertThat(OptimizationStudioJobTestUtils.findJobHash(redisClient, optimization.id())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("An optimization logged from the SDK is still created")
+        void sdkOptimizationIsStillCreated() {
+            var optimization = optimizationResourceClient.createPartialOptimization().build();
+
+            var id = optimizationResourceClient.create(optimization, API_KEY, TEST_WORKSPACE_NAME);
+
+            assertThat(optimizationResourceClient.get(id, API_KEY, TEST_WORKSPACE_NAME, HttpStatus.SC_OK)).isNotNull();
+        }
     }
 
     @Nested
@@ -2389,6 +2442,56 @@ class OptimizationsResourceTest {
         assertThat(afterStatusOnly.metadata()).isEqualTo(afterMerge.metadata());
         assertThat(afterStatusOnly.metadata().get("optimizer").asText()).isEqualTo("MetaPromptOptimizer");
         assertThat(afterStatusOnly.metadata().get("scoring_health").get("failed_count").asInt()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OptimizationStatus.class, names = {"RUNNING", "COMPLETED"})
+    @DisplayName("Update and upsert land and keep the row for an id stored under two datasets")
+    void writesLandForIdStoredUnderTwoDatasets(OptimizationStatus status) {
+        var optimization = optimizationResourceClient.createPartialOptimization()
+                .studioConfig(optimizationResourceClient.createStudioConfig())
+                .lastUpdatedAt(null)
+                .build();
+        var id = optimizationResourceClient.upsert(optimization, API_KEY, TEST_WORKSPACE_NAME);
+
+        // The dataset is part of the table's sorting key, so this is a second row for the same id. The read by id
+        // then finds two runs and fails, so the row is read through the list of its dataset.
+        var otherDataset = Dataset.builder()
+                .name("dataset-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                .build();
+        var otherDatasetId = datasetResourceClient.createDataset(otherDataset, API_KEY, TEST_WORKSPACE_NAME);
+        var underOtherDataset = optimization.toBuilder()
+                .id(id)
+                .datasetName(otherDataset.name())
+                .build();
+        optimizationResourceClient.upsert(underOtherDataset, API_KEY, TEST_WORKSPACE_NAME);
+
+        var update = podamFactory.manufacturePojo(OptimizationUpdate.class).toBuilder().status(status).build();
+        optimizationResourceClient.update(id, update, API_KEY, TEST_WORKSPACE_NAME, 204);
+
+        var expected = underOtherDataset.toBuilder()
+                .name(update.name())
+                .status(status)
+                .errorInfo(update.errorInfo())
+                .metadata(JsonUtils.merge(optimization.metadata(), update.metadata()))
+                .build();
+        assertOnlyOptimizationOfDataset(expected, otherDatasetId);
+
+        // The SDK re-upserts without these fields, so they must come from the stored row
+        var reUpsert = expected.toBuilder().name(null).studioConfig(null).errorInfo(null).build();
+        optimizationResourceClient.upsert(reUpsert, API_KEY, TEST_WORKSPACE_NAME);
+
+        assertOnlyOptimizationOfDataset(expected, otherDatasetId);
+    }
+
+    private void assertOnlyOptimizationOfDataset(Optimization expected, UUID datasetId) {
+        var actualPage = optimizationResourceClient.find(
+                API_KEY, TEST_WORKSPACE_NAME, 1, 10, datasetId, null, null, 200);
+
+        assertThat(actualPage.content()).hasSize(1);
+        var actual = actualPage.content().getFirst();
+        assertOptimization(expected, actual);
+        assertThat(actual.studioConfig()).isEqualTo(expected.studioConfig());
     }
 
     @Nested

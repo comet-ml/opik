@@ -10,7 +10,6 @@ import com.comet.opik.api.modelprice.CustomModelPriceRow;
 import com.comet.opik.api.modelprice.CustomModelPriceUnitLine;
 import com.comet.opik.domain.IdGenerator;
 import com.comet.opik.domain.TestIdGeneratorFactory;
-import com.comet.opik.utils.JsonUtils;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.Test;
 
@@ -140,7 +139,7 @@ class ModelPriceCustomRatesTest {
     }
 
     @Test
-    void layersWithCustomRatesOffLeaveOutRatesAndFields() {
+    void layersPriceTheRatesOfTheirFields() {
         var list = ModelPriceList.builder()
                 .organizationId(ORGANIZATION_ID)
                 .version(3)
@@ -148,40 +147,17 @@ class ModelPriceCustomRatesTest {
                 .fields(List.of(WEB_SEARCHES))
                 .build();
 
-        var on = list.toLayers(true);
-        var off = list.toLayers(false);
+        var layers = list.toLayers();
 
-        assertThat(on.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
-        assertThat(off.field("web_search_requests")).isNull();
+        assertThat(layers.field("web_search_requests")).isEqualTo(WEB_SEARCHES);
         Map<String, Integer> usage = Map.of("prompt_tokens", 1_000_000, "web_search_requests", 2_000);
-        BigDecimal withRates = CostService.price("gpt-5-mini", "openai", usage, null, on).cost();
-        BigDecimal withoutRates = CostService.price("gpt-5-mini", "openai", usage, null, off).cost();
-        // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000 when custom rates are on
-        assertThat(withoutRates).isEqualByComparingTo("1");
-        assertThat(withRates).isEqualByComparingTo("21");
+        // 1M input tokens at $1 per 1M, plus 2,000 searches at $10 per 1,000
+        assertThat(CostService.price("gpt-5-mini", "openai", usage, null, layers, PriceLookupCaller.SPAN)
+                .cost()).isEqualByComparingTo("21");
     }
 
     @Test
-    void rowThatOnlySetRatesIsLeftOutWithCustomRatesOff() {
-        var list = ModelPriceList.builder()
-                .organizationId(ORGANIZATION_ID)
-                .version(3)
-                .rows(List.of(fixed("gpt-4o", null, rate("web_search_requests", "10"))))
-                .fields(List.of(WEB_SEARCHES))
-                .build();
-        Map<String, Integer> usage = Map.of("web_search_requests", 3);
-        var metadata = JsonUtils.createObjectNode();
-        metadata.putObject("cost").put("currency", "USD").put("total_cost", 0.5);
-
-        PricedCost priced = CostService.price("gpt-4o", "openai", usage, metadata, list.toLayers(false));
-
-        assertThat(list.toLayers(false).find("gpt-4o", "openai")).isNull();
-        assertThat(priced.source()).isEqualTo(CostSource.METADATA);
-        assertThat(priced.cost()).isEqualByComparingTo("0.5");
-    }
-
-    @Test
-    void catalogListsARowTheToggleSetsAsideAsTheDefaultItsSpansPay() {
+    void catalogListsARowThatOnlySetsRatesAsAnOverride() {
         var ratesOnly = stored(fixed("gpt-4o", null, rate("web_search_requests", "10")));
         var rows = ModelPriceRows.builder()
                 .version(3)
@@ -214,14 +190,7 @@ class ModelPriceCustomRatesTest {
                 .row(listedRow)
                 .build();
 
-        var on = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, true), "gpt-4o");
-        var off = rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows, false), "gpt-4o");
-
-        assertThat(on).isEqualTo(override);
-        assertThat(off).isEqualTo(override.toBuilder()
-                .type(CustomModelPriceCatalogType.DEFAULT)
-                .row(listedRow.toBuilder().customRates(null).build())
-                .build());
+        assertThat(rowEntryOf(ModelPriceCatalog.of(ORGANIZATION_ID, rows), "gpt-4o")).isEqualTo(override);
     }
 
     @Test
@@ -249,8 +218,9 @@ class ModelPriceCustomRatesTest {
     }
 
     @Test
-    void explanationListsOnlyTheRatesOnTopOfTheTokenCost() {
-        // Audio input has a custom rate, audio output keeps Opik's $80/1M: both stay inside the token cost.
+    void explanationListsTheOrganizationsAudioRateButNotOpiksOne() {
+        // Audio input has a custom rate, audio output keeps Opik's $80/1M: both stay inside the token cost, and only
+        // the organization's own rate gets a line.
         var layers = PriceLayers.of(ORGANIZATION_ID, 3,
                 List.of(fixed("gpt-4o-audio-preview-2024-12-17", null, rate("audio_input_tokens", "20"),
                         rate("web_search_requests", "10"))),
@@ -274,7 +244,16 @@ class ModelPriceCustomRatesTest {
                 .amount(3)
                 .cost("0.03")
                 .build();
-        assertThat(resolution.unitLines()).containsExactly(searchesLine);
+        var audioInputLine = CustomModelPriceUnitLine.builder()
+                .fieldKey("audio_input_tokens")
+                .label("Audio input tokens")
+                .unit("token")
+                .rate("20")
+                .ratePer(1_000_000)
+                .amount(600)
+                .cost("0.012")
+                .build();
+        assertThat(resolution.unitLines()).containsExactly(audioInputLine, searchesLine);
         // The token cost is 400 × $2.50 + 600 × $20 + 300 × $10 + 200 × $80, per 1M: $0.032.
         assertThat(new BigDecimal(resolution.cost()))
                 .isEqualByComparingTo(new BigDecimal("0.032").add(new BigDecimal(searchesLine.cost())));

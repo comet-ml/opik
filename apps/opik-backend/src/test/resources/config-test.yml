@@ -699,6 +699,14 @@ optimizerJobCredential:
   # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
   key: ""
 
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: 4000000
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
@@ -858,6 +866,9 @@ datasetExport:
 # Dynamic token auth for custom LLM providers: tests hit localhost token endpoints over http
 llmProviderTokenAuth:
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
 
 # LLM providers client configuration
 llmProviderClient:
@@ -884,6 +895,9 @@ llmProviderClient:
   # Description: Destination policy for user-configured LLM provider base URLs
   # Tests point providers at local mock servers
   destinationGuard: relaxed
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -898,6 +912,9 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: strict
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in strict mode
+  videoUrlDestinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1357,8 +1374,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: false for testing. It should be enabled for test scenarios when it's relevant.
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: "false"
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: ""
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: "false"
@@ -1369,15 +1393,9 @@ serviceToggles:
   # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
   # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
   guardrailsFineTuningEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: "false"
   # Default: true
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: "false"
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: "false"
@@ -1399,15 +1417,6 @@ serviceToggles:
   # Default: false
   # Description: Whether or not the Cost Intelligence (AI Spend) feature is enabled
   costIntelligenceEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
-  modelPricesEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
-  customRatesEnabled: "false"
-  # Default: empty
-  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
-  customRatesOrganizations: ""
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: "true"
@@ -1446,6 +1455,10 @@ serviceToggles:
   # Default: false
   # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
   evaluationStartersEnabled: "false"
+  # Default: false
+  # Description: Whether Opik Connect is available. On here so the runner and bridge tests exercise the feature;
+  #   the disabled behaviour is covered by tests that switch it off.
+  opikConnectEnabled: "true"
   # Default: true, matched here so the test application boots the feature the way a deployment does:
   #   the score listener registered, the Redis buffer flush job scheduled and the routing consumer
   #   started. Unlike the other scheduled jobs this configuration switches off, this one cannot be
@@ -1455,6 +1468,9 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: "true"
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, starting a Studio run answers 503.
+  optimizationStudioRunsEnabled: "true"
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   eventBridgeAlertsEnabled: "false"
@@ -1673,6 +1689,9 @@ webhook:
   # Default: strict
   # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1914,16 +1933,26 @@ guardrailsTrainingDataset:
 
 # How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
 guardrailsTraining:
+  # Default: S3_URI
+  # Description: How a training run's labelled rows reach opik-inference. INLINE sends them in the submit, so
+  #   opik-inference needs no access to this deployment's storage and no training_s3_prefixes for it; the rows go in
+  #   the request body, which has to fit the cell's max_training_body_bytes, 32 MiB by default, so
+  #   guardrailsTrainingDataset.maxFileSizeMb must stay within that. S3_URI names the stored file instead, which
+  #   opik-inference reads, so the cell's credentials must reach the bucket below and one of this deployment's
+  #   training_s3_prefixes must cover the key. Either way the rows are stored here first: that is what a retrain
+  #   reads and what a member downloads
+  datasetTransport: S3_URI
   # Default: s3Config's bucket
-  # Description: The bucket a training run's dataset lives in, when it is not s3Config's: the one this deployment's
-  #   opik-inference admits through its training_s3_prefixes. Same region and credentials as s3Config. Fixed for the
-  #   deployment's lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing
-  #   either leaves the datasets of existing runs behind
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's. Same region and credentials
+  #   as s3Config. With datasetTransport S3_URI it is the one this deployment's opik-inference admits through its
+  #   training_s3_prefixes; with INLINE nothing outside this deployment reads it. Fixed for the deployment's
+  #   lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing either leaves
+  #   the datasets of existing runs behind
   bucket: ''
   # Default: guardrails/
   # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
-  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit; opik-inference reads it through this
-  #   deployment's training_s3_prefixes, as s3://<bucket>/<prefix>. The adapter a run trains is opik-inference's own
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. The adapter a run trains is
+  #   opik-inference's own
   storagePrefix: guardrails/
   # Default: 30s
   # Description: How often the runs in flight are polled on opik-inference, one replica at a time

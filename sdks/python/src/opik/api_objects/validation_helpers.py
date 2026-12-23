@@ -14,7 +14,10 @@ def _is_already_backend_format(usage: Dict[str, Any]) -> bool:
     This is used to detect usage data from exports that should be passed through
     without reprocessing.
     """
-    return any(key.startswith("original_usage.") for key in usage.keys())
+    return any(
+        isinstance(key, str) and key.startswith("original_usage.")
+        for key in usage.keys()
+    )
 
 
 def validate_and_parse_usage(

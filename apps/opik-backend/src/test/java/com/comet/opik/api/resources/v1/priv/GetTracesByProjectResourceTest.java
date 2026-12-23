@@ -5981,9 +5981,17 @@ class GetTracesByProjectResourceTest {
                     unexpectedTraces, apiKey, List.of(), Set.of(Trace.TraceField.FEEDBACK_SCORES));
         }
 
-        @Test
-        @DisplayName("should handle filter with percent characters in value correctly")
-        void shouldHandleTracesWithPercentCharactersInName() {
+        private enum SpecialCharTraceField {
+            NAME,
+            TAGS,
+            METADATA,
+            CUSTOM
+        }
+
+        @ParameterizedTest
+        @MethodSource("specialCharacterFilterCases")
+        @DisplayName("should not URL-decode filter values a second time")
+        void shouldNotUrlDecodeFilterValues(SpecialCharTraceField field, String targetValue, String decoyValue) {
             var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
@@ -5991,25 +5999,106 @@ class GetTracesByProjectResourceTest {
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
 
             var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
-            var traceName = "test%";
+            var key = RandomStringUtils.secure().nextAlphabetic(8);
 
-            // Create a trace with % characters in the name
-            var traces = List.of(setCommonTraceDefaults(createTrace().toBuilder())
-                    .projectName(projectName)
-                    .name(traceName)
-                    .build());
+            var targetTrace = buildTraceForSpecialCharFilter(projectName, field, key, targetValue);
+            var decoyTrace = buildTraceForSpecialCharFilter(projectName, field, key, decoyValue);
+            var traces = List.of(targetTrace, decoyTrace);
 
             traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
 
-            // Create a filter to search for the trace by name
+            var filter = switch (field) {
+                case NAME -> TraceFilter.builder()
+                        .field(TraceField.NAME)
+                        .operator(Operator.EQUAL)
+                        .value(targetValue)
+                        .build();
+                case TAGS -> TraceFilter.builder()
+                        .field(TraceField.TAGS)
+                        .operator(Operator.CONTAINS)
+                        .value(targetValue)
+                        .build();
+                case METADATA -> TraceFilter.builder()
+                        .field(TraceField.METADATA)
+                        .operator(Operator.EQUAL)
+                        .key(key)
+                        .value(targetValue)
+                        .build();
+                case CUSTOM -> TraceFilter.builder()
+                        .field(CUSTOM)
+                        .operator(Operator.EQUAL)
+                        .key("input.%s".formatted(key))
+                        .value(targetValue)
+                        .build();
+            };
+
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        @Test
+        @DisplayName("should preserve + timezone offset in DATE_TIME filter")
+        void shouldPreservePlusOffsetInDateTimeFilter() {
+            var workspaceName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectName = RandomStringUtils.secure().nextAlphanumeric(10);
+            var targetStartTime = Instant.parse("2026-12-19T02:00:00Z");
+            var decoyStartTime = Instant.parse("2026-12-19T10:00:00Z");
+
+            var targetTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(targetStartTime)
+                    .endTime(targetStartTime.plusSeconds(10))
+                    .build();
+            var decoyTrace = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName)
+                    .startTime(decoyStartTime)
+                    .endTime(decoyStartTime.plusSeconds(10))
+                    .build();
+            var traces = List.of(targetTrace, decoyTrace);
+
+            traceResourceClient.batchCreateTraces(traces, apiKey, workspaceName);
+
             var filter = TraceFilter.builder()
-                    .field(TraceField.NAME)
+                    .field(TraceField.START_TIME)
                     .operator(Operator.EQUAL)
-                    .value(traceName)
+                    .value("2026-12-19T10:00:00+08:00")
                     .build();
 
-            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces, traces, List.of(),
-                    apiKey, null, Set.of());
+            getAndAssertPage(workspaceName, projectName, null, List.of(filter), traces,
+                    List.of(targetTrace), List.of(decoyTrace), apiKey, null, Set.of());
+        }
+
+        private Trace buildTraceForSpecialCharFilter(String projectName, SpecialCharTraceField field, String key,
+                String value) {
+            var builder = setCommonTraceDefaults(createTrace().toBuilder())
+                    .projectName(projectName);
+            return switch (field) {
+                case NAME -> builder.name(value).build();
+                case TAGS -> builder.tags(Set.of(value)).build();
+                case METADATA -> builder
+                        .metadata(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+                case CUSTOM -> builder
+                        .input(JsonUtils.getJsonNodeFromString("{\"%s\": \"%s\"}".formatted(key, value)))
+                        .build();
+            };
+        }
+
+        private static Stream<Arguments> specialCharacterFilterCases() {
+            return Stream.of(SpecialCharTraceField.values())
+                    .flatMap(field -> {
+                        var prefix = RandomStringUtils.secure().nextAlphanumeric(10);
+                        var unrelatedDecoy = RandomStringUtils.secure().nextAlphanumeric(10);
+                        return Stream.of(
+                                Arguments.of(field, "%s+b".formatted(prefix), "%s b".formatted(prefix)),
+                                Arguments.of(field, "%s%%25".formatted(prefix), "%s%%".formatted(prefix)),
+                                Arguments.of(field, "%s%%".formatted(prefix), unrelatedDecoy));
+                    });
         }
     }
 

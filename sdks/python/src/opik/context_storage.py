@@ -355,6 +355,45 @@ def project_context(project_name: str) -> Generator[None, None, None]:
 
 
 @contextlib.contextmanager
+def temporary_trace_only_context(
+    trace_data: Optional[trace.TraceData],
+) -> Generator[None, None, None]:
+    """
+    Temporarily makes `trace_data` the current trace and hides the current span stack.
+
+    The trace-only counterpart of `temporary_context`, for work that belongs to a
+    trace with no span of its own (for example a top-level call tracked with
+    `create_duplicate_root_span=False`). Spans created inside the block attach to
+    that trace directly, and `get_current_span_data` sees no span. The caller's span
+    stack, trace and project name are restored on exit. If `trace_data` is None, the current
+    trace is kept.
+    """
+    original_trace = get_trace_data()
+    original_spans = _context_storage._spans_data_stack_context.get()
+    # The caller's project name may have no owner (e.g. set by `temporary_context`
+    # while a generator body runs), so releasing by owner would clear it. Snapshot
+    # both the project name and its owner and restore them as they were.
+    original_project_name = _context_storage._current_project_name_context.get()
+    original_project_name_owner = (
+        _context_storage._current_project_name_owner_context.get()
+    )
+    try:
+        _context_storage._spans_data_stack_context.set(())
+        if trace_data is not None:
+            set_trace_data(trace_data)
+            if trace_data.project_name is not None:
+                try_acquire_context_project_name(trace_data.project_name, trace_data.id)
+        yield
+    finally:
+        _context_storage._spans_data_stack_context.set(original_spans)
+        set_trace_data(original_trace)
+        _context_storage._current_project_name_context.set(original_project_name)
+        _context_storage._current_project_name_owner_context.set(
+            original_project_name_owner
+        )
+
+
+@contextlib.contextmanager
 def temporary_context(
     span_data: span.SpanData, trace_data: Optional[trace.TraceData]
 ) -> Generator[None, None, None]:

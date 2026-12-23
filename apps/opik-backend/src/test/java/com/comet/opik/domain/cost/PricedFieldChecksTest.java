@@ -1,5 +1,7 @@
 package com.comet.opik.domain.cost;
 
+import com.comet.opik.domain.IdGenerator;
+import com.comet.opik.domain.TestIdGeneratorFactory;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Code;
 import com.comet.opik.domain.cost.CustomModelPriceValidator.Problem;
 import com.comet.opik.utils.JsonUtils;
@@ -14,6 +16,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -59,8 +62,7 @@ class PricedFieldChecksTest {
         void validFieldIsSavedWithItsDefaults() {
             var result = CustomModelPriceValidator.validate(List.of(),
                     List.of(node("field_key", "original_usage.web_search_requests", "label", " Web searches ",
-                            "unit", "Request", "rate_per", 1000)),
-                    true);
+                            "unit", "Request", "rate_per", 1000)));
 
             assertThat(result.errors()).isEmpty();
             assertThat(result.fields()).containsExactly(ModelPriceField.builder()
@@ -74,7 +76,7 @@ class PricedFieldChecksTest {
 
         @Test
         void absentFieldsLeaveTheSavedOnes() {
-            var result = CustomModelPriceValidator.validate(List.of(), null, true);
+            var result = CustomModelPriceValidator.validate(List.of(), null);
 
             assertThat(result.errors()).isEmpty();
             assertThat(result.fields()).isNull();
@@ -91,7 +93,7 @@ class PricedFieldChecksTest {
                 "iterations.0.input_tokens", "iterations.3.cache_creation_input_tokens", "prompt", "completion",
                 "total"})
         void keyAlreadyBilledIsReserved(String key) {
-            var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "token")), true);
+            var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "token")));
 
             assertThat(errorCodes(result)).containsExactly(Code.RESERVED_KEY);
             assertThat(result.fields()).isNull();
@@ -100,7 +102,7 @@ class PricedFieldChecksTest {
         @ParameterizedTest
         @ValueSource(strings = {"", "web searches", "a..b", ".a", "a.", "web/search", "émoji"})
         void malformedKeyIsRejected(String key) {
-            var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "request")), true);
+            var result = CustomModelPriceValidator.validate(List.of(), List.of(field(key, "request")));
 
             assertThat(errorCodes(result)).containsExactly(Code.INVALID_FIELD_KEY);
         }
@@ -109,8 +111,7 @@ class PricedFieldChecksTest {
         void partOfIsRefusedLikeAnyUnknownProperty() {
             var result = CustomModelPriceValidator.validate(List.of(),
                     List.of(node("field_key", "image_input_tokens", "label", "Images", "unit", "token", "part_of",
-                            "input")),
-                    true);
+                            "input")));
 
             assertThat(result.errors()).containsExactly(Problem.builder()
                     .field("fields[0].part_of")
@@ -124,8 +125,7 @@ class PricedFieldChecksTest {
         void eachProblemOfAFieldIsReported() {
             var result = CustomModelPriceValidator.validate(List.of(),
                     List.of(node("field_key", "frames", "category", "sound", "unit", "litre", "rate_per", 0,
-                            "colour", "red")),
-                    true);
+                            "colour", "red")));
 
             assertThat(errorCodes(result)).containsExactlyInAnyOrder(Code.UNKNOWN_FIELD, Code.MISSING_LABEL,
                     Code.UNKNOWN_CATEGORY, Code.UNKNOWN_UNIT, Code.INVALID_RATE_PER);
@@ -134,8 +134,7 @@ class PricedFieldChecksTest {
         @Test
         void nestedOriginalUsagePrefixesAreAllDropped() {
             var result = CustomModelPriceValidator.validate(List.of(),
-                    List.of(field("original_usage.original_usage.web_search_requests", "request")),
-                    true);
+                    List.of(field("original_usage.original_usage.web_search_requests", "request")));
 
             assertThat(result.errors()).isEmpty();
             assertThat(result.fields()).extracting(ModelPriceField::fieldKey)
@@ -146,8 +145,7 @@ class PricedFieldChecksTest {
         void sameKeyTwiceIsADuplicate() {
             var result = CustomModelPriceValidator.validate(List.of(),
                     List.of(field("web_search_requests", "request"),
-                            field("original_usage.web_search_requests", "request")),
-                    true);
+                            field("original_usage.web_search_requests", "request")));
 
             assertThat(result.errors()).extracting(Problem::field, Problem::code)
                     .containsExactly(org.assertj.core.groups.Tuple.tuple("fields[1].field_key",
@@ -157,8 +155,7 @@ class PricedFieldChecksTest {
         @Test
         void keysThatDifferOnlyByCaseAreADuplicate() {
             var result = CustomModelPriceValidator.validate(List.of(),
-                    List.of(field("web_search_requests", "request"), field("Web_Search_Requests", "request")),
-                    true);
+                    List.of(field("web_search_requests", "request"), field("Web_Search_Requests", "request")));
 
             assertThat(result.errors()).extracting(Problem::field, Problem::code, Problem::message)
                     .containsExactly(org.assertj.core.groups.Tuple.tuple("fields[1].field_key",
@@ -171,17 +168,11 @@ class PricedFieldChecksTest {
                     .mapToObj(i -> field("field_" + i, "unit"))
                     .toList();
 
-            var result = CustomModelPriceValidator.validate(List.of(), fields, true);
+            var result = CustomModelPriceValidator.validate(List.of(), fields);
 
             assertThat(errorCodes(result)).containsExactly(Code.TOO_MANY_FIELDS);
         }
 
-        @Test
-        void fieldsAreRejectedWhileCustomRatesAreOff() {
-            var result = CustomModelPriceValidator.validate(List.of(), List.of(field("frames", "frame")), false);
-
-            assertThat(errorCodes(result)).containsExactly(Code.CUSTOM_RATES_DISABLED);
-        }
     }
 
     @Nested
@@ -192,7 +183,7 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(fixedRow(List.of(rate("original_usage.video_duration_seconds", "0.35"),
                             rate("audio_input_tokens", 40)))),
-                    null, true);
+                    null);
 
             assertThat(result.errors()).isEmpty();
             var draft = result.rows().getFirst();
@@ -207,8 +198,7 @@ class PricedFieldChecksTest {
         @Test
         void rowWithoutCustomRatesIsMarkedOmitted() {
             var result = CustomModelPriceValidator.validate(
-                    List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1")), null,
-                    true);
+                    List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1")), null);
 
             assertThat(result.rows().getFirst().customRatesOmitted()).isTrue();
         }
@@ -216,12 +206,10 @@ class PricedFieldChecksTest {
         @Test
         void rowSentWithoutRatesOrAPriceIsLeftForTheSavedRatesCheck() {
             var omitted = node("model", MODEL, "provider", "openai", "kind", "fixed");
-            var emptyWhileOff = node("model", MODEL, "provider", "openai", "kind", "fixed", "custom_rates", List.of());
+            var emptyRates = node("model", MODEL, "provider", "openai", "kind", "fixed", "custom_rates", List.of());
 
-            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, true).errors()).isEmpty();
-            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null, false).errors()).isEmpty();
-            assertThat(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, false).errors()).isEmpty();
-            assertThat(errorCodes(CustomModelPriceValidator.validate(List.of(emptyWhileOff), null, true)))
+            assertThat(CustomModelPriceValidator.validate(List.of(omitted), null).errors()).isEmpty();
+            assertThat(errorCodes(CustomModelPriceValidator.validate(List.of(emptyRates), null)))
                     .containsExactly(Code.NO_PRICE);
         }
 
@@ -234,7 +222,7 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", provider, "kind", "fixed", "input_price", "1",
                             "custom_rates", List.of(rate(key, "5")))),
-                    null, true);
+                    null);
 
             assertThat(result.errors()).isEmpty();
             assertThat(result.warnings()).filteredOn(problem -> problem.code() == Code.RATE_NEVER_BILLS)
@@ -249,7 +237,7 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", provider, "kind", "fixed", "input_price", "1",
                             "custom_rates", List.of(rate(key, "5")))),
-                    null, true);
+                    null);
 
             assertThat(result.warnings()).extracting(Problem::code).doesNotContain(Code.RATE_NEVER_BILLS);
         }
@@ -259,7 +247,7 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1",
                             "custom_rates", List.of())),
-                    null, true);
+                    null);
 
             assertThat(result.rows().getFirst().customRatesOmitted()).isFalse();
             assertThat(result.rows().getFirst().price().customRates()).isEmpty();
@@ -270,20 +258,33 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(fixedRow(List.of(rate("frames", "-1"), rate("frames_b", "0.12345678901"),
                             rate("frames_c", "abc"), rate("frames_d", "0.1"), rate("frames_d", "0.2")))),
-                    null, true);
+                    null);
 
             assertThat(errorCodes(result)).containsExactly(Code.NEGATIVE_PRICE, Code.TOO_MANY_DECIMALS,
                     Code.NOT_A_NUMBER, Code.DUPLICATE_FIELD);
         }
 
         @Test
-        void zeroRateOnAudioOrReasoningTokensIsRejectedButZeroOnAFieldIsFree() {
+        void zeroRateOnAudioOrReasoningTokensIsRejectedBeforeTheSavedRowsAreRead() {
             var result = CustomModelPriceValidator.validate(
                     List.of(fixedRow(List.of(rate("audio_input_tokens", "0"), rate("reasoning_tokens", 0),
                             rate("video_duration_seconds", "0"), rate("web_search_requests", "0")))),
-                    null, true);
+                    null);
 
-            assertThat(errorCodes(result)).containsExactly(Code.RATE_NOT_POSITIVE, Code.RATE_NOT_POSITIVE);
+            var message = "%s must be above 0 for '%s'. Leave the rate out to keep the built-in price";
+            assertThat(result.errors()).containsExactly(
+                    Problem.builder()
+                            .row(0)
+                            .field("custom_rates[0].rate")
+                            .code(Code.RATE_NOT_POSITIVE)
+                            .message(message.formatted("custom_rates[0].rate", "audio_input_tokens"))
+                            .build(),
+                    Problem.builder()
+                            .row(0)
+                            .field("custom_rates[1].rate")
+                            .code(Code.RATE_NOT_POSITIVE)
+                            .message(message.formatted("custom_rates[1].rate", "reasoning_tokens"))
+                            .build());
         }
 
         @Test
@@ -292,7 +293,7 @@ class PricedFieldChecksTest {
                     .mapToObj(i -> rate("field_" + i, 1))
                     .toList();
 
-            var result = CustomModelPriceValidator.validate(List.of(fixedRow(rates)), null, true);
+            var result = CustomModelPriceValidator.validate(List.of(fixedRow(rates)), null);
 
             assertThat(errorCodes(result)).containsExactly(Code.TOO_MANY_RATES);
         }
@@ -302,28 +303,9 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", MODEL, "provider", "openai", "kind", "alias", "alias_of",
                             Map.of("model", "gpt-5-mini"), "custom_rates", List.of(rate("frames", 1)))),
-                    null, true);
+                    null);
 
             assertThat(errorCodes(result)).containsExactly(Code.FIELD_NOT_FOR_KIND);
-        }
-
-        @Test
-        void ratesAreRejectedWhileCustomRatesAreOff() {
-            var result = CustomModelPriceValidator.validate(List.of(fixedRow(List.of(rate("frames", 1)))), null,
-                    false);
-
-            assertThat(errorCodes(result)).contains(Code.CUSTOM_RATES_DISABLED);
-        }
-
-        @Test
-        void emptyRatesKeepTheSavedOnesWhileCustomRatesAreOff() {
-            var result = CustomModelPriceValidator.validate(
-                    List.of(node("model", MODEL, "provider", "openai", "kind", "fixed", "input_price", "1",
-                            "custom_rates", List.of())),
-                    null, false);
-
-            assertThat(result.errors()).isEmpty();
-            assertThat(result.rows().getFirst().customRatesOmitted()).isTrue();
         }
 
         @Test
@@ -331,7 +313,7 @@ class PricedFieldChecksTest {
             var result = CustomModelPriceValidator.validate(
                     List.of(node("model", "sora-2", "provider", "openai", "kind", "fixed", "custom_rates",
                             List.of(rate("video_duration_seconds", "0.35")))),
-                    null, true);
+                    null);
 
             assertThat(result.errors()).isEmpty();
             assertThat(result.warnings()).extracting(Problem::code).doesNotContain(Code.PRICED_PER_UNIT);
@@ -463,6 +445,99 @@ class PricedFieldChecksTest {
                     List.of(rated, unrated));
 
             assertThat(problems).isEmpty();
+        }
+    }
+
+    @Nested
+    class NewZeroRates {
+
+        private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
+
+        private static ModelPriceRow saved(String model, String provider, String fieldKey, String rate) {
+            return ModelPriceRow.builder()
+                    .id(ID_GENERATOR.generateId())
+                    .price(CustomModelPrice.builder()
+                            .modelName(model)
+                            .provider(provider)
+                            .kind(CustomModelPrice.Kind.FIXED)
+                            .inputPerMillion(BigDecimal.ONE)
+                            .customRates(List.of(CustomRate.builder().fieldKey(fieldKey).rate(new BigDecimal(rate))
+                                    .build()))
+                            .build())
+                    .createdAt(Instant.now())
+                    .createdBy(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .lastUpdatedAt(Instant.now())
+                    .lastUpdatedBy(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .build();
+        }
+
+        private static JsonNode row(String model, String provider, Object customRates) {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("model", model);
+            row.put("provider", provider);
+            row.put("kind", "fixed");
+            row.put("input_price", "1");
+            if (customRates != null) {
+                row.put("custom_rates", customRates);
+            }
+            return JsonUtils.getMapper().valueToTree(row);
+        }
+
+        // As the store runs it: the sent rows validated, then their omitted rates restored from the saved rows.
+        private static List<Problem> check(List<JsonNode> sentRows, List<ModelPriceRow> stored) {
+            var result = CustomModelPriceValidator.validate(sentRows, null);
+            assertThat(result.errors()).isEmpty();
+            var complete = ModelPriceDiff.keepOmittedRates(stored, result.rows());
+            return CustomModelPriceValidator.checkNewZeroRates(sentRows, complete, stored);
+        }
+
+        private static Problem zeroRate(int row, int position, String fieldKey) {
+            String path = "custom_rates[%d].rate".formatted(position);
+            return Problem.builder()
+                    .row(row)
+                    .field(path)
+                    .code(Code.RATE_NOT_POSITIVE)
+                    .message("%s must be above 0 for '%s'. Leave the rate out if this model doesn't charge for it"
+                            .formatted(path, fieldKey))
+                    .build();
+        }
+
+        @Test
+        void newZeroRateIsRefusedAtItsPlaceAsSent() {
+            var problems = check(List.of(row(MODEL, "openai", List.of(rate("web_search_requests", "1"),
+                    rate("video_duration_seconds", "0"), rate("frames", 0)))), List.of());
+
+            assertThat(problems).containsExactly(zeroRate(0, 1, "video_duration_seconds"), zeroRate(0, 2, "frames"));
+        }
+
+        @Test
+        void zeroRateTheRowAlreadySavedIsKept() {
+            var problems = check(List.of(row(MODEL, "openai", List.of(rate("frames", "0.0")))),
+                    List.of(saved(MODEL, "openai", "frames", "0")));
+
+            assertThat(problems).isEmpty();
+        }
+
+        @Test
+        void rowSentWithoutRatesKeepsItsSavedZeroRate() {
+            var problems = check(List.of(row(MODEL, "openai", null)),
+                    List.of(saved(MODEL, "openai", "frames", "0")));
+
+            assertThat(problems).isEmpty();
+        }
+
+        @Test
+        void zeroRateSavedOnAnotherRowOrFieldIsStillNew() {
+            var other = MODEL + "-other";
+
+            var problems = check(List.of(
+                    row(MODEL, "openai", List.of(rate("web_search_requests", "0"))),
+                    row(MODEL, "azure", List.of(rate("frames", "0"))),
+                    row(other, "openai", List.of(rate("frames", "0")))),
+                    List.of(saved(MODEL, "openai", "frames", "0"), saved(other, "openai", "frames", "2")));
+
+            assertThat(problems).containsExactly(zeroRate(0, 0, "web_search_requests"), zeroRate(1, 0, "frames"),
+                    zeroRate(2, 0, "frames"));
         }
     }
 }

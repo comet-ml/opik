@@ -113,7 +113,7 @@ const pricedByDefault: ModelPriceCatalogEntry = {
   priced_by: { model: "gpt-4o", provider: "" },
 };
 const rowOf = (model: string) =>
-  toExportRows(catalog, false).find((row) => row.model === model)!;
+  toExportRows(catalog).find((row) => row.model === model)!;
 
 // The same options ExportToButton writes its CSV with.
 const toCsv = (rows: object[]) =>
@@ -132,12 +132,13 @@ describe("toExportRows", () => {
       cache_write_price_per_1m: "",
       note: "",
       last_updated_at: "",
+      custom_rates: [],
     });
     expect(rowOf("acme-llama").provider).toBe("Any provider");
   });
 
   it("keeps a default another row prices typed Default, so an import skips it, and names that row in the note", () => {
-    const [row] = toExportRows(catalogEntriesOf([pricedByDefault]), false);
+    const [row] = toExportRows(catalogEntriesOf([pricedByDefault]));
 
     expect(row).toMatchObject({
       type: "Default",
@@ -169,23 +170,25 @@ describe("toExportRows", () => {
 
   it("writes only the columns the upload reads, so its own CSV and JSON load with no unknown column", () => {
     const entries = [...catalog, ...catalogEntriesOf([pricedByDefault])];
-    const rows = toExportRows(entries, false);
+    const rows = toExportRows(entries);
 
-    rows.forEach((row) => expect(Object.keys(row)).toEqual(PRICE_FILE_COLUMNS));
+    rows.forEach((row) =>
+      expect(Object.keys(row)).toEqual([...PRICE_FILE_COLUMNS, "custom_rates"]),
+    );
     expect(
-      parsePriceUpload(toCsv(toCsvExportRows(entries, [], false))).errors,
+      parsePriceUpload(toCsv(toCsvExportRows(entries, []))).errors,
     ).toEqual([]);
     expect(parsePriceUpload(JSON.stringify(rows)).errors).toEqual([]);
   });
 
   it("keeps the order of the entries it is given", () => {
     expect(
-      toExportRows([...catalog].reverse(), false).map((row) => row.model),
+      toExportRows([...catalog].reverse()).map((row) => row.model),
     ).toEqual([...catalog].reverse().map((entry) => entry.model));
   });
 
   it("changes nothing when the exported file is imported again", () => {
-    const upload = parsePriceCsv(toCsv(toExportRows(catalog, false)));
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(catalog, [])));
     const { request } = upsertMany(LIST, upload.rows);
 
     expect(upload.errors).toEqual([]);
@@ -199,7 +202,7 @@ describe("toExportRows", () => {
   });
 
   it("clears a price and a note emptied in the exported file", () => {
-    const edited = toExportRows(catalog, false).map((row) => {
+    const edited = toCsvExportRows(catalog, []).map((row) => {
       if (row.model === "acme-llama") {
         return { ...row, input_price_per_1m: "", output_price_per_1m: "0.8" };
       }
@@ -210,19 +213,26 @@ describe("toExportRows", () => {
 
     expect(upload.errors).toEqual([]);
     expect(request.rows.slice(0, 2)).toEqual([
-      { model: "gpt-4o", provider: "openai", kind: "fixed", input_price: "2" },
+      {
+        model: "gpt-4o",
+        provider: "openai",
+        kind: "fixed",
+        input_price: "2",
+        custom_rates: [],
+      },
       {
         model: "acme-llama",
         provider: "",
         kind: "fixed",
         output_price: "0.8",
+        custom_rates: [],
       },
     ]);
   });
 
   it("changes nothing when the file Export as JSON writes is imported again", () => {
     const upload = parsePriceUpload(
-      JSON.stringify(toExportRows(catalog, false), null, 2),
+      JSON.stringify(toExportRows(catalog), null, 2),
     );
     const { request } = upsertMany(LIST, upload.rows);
 
@@ -282,17 +292,9 @@ describe("custom rates in an export", () => {
     ...ENTRIES.slice(1),
   ]);
 
-  it("writes the files as before while custom rates are off", () => {
-    const json = toExportRows(ratedCatalog, false);
-    const csv = toCsvExportRows(ratedCatalog, FIELDS, false);
-
-    json.forEach((row) => expect(row).not.toHaveProperty("custom_rates"));
-    expect(toCsv(csv).split("\n")[0]).toBe(HEADER_WITHOUT_RATES);
-  });
-
-  it("adds a custom_rates field to both files while custom rates are on", () => {
-    const json = toExportRows(ratedCatalog, true);
-    const csv = toCsvExportRows(ratedCatalog, FIELDS, true);
+  it("adds a custom_rates field to both files", () => {
+    const json = toExportRows(ratedCatalog);
+    const csv = toCsvExportRows(ratedCatalog, FIELDS);
 
     json.forEach((row) => expect(row).toHaveProperty("custom_rates"));
     expect(toCsv(csv).split("\n")[0]).toBe(
@@ -301,7 +303,7 @@ describe("custom rates in an export", () => {
   });
 
   it("writes each row's rates as the API has them to JSON, with what each is quoted per and its unit", () => {
-    const rows = toExportRows(ratedCatalog, true, FIELDS);
+    const rows = toExportRows(ratedCatalog, FIELDS);
     expect(rows.find((row) => row.model === "gpt-4o")!.custom_rates).toEqual([
       {
         field_key: "web_search_requests",
@@ -317,7 +319,7 @@ describe("custom rates in an export", () => {
       },
     ]);
     expect(
-      toExportRows(ratedCatalog, true).find((row) => row.model === "gpt-4o")!
+      toExportRows(ratedCatalog).find((row) => row.model === "gpt-4o")!
         .custom_rates,
     ).toEqual([
       { field_key: "web_search_requests", rate: "10.00" },
@@ -329,7 +331,7 @@ describe("custom rates in an export", () => {
   });
 
   it("writes them to one CSV column with the units each rate is quoted per, and their units to another", () => {
-    const rows = toCsvExportRows(ratedCatalog, FIELDS, true);
+    const rows = toCsvExportRows(ratedCatalog, FIELDS);
     const gpt4o = rows.find((row) => row.model === "gpt-4o")!;
     expect(gpt4o.custom_rates).toBe(
       "web_search_requests=10/1000; video_duration_seconds=0.5/1",
@@ -349,60 +351,27 @@ describe("custom rates in an export", () => {
   it.each([
     [
       "CSV",
-      () =>
-        parsePriceCsv(
-          toCsv(toCsvExportRows(ratedCatalog, FIELDS, true)),
-          FIELDS,
-        ),
+      () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS)), FIELDS),
     ],
     [
       "JSON",
       () =>
         parsePriceUpload(
-          JSON.stringify(toExportRows(ratedCatalog, true, FIELDS)),
+          JSON.stringify(toExportRows(ratedCatalog, FIELDS)),
           FIELDS,
         ),
     ],
-  ])(
-    "reads the %s file back, units and all, as unchanged while custom rates are on",
-    (_, upload) => {
-      const parsed = upload();
-      const { request, changedPositions } = upsertMany(RATED, parsed.rows);
+  ])("reads the %s file back, units and all, as unchanged", (_, upload) => {
+    const parsed = upload();
+    const { request, changedPositions } = upsertMany(RATED, parsed.rows);
 
-      expect(parsed.errors).toEqual([]);
-      expect(parsed.newFields).toEqual([]);
-      expect(changedPositions).toEqual([]);
-      request.rows.forEach((row, index) =>
-        expect(isSameRow(row, RATED.rows[index])).toBe(true),
-      );
-    },
-  );
-
-  it.each([
-    [
-      "CSV",
-      () => parsePriceCsv(toCsv(toCsvExportRows(ratedCatalog, FIELDS, true))),
-    ],
-    [
-      "JSON",
-      () => parsePriceUpload(JSON.stringify(toExportRows(ratedCatalog, true))),
-    ],
-  ])(
-    "keeps the saved rates when the %s file is imported again",
-    (_, upload) => {
-      const parsed = upload();
-      const { request } = upsertMany(RATED, parsed.rows);
-
-      expect(parsed.errors).toEqual([]);
-      expect(parsed.notes).toContain(
-        "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
-      );
-      expect(request.rows).toHaveLength(RATED.rows.length);
-      request.rows.forEach((row, index) =>
-        expect(isSameRow(row, RATED.rows[index])).toBe(true),
-      );
-    },
-  );
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.newFields).toEqual([]);
+    expect(changedPositions).toEqual([]);
+    request.rows.forEach((row, index) =>
+      expect(isSameRow(row, RATED.rows[index])).toBe(true),
+    );
+  });
 });
 
 describe("toCsvExportRows", () => {
@@ -428,7 +397,7 @@ describe("toCsvExportRows", () => {
   };
   const formulaCatalog = catalogEntriesOf(formulaList.rows.map(customEntryOf));
   const csvRowOf = (model: string) =>
-    toCsvExportRows(formulaCatalog, [], false).find(
+    toCsvExportRows(formulaCatalog, []).find(
       (row) => row.model.replace(/^'/, "") === model,
     )!;
 
@@ -444,14 +413,12 @@ describe("toCsvExportRows", () => {
 
   it("leaves the JSON export as it is", () => {
     expect(
-      toExportRows(formulaCatalog, false).find((row) => row.model === "-acme"),
+      toExportRows(formulaCatalog).find((row) => row.model === "-acme"),
     ).toMatchObject({ model: "-acme", note: FORMULA_NOTE });
   });
 
   it("gives back the exact values when the CSV is imported again", () => {
-    const upload = parsePriceCsv(
-      toCsv(toCsvExportRows(formulaCatalog, [], false)),
-    );
+    const upload = parsePriceCsv(toCsv(toCsvExportRows(formulaCatalog, [])));
     const { request } = upsertMany(formulaList, upload.rows);
 
     expect(upload.errors).toEqual([]);

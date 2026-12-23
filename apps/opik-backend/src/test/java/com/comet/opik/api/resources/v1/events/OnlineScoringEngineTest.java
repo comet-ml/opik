@@ -1,5 +1,6 @@
 package com.comet.opik.api.resources.v1.events;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.FeedbackScoreItem;
 import com.comet.opik.api.FeedbackScoreItem.FeedbackScoreBatchItem;
 import com.comet.opik.api.LlmProvider;
@@ -41,9 +42,11 @@ import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
 import com.comet.opik.domain.llm.structuredoutput.ToolCallingStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.uuid.Generators;
@@ -107,6 +110,7 @@ import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils.newTestDropwizardAppExtension;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 @Slf4j
@@ -115,6 +119,12 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @ExtendWith(MockitoExtension.class)
 @ExtendWith(DropwizardAppExtensionProvider.class)
 class OnlineScoringEngineTest {
+
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+
+    private static RenderBudget renderBudget() {
+        return new RenderBudget(TEMPLATE_CONFIG.maxRenderedChars());
+    }
 
     private final ChatCompletionService aiProxyService;
     private final FeedbackScoreService feedbackScoreService;
@@ -928,6 +938,94 @@ class OnlineScoringEngineTest {
     }
 
     @Test
+    void renderMessagesRejectsMessagesThatTogetherExceedTheBudget() {
+        var message = LlmAsJudgeMessage.builder().role(ChatMessageType.USER).content("{{text}}").build();
+        var trace = traceWithInput("text", RandomStringUtils.secure().nextAlphanumeric(maxRenderedChars() / 2 + 1));
+
+        assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(
+                List.of(message, message), Map.of("text", "input.text"), trace, renderBudget()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage(limitMessage());
+    }
+
+    Stream<Arguments> mediaUrlsWithinTheBudget() {
+        return Stream.of(
+                Arguments.of(List.of("{{image}}"), maxRenderedChars() + 1),
+                Arguments.of(List.of("{{image}}", "{{image}}"), maxRenderedChars() / 2 + 1));
+    }
+
+    @ParameterizedTest
+    @MethodSource("mediaUrlsWithinTheBudget")
+    void renderMessagesKeepsMediaUrlsWithinTheBudget(List<String> urlTemplates, int valueLength) {
+        var value = "https://example.com/%s".formatted(RandomStringUtils.secure().nextAlphanumeric(valueLength));
+        var trace = traceWithInput("image", value);
+
+        var actual = OnlineScoringEngine.renderMessages(List.of(imageMessage(urlTemplates)),
+                Map.of("image", "input.image"), trace, renderBudget());
+
+        var expected = UserMessage.builder();
+        urlTemplates
+                .forEach(url -> expected.addContent(ImageContent.from(url.replace("{{image}}", value))));
+        assertThat(actual).isEqualTo(List.of(expected.build()));
+    }
+
+    Stream<Arguments> mediaUrlsOverTheBudget() {
+        var half = maxRenderedChars() / 2;
+        return Stream.of(
+                Arguments.of(List.of("{{image}}", "{{image}}", "{{image}}"), half + 1),
+                Arguments.of(List.of("https://cdn/{{image}}", "https://cdn/{{image}}"), half));
+    }
+
+    @ParameterizedTest
+    @MethodSource("mediaUrlsOverTheBudget")
+    void renderMessagesRejectsMediaUrlsOverTheBudget(List<String> urlTemplates, int valueLength) {
+        var value = "https://example.com/%s".formatted(RandomStringUtils.secure().nextAlphanumeric(valueLength));
+        var trace = traceWithInput("image", value);
+
+        assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(List.of(imageMessage(urlTemplates)),
+                Map.of("image", "input.image"), trace, renderBudget()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage(limitMessage());
+    }
+
+    private static LlmAsJudgeMessage imageMessage(List<String> urlTemplates) {
+        var parts = urlTemplates.stream()
+                .map(url -> LlmAsJudgeMessageContent.builder()
+                        .type("image_url")
+                        .imageUrl(LlmAsJudgeMessageContent.ImageUrl.builder().url(url).build())
+                        .build())
+                .toList();
+        return LlmAsJudgeMessage.builder().role(ChatMessageType.USER).contentArray(parts).build();
+    }
+
+    @Test
+    void renderMessagesChargesSystemContentPartsToTheSameBudget() {
+        var textPart = LlmAsJudgeMessageContent.builder().type("text").text("{{text}}").build();
+        var system = LlmAsJudgeMessage.builder().role(ChatMessageType.SYSTEM).contentArray(List.of(textPart)).build();
+        var user = LlmAsJudgeMessage.builder().role(ChatMessageType.USER).content("{{text}}").build();
+        var trace = traceWithInput("text", RandomStringUtils.secure().nextAlphanumeric(maxRenderedChars() / 2 + 1));
+
+        assertThatThrownBy(() -> OnlineScoringEngine.renderMessages(
+                List.of(system, user), Map.of("text", "input.text"), trace, renderBudget()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage(limitMessage());
+    }
+
+    private Trace traceWithInput(String field, String value) {
+        return createTrace(generator.generate(), generator.generate()).toBuilder()
+                .input(JsonUtils.createObjectNode().put(field, value))
+                .build();
+    }
+
+    private static int maxRenderedChars() {
+        return TEMPLATE_CONFIG.maxRenderedChars();
+    }
+
+    private static String limitMessage() {
+        return "Rendered template exceeds max characters '%d'".formatted(maxRenderedChars());
+    }
+
+    @Test
     @DisplayName("render message templates with root object variables")
     void testRenderTemplateWithRootObjects() {
         // Given
@@ -955,7 +1053,7 @@ class OnlineScoringEngineTest {
 
         // When
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), trace);
+                evaluatorCode.messages(), evaluatorCode.variables(), trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -999,7 +1097,7 @@ class OnlineScoringEngineTest {
 
         // When
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), trace);
+                evaluatorCode.messages(), evaluatorCode.variables(), trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -1041,7 +1139,7 @@ class OnlineScoringEngineTest {
 
         // When
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), span);
+                evaluatorCode.messages(), evaluatorCode.variables(), span, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -1069,7 +1167,7 @@ class OnlineScoringEngineTest {
         var projectId = generator.generate();
         var trace = createTrace(traceId, projectId);
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), trace);
+                evaluatorCode.messages(), evaluatorCode.variables(), trace, renderBudget());
 
         assertThat(renderedMessages).hasSize(2);
 
@@ -1096,7 +1194,7 @@ class OnlineScoringEngineTest {
 
         var renderedMessages = OnlineScoringEngine.renderThreadMessages(
                 evaluatorCode.messages(), Map.of(TraceThreadLlmAsJudgeCode.CONTEXT_VARIABLE_NAME, ""), List.of(trace),
-                List.of());
+                List.of(), renderBudget());
 
         assertThat(renderedMessages).hasSize(2);
 
@@ -1118,7 +1216,7 @@ class OnlineScoringEngineTest {
                 .build();
 
         var request = OnlineScoringEngine.prepareThreadLlmRequest(evaluatorCode, List.of(trace),
-                new ToolCallingStrategy(), List.of());
+                new ToolCallingStrategy(), List.of(), renderBudget());
 
         assertThat(request.responseFormat()).isNotNull();
         var expectedSchema = createTestSchema();
@@ -1135,7 +1233,7 @@ class OnlineScoringEngineTest {
                 .build();
 
         var request = OnlineScoringEngine.prepareThreadLlmRequest(evaluatorCode, List.of(trace),
-                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of());
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of(), renderBudget());
 
         // Empty spans → enriched serializer omits the `spans` field via @JsonInclude(NON_NULL).
         // The substituted {{context}} JSON renders user/assistant entries from the trace but
@@ -1173,7 +1271,7 @@ class OnlineScoringEngineTest {
                 .build();
 
         var request = OnlineScoringEngine.prepareThreadLlmRequest(evaluatorCode, List.of(trace),
-                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of(spanLate, spanEarly));
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of(spanLate, spanEarly), renderBudget());
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1195,7 +1293,7 @@ class OnlineScoringEngineTest {
         var trace = createTrace(generator.generate(), generator.generate());
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace, new ToolCallingStrategy(),
-                List.of());
+                List.of(), renderBudget());
 
         assertThat(request.responseFormat()).isNotNull();
         var expectedSchema = createTestSchema();
@@ -1208,10 +1306,11 @@ class OnlineScoringEngineTest {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR, LlmAsJudgeCode.class);
         var trace = createTrace(generator.generate(), generator.generate());
         var renderedMessages = OnlineScoringEngine.renderTraceMessages(
-                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null, renderBudget());
 
         var request = OnlineScoringEngine.prepareLlmRequest(
-                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of());
+                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), List.of(),
+                renderBudget());
 
         assertThat(request.responseFormat()).isNull();
         assertThat(request.messages()).containsExactly(
@@ -1225,10 +1324,11 @@ class OnlineScoringEngineTest {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR_SINGLE_SCORE, LlmAsJudgeCode.class);
         var trace = createTrace(generator.generate(), generator.generate());
         var renderedMessages = OnlineScoringEngine.renderTraceMessages(
-                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null, renderBudget());
 
         var request = OnlineScoringEngine.prepareLlmRequest(
-                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.CUSTOM_LLM), List.of());
+                evaluatorCode, trace, InstructionStrategy.forProvider(LlmProvider.CUSTOM_LLM), List.of(),
+                renderBudget());
 
         assertThat(request.messages()).containsExactly(
                 SystemMessage.from(MEANING_MATCH_OUTPUT_FORMAT),
@@ -1242,10 +1342,10 @@ class OnlineScoringEngineTest {
         var evaluatorCode = JsonUtils.readValue(TEST_EVALUATOR_SINGLE_SCORE, LlmAsJudgeCode.class);
         var trace = createTrace(generator.generate(), generator.generate());
         var renderedMessages = OnlineScoringEngine.renderTraceMessages(
-                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null);
+                evaluatorCode, trace, PromptType.MUSTACHE, List.of(), null, renderBudget());
 
         var request = OnlineScoringEngine.prepareLlmRequest(
-                evaluatorCode, trace, InstructionStrategy.forProvider(provider), List.of());
+                evaluatorCode, trace, InstructionStrategy.forProvider(provider), List.of(), renderBudget());
 
         var renderedPrompt = ((UserMessage) renderedMessages.getFirst()).singleText();
         assertThat(request.messages()).containsExactly(
@@ -1378,7 +1478,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                PromptType.MUSTACHE, List.of(), structure);
+                PromptType.MUSTACHE, List.of(), structure, renderBudget());
 
         var allText = request.messages().stream().map(Object::toString).collect(Collectors.joining("\n"));
         assertThat(allText).contains(traceId);
@@ -1412,7 +1512,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of(span2, span1));
+                List.of(span2, span1), renderBudget());
 
         // The {{mySpans}} variable substitution should be the JSON-serialized spans list (sorted
         // by start_time so the wire order is stable). Smoke-check: both span names appear and
@@ -1522,7 +1622,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of(fatSpan));
+                List.of(fatSpan), renderBudget());
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1563,7 +1663,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of());
+                List.of(), renderBudget());
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1600,7 +1700,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of(span));
+                List.of(span), renderBudget());
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1633,7 +1733,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of(span));
+                List.of(span), renderBudget());
 
         var allText = request.messages().stream()
                 .map(Object::toString)
@@ -1654,7 +1754,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareLlmRequest(evaluatorCode, trace,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                List.of(span));
+                List.of(span), renderBudget());
 
         // Template variables don't include the "spans" sentinel, so the span shouldn't appear
         // in the rendered prompt — even though spans were available. Stringify the whole message
@@ -1717,7 +1817,7 @@ class OnlineScoringEngineTest {
                 .role(ChatMessageType.USER)
                 .content("Test value: {{testVar}}")
                 .build());
-        var rendered = OnlineScoringEngine.renderMessages(template, variables, trace);
+        var rendered = OnlineScoringEngine.renderMessages(template, variables, trace, renderBudget());
         assertThat(rendered).hasSize(1);
         var userMessage = rendered.getFirst();
         assertThat(userMessage).isInstanceOf(UserMessage.class);
@@ -1799,7 +1899,7 @@ class OnlineScoringEngineTest {
                 .role(ChatMessageType.USER)
                 .content("Test value: {{testVar}}")
                 .build());
-        var rendered = OnlineScoringEngine.renderMessages(template, variables, trace);
+        var rendered = OnlineScoringEngine.renderMessages(template, variables, trace, renderBudget());
         assertThat(rendered).hasSize(1);
         var userMessage = rendered.getFirst();
         assertThat(userMessage).isInstanceOf(UserMessage.class);
@@ -1842,7 +1942,7 @@ class OnlineScoringEngineTest {
                         .build());
 
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                messages, Map.of(), Trace.builder().build());
+                messages, Map.of(), Trace.builder().build(), renderBudget());
 
         assertThat(renderedMessages).hasSize(1);
         var userMessage = renderedMessages.getFirst();
@@ -1884,7 +1984,7 @@ class OnlineScoringEngineTest {
                         .build());
 
         var rendered = OnlineScoringEngine.renderMessages(
-                messages, Map.of("image_url", expectedUrl), Trace.builder().build());
+                messages, Map.of("image_url", expectedUrl), Trace.builder().build(), renderBudget());
 
         assertThat(rendered).hasSize(1);
         assertThat(rendered.getFirst()).isInstanceOf(UserMessage.class);
@@ -1925,7 +2025,7 @@ class OnlineScoringEngineTest {
                 messages,
                 Map.of("image_url", "data:image/png;base64," + base64Data,
                         "audio_url", "data:audio/wav;base64," + base64Data),
-                Trace.builder().build());
+                Trace.builder().build(), renderBudget());
 
         assertThat(rendered).containsExactly(UserMessage.from(
                 ImageContent.from(base64Data, "image/png"),
@@ -2147,7 +2247,7 @@ class OnlineScoringEngineTest {
         var renderedMessages = OnlineScoringEngine.renderMessages(
                 List.of(message),
                 variables,
-                trace);
+                trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -2197,7 +2297,7 @@ class OnlineScoringEngineTest {
         var renderedMessages = OnlineScoringEngine.renderMessages(
                 List.of(message),
                 variables,
-                trace);
+                trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -2250,7 +2350,7 @@ class OnlineScoringEngineTest {
         var renderedMessages = OnlineScoringEngine.renderMessages(
                 List.of(message),
                 variables,
-                trace);
+                trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -2303,7 +2403,7 @@ class OnlineScoringEngineTest {
         var renderedMessages = OnlineScoringEngine.renderMessages(
                 List.of(message),
                 variables,
-                trace);
+                trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -2376,7 +2476,7 @@ class OnlineScoringEngineTest {
         var renderedMessages = OnlineScoringEngine.renderMessages(
                 List.of(message),
                 variables,
-                trace);
+                trace, renderBudget());
 
         // Then
         assertThat(renderedMessages).hasSize(1);
@@ -2396,7 +2496,7 @@ class OnlineScoringEngineTest {
         var projectId = generator.generate();
         var span = createSpan(spanId, projectId);
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), span);
+                evaluatorCode.messages(), evaluatorCode.variables(), span, renderBudget());
 
         assertThat(renderedMessages).hasSize(2);
 
@@ -2418,7 +2518,8 @@ class OnlineScoringEngineTest {
                 AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode.class);
         var span = createSpan(generator.generate(), generator.generate());
 
-        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span, new ToolCallingStrategy());
+        var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span, new ToolCallingStrategy(),
+                renderBudget());
 
         assertThat(request.responseFormat()).isNotNull();
         var expectedSchema = createTestSchema();
@@ -2432,10 +2533,10 @@ class OnlineScoringEngineTest {
                 AutomationRuleEvaluatorSpanLlmAsJudge.SpanLlmAsJudgeCode.class);
         var span = createSpan(generator.generate(), generator.generate());
         var renderedMessages = OnlineScoringEngine.renderMessages(
-                evaluatorCode.messages(), evaluatorCode.variables(), span);
+                evaluatorCode.messages(), evaluatorCode.variables(), span, renderBudget());
 
         var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span,
-                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC));
+                InstructionStrategy.forProvider(LlmProvider.ANTHROPIC), renderBudget());
 
         assertThat(request.responseFormat()).isNull();
         assertThat(request.messages()).containsExactly(
@@ -2488,7 +2589,7 @@ class OnlineScoringEngineTest {
 
         var request = OnlineScoringEngine.prepareSpanLlmRequest(evaluatorCode, span,
                 InstructionStrategy.forProvider(LlmProvider.ANTHROPIC),
-                4_000, "drill hint", structure);
+                4_000, "drill hint", structure, renderBudget());
 
         var allText = request.messages().stream().map(Object::toString).collect(Collectors.joining("\n"));
         assertThat(allText).contains(spanRef);

@@ -29,7 +29,8 @@ class ModelPriceExplainer {
     // Never fails, like the pricing it explains: a span whose breakdown can't be built must not fail a whole batch.
     CustomModelPriceResolution explain(@NonNull CustomModelPriceResolveRequest request, @NonNull PriceLayers layers) {
         Map<String, Integer> usage = Optional.ofNullable(request.usage()).orElse(Map.of());
-        PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers);
+        PricedCost priced = CostService.price(request.model(), request.provider(), usage, null, layers,
+                PriceLookupCaller.RESOLVE);
         var resolution = CustomModelPriceResolution.builder()
                 .model(request.model())
                 .provider(request.provider())
@@ -102,12 +103,14 @@ class ModelPriceExplainer {
                         ModelPriceMerger::cacheWritePerMillion));
     }
 
-    // Only custom rates outside the token cost get a line, so the cost is always the token cost plus the lines: those
-    // billed on top of it, and on a model priced per second or per character the rate its own unit bills at. A custom
-    // rate on a built-in slice such as audio or reasoning changes that slice's rate inside the token cost instead.
+    // A custom rate on a built-in slice such as audio or reasoning bills tokens the input or output already count, so
+    // its line is part of the token cost: a reader takes its amount out of the input or output line. Every other line
+    // bills on top of the token cost: a unit rate, or on a model priced per second or per character, its own unit.
     private List<CustomModelPriceUnitLine> unitLinesOf(SpanUsage spanUsage, ModelPrice price, PriceLayers layers) {
-        return Stream.concat(SpanCostCalculator.customPerUnitCharges(price, spanUsage).stream(),
-                SpanCostCalculator.unitCharges(price, spanUsage).stream())
+        return Stream.of(SpanCostCalculator.customSliceCharges(price, spanUsage),
+                SpanCostCalculator.customPerUnitCharges(price, spanUsage),
+                SpanCostCalculator.unitCharges(price, spanUsage))
+                .flatMap(List::stream)
                 .map(charge -> unitLine(charge, layers))
                 .toList();
     }
