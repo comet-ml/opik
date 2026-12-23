@@ -17,13 +17,13 @@ The requests and what a good result does are in `evals.json`. Each item names th
 
 For each request, run 3 times **with** the skill and 3 times **without** it. Start a fresh session every time, so no run learns from another.
 
-1. Make two worktrees from the same commit, and commit the removal of the skill in one of them. Also remove any line in `AGENTS.md` or `CLAUDE.md` that points to Oort, so the agent is not sent to a missing file:
+1. Make two worktrees from the same commit, and commit the removal of the skill in one of them. Also remove every line that points to Oort, so the agent is not sent to a missing file. `grep -rli oort AGENTS.md CLAUDE.md apps/opik-frontend/AGENTS.md .agents .claude .github/copilot-instructions.md` lists the files:
 
    ```bash
    git worktree add ../opik-with-skill
    git worktree add ../opik-without-skill
    cd ../opik-without-skill
-   git rm -rq .agents/skills/oort
+   git rm -rq .agents/skills/oort .agents/skills/oort-review
    git commit -qm "Remove Oort for evals"
    ```
 
@@ -32,6 +32,7 @@ For each request, run 3 times **with** the skill and 3 times **without** it. Sta
 3. When it finishes, save the diff and paste the agent's last message into a file next to it:
 
    ```bash
+   mkdir -p ../runs
    git diff > ../runs/<id>-with-1.diff
    # and the last message as ../runs/<id>-with-1.md
    ```

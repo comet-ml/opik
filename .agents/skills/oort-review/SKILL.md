@@ -13,24 +13,31 @@ Checks the lines a change adds to `apps/opik-frontend` against `.agents/skills/o
 
 ### 1. Collect the added lines
 
+Make a folder for this review and use its path wherever `<dir>` appears below, so two reviews running at once don't overwrite each other's files:
+
+```bash
+mktemp -d -t oort-review
+```
+
 Get the diff. For a PR, check that `gh` is authenticated first, and stop if it is not.
 
 ```bash
 # A PR
-gh pr diff <number> > /tmp/oort.diff
-gh pr view <number> --json title,body > /tmp/oort-pr.json
+gh pr diff <number> > <dir>/oort.diff
+gh pr view <number> --json title,body > <dir>/oort-pr.json
 
-# The current branch
-git diff "$(git merge-base origin/main HEAD)" > /tmp/oort.diff
+# The current branch, including new files that are not committed yet
+git diff "$(git merge-base origin/main HEAD)" > <dir>/oort.diff
+git ls-files --others --exclude-standard -- apps/opik-frontend/src | while read -r f; do git diff --no-index /dev/null "$f"; done >> <dir>/oort.diff
 ```
 
 List the added lines with their file and line number, keeping only frontend source and leaving out `src/ui/`, tests and stories:
 
 ```bash
-awk -f "$(git rev-parse --show-toplevel)/.agents/skills/oort-review/added-lines.awk" /tmp/oort.diff > /tmp/oort-added.txt
+awk -f "$(git rev-parse --show-toplevel)/.agents/skills/oort-review/added-lines.awk" <dir>/oort.diff > <dir>/oort-added.txt
 ```
 
-If `/tmp/oort-added.txt` is empty, reply "No UI changes to review" and stop.
+If `<dir>/oort-added.txt` is empty, reply "No UI changes to review" and stop.
 
 ### 2. Load the rules
 
@@ -41,7 +48,7 @@ Read `.agents/skills/oort/checks.md` in full. Open `glossary.md`, `components.md
 Run each pattern from the "Automatic checks" section of `checks.md` on the added lines:
 
 ```bash
-perl -ne 'print "$.:$_" if /<pattern>/' /tmp/oort-added.txt
+perl -ne 'print "$.:$_" if /<pattern>/' <dir>/oort-added.txt
 ```
 
 Look at each hit before reporting it. Drop hits that are not what the check means, such as "Error" in a type name rather than in text a user sees.
