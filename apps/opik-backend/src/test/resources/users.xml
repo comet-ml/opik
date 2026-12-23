@@ -250,9 +250,9 @@
                 <query>GRANT SELECT ON opik.cipx_spend_blocks</query>
                 <query>GRANT SELECT(workspace_id, project_id, trace_id, session_id, user_uuid, harness, start_time, last_updated_at) ON opik.cipx_trace_identities</query>
                 <query>GRANT SELECT(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at) ON opik.traces</query>
-                <query>GRANT SELECT ON opik.spans</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at) ON opik.spans</query>
                 <query>GRANT SELECT(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at) ON opik.traces_local</query>
-                <query>GRANT SELECT ON opik.spans_local</query>
+                <query>GRANT SELECT(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at) ON opik.spans_local</query>
             </grants>
             <databases>
                 <opik>

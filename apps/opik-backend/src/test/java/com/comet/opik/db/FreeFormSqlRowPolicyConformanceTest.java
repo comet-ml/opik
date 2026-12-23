@@ -302,7 +302,8 @@ class FreeFormSqlRowPolicyConformanceTest {
 
     @ParameterizedTest(name = "{0}.{1}")
     @CsvSource({"cipx_trace_identities, user_email", "cipx_trace_identities, user_display_name",
-            "cipx_trace_identities, device_id", "traces, metadata"})
+            "cipx_trace_identities, device_id", "traces, metadata", "traces, created_by", "traces, last_updated_by",
+            "spans, created_by", "spans, last_updated_by", "spans, tags"})
     @DisplayName("the Cost Intelligence account can't read the columns that say who a person is")
     void costIntelligencePersonalColumnsAreDenied(String table, String column) {
         var project = data.a1();

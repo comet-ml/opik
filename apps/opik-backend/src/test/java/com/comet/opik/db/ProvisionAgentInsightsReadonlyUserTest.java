@@ -126,7 +126,7 @@ class ProvisionAgentInsightsReadonlyUserTest {
     @Order(3)
     @DisplayName("the Cost Intelligence account can't read who a person is, even after an earlier, wider grant")
     void costIntelligenceReadsNoPersonalColumns() throws Exception {
-        for (var table : List.of("cipx_trace_identities", "traces")) {
+        for (var table : List.of("cipx_trace_identities", "traces", "spans")) {
             admin.queryAll("GRANT SELECT ON %s.%s TO %s".formatted(DATABASE_NAME, table,
                     COST_INTELLIGENCE.getUsername()));
         }
@@ -139,6 +139,11 @@ class ProvisionAgentInsightsReadonlyUserTest {
             assertThat(readableColumns(table)).as(table).containsExactlyInAnyOrder("workspace_id", "project_id", "id",
                     "name", "start_time", "end_time", "thread_id", "input", "output", "input_slim", "output_slim",
                     "error_info", "last_updated_at");
+        }
+        for (var table : List.of("spans", "spans_local")) {
+            assertThat(readableColumns(table)).as(table).containsExactlyInAnyOrder("workspace_id", "project_id", "id",
+                    "trace_id", "parent_span_id", "name", "type", "start_time", "end_time", "input", "output",
+                    "input_slim", "output_slim", "metadata", "error_info", "last_updated_at");
         }
     }
 

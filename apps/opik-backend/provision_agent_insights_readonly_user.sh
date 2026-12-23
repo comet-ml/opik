@@ -12,8 +12,9 @@ set -euo pipefail
 #     authored_feedback_scores included.
 #   - Cost Intelligence SQL for skill reviews (ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED, also requires
 #     TOGGLE_OLLIE_ENABLED) - the cipx_* session and spend tables plus traces and spans, all bound to workspace AND project.
-#     cipx_trace_identities and traces are granted by column: names, emails and device ids, which a trace carries in
-#     its metadata, stay out of reach.
+#     cipx_trace_identities, traces and spans are granted by column, without the dedicated identity columns: names,
+#     emails and device ids, traces.metadata, which repeats them, and created_by / last_updated_by, an email on
+#     device-token rows. Prompts and replies (input, output) stay readable and can still name people.
 #
 # Isolation is the row policies. Each table read through a Distributed wrapper gets the same policy, and the grant, on
 # its local table as well (traces_local, spans_local): a distributed read evaluates the initial user's policies on the
@@ -144,11 +145,13 @@ if is_true "${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED:-false}"
     accounts+=("${ro_ci_user}"$'\t'"${ro_ci_pass}")
     policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" \
         cipx_session_skill_flags cipx_session_skills cipx_session_tasks cipx_session_chapters \
-        cipx_session_analysis cipx_spends cipx_spend_blocks spans
+        cipx_session_analysis cipx_spends cipx_spend_blocks
     columns='(workspace_id, project_id, trace_id, session_id, user_uuid, harness, start_time, last_updated_at)' \
         policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" cipx_trace_identities
     columns='(workspace_id, project_id, id, name, start_time, end_time, thread_id, input, output, input_slim, output_slim, error_info, last_updated_at)' \
         policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" traces
+    columns='(workspace_id, project_id, id, trace_id, parent_span_id, name, type, start_time, end_time, input, output, input_slim, output_slim, metadata, error_info, last_updated_at)' \
+        policy_statements "${ro_ci_user}" cost_intelligence_isolation "${workspace_project}" spans
 fi
 
 for stmt in "${statements[@]}"; do
