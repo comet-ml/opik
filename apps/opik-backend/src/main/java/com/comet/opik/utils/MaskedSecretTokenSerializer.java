@@ -4,6 +4,7 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonSerializer;
 import com.fasterxml.jackson.databind.SerializerProvider;
+import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -21,11 +22,16 @@ public class MaskedSecretTokenSerializer extends JsonSerializer<String> {
             return;
         }
 
+        gen.writeString(mask(value));
+    }
+
+    /** The masked token that a read returns for the stored, encrypted one. */
+    public static String mask(@NonNull String encrypted) {
         try {
-            gen.writeString(EncryptionUtils.maskApiKey(EncryptionUtils.decrypt(value)));
+            return EncryptionUtils.maskApiKey(EncryptionUtils.decrypt(encrypted));
         } catch (SecurityException e) {
             log.debug("Failed to decrypt API key for masking, returning masked value directly.", e);
-            gen.writeString(EncryptionUtils.maskApiKey(value));
+            return EncryptionUtils.maskApiKey(encrypted);
         }
     }
 }
