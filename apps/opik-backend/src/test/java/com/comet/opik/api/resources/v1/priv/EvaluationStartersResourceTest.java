@@ -80,7 +80,6 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
@@ -182,7 +181,6 @@ class EvaluationStartersResourceTest {
                         .runtimeInfo(wireMock.runtimeInfo())
                         .customConfigs(List.of(
                                 new CustomConfig("serviceToggles.evaluationStartersEnabled", "true"),
-                                new CustomConfig("serviceToggles.evaluationStarterBuildsEnabled", "true"),
                                 new CustomConfig("serviceToggles.ollieEnabled", "true"),
                                 // Lets a test log a trace whose id is dated far ahead, as older data can be.
                                 new CustomConfig("uuidValidation.auditOnly", "true"),
@@ -251,7 +249,6 @@ class EvaluationStartersResourceTest {
     @AfterEach
     void resetToggles() {
         serviceToggles.setEvaluationStartersEnabled(true);
-        serviceToggles.setEvaluationStarterBuildsEnabled(true);
         serviceToggles.setOllieEnabled(true);
     }
 
@@ -1646,9 +1643,8 @@ class EvaluationStartersResourceTest {
         }
 
         @Test
-        void createWithoutABuildWhenBuildsAreOffStillWorks() {
+        void createWithoutABuildWhenOllieIsOffStillWorks() {
             var project = createProject();
-            serviceToggles.setEvaluationStarterBuildsEnabled(false);
             serviceToggles.setOllieEnabled(false);
 
             var actualBuild = startersClient.createFromProposal(tracesProposal(project.id(),
@@ -2190,12 +2186,10 @@ class EvaluationStartersResourceTest {
             assertThat(actualOffer.state()).isEqualTo(EvaluationStarterOffer.State.STARTERS);
         }
 
-        @ParameterizedTest
-        @CsvSource({"false, true", "true, false"})
-        void startBuildWhenOllieOrBuildsAreOffReturnsConflict(boolean ollieEnabled, boolean buildsEnabled) {
+        @Test
+        void startBuildWhenOllieIsOffReturnsConflict() {
             var project = createProject();
-            serviceToggles.setOllieEnabled(ollieEnabled);
-            serviceToggles.setEvaluationStarterBuildsEnabled(buildsEnabled);
+            serviceToggles.setOllieEnabled(false);
 
             try (var actualResponse = startersClient.callStartBuild(
                     starterBuild(project.id(), EvaluationStarter.GROUNDED), API_KEY, TEST_WORKSPACE)) {

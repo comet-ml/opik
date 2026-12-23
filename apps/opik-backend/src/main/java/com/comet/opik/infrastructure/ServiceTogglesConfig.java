@@ -96,8 +96,6 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean evaluationStartersEnabled;
     @JsonProperty
-    @NotNull boolean evaluationStarterBuildsEnabled;
-    @JsonProperty
     @NotNull boolean opikConnectEnabled;
     @JsonProperty
     @NotNull boolean projectHomepageEnabled;
@@ -146,7 +144,7 @@ public class ServiceTogglesConfig {
     /** Builds run on Ollie; without them a client picks the traces itself or writes the cases from the code. */
     @JsonIgnore
     public boolean isEvaluationStarterBuildsActive() {
-        return evaluationStartersEnabled && evaluationStarterBuildsEnabled && ollieEnabled;
+        return evaluationStartersEnabled && ollieEnabled;
     }
 
     @JsonIgnore
