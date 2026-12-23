@@ -184,7 +184,7 @@ class DestinationGuardTest {
     @DisplayName("allowed CIDRs: everything outside the listed ranges is refused as before")
     void allowedCidrsStillRefuseOutsideRanges(String url) {
         assertThatThrownBy(() -> strictWithAllowedCidrs.validate(url))
-                .isExactlyInstanceOf(DestinationGuardException.class);
+                .isInstanceOf(DestinationGuardException.class);
     }
 
     @Test
@@ -195,7 +195,7 @@ class DestinationGuardTest {
         var publicAddress = InetAddress.getByName("8.8.8.8");
 
         assertThatThrownBy(() -> withResolvedAddresses(listed, unlisted).validate("https://provider.internal/v1"))
-                .isExactlyInstanceOf(DestinationGuardException.class)
+                .isExactlyInstanceOf(NonPublicDestinationException.class)
                 .hasMessageContaining("provider.internal")
                 .hasMessageNotContaining("10.0.0.1");
         assertThat(withResolvedAddresses(listed, publicAddress).lookup("provider.internal"))

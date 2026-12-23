@@ -49,8 +49,9 @@ public class WebhookHttpClient {
     private static final String USER_AGENT_VALUE = "Opik-Webhook/1.0";
     public static final String BEARER_PREFIX = "Bearer ";
 
-    public static final String REFUSED_HINT = " (self-hosted deployments sending webhooks to internal services can"
-            + " set WEBHOOK_DESTINATION_GUARD=relaxed)";
+    public static final String REFUSED_HINT = " (self-hosted deployments sending webhooks to an internal service can"
+            + " list its private addresses in WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS,"
+            + " or set WEBHOOK_DESTINATION_GUARD=relaxed)";
 
     private final @NonNull Client httpClient;
     private final @NonNull WebhookConfig webhookConfig;
