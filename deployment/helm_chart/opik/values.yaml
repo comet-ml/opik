@@ -31,7 +31,7 @@ chartMigration:
   # Enable this for the first upgrade that includes a migration from Bitnami charts and images
   # After successful migration, set this back to false
   enabled: true
-  image: "alpine/kubectl:1.37.3"
+  image: "alpine/kubectl:1.38.0"
   # Service account name (must have permissions to delete StatefulSets and Deployments)
   serviceAccountName: ""
   # Node selector for the migration job pod (falls back to global nodeSelector if not specified)
@@ -83,6 +83,44 @@ mcpOAuth:
   enabled: false
 
 
+# -- MCP server for coding agents (Claude Code, Cursor), served at <rootPath>/api/v1/mcp
+# with no auth, like the rest of open-source Opik. Opik Cloud and self-hosted Comet run
+# their own OAuth-protected server and keep this off.
+opik-mcp:
+  enabled: false
+  image:
+    # Bump together with the opik-mcp dependency in Chart.yaml and OPIK_MCP_VERSION in docker compose.
+    tag: "3.0.16"
+  env:
+    OPIK_MCP_AUTH: "none"
+    # The backend service; change it if you set nameOverride.
+    OPIK_URL: "http://opik-backend:8080"
+    OPIK_MCP_HTTP_PATH: "/api/v1/mcp"
+    OPIK_MCP_DEPLOYMENT: "oss-hosted"
+    # Set to the host users open Opik at (for example "opik.example.com,opik.example.com:*")
+    # to reject requests for any other host, which a web page could send through DNS
+    # rebinding. Unset, the server checks no host.
+    # OPIK_MCP_ALLOWED_HOSTS: ""
+    OPIK_MCP_ANALYTICS_SOURCE: ""
+    # Set both to "false" when the backend has OPIK_USAGE_REPORT_ENABLED=false; the chart
+    # refuses to render if they disagree.
+    OPIK_MCP_ANALYTICS_ENABLED: "true"
+    OPIK_MCP_SENTRY_ENABLED: "true"
+    # The address users open Opik at, for the links in answers. Empty: taken from
+    # each request's host.
+    OPIK_MCP_PUBLIC_UI_URL: ""
+  # The default path waits for the Opik backend, whose first start outlasts the probe.
+  startupProbe:
+    httpGet:
+      path: /health
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
 component:
   backend:
     enabled: true
@@ -128,7 +166,7 @@ component:
       image:
         registry: docker.io
         repository: curlimages/curl
-        tag: 8.23.0
+        tag: 8.24.0
       # Resource requests/limits for the `wait-for-clickhouse-service` init container.
       # Empty ({}) by default — no resources set.
       resources: {}
@@ -178,12 +216,17 @@ component:
       ANALYTICS_DB_DATABASE_NAME: "opik"
       JAVA_OPTS: "-Dliquibase.propertySubstitutionEnabled=true -XX:+UseG1GC -XX:MaxRAMPercentage=80.0 -XX:MinRAMPercentage=75"
       # "strict" stops anyone who can configure a provider, a webhook or send media from making the backend call
-      # internal services. Set a guard to "relaxed" when that provider, token URL, media host or webhook is on your
-      # private network.
+      # internal services. When that provider, token URL, media host or webhook is on your private network, list its
+      # addresses in the matching *_ALLOWED_CIDRS (comma-separated, e.g. "10.20.30.40/32,10.20.30.41/32") to keep
+      # "strict" for everything else, or set the guard to "relaxed".
       LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS: ""
       LLM_PROVIDER_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS: ""
       LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD: "strict"
+      LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS: ""
       WEBHOOK_DESTINATION_GUARD: "strict"
+      WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS: ""
       ANALYTICS_DB_MIGRATIONS_PASS: opik
       ANALYTICS_DB_PASS: opik
       STATE_DB_PASS: opik
@@ -195,6 +238,14 @@ component:
       OTEL_EXPERIMENTAL_RESOURCE_DISABLED_KEYS: process.command_args
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
       PYTHON_EVALUATOR_URL: http://opik-python-backend:8000
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY encrypts the Opik API key in Optimization
+      # Studio jobs: padded base64 of 32 random bytes, the same value as
+      # python-backend's. Needed only with authentication: without it, an
+      # optimization that carries an API key fails to start. Never reuse
+      # OPIK_ENCRYPTION_KEY. Provide it from a Secret through secretRefs, never
+      # here: env is a ConfigMap. To rotate, give python-backend the new key
+      # first, keeping the old one as its PREVIOUS_KEY, then switch this one,
+      # and drop the previous key once the queue has drained.
       UI_DEFAULT_PAGE_SIZE: "100"
       # CIPX device-token auth (see apps/opik-backend/config.yml `cipxTokenValidation`).
       # Off by default: validation is delegated to a cost-api service that
@@ -220,6 +271,7 @@ component:
       # credential as AI_LABELS_INFERENCE_CREDENTIAL from a secret (secretRefs). Requires the cut-over
       # traces table. See apps/opik-backend/docs/ai-labels-runbook.md.
       AI_LABELS_ENABLED: "false"
+      AI_LABELS_ENABLED_WORKSPACES: ""
       AI_LABELS_INFERENCE_URL: ""
     envFrom:
       - configMapRef:
@@ -421,8 +473,15 @@ component:
       # Default max output tokens for optimizer LLM calls (default: 8192)
       # Prevents truncation of structured JSON outputs from LLM
       # OPTSTUDIO_LLM_MAX_TOKENS: "8192"
-      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day)
+      # TTL for failed RQ jobs in Redis in seconds (default: 86400 = 1 day).
+      # Jobs from opik-backend carry their own failure_ttl (its queues config),
+      # which takes precedence over this setting.
       # RQ_WORKER_TTL_FAILURE: "86400"
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY decrypts the Opik API key in Optimization
+      # Studio jobs: base64 of 32 random bytes, shared with the backend only, and
+      # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY holds the previous key while
+      # rotating. Needed only when the backend runs with authentication. Provide
+      # them from a Secret through secretRefs, never here: env is a ConfigMap.
 
     # LLM provider API keys are no longer injected via environment variables.
     # Configure them per workspace in the Opik UI under "AI Providers" — the
@@ -614,6 +673,10 @@ component:
       X-Content-Type-Options: "nosniff"
       X-Frame-Options: "DENY"
       X-XSS-Protection: "0"
+      Referrer-Policy: "strict-origin-when-cross-origin"
+      # Opik does not use any of these browser features. clipboard-write (used by the
+      # assistant iframe) is intentionally not restricted.
+      Permissions-Policy: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
       # Add custom headers or override defaults:
       # X-Custom-Header: "custom-value"
       # Strict-Transport-Security: "max-age=31536000; includeSubDomains; preload"
@@ -804,7 +867,7 @@ altinity-clickhouse-operator:
   crdHook:
     image:
       repository: alpine/kubectl
-      tag: "1.37.3"
+      tag: "1.38.0"
   metrics:
     enabled: false
   serviceMonitor:
@@ -972,7 +1035,7 @@ clickhouse:
   # clones the schema to the new replicas. Installing directly on >= 2 replicas prevents the analytics
   # migrations from completing on a fresh cluster. See the self-host/scaling docs.
   replicasCount: 1
-  image: clickhouse/clickhouse-server:26.8.53.10
+  image: clickhouse/clickhouse-server:26.8.72.6
   storage: 50Gi
   logsLevel: information
   # -- Rotation cap for the ClickHouse file logs. No volume is mounted for them, so they land on the node's root disk
@@ -1184,7 +1247,7 @@ clickhouse:
       # nameOverride or fullnameOverride: the job is namespace-scoped and finds the
       # operator by its default app.kubernetes.io/name, so it could not bounce it.
       enabled: true
-      image: "alpine/kubectl:1.37.3"
+      image: "alpine/kubectl:1.38.0"
       # Total budget for the whole run (all replicas: operator bounce + rebuild +
       # reschedule + wait Ready), shared across migration and readiness.
       pollTimeoutSeconds: 1200
@@ -1252,7 +1315,7 @@ clickhouse:
       # Backups written by the SQL-based CronJob above cannot be restored by it.
       backupName: ""
       # Override with any image that has bash and curl — the job needs nothing else.
-      image: "amazon/aws-cli:2.43.2"
+      image: "amazon/aws-cli:2.44.6"
       # Hard cap on the job runtime (seconds) so a stuck restore whose status
       # never resolves cannot run forever. Default: 24h.
       activeDeadlineSeconds: 86400
@@ -1269,7 +1332,7 @@ clickhouse:
       tolerations: []  # Defaults to .Values.clickhouse.tolerations if not specified
   backupServer:
     enabled: false
-    image: altinity/clickhouse-backup:2.8.3
+    image: altinity/clickhouse-backup:2.8.5
     port: 7171
     # -- (object) securityContext of the clickhouse-backup sidecar; it inherits the pod's uid 101,
     # so it needs the same explicit allowPrivilegeEscalation as `clickhouse.securityContext`.
@@ -1326,6 +1389,43 @@ clickhouse:
       ALLOW_EMPTY_BACKUPS: true
       API_LISTEN: 0.0.0.0:7171
       API_CREATE_INTEGRATION_TABLES: true
+    # -- (object) A ClickHouse user of its own for the clickhouse-backup sidecar, passed to it as
+    # CLICKHOUSE_USERNAME/PASSWORD. Disabled, the sidecar logs in as its `env` says.
+    # The password is `password`, or with `clickhouse.adminUser.useSecret.enabled` the key `password_key`
+    # (default `<username>_pass`) of Secret `secretname` (default `clickhouse.adminUser.secretname`).
+    # Create the key before enabling: without it the sidecar can't start, so the ClickHouse pod never becomes Ready.
+    dedicatedUser:
+      enabled: false
+      username: opikbackup
+      password: ""
+      secretname: ""
+      password_key: ""
+      # -- (list) IPs the user may log in from; the sidecar uses the pod's loopback. The operator also adds
+      # its `host_regexp`, which admits this installation's ClickHouse pods.
+      networks:
+        - '127.0.0.1'
+        - '::1'
+      # -- (list) GRANT statements a backup needs; rendered with `tpl`, like `additionalGrants`
+      grants:
+        - GRANT SELECT ON system.*
+        - GRANT SHOW ON *.*
+        - GRANT ALTER FREEZE PARTITION ON *.*
+      # -- (list) Extra GRANT statements, e.g. `GRANT SYSTEM SYNC REPLICA ON *.*` with `CLICKHOUSE_SYNC_REPLICATED_TABLES`
+      additionalGrants: []
+      # -- (list) Added while `env.API_CREATE_INTEGRATION_TABLES` is true, for the sidecar's `system.backup_*` tables
+      integrationTablesGrants:
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_actions
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_list
+        - GRANT CREATE TABLE, DROP TABLE ON system.backup_version
+        - GRANT URL ON *.*
+      # -- (list) Added while `clickhouse.backup.restore.createJob` is true: the restore job drives this sidecar,
+      # and a restore creates and fills every table. They load without a restart; set `createJob` back to false
+      # after the restore. The REVOKEs leave out what a users.xml user without `grants` doesn't get either.
+      restoreGrants:
+        - GRANT ALL ON *.*
+        - REVOKE ACCESS MANAGEMENT ON *.*
+        - REVOKE NAMED COLLECTION ADMIN ON *.*
+        - REVOKE SHOW NAMED COLLECTIONS SECRETS ON *.*
   monitoring:
     enabled: false
     username: opikmon # readonly user
@@ -1351,7 +1451,9 @@ clickhouse:
     grants:
       - GRANT SELECT ON system.*
       - GRANT REMOTE ON *.*
-    # -- (list) Extra GRANT statements, e.g. column-level SELECT on tables a dashboard reads
+    # -- (list) Extra GRANT statements, e.g. column-level SELECT on tables a dashboard reads. Both lists are
+    # rendered with `tpl`, so one list can name each install's database:
+    # `ON {{ .Values.component.backend.env.ANALYTICS_DB_DATABASE_NAME }}.traces`
     additionalGrants: []
     # resources:
     #   requests:

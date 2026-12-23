@@ -21,7 +21,7 @@ from opik.exceptions import (
     LLMJudgeParseError,
 )
 
-from opik.evaluation.suite_evaluators import base
+from opik.evaluation.suite_evaluators import base, prompt_json
 from . import config as llm_judge_config
 from . import parsers
 from . import strategy_selector as _strategy_selector
@@ -94,9 +94,7 @@ def _format_value(value: Any) -> str:
     """Format a value for inclusion in the prompt."""
     if isinstance(value, str):
         return value
-    import json
-
-    return json.dumps(value, indent=2, default=str)
+    return prompt_json.dumps(value, indent=2)
 
 
 def _build_messages(
@@ -190,7 +188,7 @@ class LLMJudge(base.BaseSuiteEvaluator):
         >>> # Force the agentic tool loop whenever a trace context is supplied.
         >>> always_agentic = LLMJudge(
         ...     assertions=["Agent used the search tool before answering"],
-        ...     model="gpt-5",
+        ...     model="gpt-6-luna",
         ...     scoring_tool_strategy="always",
         ... )
         >>>

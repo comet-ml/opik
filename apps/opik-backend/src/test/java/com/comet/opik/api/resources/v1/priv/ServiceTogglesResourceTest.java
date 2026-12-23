@@ -13,22 +13,18 @@ import com.comet.opik.api.resources.utils.TestUtils;
 import com.comet.opik.api.resources.utils.WireMockUtils;
 import com.comet.opik.extensions.DropwizardAppExtensionProvider;
 import com.comet.opik.extensions.RegisterApp;
-import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.lifecycle.Startables;
@@ -96,22 +92,15 @@ class ServiceTogglesResourceTest {
 
         private String baseURI;
         private ClientSupport client;
-        private OpikConfiguration config;
 
         @BeforeAll
-        void setUpAll(ClientSupport client, OpikConfiguration config) {
+        void setUpAll(ClientSupport client) {
             this.baseURI = TestUtils.getBaseUrl(client);
             this.client = client;
-            this.config = config;
 
             ClientSupportUtils.config(client);
 
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, user);
-        }
-
-        @AfterEach
-        void tearDown() {
-            config.getServiceToggles().setModelPricesEnabled(false);
         }
 
         @Test
@@ -129,12 +118,10 @@ class ServiceTogglesResourceTest {
         }
 
         @Test
-        @DisplayName("cost_center_enabled is false even with model prices on: Comet manages the organization's prices")
-        void getToggles__whenModelPricesEnabled__thenCostCenterDisabled() {
-            config.getServiceToggles().setModelPricesEnabled(true);
+        @DisplayName("cost_center_enabled is false: Comet manages the organization's prices")
+        void getToggles__whenInsideComet__thenCostCenterDisabled() {
             var expectedToggles = TestConfigUtils.loadConfigTest().getServiceToggles();
             expectedToggles.setOllieEnabled(true);
-            expectedToggles.setModelPricesEnabled(true);
 
             var toggles = getToggles();
 
@@ -168,29 +155,19 @@ class ServiceTogglesResourceTest {
 
         private String baseURI;
         private ClientSupport client;
-        private OpikConfiguration config;
 
         @BeforeAll
-        void setUpAll(ClientSupport client, OpikConfiguration config) {
+        void setUpAll(ClientSupport client) {
             this.baseURI = TestUtils.getBaseUrl(client);
             this.client = client;
-            this.config = config;
 
             ClientSupportUtils.config(client);
         }
 
-        @AfterEach
-        void tearDown() {
-            config.getServiceToggles().setModelPricesEnabled(false);
-        }
-
-        @ParameterizedTest(name = "model_prices_enabled: {0}")
-        @ValueSource(booleans = {true, false})
-        @DisplayName("cost_center_enabled follows model_prices_enabled")
-        void getToggles__whenSelfHosted__thenCostCenterFollowsModelPrices(boolean modelPricesEnabled) {
-            config.getServiceToggles().setModelPricesEnabled(modelPricesEnabled);
+        @Test
+        @DisplayName("cost_center_enabled is true: Opik manages the organization's prices")
+        void getToggles__whenSelfHosted__thenCostCenterEnabled() {
             var expectedToggles = TestConfigUtils.loadConfigTest().getServiceToggles();
-            expectedToggles.setModelPricesEnabled(modelPricesEnabled);
 
             try (var response = client.target(TOGGLES_URL_TEMPLATE.formatted(baseURI))
                     .request(MediaType.APPLICATION_JSON_TYPE)
@@ -199,8 +176,8 @@ class ServiceTogglesResourceTest {
                 assertThat(response.getStatus()).isEqualTo(200);
                 var toggles = response.readEntity(JsonNode.class);
                 assertThat(toggles)
-                        .isEqualTo(JsonUtils.valueToTree(expectedToggles.withCostCenterEnabled(modelPricesEnabled)));
-                assertThat(toggles.get("cost_center_enabled").asBoolean()).isEqualTo(modelPricesEnabled);
+                        .isEqualTo(JsonUtils.valueToTree(expectedToggles.withCostCenterEnabled(true)));
+                assertThat(toggles.get("cost_center_enabled").asBoolean()).isTrue();
             }
         }
     }

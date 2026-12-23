@@ -8,6 +8,7 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import ru.vyarus.dropwizard.guice.module.support.DropwizardAwareModule;
 
+import java.security.SecureRandom;
 import java.time.Clock;
 
 public class ConfigurationModule extends DropwizardAwareModule<OpikConfiguration> {
@@ -32,6 +33,10 @@ public class ConfigurationModule extends DropwizardAwareModule<OpikConfiguration
 
         // One clock, so a test can move the time the jobs and the read API see.
         bind(Clock.class).toInstance(Clock.systemUTC());
+
+        // The JDK default (NativePRNG or DRBG), not getInstanceStrong(), which can block on entropy at request time.
+        // One binding, so a test can supply the IVs the encryption produces.
+        bind(SecureRandom.class).toInstance(new SecureRandom());
     }
 
     /** The Topics instruments' meter, bound once so a test can read what the app records. */

@@ -16,6 +16,25 @@ const detectProvider = (sdk: object): string => {
   return "google_ai";
 };
 
+// A chat sends its messages through the models module it was created with,
+// which is the untracked one. Creating a chat makes no API call, so instead of
+// tracing `chats.create`, give the new chat the tracked models module.
+const createChatWithTrackedModels =
+  (create: (...args: unknown[]) => unknown, sdk: object, trackedSdk: object) =>
+  (...args: unknown[]): unknown => {
+    const chat = create(...args);
+    const models = Reflect.get(sdk, "models");
+    if (
+      chat &&
+      typeof chat === "object" &&
+      models &&
+      Reflect.get(chat, "modelsModule") === models
+    ) {
+      Reflect.set(chat, "modelsModule", Reflect.get(trackedSdk, "models"));
+    }
+    return chat;
+  };
+
 /**
  * Track Gemini client with Opik observability
  *
@@ -78,6 +97,13 @@ export const trackGemini = <SDKType extends object>(
               nestedSdk[nestedPropKey as keyof typeof nestedSdk];
 
             if (typeof nestedProperty === "function") {
+              if (propKey === "chats" && nestedPropKey === "create") {
+                return createChatWithTrackedModels(
+                  nestedProperty.bind(nestedSdk),
+                  wrappedSdk,
+                  proxy
+                );
+              }
               return withTracing(nestedProperty.bind(nestedSdk), config);
             }
 

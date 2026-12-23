@@ -14,8 +14,9 @@
  *    testable, rather than hidden inside the hook implementation.
  *
  * 3. Seeded at init. The cells start populated from the static
- *    PROVIDER_MODELS constant that this branch keeps in-tree (see
- *    useLLMProviderModelsData.ts, OPIK-5022 will delete it). This
+ *    PROVIDER_MODELS and HIDDEN_PROVIDER_MODELS constants that this
+ *    branch keeps in-tree (see useLLMProviderModelsData.ts, OPIK-5022
+ *    will delete them). This
  *    eliminates the hydration-window class of bugs where a pre-fetch
  *    read would return the wrong provider for every persisted
  *    non-OpenAI model on every cold load.
@@ -26,7 +27,10 @@
  *    render 1.
  */
 
-import { PROVIDER_MODELS } from "@/constants/providerModels";
+import {
+  HIDDEN_PROVIDER_MODELS,
+  PROVIDER_MODELS,
+} from "@/constants/providerModels";
 import { PROVIDER_TYPE, ProviderModelsMap } from "@/types/providers";
 import { ModelParams, ModelParamsByProvider } from "@/types/modelParams";
 
@@ -48,7 +52,18 @@ const buildInitialFlags = (): Map<string, ModelFlags> => {
   return index;
 };
 
-const INITIAL_SNAPSHOT: ProviderModelsMap = PROVIDER_MODELS;
+const buildInitialSnapshot = (): ProviderModelsMap => {
+  const snapshot: ProviderModelsMap = { ...PROVIDER_MODELS };
+  for (const [provider, models] of Object.entries(HIDDEN_PROVIDER_MODELS)) {
+    snapshot[provider] = [
+      ...(snapshot[provider] ?? []),
+      ...models.map((model) => ({ value: model, label: model })),
+    ];
+  }
+  return snapshot;
+};
+
+const INITIAL_SNAPSHOT: ProviderModelsMap = buildInitialSnapshot();
 const INITIAL_FLAGS: Map<string, ModelFlags> = buildInitialFlags();
 
 export type ModelParamsIndex = Map<string, Map<string, ModelParams>>;

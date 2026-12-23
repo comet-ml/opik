@@ -1,6 +1,7 @@
 package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
+import com.comet.opik.api.BatchDelete;
 import com.comet.opik.api.GuardrailExecutionScope;
 import com.comet.opik.api.GuardrailPolicy;
 import com.comet.opik.api.GuardrailPolicy.GuardrailPolicyPage;
@@ -65,7 +66,7 @@ public class GuardrailPoliciesResource {
             @ApiResponse(responseCode = "201", description = "Created", headers = {
                     @Header(name = "Location", required = true, example = "${basePath}/v1/private/guardrails/policies/{id}", schema = @Schema(implementation = String.class))}),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "A policy with this name already exists", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
@@ -88,7 +89,7 @@ public class GuardrailPoliciesResource {
     @Path("/{id}")
     @Operation(operationId = "getGuardrailPolicyById", summary = "Get guardrail policy by id", description = "Get guardrail policy by id", responses = {
             @ApiResponse(responseCode = "200", description = "Guardrail policy", content = @Content(schema = @Schema(implementation = GuardrailPolicy.class))),
-            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Guardrail policy not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
     @JsonView(GuardrailPolicy.View.Public.class)
@@ -102,7 +103,7 @@ public class GuardrailPoliciesResource {
     @Operation(operationId = "findGuardrailPolicies", summary = "Find guardrail policies", description = "Find guardrail policies in a workspace", responses = {
             @ApiResponse(responseCode = "200", description = "Guardrail policy page", content = @Content(schema = @Schema(implementation = GuardrailPolicyPage.class))),
             @ApiResponse(responseCode = "400", description = "Bad Request: names is not a JSON array of strings", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "Guardrails are not enabled for this deployment, or not enabled for the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
     @JsonView(GuardrailPolicy.View.Public.class)
     public Response findGuardrailPolicies(
@@ -124,7 +125,7 @@ public class GuardrailPoliciesResource {
     @Operation(operationId = "updateGuardrailPolicy", summary = "Update guardrail policy", description = "Replace a guardrail policy, rules included: a rule left out of the request is removed", responses = {
             @ApiResponse(responseCode = "204", description = "No Content"),
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Guardrail policy not found", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "409", description = "A policy with this name already exists", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
@@ -145,7 +146,7 @@ public class GuardrailPoliciesResource {
     @Path("/{id}")
     @Operation(operationId = "deleteGuardrailPolicy", summary = "Delete guardrail policy", description = "Delete a guardrail policy and its rules", responses = {
             @ApiResponse(responseCode = "204", description = "No Content"),
-            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
             @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
     @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE)
     public Response deleteGuardrailPolicy(@PathParam("id") UUID id) {
@@ -153,6 +154,23 @@ public class GuardrailPoliciesResource {
 
         log.info("Deleting guardrail policy with id '{}' in workspace '{}'", id, requestContext.get().getWorkspaceId());
         service.delete(id);
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/delete")
+    @Operation(operationId = "deleteGuardrailPolicies", summary = "Delete guardrail policies", description = "Delete guardrail policies by id, with their rules. Ids the workspace does not have are skipped", responses = {
+            @ApiResponse(responseCode = "204", description = "No Content"),
+            @ApiResponse(responseCode = "403", description = "The caller lacks the guardrail policy update permission, or guardrails are not enabled for this deployment or the workspace's organization", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class))),
+            @ApiResponse(responseCode = "503", description = "Could not verify with the platform that guardrails are enabled for the workspace's organization; retry later", content = @Content(schema = @Schema(implementation = io.dropwizard.jersey.errors.ErrorMessage.class)))})
+    @RequiredPermissions(WorkspaceUserPermission.GUARDRAIL_POLICY_UPDATE)
+    public Response deleteGuardrailPolicies(
+            @RequestBody(content = @Content(schema = @Schema(implementation = BatchDelete.class))) @NotNull @Valid BatchDelete batch) {
+        guardrailsAccess.check();
+
+        log.info("Deleting guardrail policies, count '{}', workspace '{}'", batch.ids().size(),
+                requestContext.get().getWorkspaceId());
+        service.delete(batch.ids());
         return Response.noContent().build();
     }
 }

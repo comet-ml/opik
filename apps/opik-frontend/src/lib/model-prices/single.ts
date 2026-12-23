@@ -1,5 +1,6 @@
 import type {
   BuiltInPrice,
+  ModelPriceFieldDef,
   ModelPriceKind,
   ModelPriceList,
   ModelPriceProblem,
@@ -12,6 +13,7 @@ import { perMillionToPerToken } from "./litellm";
 import {
   canonicalPrice,
   identityOf,
+  isPriceEdited,
   inheritedPrice,
   isSameRow,
   priceKeyOf,
@@ -20,6 +22,9 @@ import {
 import { effectivePrices } from "./catalog";
 import { PRICE_LABELS, rowLabel } from "./describe";
 import { MAX_PRICE_PER_MILLION, MAX_ROWS } from "./validation";
+import { findField } from "./fields";
+import { describeRatePer } from "./units";
+import { describeQuotedRate } from "./uploadRates";
 
 export interface SingleSave {
   request: ModelPriceReplace;
@@ -77,20 +82,28 @@ const sameText = (left: string, right: string) => left.trim() === right.trim();
 
 // Three-way merge: a field the user edited since `base` keeps the user's value, every other field takes
 // `theirs`. Sending the drawer's values as they were would silently revert someone else's save.
+export const rebasePrices = (
+  base: DrawerValues["prices"],
+  mine: DrawerValues["prices"],
+  theirs: DrawerValues["prices"],
+): DrawerValues["prices"] => {
+  const prices: DrawerValues["prices"] = {};
+  PRICE_FIELDS.forEach((field) => {
+    const edited = isPriceEdited(base[field], mine[field]);
+    const value = edited ? mine[field] : theirs[field];
+    if (value !== undefined) {
+      prices[field] = value;
+    }
+  });
+  return prices;
+};
+
 export const rebaseValues = (
   base: DrawerValues,
   mine: DrawerValues,
   theirs: DrawerValues,
 ): DrawerValues => {
-  const prices: Partial<Record<PriceField, string>> = {};
-  PRICE_FIELDS.forEach((field) => {
-    const edited =
-      canonicalPrice(mine.prices[field]) !== canonicalPrice(base.prices[field]);
-    const value = edited ? mine.prices[field] : theirs.prices[field];
-    if (value !== undefined) {
-      prices[field] = value;
-    }
-  });
+  const prices = rebasePrices(base.prices, mine.prices, theirs.prices);
   return {
     kind: mine.kind !== base.kind ? mine.kind : theirs.kind,
     aliasModel: sameText(mine.aliasModel, base.aliasModel)
@@ -107,6 +120,7 @@ export const rebaseValues = (
 export interface BatchSave {
   request: ModelPriceReplace;
   positions: number[];
+  changedPositions: number[];
   duplicates: string[];
 }
 
@@ -120,6 +134,7 @@ export const upsertMany = (
   const byKey = new Map<string, ModelPriceRow>();
   list.rows.forEach((row) => byKey.set(priceKeyOf(row), row));
   const uploaded = new Map<string, ModelPriceRow>();
+  const unchanged = new Set<string>();
   const duplicated = new Map<string, string>();
   incoming.forEach((row) => {
     const key = priceKeyOf(row);
@@ -134,18 +149,25 @@ export const upsertMany = (
       return;
     }
     const saved = byKey.get(key);
-    byKey.set(key, saved ? { ...saved, ...row } : row);
+    const merged = saved ? { ...saved, ...row } : row;
+    if (saved && isSameRow(saved, merged)) unchanged.add(key);
+    byKey.set(key, merged);
     uploaded.set(key, row);
   });
   const keys = Array.from(byKey.keys());
+  const positionsWhere = (isWanted: (key: string) => boolean) =>
+    keys
+      .map((key, position) => (isWanted(key) ? position : -1))
+      .filter((position) => position >= 0);
   return {
     request: {
       rows: Array.from(byKey.values()).map(toEditableRow),
       expected_version: list.version,
     },
-    positions: keys
-      .map((key, position) => (uploaded.has(key) ? position : -1))
-      .filter((position) => position >= 0),
+    positions: positionsWhere((key) => uploaded.has(key)),
+    changedPositions: positionsWhere(
+      (key) => uploaded.has(key) && !unchanged.has(key),
+    ),
     duplicates: Array.from(duplicated.values()),
   };
 };
@@ -164,18 +186,30 @@ export const describeRowLimit = (
   )} saved now and ${format(total - list.rows.length)} new.`;
 };
 
-export const problemsForRows = (
-  problems: ModelPriceProblem[],
+export const isOnRowOutside = (
+  problem: ModelPriceProblem,
   positions: number[],
-): ModelPriceProblem[] => {
-  const wanted = new Set(positions);
-  return problems.filter(
-    (problem) =>
-      problem.row === null ||
-      problem.row === undefined ||
-      wanted.has(problem.row),
+) =>
+  problem.row !== null &&
+  problem.row !== undefined &&
+  !positions.includes(problem.row);
+
+// A re-uploaded export would repeat the warnings of every row it leaves as it is, so those are left out. Yet a
+// changed row can raise a warning on one it leaves as it is, such as an alias whose target the upload now prices
+// under a second provider, so a warning there stays when the saved list didn't have it. An upload keeps the saved
+// rows at their positions, so a row's warnings before and after share its position.
+export const warningsOfUpload = (
+  warnings: ModelPriceProblem[],
+  savedWarnings: ModelPriceProblem[],
+  changedPositions: number[],
+): ModelPriceProblem[] =>
+  warnings.filter(
+    (warning) =>
+      !isOnRowOutside(warning, changedPositions) ||
+      !savedWarnings.some(
+        (saved) => saved.row === warning.row && saved.code === warning.code,
+      ),
   );
-};
 
 export const describePerToken = (
   value: string | undefined,
@@ -254,6 +288,16 @@ export const problemsForRow = (
 ): ModelPriceProblem[] =>
   problems.filter((problem) => isForRow(problem, index));
 
+const describeOtherRowError = (
+  error: ModelPriceProblem,
+  row: ModelPriceRow,
+): string => {
+  const target = row.alias_of?.model?.trim();
+  return error.code === "alias_target_unpriced" && target
+    ? `${rowLabel(row)} is priced like ${target}. Delete or change that alias first.`
+    : `${rowLabel(row)}: ${error.message}`;
+};
+
 // Changing one row can break another, like deleting the model an alias prices like, and the backend reports
 // that on the other row. Such an error still blocks the save, so it is kept, named after its row.
 export const errorsForRow = (
@@ -268,14 +312,14 @@ export const errorsForRow = (
       ...error,
       row: null,
       field: null,
-      message: row ? `${rowLabel(row)}: ${error.message}` : error.message,
+      message: row ? describeOtherRowError(error, row) : error.message,
     };
   });
 
-const NOT_BLOCKING_FOR_CUSTOM_PRICES = new Set([
-  "provider_unpriced",
-  "no_base",
-]);
+// A model or provider with no built-in price is what a custom model or a
+// custom provider is, so asking to confirm it would come on every save of one,
+// own price or alias alike.
+const NOT_BLOCKING = new Set(["provider_unpriced", "no_base"]);
 
 // Says which spans a row prices ("saved as X" on older backends). It comes on
 // every save of a name with a "/", so asking to confirm it would never stop.
@@ -286,16 +330,35 @@ export const isInformational = (warning: ModelPriceProblem) =>
 
 export const blockingWarnings = (
   warnings: ModelPriceProblem[],
-  isCustomPrice: boolean,
 ): ModelPriceProblem[] =>
   warnings.filter(
-    (warning) =>
-      !isInformational(warning) &&
-      !(isCustomPrice && NOT_BLOCKING_FOR_CUSTOM_PRICES.has(warning.code)),
+    (warning) => !isInformational(warning) && !NOT_BLOCKING.has(warning.code),
   );
 
 const OUT_OF_RANGE = /^(\S+) per 1M tokens is far from the built-in ([^:\s]+)/;
 const PER_TOKEN_HINT = "Prices in the file are per token.";
+const FAR_FROM_SAVED_RATE =
+  /^The (\S+) rate changed from (\S+) to (\S+), (over 3 times|under a third of) the saved rate\.?$/;
+
+// The backend names a rate by its usage key and gives bare numbers; the page names fields by label and unit.
+export const describeFarFromSavedRate = (
+  problem: ModelPriceProblem,
+  fields: ModelPriceFieldDef[],
+): string => {
+  const match =
+    problem.code === "far_from_saved"
+      ? FAR_FROM_SAVED_RATE.exec(problem.message)
+      : null;
+  const field = match ? findField(fields, match[1]) : undefined;
+  if (!match || !field) return problem.message;
+  const [, , from, to, distance] = match;
+  return `${field.label} changed from ${describeQuotedRate(
+    from,
+  )} to ${describeQuotedRate(to)} per ${describeRatePer(
+    field.rate_per,
+    field.unit,
+  )}, ${distance} the saved rate.`;
+};
 
 const priceFieldOf = (field?: string | null): PriceField | undefined =>
   PRICE_FIELDS.find((name) => name === field);
@@ -310,6 +373,7 @@ const describeFieldProblem = (
       "en-US",
     )} per 1M tokens. ${PER_TOKEN_HINT}`;
   }
+  if (problem.code === "far_from_saved") return problem.message;
   if (problem.code === "price_out_of_range") {
     const match = OUT_OF_RANGE.exec(problem.message);
     const detail = match
@@ -325,11 +389,12 @@ const describeFieldProblem = (
 export const describeBatchProblem = (
   problem: ModelPriceProblem,
   rows: ModelPriceRow[],
+  fields: ModelPriceFieldDef[] = [],
 ): string => {
   const row = typeof problem.row === "number" ? rows[problem.row] : undefined;
   const field = priceFieldOf(problem.field);
   const message = field
     ? describeFieldProblem(problem, field)
-    : problem.message;
+    : describeFarFromSavedRate(problem, fields);
   return row ? `${rowLabel(row)}: ${message}` : message;
 };

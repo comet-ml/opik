@@ -25,7 +25,6 @@ import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,8 +73,7 @@ public class TraceTopicsDAO {
      * join reuses the order instead of sorting either side again, and the query streams by trace id instead of holding
      * a state per trace. Both sides hold one workspace and project, so only the trace id tells rows apart; the other
      * two keys are in the join for the order. Its memory still grows with the traces it covers, so
-     * {@link #countByTopic} runs it once per {@code topics.run.read.countSlice} of the window, and
-     * {@link #countByTopicAndDay} once per UTC day.
+     * {@link #countByTopicAndDay} runs it once per UTC day.
      */
     private static final String COUNT_BY_TOPIC = """
             SELECT t.topic_id AS topic_id, count() AS traces
@@ -232,24 +230,6 @@ public class TraceTopicsDAO {
                                         .build());
                     });
         });
-    }
-
-    /**
-     * Per topic id ({@link TraceTopic#OTHER} for Other), the project's traces created in {@code [from, to)}: one query
-     * per {@code topics.run.read.countSlice}, one after another, summed: a trace falls in exactly one slice by its
-     * creation time. {@code maxExecutionSeconds} bounds each query.
-     */
-    public Flux<TopicCount> countByTopic(@NonNull String workspaceId, @NonNull UUID projectId, @NonNull Instant from,
-            @NonNull Instant to, long maxExecutionSeconds) {
-        var read = config.getRun().getRead();
-        var slice = read.getCountSlice().toJavaDuration();
-        return slices(from, to, sliceFrom -> sliceFrom.plus(slice))
-                .concatMap(sliceFrom -> countSlice(workspaceId, projectId, sliceFrom,
-                        ObjectUtils.min(sliceFrom.plus(slice), to), read, maxExecutionSeconds))
-                .collect(LinkedHashMap<UUID, Long>::new,
-                        (traces, count) -> traces.merge(count.topicId(), count.traces(), Long::sum))
-                .flatMapIterable(Map::entrySet)
-                .map(entry -> TopicCount.builder().topicId(entry.getKey()).traces(entry.getValue()).build());
     }
 
     /** The starts of the slices of {@code [from, to)}, each slice ending where {@code next} puts the next one. */

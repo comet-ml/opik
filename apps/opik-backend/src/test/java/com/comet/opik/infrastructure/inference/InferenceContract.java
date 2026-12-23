@@ -25,6 +25,7 @@ public class InferenceContract {
     public static final String TRAINING_RUNS = "POST /v1/training/runs";
     public static final String TRAINING_RUNS_STATUS = "POST /v1/training/runs/status";
     public static final String TRAINING_RUN_CANCEL = "POST /v1/training/runs/{run_id}/cancel";
+    public static final String TRAINING_RUN_ADAPTER_DELETE = "DELETE /v1/training/runs/{run_id}/adapter";
 
     private static final String DIRECTORY = "ai-labels/inference/";
     private static final JsonSchemaFactory SCHEMA_FACTORY = JsonSchemaFactory

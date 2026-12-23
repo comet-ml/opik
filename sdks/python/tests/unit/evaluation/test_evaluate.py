@@ -1,4 +1,6 @@
+import itertools
 import logging
+import math
 from contextlib import contextmanager
 from typing import Any, Dict, List
 from unittest import mock
@@ -15,9 +17,11 @@ from opik.evaluation import (
     metrics,
     samplers,
     score_statistics,
+    scorers,
 )
 from opik.evaluation.engine import engine
 from opik.evaluation.metrics import score_result
+from opik.evaluation.resume import checkpoint as resume_checkpoint
 from opik.evaluation.models import models_factory
 from opik.evaluation.evaluator import _build_prompt_evaluation_task
 
@@ -1760,6 +1764,45 @@ def test_evaluate_prompt_happyflow(
         assert_equal(expected_trace, actual_trace)
 
 
+def test_evaluate_prompt__model_not_provided__default_model_used(fake_backend):
+    DEFAULT_MODEL_NAME = "the-default-model"
+
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                question="Hello, world!",
+                reference="Hello, world!",
+            ),
+        ]
+    )
+
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+    mock_models_factory_get, _ = create_mock_model(model_name=DEFAULT_MODEL_NAME)
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment,
+        mock_get_experiment_url_by_id,
+        mock_models_factory_get,
+    ):
+        result = evaluation.evaluate_prompt(
+            dataset=mock_dataset,
+            messages=[{"role": "user", "content": "LLM response: {{question}}"}],
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+        )
+
+    # None lets the factory resolve the model configured as `default_llm`.
+    mock_models_factory_get.assert_called_once_with(model_name=None)
+
+    forwarded_config = mock_create_experiment.call_args.kwargs["experiment_config"]
+    assert forwarded_config["model"] == DEFAULT_MODEL_NAME
+
+    assert len(result.test_results) == 1
+    assert result.test_results[0].score_results[0].value == 1.0
+
+
 def test_evaluate__aggregated_metric__happy_flow(
     fake_backend,
 ):
@@ -2460,6 +2503,266 @@ def test_evaluate__2_trials_lead_to_2_experiment_items_per_dataset_item(
         assert_equal(EXPECTED_TRACE_DATASET_ITEM_2, trace)
 
 
+# The vertical border rich draws around the evaluation summary panel.
+SUMMARY_PANEL_BORDER = chr(0x2502)
+
+
+def _evaluate_and_read_summary(capsys, monkeypatch, experiment_scores, columns=200):
+    # rich wraps at the terminal width, and adds colour codes when these are set.
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("TTY_COMPATIBLE", raising=False)
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="item-1", input={"message": "say hello"}, reference="hello"
+            )
+        ]
+    )
+    _, mock_create_experiment, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        evaluation.evaluate(
+            dataset=mock_dataset,
+            task=lambda item: {"output": "hello"},
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            experiment_scoring_functions=[lambda test_results: experiment_scores],
+        )
+
+    # Keep the indent inside the panel: drop only the borders and trailing spaces.
+    return [
+        line.rstrip().rstrip(SUMMARY_PANEL_BORDER).rstrip().lstrip(SUMMARY_PANEL_BORDER)
+        for line in capsys.readouterr().out.splitlines()
+    ]
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _lines_under(lines, score_line):
+    failed_line = next(i for i, line in enumerate(lines) if line.strip() == score_line)
+    return lines[failed_line], lines[failed_line + 1 :]
+
+
+@pytest.mark.parametrize(
+    "reason, expected_lines",
+    [
+        (
+            "needs at least 10 test results, got 1",
+            ["needs at least 10 test results, got 1"],
+        ),
+        ("first line\nsecond line", ["first line", "second line"]),
+        ("[bold]not markup[/bold]", ["[bold]not markup[/bold]"]),
+        (42, ["42"]),
+        ("\n  needs more items  \n", ["needs more items"]),
+    ],
+)
+def test_evaluate__failed_experiment_score_with_reason__reason_shown_indented_under_it(
+    fake_backend, capsys, monkeypatch, reason, expected_lines
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [
+            score_result.ScoreResult(
+                name="coverage", value=0.0, scoring_failed=True, reason=reason
+            )
+        ],
+    )
+
+    failed_line, below = _lines_under(lines, "coverage: failed")
+    reason_lines = below[: len(expected_lines)]
+    assert [line.strip() for line in reason_lines] == expected_lines
+    assert all(_indent(line) == _indent(failed_line) + 2 for line in reason_lines)
+
+
+def test_evaluate__long_failure_reason__wrapped_lines_keep_the_indent(
+    fake_backend, capsys, monkeypatch
+):
+    reason = " ".join(f"word{index}" for index in range(40))
+
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [
+            score_result.ScoreResult(
+                name="coverage", value=0.0, scoring_failed=True, reason=reason
+            ),
+            score_result.ScoreResult(name="accuracy", value=0.5),
+        ],
+        columns=60,
+    )
+
+    failed_line, below = _lines_under(lines, "coverage: failed")
+    reason_lines = below[: [line.strip() for line in below].index("accuracy: 0.5000")]
+    assert len(reason_lines) > 1
+    assert all(_indent(line) == _indent(failed_line) + 2 for line in reason_lines)
+    assert " ".join(line.strip() for line in reason_lines) == reason
+
+
+@pytest.mark.parametrize("reason", [None, "", "  ", "\n"])
+def test_evaluate__failed_experiment_score_without_reason__only_failed_shown_in_summary(
+    fake_backend, capsys, monkeypatch, reason
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [
+            score_result.ScoreResult(
+                name="coverage", value=0.0, scoring_failed=True, reason=reason
+            ),
+            score_result.ScoreResult(name="accuracy", value=0.5),
+        ],
+    )
+
+    _, below = _lines_under(lines, "coverage: failed")
+    assert below[0].strip() == "accuracy: 0.5000"
+
+
+def test_evaluate__successful_experiment_score__reason_not_shown_in_summary(
+    fake_backend, capsys, monkeypatch
+):
+    lines = _evaluate_and_read_summary(
+        capsys,
+        monkeypatch,
+        [score_result.ScoreResult(name="accuracy", value=0.5, reason="all good")],
+    )
+
+    stripped = [line.strip() for line in lines]
+    assert "accuracy: 0.5000" in stripped
+    assert "all good" not in stripped
+
+
+@pytest.mark.parametrize("trial_count", [1, 3])
+def test_evaluate__flakiness_scorer__flags_the_flipping_item_or_fails_with_one_trial(
+    fake_backend, trial_count
+):
+    mock_dataset = create_mock_dataset(
+        items=[
+            dataset_item.DatasetItem(
+                id="stable-item", input={"message": "say hello"}, reference="hello"
+            ),
+            dataset_item.DatasetItem(
+                id="flaky-item", input={"message": "say bye"}, reference="bye"
+            ),
+        ]
+    )
+    flaky_answers = itertools.cycle(["bye", "not bye"])
+
+    def say_task(dataset_item: Dict[str, Any]):
+        if dataset_item["input"]["message"] == "say hello":
+            return {"output": "hello"}
+        return {"output": next(flaky_answers)}
+
+    mock_rest_client = mock.Mock()
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="the-experiment-name",
+        dataset_name="the-dataset-name",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+    mock_create_experiment = mock.Mock(return_value=real_experiment)
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    with patch_evaluation_dependencies(
+        mock_create_experiment, mock_get_experiment_url_by_id
+    ):
+        result = evaluation.evaluate(
+            dataset=mock_dataset,
+            task=say_task,
+            experiment_name="the-experiment-name",
+            scoring_metrics=[metrics.Equals()],
+            task_threads=1,
+            trial_count=trial_count,
+            experiment_scoring_functions=[
+                scorers.consistency.flakiness(metric_name="equals_metric")
+            ],
+        )
+
+    scores = {score.name: score for score in result.experiment_scores}
+    update_experiment = mock_rest_client.experiments.update_experiment
+
+    if trial_count == 1:
+        assert all(score.scoring_failed for score in scores.values())
+        update_experiment.assert_not_called()
+        return
+
+    rate = scores["equals_metric_flaky_item_rate"]
+    assert rate.value == 0.5
+    assert rate.metadata["items"] == 2
+    # The flaky item scores 1, 0, 1 across its trials; the stable one adds 0.
+    assert scores["equals_metric_trial_std"].value == pytest.approx(
+        (1 / math.sqrt(3)) / 2
+    )
+    logged = update_experiment.call_args.kwargs["experiment_scores"]
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_flaky_item_rate": 0.5,
+        "equals_metric_trial_std": pytest.approx((1 / math.sqrt(3)) / 2),
+    }
+
+
+def test_evaluate__versus_baseline_scorer__compares_with_the_earlier_run(
+    fake_backend,
+):
+    item_ids = [f"item-{number}" for number in range(6)]
+    mock_rest_client = mock.Mock()
+    mock_create_experiment = mock.Mock(
+        side_effect=lambda **_: experiment.Experiment(
+            id="experiment-id",
+            name="the-experiment-name",
+            dataset_name="the-dataset-name",
+            rest_client=mock_rest_client,
+            streamer=mock.Mock(),
+            experiments_client=mock.Mock(),
+        )
+    )
+    _, _, mock_get_experiment_url_by_id = create_mock_experiment()
+
+    def run(answer, experiment_scoring_functions=None):
+        with patch_evaluation_dependencies(
+            mock_create_experiment, mock_get_experiment_url_by_id
+        ):
+            return evaluation.evaluate(
+                dataset=create_mock_dataset(
+                    items=[
+                        dataset_item.DatasetItem(id=item_id, reference="yes")
+                        for item_id in item_ids
+                    ]
+                ),
+                task=lambda _: {"output": answer},
+                experiment_name="the-experiment-name",
+                scoring_metrics=[metrics.Equals()],
+                task_threads=1,
+                experiment_scoring_functions=experiment_scoring_functions,
+            )
+
+    baseline = run("no")
+    run(
+        "yes",
+        [
+            scorers.comparison.versus_baseline(
+                metric_name="equals_metric", baseline=baseline.test_results
+            )
+        ],
+    )
+
+    logged = mock_rest_client.experiments.update_experiment.call_args.kwargs[
+        "experiment_scores"
+    ]
+    # All 6 items went from 0 to 1. Only 2 of the 64 sign patterns go that far.
+    assert {score.name: score.value for score in logged} == {
+        "equals_metric_vs_baseline": 1.0,
+        "equals_metric_vs_baseline_p_value": 2 / 64,
+    }
+
+
 def test_evaluate_prompt__2_trials_lead_to_2_experiment_items_per_dataset_item(
     fake_backend,
 ):
@@ -2817,6 +3120,96 @@ def test_evaluate__with_experiment_scores_empty_results(fake_backend):
 
     # Verify experiment scores are empty when no test results
     assert len(result.experiment_scores) == 0
+
+
+@pytest.mark.parametrize("invalid_value", [float("nan"), float("inf"), None])
+def test_evaluate__experiment_score_value_not_finite__score_marked_failed_and_not_logged(
+    fake_backend, capsys, invalid_value
+):
+    # A per-item score that isn't a finite number is marked failed by the engine;
+    # an experiment-level score must be too. Otherwise a NaN was uploaded (and the
+    # backend rejects it) and a None crashed the console report, in both cases
+    # after every item had already been evaluated.
+    mock_dataset = mock.MagicMock(
+        spec=[
+            "__internal_api__stream_items_as_dataclasses__",
+            "id",
+            "name",
+            "dataset_items_count",
+            "get_version_info",
+            "get_execution_policy",
+            "project_name",
+            "get_evaluators",
+        ]
+    )
+    mock_dataset.name = "test-dataset"
+    mock_dataset.get_version_info.return_value = None
+    mock_dataset.project_name = None
+    mock_dataset.get_execution_policy.return_value = {
+        "runs_per_item": 1,
+        "pass_threshold": 1,
+    }
+    mock_dataset.get_evaluators.return_value = []
+    mock_dataset.dataset_items_count = None
+    mock_dataset.id = "dataset-id"
+    mock_dataset.__internal_api__stream_items_as_dataclasses__.return_value = iter(
+        [
+            dataset_item.DatasetItem(
+                id="dataset-item-id-1",
+                input={"message": "say hello"},
+                reference="hello",
+            ),
+        ]
+    )
+
+    def say_task(dataset_item: Dict[str, Any]):
+        return {"output": "hello"}
+
+    mock_rest_client = mock.Mock()
+    mock_update_experiment = mock.Mock()
+    mock_rest_client.experiments.update_experiment = mock_update_experiment
+
+    real_experiment = experiment.Experiment(
+        id="experiment-id",
+        name="test-experiment",
+        dataset_name="test-dataset",
+        rest_client=mock_rest_client,
+        streamer=mock.Mock(),
+        experiments_client=mock.Mock(),
+    )
+
+    mock_create_experiment = mock.Mock()
+    mock_create_experiment.return_value = real_experiment
+
+    mock_get_experiment_url_by_id = mock.Mock()
+    mock_get_experiment_url_by_id.return_value = "any_url"
+
+    def compute_invalid_score(test_results: List) -> score_result.ScoreResult:
+        return score_result.ScoreResult(name="invalid_score", value=invalid_value)
+
+    with mock.patch.object(
+        opik_client.Opik, "create_experiment", mock_create_experiment
+    ):
+        with mock.patch.object(
+            url_helpers, "get_experiment_url_by_id", mock_get_experiment_url_by_id
+        ):
+            result = evaluation.evaluate(
+                dataset=mock_dataset,
+                task=say_task,
+                experiment_name="test-experiment",
+                scoring_metrics=[metrics.Equals()],
+                task_threads=1,
+                experiment_scoring_functions=[compute_invalid_score],
+            )
+
+    [experiment_score] = result.experiment_scores
+    assert experiment_score.name == "invalid_score"
+    assert experiment_score.scoring_failed is True
+    assert experiment_score.value == 0.0
+    assert experiment_score.metadata["original_value"] == repr(invalid_value)
+    assert "invalid_score: failed" in capsys.readouterr().out
+
+    mock_update_experiment.assert_not_called()
 
 
 def test_evaluate_on_dict_items__happyflow(fake_backend):
@@ -3320,6 +3713,103 @@ def test_evaluate__uses_streaming_with_dataset_item_ids(fake_backend):
         batch_size=helpers_module.EVALUATION_STREAM_DATASET_BATCH_SIZE,
         filter_string=None,
     )
+
+
+@pytest.mark.parametrize(
+    "entrypoint, kwargs",
+    [
+        (evaluation.evaluate, {"task": lambda _: {}}),
+        (evaluation.evaluate_prompt, {"messages": [{"role": "user", "content": "hi"}]}),
+        (
+            evaluator_module.evaluate_optimization_trial,
+            {"optimization_id": "opt-123", "task": lambda _: {}},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "selection, returned_ids, expected",
+    [
+        ({"nb_samples": 1}, ["b", "a", "c"], ["b"]),
+        ({"nb_samples": 4}, ["a", "b", "c"], ["a", "b", "c"]),
+        ({"dataset_filter_string": 'tags contains "keep"'}, ["b"], ["b"]),
+        ({"dataset_filter_string": 'tags contains "missing"'}, [], []),
+        (
+            {"nb_samples": 1, "dataset_filter_string": 'tags contains "keep"'},
+            ["b", "a"],
+            ["b"],
+        ),
+    ],
+)
+def test_evaluate__constrained_explicit_ids__checkpoints_only_selected_items(
+    nonempty_dataset_version_with_mock_stream,
+    entrypoint,
+    kwargs,
+    selection,
+    returned_ids,
+    expected,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    # The backend applies the filter. The SDK applies the limit in stream order.
+    stream.return_value = iter(
+        b'{"id":"%s","source":"sdk","data":{}}\n' % item_id.encode()
+        for item_id in returned_ids
+    )
+    experiment, create, get_url = create_mock_experiment()
+    get_model, _ = create_mock_model()
+    with (
+        patch_evaluation_dependencies(create, get_url, get_model),
+        mock.patch.object(
+            engine.EvaluationEngine, "run_and_score", return_value=[]
+        ) as run,
+        mock.patch.object(resume_checkpoint, "write_checkpoint") as write,
+    ):
+        entrypoint(
+            dataset=version,
+            dataset_item_ids=["a", "b", "c"],
+            verbose=0,
+            **kwargs,
+            **selection,
+        )
+
+    write.assert_called_once_with(experiment.id, expected)
+    forwarded = run.call_args.kwargs
+    assert [item.id for item in forwarded["dataset_items"]] == expected
+    assert forwarded["total_items"] == len(expected)
+
+
+def test_evaluate__explicit_ids_only__keeps_stream_lazy(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version, task=lambda _: {}, dataset_item_ids=["fixture-item"]
+        )
+
+    stream.assert_not_called()
+    assert next(evaluate_task.call_args.kwargs["items_iter"]).id == "fixture-item"
+
+
+def test_evaluate__empty_dataset_item_ids__selects_no_items(
+    nonempty_dataset_version_with_mock_stream,
+):
+    version, stream = nonempty_dataset_version_with_mock_stream
+    with (
+        mock.patch.object(opik_client.Opik, "create_experiment"),
+        mock.patch.object(evaluator_module, "_evaluate_task") as evaluate_task,
+    ):
+        evaluation.evaluate(
+            dataset=version,
+            task=lambda _: {"output": "unused"},
+            dataset_item_ids=[],
+        )
+
+    assert list(evaluate_task.call_args.kwargs["items_iter"]) == []
+    assert evaluate_task.call_args.kwargs["total_items"] == 0
+    stream.assert_not_called()
 
 
 def test_evaluate__falls_back_to_non_streaming_with_dataset_sampler(fake_backend):

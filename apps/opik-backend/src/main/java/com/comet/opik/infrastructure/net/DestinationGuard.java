@@ -24,7 +24,9 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
  * can reach: loopback, link-local (including the cloud metadata endpoint at 169.254.169.254),
  * RFC 1918 private ranges, carrier-grade NAT (100.64.0.0/10), the other IANA special-purpose IPv4
  * ranges (0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4), IPv6 unique-local, the IPv6 forms that embed an IPv4
- * address (NAT64, IPv4-compatible, 6to4, Teredo), multicast, and unresolvable hosts. IPv4-mapped IPv6 literals resolve to their IPv4 form and are checked as such. In
+ * address (NAT64, IPv4-compatible, 6to4, Teredo), multicast, and unresolvable hosts. IPv4-mapped IPv6 literals resolve to their IPv4 form and are checked as such.
+ * A private address inside its {@link AllowedCidrs} passes, for deployments that reach some destinations over a private
+ * network, such as LLM providers behind a private link. In
  * {@code RELAXED} mode (opt-in, for deployments whose gateways are internal) it is a no-op — internal gateways legitimately live on
  * private ranges there.
  *
@@ -108,6 +110,8 @@ public class DestinationGuard {
     private final @NonNull Mode mode;
     @Builder.Default
     private final @NonNull Scheme scheme = Scheme.HTTPS_ONLY;
+    @Builder.Default
+    private final @NonNull AllowedCidrs allowedCidrs = AllowedCidrs.NONE;
 
     /** How a host is resolved: the system resolver, unless a test needs answers that change between lookups. */
     @Builder.Default
@@ -144,7 +148,7 @@ public class DestinationGuard {
             throw new DestinationGuardException(
                     "destination host could not be resolved, host '%s'".formatted(host), exception);
         }
-        if (mode == Mode.STRICT && Arrays.stream(addresses).anyMatch(DestinationGuard::isNonPublic)) {
+        if (mode == Mode.STRICT && Arrays.stream(addresses).anyMatch(this::isRefused)) {
             // deliberately not echoing the resolved address: the hostname is the user's own
             // input, the address it maps to inside our network is not theirs to learn
             throw new DestinationGuardException(
@@ -195,6 +199,10 @@ public class DestinationGuard {
 
     private String allowedSchemes() {
         return scheme == Scheme.HTTPS_ONLY ? "https" : "http and https";
+    }
+
+    private boolean isRefused(InetAddress address) {
+        return isNonPublic(address) && !allowedCidrs.contains(address);
     }
 
     private static boolean isNonPublic(InetAddress address) {

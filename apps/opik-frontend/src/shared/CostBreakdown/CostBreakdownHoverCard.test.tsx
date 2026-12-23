@@ -1,14 +1,8 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TooltipProvider } from "@/ui/tooltip";
 import CostBreakdownHoverCard from "./CostBreakdownHoverCard";
-
-const { isEnabled } = vi.hoisted(() => ({ isEnabled: vi.fn() }));
-
-vi.mock("@/contexts/feature-toggles-provider", () => ({
-  useIsFeatureEnabled: () => isEnabled(),
-}));
 
 vi.mock("./CostBreakdownContent", () => ({
   default: () => <div>breakdown card</div>,
@@ -36,12 +30,7 @@ const hoverChip = () =>
   fireEvent.pointerEnter(screen.getByText("<$0.01"), { pointerType: "mouse" });
 
 describe("CostBreakdownHoverCard", () => {
-  beforeEach(() => {
-    isEnabled.mockReset();
-  });
-
-  it("opens the breakdown on hover when model prices are on", async () => {
-    isEnabled.mockReturnValue(true);
+  it("opens the breakdown on hover", async () => {
     renderChip();
 
     hoverChip();
@@ -51,19 +40,7 @@ describe("CostBreakdownHoverCard", () => {
     );
   });
 
-  it("keeps today's tooltip and never opens a card when model prices are off", async () => {
-    isEnabled.mockReturnValue(false);
-    renderChip();
-
-    hoverChip();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-
-    expect(screen.queryByText("breakdown card")).toBeNull();
-    expect(screen.getByText("<$0.01")).toBeTruthy();
-  });
-
   it("has nothing to break down for a cost of 0", async () => {
-    isEnabled.mockReturnValue(true);
     renderChip(0);
 
     hoverChip();

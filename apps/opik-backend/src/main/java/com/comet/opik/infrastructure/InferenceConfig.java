@@ -35,6 +35,22 @@ public class InferenceConfig {
     @JsonProperty
     private String credential;
 
+    /**
+     * A file holding the bearer token, such as a Kubernetes projected ServiceAccount token. When set, every call sends
+     * its content instead of {@code credential}, which is the fallback while the file is missing or empty.
+     */
+    @JsonProperty
+    private String tokenFile;
+
+    /**
+     * How long a token read from {@code tokenFile} is used before the file is read again. Kubernetes rewrites the file
+     * at 80% of the token's lifetime, so at the least 2 minutes before a 10-minute token expires.
+     */
+    @NotNull @JsonProperty
+    @MinDuration(value = 0, unit = TimeUnit.SECONDS)
+    @MaxDuration(value = 1, unit = TimeUnit.MINUTES)
+    private Duration tokenFileRefreshInterval;
+
     @NotNull @JsonProperty
     @MinDuration(value = 100, unit = TimeUnit.MILLISECONDS)
     private Duration connectTimeout;
@@ -72,10 +88,10 @@ public class InferenceConfig {
     @Valid @NotNull @JsonProperty
     private RealtimeConfig realtime;
 
-    /** Whether a feature can call opik-inference: the URL and the credential are both set. */
+    /** Whether a feature can call opik-inference: the URL is set, and the credential or the token file. */
     @JsonIgnore
     public boolean isConfigured() {
-        return StringUtils.isNotBlank(url) && StringUtils.isNotBlank(credential);
+        return StringUtils.isNotBlank(url) && (StringUtils.isNotBlank(credential) || StringUtils.isNotBlank(tokenFile));
     }
 
     /**

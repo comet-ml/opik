@@ -1,5 +1,5 @@
 import React, { useCallback, useId } from "react";
-import { ArrowUpRight, TriangleAlert } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 
 import { Button } from "@/ui/button";
 import { Description } from "@/ui/description";
@@ -19,7 +19,10 @@ import {
   FormMessage,
 } from "@/ui/form";
 import { cn } from "@/lib/utils";
+import { FORM_ERROR_FIELD_CLASS } from "@/constants/forms";
+import WarningCallout from "@/shared/WarningCallout/WarningCallout";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import useGuardrailsFineTuningEnabled from "@/api/guardrail-policies/useGuardrailsFineTuningEnabled";
 import { formatDate } from "@/lib/date";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import ResizableSidePanel from "@/shared/ResizableSidePanel/ResizableSidePanel";
@@ -72,6 +75,9 @@ type GuardrailPolicyPanelProps = {
 const GuardrailPolicyPanel: React.FunctionComponent<
   GuardrailPolicyPanelProps
 > = ({ mode, policy, takenNames, open, setOpen }) => {
+  const { isEnabled: isFineTuningEnabled, isLoaded: isFineTuningKnown } =
+    useGuardrailsFineTuningEnabled();
+  const fineTuningEnabled = isFineTuningKnown ? isFineTuningEnabled : undefined;
   const {
     form,
     rulesError,
@@ -80,7 +86,14 @@ const GuardrailPolicyPanel: React.FunctionComponent<
     isDirty,
     isSubmitting,
     submitHandler,
-  } = useGuardrailPolicyForm({ mode, policy, takenNames, open, setOpen });
+  } = useGuardrailPolicyForm({
+    mode,
+    policy,
+    takenNames,
+    open,
+    setOpen,
+    fineTuningEnabled,
+  });
 
   const {
     permissions: { canUpdateGuardrailPolicies },
@@ -149,22 +162,18 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                           placeholder="Name your policy..."
                           maxLength={POLICY_NAME_MAX_LENGTH}
                           className={cn(
-                            fieldState.error &&
-                              "!border-destructive focus-visible:!border-destructive",
+                            fieldState.error && FORM_ERROR_FIELD_CLASS,
                           )}
                           {...field}
                         />
                       </FormControl>
                       <FormMessage />
                       {isRenamed && (
-                        <div className="comet-body-xs flex items-start gap-2 rounded-md bg-warning-box-bg p-2 text-warning-box-text">
-                          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning-box-icon-text" />
-                          <span>
-                            Applications reference a policy by name. Renaming
-                            this one breaks any application still using &quot;
-                            {policy?.name}&quot;.
-                          </span>
-                        </div>
+                        <WarningCallout>
+                          Applications reference a policy by name. Renaming this
+                          one breaks any application still using &quot;
+                          {policy?.name}&quot;.
+                        </WarningCallout>
                       )}
                     </FormItem>
                   )}
@@ -312,6 +321,23 @@ const GuardrailPolicyPanel: React.FunctionComponent<
                     enabled={field.value}
                     toggleEnabled={() => field.onChange(!field.value)}
                   />
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name={`rules.${GuardrailTypes.CUSTOM_CLASSIFIER}.enabled`}
+                render={({ field }) => (
+                  <RuleConfig
+                    type={GuardrailTypes.CUSTOM_CLASSIFIER}
+                    enabled={field.value}
+                    toggleEnabled={() => field.onChange(!field.value)}
+                  >
+                    <RuleConfig.CustomClassifier
+                      control={form.control}
+                      fineTuningEnabled={fineTuningEnabled}
+                    />
+                  </RuleConfig>
                 )}
               />
             </fieldset>

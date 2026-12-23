@@ -9,6 +9,8 @@ from opik.types import SpanType, LLMProvider
 import opik.dict_utils as dict_utils
 import opik.llm_usage as llm_usage
 
+from .. import web_search_usage
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -180,11 +182,18 @@ def _parse_response_span_content(span_data: tracing.ResponseSpanData) -> ParsedS
     if response is None:
         return ParsedSpanData(name="Response", type="llm")
 
+    response_dict = response.model_dump()
     _, metadata = dict_utils.split_dict_by_keys(
-        input_dict=response.model_dump(),
+        input_dict=response_dict,
         keys=["input", "output"],
     )
-    usage = response.usage.model_dump() if response.usage is not None else None
+    usage = (
+        web_search_usage.with_web_search_requests(
+            response.usage.model_dump(), response_dict
+        )
+        if response.usage is not None
+        else None
+    )
 
     return ParsedSpanData(
         name="Response",

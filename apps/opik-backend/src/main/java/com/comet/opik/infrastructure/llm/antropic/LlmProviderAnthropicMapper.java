@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure.llm.antropic;
 import com.comet.opik.domain.llm.MessageContentNormalizer;
 import com.comet.opik.domain.llm.langchain4j.OpikContent;
 import com.comet.opik.domain.llm.langchain4j.OpikUserMessage;
+import com.comet.opik.infrastructure.llm.ChatCompletionUsage;
 import com.comet.opik.infrastructure.llm.LlmModelRegistryService;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageRequest;
@@ -111,15 +112,7 @@ interface LlmProviderAnthropicMapper {
 
     @Named("mapToUsage")
     default Usage mapToUsage(AnthropicUsage usage) {
-        if (usage == null) {
-            return null;
-        }
-
-        return Usage.builder()
-                .promptTokens(usage.inputTokens)
-                .completionTokens(usage.outputTokens)
-                .totalTokens(usage.inputTokens + usage.outputTokens)
-                .build();
+        return ChatCompletionUsage.ofAnthropic(usage);
     }
 
     @Named("mapToMessages")

@@ -4,6 +4,7 @@ import com.comet.opik.api.Comment;
 import com.comet.opik.api.FeedbackScore;
 import com.comet.opik.api.Span;
 import com.comet.opik.api.Trace;
+import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,13 +41,20 @@ class TraceEnrichmentServiceTest {
     @Mock
     private SpanService spanService;
 
+    @Mock
+    private AttachmentReinjectorService attachmentReinjectorService;
+
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 
     @BeforeEach
     void setUp() {
         traceEnrichmentService = new TraceEnrichmentService(
                 traceService,
-                spanService);
+                spanService,
+                attachmentReinjectorService);
+        // Traces come back as read: these tests don't concern attachments
+        lenient().when(attachmentReinjectorService.reinjectTraces(any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     @Nested

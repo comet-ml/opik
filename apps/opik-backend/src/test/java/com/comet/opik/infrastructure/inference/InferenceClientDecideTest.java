@@ -31,6 +31,7 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -181,8 +182,9 @@ class InferenceClientDecideTest {
         assertThat(InferenceContract.validateEndpoint(InferenceContract.DECIDE, "request", body)).isEmpty();
         var custom = body.path("questions").path("0.custom");
         assertThat(custom.path("type").asText()).isEqualTo("noul");
+        // The run id is all that names a trained model: the adapter, and where it is, are opik-inference's.
         assertThat(custom.path("fine_tuned_model").path("run_id").asText()).isEqualTo(runId.toString());
-        assertThat(custom.path("fine_tuned_model").size()).isOne();
+        assertThat(custom.path("fine_tuned_model").size()).isEqualTo(1);
         // A question without a model is sent exactly as before: no field, so cache keys don't change.
         assertThat(body.path("questions").path("1.injection").has("fine_tuned_model")).isFalse();
     }
@@ -456,6 +458,6 @@ class InferenceClientDecideTest {
     }
 
     private static InferenceClient newClient(Client httpClient, OpikConfiguration config) {
-        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels());
+        return new InferenceClient(httpClient, config.getInference(), config.getAiLabels(), Clock.systemUTC());
     }
 }

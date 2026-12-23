@@ -31,8 +31,6 @@ const ConfigurationPage = () => {
     }
   }, [tab, setTab]);
 
-  // Fall back at render time instead of rewriting the URL: toggles read false until they load, so a redirect would
-  // drop a valid ?tab=cost-center link on every page load.
   const visibleTab =
     tab === CONFIGURATION_TABS.COST_CENTER && !isCostCenterEnabled
       ? DEFAULT_TAB

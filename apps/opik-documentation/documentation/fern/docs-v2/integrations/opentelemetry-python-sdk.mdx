@@ -28,6 +28,7 @@ Here's a complete example that demonstrates how to instrument a chatbot applicat
 ```python wordWrap
 # Dependencies: opentelemetry-exporter-otlp
 
+import json
 import os
 import time
 from opentelemetry import trace
@@ -98,7 +99,10 @@ def main():
             llm_span.set_attribute("gen_ai.system", "gpt")
             llm_span.set_attribute("gen_ai.request.model", "gpt-4")
             llm_span.set_attribute("gen_ai.response.model", "gpt-4")
-            llm_span.set_attribute("gen_ai.request.input", llm_prompt)  # Add the prompt
+            llm_span.set_attribute(  # Add the prompt
+                "gen_ai.input.messages",
+                json.dumps([{"role": "user", "parts": [{"type": "text", "content": llm_prompt}]}]),
+            )
             llm_span.set_attribute("gen_ai.usage.input_tokens", 10)  # Example token count
             llm_span.set_attribute("gen_ai.usage.output_tokens", 25)  # Example token count
             llm_span.set_attribute("gen_ai.usage.total_tokens", 35)   # Example token count
@@ -112,7 +116,10 @@ def main():
             chatbot_response = "It's sunny with a high of 75°F in your area today!"
 
             # Set response in the LLM span
-            llm_span.set_attribute("gen_ai.response.output", chatbot_response)
+            llm_span.set_attribute(
+                "gen_ai.output.messages",
+                json.dumps([{"role": "assistant", "parts": [{"type": "text", "content": chatbot_response}]}]),
+            )
 
             print("LLM generation completed")
 

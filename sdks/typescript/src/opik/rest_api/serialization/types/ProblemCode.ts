@@ -30,10 +30,28 @@ export const ProblemCode: core.serialization.Schema<serializers.ProblemCode.Raw,
         "alias_target_unpriced",
         "name_normalized",
         "provider_unpriced",
+        "alias_target_needs_provider",
         "shadows_builtin",
         "no_base",
         "priced_per_unit",
         "price_out_of_range",
+        "far_from_saved",
+        "not_a_list",
+        "custom_rates_disabled",
+        "too_many_rates",
+        "too_many_fields",
+        "duplicate_field",
+        "invalid_field_key",
+        "reserved_key",
+        "missing_label",
+        "unknown_category",
+        "unknown_unit",
+        "invalid_rate_per",
+        "unknown_rate_field",
+        "rate_not_positive",
+        "rate_field_in_use",
+        "rated_field_changed",
+        "rate_never_bills",
     ]);
 
 export declare namespace ProblemCode {
@@ -62,8 +80,26 @@ export declare namespace ProblemCode {
         | "alias_target_unpriced"
         | "name_normalized"
         | "provider_unpriced"
+        | "alias_target_needs_provider"
         | "shadows_builtin"
         | "no_base"
         | "priced_per_unit"
-        | "price_out_of_range";
+        | "price_out_of_range"
+        | "far_from_saved"
+        | "not_a_list"
+        | "custom_rates_disabled"
+        | "too_many_rates"
+        | "too_many_fields"
+        | "duplicate_field"
+        | "invalid_field_key"
+        | "reserved_key"
+        | "missing_label"
+        | "unknown_category"
+        | "unknown_unit"
+        | "invalid_rate_per"
+        | "unknown_rate_field"
+        | "rate_not_positive"
+        | "rate_field_in_use"
+        | "rated_field_changed"
+        | "rate_never_bills";
 }

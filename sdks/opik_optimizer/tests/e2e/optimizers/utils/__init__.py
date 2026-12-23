@@ -23,6 +23,8 @@ from .assertions import (
     assert_multi_prompt_changed,
 )
 from .config import (
+    E2E_MODEL,
+    E2E_MODEL_PARAMETERS,
     create_optimizer_config,
     get_parameter_space,
     levenshtein_metric,
@@ -53,6 +55,8 @@ __all__ = [
     "assert_multimodal_structure_preserved",
     "assert_multi_prompt_changed",
     # Config helpers
+    "E2E_MODEL",
+    "E2E_MODEL_PARAMETERS",
     "create_optimizer_config",
     "get_parameter_space",
     "levenshtein_metric",

@@ -1,0 +1,93 @@
+---
+title: MCP server
+headline: MCP server | Opik Documentation
+og:title: MCP server — Opik
+og:description: Serve Opik's MCP server from your open-source Opik deployment so coding agents connect with a URL and no local install.
+og:site_name: Opik Documentation
+subtitle: Let coding agents connect to your deployment with a URL
+---
+
+[Opik's MCP server](/mcp-server) lets a coding agent such as Claude Code, Cursor or
+VS Code read your traces, score them and manage prompts. Open-source Opik can serve
+it next to the UI, at `<your Opik URL>/api/v1/mcp`. Agents connect to that URL and
+need nothing installed on their machine.
+
+Like the rest of open-source Opik, the server has no sign-in. Anyone who can open
+your Opik UI can also connect an agent to it.
+
+## Docker Compose
+
+`./opik.sh` starts the MCP server with the full suite. The banner prints its URL,
+for example `http://localhost:5173/api/v1/mcp`.
+
+To run Opik without it, start with `--no-mcp`:
+
+```bash
+./opik.sh --no-mcp
+```
+
+This also stops a server that is already running. The URL then answers `404`.
+
+## Kubernetes
+
+The Helm chart leaves the server off. Turn it on with `opik-mcp.enabled`:
+
+```bash
+helm upgrade --install opik -n opik opik/opik -f <your-values>.yaml --set opik-mcp.enabled=true
+```
+
+<Warning>
+  Don't upgrade an existing release with `--reuse-values`: the old values don't mention the MCP
+  server, so Helm starts it without the chart's settings. Pass your values file, or use
+  `--reset-then-reuse-values`.
+</Warning>
+
+The frontend then routes `<rootPath>/api/v1/mcp` to it. If you set `nameOverride`,
+point `opik-mcp.env.OPIK_URL` at your backend service.
+
+## Connect an agent
+
+Add the URL as a remote MCP server. For Claude Code:
+
+```bash
+claude mcp add --transport http opik-mcp http://localhost:5173/api/v1/mcp
+```
+
+Other clients take the same URL. See
+[Advanced setup](/mcp-server/advanced-setup#open-source-opik).
+
+## Links in answers
+
+The server links each trace, span and project to your Opik UI. It builds the links
+from the address the agent connected to. If agents reach Opik through an address
+other than the one people open in the browser, set `OPIK_MCP_PUBLIC_UI_URL` on the
+server to the browser address, such as `https://opik.example.com`.
+With Docker Compose, export it before you start Opik. In the Helm chart, set
+`opik-mcp.env.OPIK_MCP_PUBLIC_UI_URL`.
+
+## Allowed hosts
+
+The server answers only requests addressed to a host it knows. This stops a web page
+from reaching it through DNS rebinding, a trick that points the page's own domain at
+your machine. It does not stop anyone who can open your Opik UI: they can connect an
+agent, as described above.
+
+With `./opik.sh`, the server accepts `localhost`, `127.0.0.1` and `[::1]` on any port.
+If you open Opik by another address, such as a LAN IP or a domain, export both
+variables before you start Opik, keeping the defaults you still use:
+
+```bash
+export OPIK_MCP_ALLOWED_HOSTS="localhost:*,opik.example.com,opik.example.com:*"
+export OPIK_MCP_ALLOWED_ORIGINS="http://localhost:*,https://opik.example.com"
+```
+
+The Helm chart sets no host, so the server checks none. To turn the check on, set
+`opik-mcp.env.OPIK_MCP_ALLOWED_HOSTS` to the host people open Opik at, and
+`opik-mcp.env.OPIK_MCP_ALLOWED_ORIGINS` to its URL.
+
+## Usage statistics
+
+The server sends anonymous usage statistics, as the backend does. With
+`./opik.sh`, `OPIK_USAGE_REPORT_ENABLED=false` turns off both. The Helm chart has
+separate settings for the server, and refuses to install when they disagree with
+the backend's. See [Anonymous usage statistics](/self-host/configure/anonymous_usage_statistics#mcp-server).

@@ -109,8 +109,8 @@ public class TopicsConfig {
         @DecimalMin("0.0") @DecimalMax("1.0") private double otherGate;
 
         /**
-         * Two topics whose centres have at least this cosine are one theme: a first build and every night merge them.
-         * Above 1 turns merging off.
+         * A discovery run and every nightly update merge two topics whose centres have at least this cosine. Above 1
+         * (at most 2) turns merging off, as config.yml does by default.
          */
         @JsonProperty
         @DecimalMin("0.0") @DecimalMax("2.0") private double mergeCosine;
@@ -406,12 +406,6 @@ public class TopicsConfig {
         /** Rows per block of the run's reads: the count's per-trace arrays and the reads' vectors grow with it. */
         @JsonProperty
         @Min(1024) @Max(1_048_576) private int maxBlockSize;
-
-        /** The topic counts read the window in slices of this much creation time, one query each. */
-        @NotNull @JsonProperty
-        @MinDuration(value = 1, unit = TimeUnit.HOURS)
-        @MaxDuration(value = 7, unit = TimeUnit.DAYS)
-        private Duration countSlice;
     }
 
     /** The ClickHouse guards a topics read binds: the run's and the read API's are two sets of them. */

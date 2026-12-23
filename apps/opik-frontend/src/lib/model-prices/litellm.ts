@@ -1,7 +1,28 @@
-import type { BuiltInPrice, ModelPriceRow, PriceField } from "./types";
+import type {
+  BuiltInPrice,
+  ModelPriceFieldDef,
+  ModelPriceRow,
+  PriceField,
+} from "./types";
 import { CACHE_FIELDS, PRICE_FIELDS } from "./types";
-import { canonicalPrice, isDecimal } from "./rows";
+import {
+  canonicalPrice,
+  isDecimal,
+  priceKeyOf,
+  shiftDecimalLeft,
+} from "./rows";
 import { MAX_DECIMALS } from "./validation";
+import {
+  CUSTOM_RATES_KEY,
+  CUSTOM_RATE_UNITS_KEY,
+  RatedUpload,
+  UploadedRate,
+  describeUnitWithoutRate,
+  readUploadedRates,
+  readUploadedUnits,
+  resolveUploadedRates,
+} from "./uploadRates";
+import { findField } from "./fields";
 
 export const LITELLM_KEYS: Record<PriceField, string> = {
   input_price: "input_cost_per_token",
@@ -10,24 +31,102 @@ export const LITELLM_KEYS: Record<PriceField, string> = {
   cache_write_price: "cache_creation_input_token_cost",
 };
 
+// LiteLLM's own keys for what Opik prices with a built-in field. Their values are per one unit, like its token prices.
+export const LITELLM_RATE_KEYS: Record<string, string> = {
+  input_cost_per_character: "input_characters",
+  output_cost_per_second: "video_duration_seconds",
+  output_cost_per_video_per_second: "video_duration_seconds",
+  input_cost_per_audio_token: "audio_input_tokens",
+  output_cost_per_audio_token: "audio_output_tokens",
+  output_cost_per_reasoning_token: "reasoning_tokens",
+};
+
+const IMPORTED_COST_KEYS = new Set([
+  ...Object.values(LITELLM_KEYS),
+  ...Object.keys(LITELLM_RATE_KEYS),
+]);
+
+const isRateKey = (key: string) =>
+  Object.prototype.hasOwnProperty.call(LITELLM_RATE_KEYS, key);
+
+// LiteLLM also prices transcription by the second and some chat models by the character, so these keys are read only
+// on the kind of model whose field they set. A file without a mode is taken at its word.
+const RATE_KEY_MODES: Record<string, string> = {
+  input_cost_per_character: "audio_speech",
+  output_cost_per_second: "video_generation",
+};
+
+const readsRateKey = (key: string, mode: unknown) =>
+  isRateKey(key) &&
+  (mode === undefined ||
+    mode === null ||
+    !Object.prototype.hasOwnProperty.call(RATE_KEY_MODES, key) ||
+    RATE_KEY_MODES[key] === mode);
+
+// LiteLLM names every price it has with "cost" in the key, so a key like that the reader doesn't take is a price lost.
+const isUnimportedCostKey = (key: string) =>
+  key.includes("cost") && !IMPORTED_COST_KEYS.has(key);
+
+const joinAnd = (words: string[]) =>
+  words.length > 1
+    ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+    : words.join("");
+
+const describeUnimported = (model: string, key: string) =>
+  `${model}: ${key} isn't imported; Opik can't price it from a LiteLLM file.`;
+
+const describeOnlyUnimported = (model: string, keys: string[]) =>
+  `${model}: Opik can't price ${joinAnd(keys)} from a LiteLLM file, and the model has no other price.`;
+
 // Float math turns 3e-6 * 1e6 into 2.9999999999999996, so round to 12 significant digits first.
 export const perTokenToPerMillion = (perToken: number, decimals = 12): string =>
   canonicalPrice(Number((perToken * 1e6).toPrecision(12)).toFixed(decimals));
-
-const shiftLeft = (digits: string, places: number) => {
-  const [integer, fraction = ""] = digits.split(".");
-  const padded = integer.padStart(places + 1, "0");
-  const head = padded.slice(0, padded.length - places);
-  const tail = padded.slice(padded.length - places) + fraction;
-  return canonicalPrice(`${head}.${tail}`);
-};
 
 export const perMillionToPerToken = (perMillion?: string | null): string => {
   const canonical = canonicalPrice(perMillion);
   if (!canonical || !isDecimal(canonical) || canonical.startsWith("-")) {
     return "";
   }
-  return shiftLeft(canonical, 6);
+  return shiftDecimalLeft(canonical, 6);
+};
+
+// No model bills less than a tenth of a cent per 1M tokens, while a per-token
+// price ($0.000002) always falls below it, so such a value was almost surely
+// typed in the wrong unit. Zero stays a valid free price.
+const LOWEST_PER_MILLION_PRICE = 0.001;
+
+export const looksPerToken = (value?: string | null): boolean => {
+  const canonical = canonicalPrice(value);
+  if (!canonical || !isDecimal(canonical)) {
+    return false;
+  }
+  const price = Number(canonical);
+  return price > 0 && price < LOWEST_PER_MILLION_PRICE;
+};
+
+// The backend's price_out_of_range warning fires past ten times above or below
+// the built-in price.
+const NEAR_PRICE_FACTOR = 10;
+
+const positiveNumberOf = (value?: string | null) => {
+  const canonical = canonicalPrice(value);
+  return isDecimal(canonical) && Number(canonical) > 0
+    ? Number(canonical)
+    : undefined;
+};
+
+export const isNearPrice = (
+  price?: string | null,
+  reference?: string | null,
+): boolean => {
+  const value = positiveNumberOf(price);
+  const base = positiveNumberOf(reference);
+  return (
+    value !== undefined &&
+    base !== undefined &&
+    value <= base * NEAR_PRICE_FACTOR &&
+    value * NEAR_PRICE_FACTOR >= base
+  );
 };
 
 type JsonObject = Record<string, unknown>;
@@ -130,12 +229,52 @@ export interface LiteLlmUpload {
   rows: ModelPriceRow[];
   errors: string[];
   notes?: string[];
+  // Shown with the preview's warnings, to check before saving.
+  warnings?: string[];
+  // Fields the file's custom rates need that the organization doesn't have yet, saved with the rows.
+  newFields?: ModelPriceFieldDef[];
 }
 
 const describeZeroCachePrices = (count: number) =>
   `Left out ${count} cache ${
     count === 1 ? "price" : "prices"
   } of 0. Opik reads a cache price of 0 as no cache price, so those cached tokens use the built-in cache price, or the input price when there is none.`;
+
+const describeZeroRates = (count: number, keys: Set<string>) =>
+  `Left out ${count} ${count === 1 ? "rate" : "rates"} of 0 (${[...keys].join(
+    ", ",
+  )}). Opik saves no rate of 0, so that usage bills as if the file had no rate for it.`;
+
+// Two keys of one model that set the same rate would leave the backend to pick one, so both are named instead.
+const rateClashesOf = (
+  model: string,
+  own: UploadedRate[],
+  custom: UploadedRate[],
+  fields: ModelPriceFieldDef[],
+): string[] => {
+  const sources = new Map<string, string[]>();
+  const add = (fieldKey: string, source: string) => {
+    const key = (
+      findField(fields, fieldKey)?.field_key ?? fieldKey
+    ).toLowerCase();
+    sources.set(key, [...(sources.get(key) ?? []), source]);
+  };
+  own.forEach((rate) => add(LITELLM_RATE_KEYS[rate.field_key], rate.field_key));
+  custom.forEach((rate) =>
+    add(rate.field_key, `${CUSTOM_RATES_KEY}.${rate.field_key.trim()}`),
+  );
+  return Array.from(sources.entries())
+    .filter(
+      ([, named]) =>
+        named.length > 1 && named.some((source) => isRateKey(source)),
+    )
+    .map(
+      ([key, named]) =>
+        `${model}: ${joinAnd(named)} both set ${
+          findField(fields, key)?.field_key ?? key
+        }. Keep one.`,
+    );
+};
 
 // JSON.parse keeps only the last of two models with the same name, so the
 // entries are read from the text: a model listed twice is then refused like a
@@ -175,7 +314,12 @@ const entriesOf = (json: string): [string, unknown][] => {
   return entries;
 };
 
-export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
+// savedRows are the organization's rows, whose rates a model that sets only LiteLLM's own rate keys keeps.
+export const parseLiteLlmUpload = (
+  text: string,
+  fields: ModelPriceFieldDef[] = [],
+  savedRows: ModelPriceRow[] = [],
+): LiteLlmUpload => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -193,9 +337,16 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
       ],
     };
   }
+  const savedRatesOf = (row: ModelPriceRow) =>
+    savedRows.find((saved) => priceKeyOf(saved) === priceKeyOf(row))
+      ?.custom_rates ?? [];
   const rows: ModelPriceRow[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
+  const rated: RatedUpload[] = [];
   let zeroCachePrices = 0;
+  let zeroRates = 0;
+  const zeroRateKeys = new Set<string>();
   entriesOf(text).forEach(([model, entry]) => {
     if (!isObject(entry)) {
       errors.push(`${model}: expected an object of prices.`);
@@ -236,15 +387,109 @@ export const parseLiteLlmUpload = (text: string): LiteLlmUpload => {
     if (typeof entry.note === "string" && entry.note.trim()) {
       row.note = entry.note.trim();
     }
+    const presentKeys = Object.keys(entry).filter(
+      (key) => entry[key] !== undefined && entry[key] !== null,
+    );
+    const readKeys = presentKeys.filter((key) => readsRateKey(key, entry.mode));
+    const unimported = presentKeys.filter(
+      (key) =>
+        isUnimportedCostKey(key) || (isRateKey(key) && !readKeys.includes(key)),
+    );
+    // LiteLLM's data sets many of them to 0, which the backend refuses as a new rate, so they're left out like a cache
+    // price of 0. A 0 says the model doesn't charge for it, so it still clears a rate saved for it.
+    const zeroKeys = readKeys.filter((key) => entry[key] === 0);
+    const zeroFieldKeys = new Set(
+      zeroKeys.map((key) => LITELLM_RATE_KEYS[key].toLowerCase()),
+    );
+    zeroRates += zeroKeys.length;
+    zeroKeys.forEach((key) => zeroRateKeys.add(key));
+    // Read with the custom rates, under LiteLLM's key so a problem names what the file says.
+    const ownRates = Object.fromEntries(
+      readKeys
+        .filter((key) => !zeroKeys.includes(key))
+        .map((key) => [key, entry[key]]),
+    );
+    const hasOwnRates = Object.keys(ownRates).length > 0;
+    const clearsSavedRate = savedRatesOf(row).some((rate) =>
+      zeroFieldKeys.has(rate.field_key.toLowerCase()),
+    );
+    // A model left without custom_rates, or LiteLLM's keys for them, keeps its saved rates.
+    const fileUnits = entry[CUSTOM_RATE_UNITS_KEY];
+    const hasFileRates =
+      entry[CUSTOM_RATES_KEY] !== undefined || hasOwnRates || clearsSavedRate;
+    if (hasFileRates || fileUnits !== undefined) {
+      const own = readUploadedRates(ownRates, true);
+      const read = readUploadedRates(entry[CUSTOM_RATES_KEY], true);
+      const units = readUploadedUnits(fileUnits);
+      const readErrors = [...own.errors, ...read.errors, ...units.errors];
+      if (readErrors.length) {
+        readErrors.forEach((error) => errors.push(`${model}: ${error}.`));
+        return;
+      } else if (!hasFileRates) {
+        units.units.forEach((unit) =>
+          errors.push(describeUnitWithoutRate(model, unit.field_key)),
+        );
+        if (units.units.length) return;
+      } else {
+        const clashes = rateClashesOf(model, own.rates, read.rates, fields);
+        if (clashes.length) {
+          errors.push(...clashes);
+          return;
+        }
+        const ownMapped = own.rates.map((rate) => ({
+          ...rate,
+          field_key: LITELLM_RATE_KEYS[rate.field_key],
+        }));
+        const setKeys = new Set([
+          ...ownMapped.map((rate) => rate.field_key.toLowerCase()),
+          ...zeroFieldKeys,
+        ]);
+        const kept =
+          entry[CUSTOM_RATES_KEY] === undefined
+            ? savedRatesOf(row).filter(
+                (rate) => !setKeys.has(rate.field_key.toLowerCase()),
+              )
+            : [];
+        const rates = [
+          ...ownMapped,
+          ...read.rates,
+          ...kept.map((rate) => ({
+            field_key: rate.field_key,
+            rate: canonicalPrice(rate.rate),
+          })),
+        ];
+        rated.push({
+          row,
+          where: model,
+          rates,
+          units: [...read.units, ...units.units],
+        });
+        priced ||= rates.length > 0;
+      }
+    }
     if (priced) {
       rows.push(row);
+      unimported.forEach((key) =>
+        warnings.push(describeUnimported(model, key)),
+      );
+    } else if (unimported.length) {
+      errors.push(describeOnlyUnimported(model, unimported));
     } else {
       errors.push(`${model}: no price fields found.`);
     }
   });
+  const resolved = resolveUploadedRates(
+    rated.filter(({ row }) => rows.includes(row)),
+    fields,
+  );
   return {
     rows,
-    errors,
-    notes: zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : [],
+    errors: [...errors, ...resolved.errors],
+    notes: [
+      ...(zeroCachePrices ? [describeZeroCachePrices(zeroCachePrices)] : []),
+      ...(zeroRates ? [describeZeroRates(zeroRates, zeroRateKeys)] : []),
+    ],
+    warnings,
+    newFields: resolved.newFields,
   };
 };

@@ -61,14 +61,15 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  * project bounds are sent as ClickHouse server settings consumed by the restrictive row policies.
  *
  * <p>The post-run check verifies from the query's {@code system.query_log} entries and plan that every table it read
- * was read under a row policy ({@link FreeFormSqlPolicyCheck}). Its behavior depends on the configured mode:
+ * was read under a row policy, and that the query and its shard reads ran with the workspace and project requested
+ * ({@link FreeFormSqlPolicyCheck}). Its behavior depends on the configured mode:
  * <ul>
  * <li>{@code off}: the post-run check is skipped.</li>
  * <li>{@code audit}: the check reports its findings without withholding results.</li>
  * <li>{@code enforce}: results are returned only once the check passes, and are withheld on a violation,
- * a missing log entry or a failure.</li>
+ * a scope mismatch, a missing log entry or a failure.</li>
  * </ul>
- * Every outcome is counted in {@code opik.free_form_sql.post_run_check}, tagged by mode and outcome.
+ * Every outcome is counted in {@code opik.free_form_sql.post_run_check}, tagged by mode, outcome and operation.
  */
 @Slf4j
 @Singleton
@@ -81,10 +82,12 @@ public class FreeFormSqlQueryService {
     private static final AttributeKey<String> MODE_KEY = stringKey("mode");
     private static final AttributeKey<String> OUTCOME_KEY = stringKey("outcome");
     private static final AttributeKey<String> ACCOUNT_KEY = stringKey("account");
+    private static final AttributeKey<String> OPERATION_KEY = stringKey("operation");
 
     /**
      * The terminal outcome of a query, carrying its {@code (result, reason)} metric tags. The duration histogram is
-     * tagged with these and its per-tag count is the query counter, so no separate counters are needed.
+     * tagged with these and with the operation; its count filtered on {@code operation=run} is the query count, so no
+     * separate counters are needed.
      */
     private enum Outcome {
         SUCCESS("success", "none"),
@@ -107,6 +110,27 @@ public class FreeFormSqlQueryService {
         }
     }
 
+    /** Which entry point checked the query, as the {@code operation} metric tag: run executes it, save only checks it. */
+    @RequiredArgsConstructor
+    private enum Operation {
+        RUN("run"),
+        SAVE("save");
+
+        private final String tag;
+    }
+
+    /** One query's entry point and start, carried to wherever its outcome is recorded. */
+    private record Call(Operation operation, long startMillis) {
+
+        long elapsed() {
+            return System.currentTimeMillis() - startMillis;
+        }
+
+        Attributes attributes(Outcome outcome) {
+            return outcome.attributes.toBuilder().put(OPERATION_KEY, operation.tag).build();
+        }
+    }
+
     /**
      * The parser models every SETTINGS/SET clause (top-level, subquery, CTE, {@code FORMAT ... SETTINGS}) as this AST
      * node. Verified against ClickHouse 25.3.x: {@code EXPLAIN AST} prints it as the leading token {@code "Set"}.
@@ -114,6 +138,7 @@ public class FreeFormSqlQueryService {
      * keeps intent explicit; the SETTINGS rejection tests fail loudly if a future ClickHouse version renames the node.
      */
     private static final Set<String> SETTINGS_AST_NODES = Set.of("Set");
+    private static final String RESOLVED_SETTINGS_NODE = "SETTINGS";
 
     private static final String TABLE_IDENTIFIER_AST_PREFIX = "TableIdentifier ";
     private static final String IDENTIFIER_AST_PREFIX = "Identifier ";
@@ -197,7 +222,7 @@ public class FreeFormSqlQueryService {
         this.duration = meter
                 .histogramBuilder("%s.duration".formatted(METRIC_NAMESPACE))
                 .setDescription(
-                        "Duration of a single free-form SQL query, tagged by result and reason; its count is also the query counter")
+                        "Duration of a single free-form SQL query or save check, tagged by result, reason and operation; its count filtered on operation=run is the query count")
                 .setUnit("ms")
                 .ofLongs()
                 .build();
@@ -213,7 +238,8 @@ public class FreeFormSqlQueryService {
                 .build();
         this.checks = meter
                 .counterBuilder("opik.free_form_sql.post_run_check")
-                .setDescription("Free-form SQL post-run check and scalar subquery outcomes, tagged by mode and outcome")
+                .setDescription(
+                        "Free-form SQL post-run check and scalar subquery outcomes, tagged by mode, outcome and operation")
                 .build();
     }
 
@@ -223,15 +249,16 @@ public class FreeFormSqlQueryService {
         VERIFIED("verified"),
         VIOLATION("violation"),
         LOG_MISSING("log_missing"),
+        SCOPE_MISMATCH("scope_mismatch"),
         CHECK_FAILED("check_failed"),
         SCALAR_READ("scalar_read");
 
         private final String tag;
     }
 
-    private void count(CheckOutcome outcome, FreeFormSqlAccount account) {
+    private void count(CheckOutcome outcome, FreeFormSqlAccount account, Operation operation) {
         checks.add(1, Attributes.of(MODE_KEY, mode.name().toLowerCase(), OUTCOME_KEY, outcome.tag, ACCOUNT_KEY,
-                account.name().toLowerCase()));
+                account.name().toLowerCase(), OPERATION_KEY, operation.tag));
     }
 
     /**
@@ -241,37 +268,58 @@ public class FreeFormSqlQueryService {
      */
     public CompletableFuture<AnalyticsQueryResponse> executeQuery(@NonNull FreeFormSqlAccount account,
             @NonNull String workspaceId, @Nullable UUID projectId, @NonNull String query) {
-        long startMillis = System.currentTimeMillis();
-        String projectScope = projectId == null ? FreeFormSqlQueryDAO.PROJECT_ID_ALL : projectId.toString();
+        var call = new Call(Operation.RUN, System.currentTimeMillis());
+        String projectScope = projectScope(projectId);
+        return preRunChecks(account, workspaceId, projectScope, query, call)
+                .thenCompose(reads -> runQuery(account, workspaceId, projectScope, query, reads, call));
+    }
 
+    /**
+     * Runs every check {@link #executeQuery} runs before executing {@code query}, without executing it, for a query
+     * stored to run later. Completes exceptionally with the same rejections and messages as a run.
+     */
+    public CompletableFuture<Void> validate(@NonNull FreeFormSqlAccount account, @NonNull String workspaceId,
+            @Nullable UUID projectId, @NonNull String query) {
+        var call = new Call(Operation.SAVE, System.currentTimeMillis());
+        return preRunChecks(account, workspaceId, projectScope(projectId), query, call)
+                .thenAccept(reads -> duration.record(call.elapsed(), call.attributes(Outcome.SUCCESS)));
+    }
+
+    private static String projectScope(UUID projectId) {
+        return projectId == null ? FreeFormSqlQueryDAO.PROJECT_ID_ALL : projectId.toString();
+    }
+
+    /** The pre-execution checks: parse, resolve, then reject scalar reads of tables. */
+    private CompletableFuture<FreeFormSqlSubqueries.SubqueryReads> preRunChecks(FreeFormSqlAccount account,
+            String workspaceId, String projectScope, String query, Call call) {
         return freeFormSqlQueryDAO.explainAst(account, query)
-                .handle((nodeLabels, error) -> validateAst(nodeLabels, error, startMillis))
-                .thenCompose(ignored -> resolvedMetadataCheck(account, workspaceId, projectScope, query, startMillis))
-                .thenCompose(queryTree -> {
-                    var reads = rejectScalarReads(account, queryTree, startMillis);
-                    return runQuery(account, workspaceId, projectScope, query, reads, startMillis);
-                });
+                .handle((nodeLabels, error) -> validateAst(nodeLabels, error, call))
+                .thenCompose(ignored -> resolvedMetadataCheck(account, workspaceId, projectScope, query, call))
+                .thenApply(queryTree -> rejectScalarReads(account, queryTree, call));
     }
 
     /** Resolve table reads and function calls before running the query. */
     private CompletableFuture<List<String>> resolvedMetadataCheck(FreeFormSqlAccount account, String workspaceId,
-            String projectScope, String query, long startMillis) {
+            String projectScope, String query, Call call) {
         return freeFormSqlQueryDAO.explainQueryTree(account, workspaceId, projectScope, query)
                 .handle((queryTree, error) -> {
                     if (error != null) {
-                        throw mapExecutionError(error, startMillis);
+                        throw mapExecutionError(error, call);
                     }
                     try {
+                        if (containsScopedSettings(queryTree)) {
+                            throw reject(Outcome.SETTINGS_CLAUSE, call, SETTINGS_CLAUSE_MESSAGE, null);
+                        }
                         if (containsForbiddenResolvedTable(account, queryTree)) {
-                            throw reject(Outcome.FORBIDDEN_TABLE, startMillis, ACCESS_DENIED_MESSAGE, null);
+                            throw reject(Outcome.FORBIDDEN_TABLE, call, ACCESS_DENIED_MESSAGE, null);
                         }
                         if (containsForbiddenOrUnreadableFunction(queryTree)) {
-                            throw reject(Outcome.FORBIDDEN_FUNCTION, startMillis, ACCESS_DENIED_MESSAGE, null);
+                            throw reject(Outcome.FORBIDDEN_FUNCTION, call, ACCESS_DENIED_MESSAGE, null);
                         }
                     } catch (WebApplicationException e) {
                         throw e;
                     } catch (RuntimeException e) {
-                        throw mapExecutionError(e, startMillis);
+                        throw mapExecutionError(e, call);
                     }
                     return queryTree;
                 });
@@ -282,11 +330,11 @@ public class FreeFormSqlQueryService {
      * {@link FreeFormSqlPolicyCheck}), so it is rejected before running, with the rewrite the caller can apply.
      */
     private FreeFormSqlSubqueries.SubqueryReads rejectScalarReads(FreeFormSqlAccount account, List<String> queryTree,
-            long startMillis) {
+            Call call) {
         var subqueryReads = FreeFormSqlSubqueries.subqueryReads(queryTree, database);
         if (subqueryReads.hasScalar()) {
-            count(CheckOutcome.SCALAR_READ, account);
-            throw reject(Outcome.SCALAR_SUBQUERY_NOT_ALLOWED, startMillis,
+            count(CheckOutcome.SCALAR_READ, account, call.operation());
+            throw reject(Outcome.SCALAR_SUBQUERY_NOT_ALLOWED, call,
                     SCALAR_SUBQUERY_MESSAGE.formatted(describe(subqueryReads)), null);
         }
         return subqueryReads;
@@ -308,33 +356,33 @@ public class FreeFormSqlQueryService {
      * through the standard execution-error mapping so it isn't mislabelled. A successful parse carrying a SETTINGS/SET
      * clause is rejected before execution.
      */
-    private List<String> validateAst(List<String> nodeLabels, Throwable error, long startMillis) {
+    private List<String> validateAst(List<String> nodeLabels, Throwable error, Call call) {
         if (error != null) {
             throw isSyntaxError(error)
-                    ? reject(Outcome.PARSE_ERROR, startMillis, PARSE_ERROR_MESSAGE, error)
-                    : mapExecutionError(error, startMillis);
+                    ? reject(Outcome.PARSE_ERROR, call, PARSE_ERROR_MESSAGE, error)
+                    : mapExecutionError(error, call);
         }
         if (containsSetNode(nodeLabels)) {
-            throw reject(Outcome.SETTINGS_CLAUSE, startMillis, SETTINGS_CLAUSE_MESSAGE, null);
+            throw reject(Outcome.SETTINGS_CLAUSE, call, SETTINGS_CLAUSE_MESSAGE, null);
         }
         if (containsCatalogReference(nodeLabels) || containsTableFunctionNode(nodeLabels)) {
-            throw reject(Outcome.FORBIDDEN_TABLE, startMillis, ACCESS_DENIED_MESSAGE, null);
+            throw reject(Outcome.FORBIDDEN_TABLE, call, ACCESS_DENIED_MESSAGE, null);
         }
         if (containsForbiddenName(nodeLabels)) {
             // Same generic message as a denied table, so the rejection does not reveal which guard tripped.
-            throw reject(Outcome.FORBIDDEN_FUNCTION, startMillis, ACCESS_DENIED_MESSAGE, null);
+            throw reject(Outcome.FORBIDDEN_FUNCTION, call, ACCESS_DENIED_MESSAGE, null);
         }
         return nodeLabels;
     }
 
     private CompletableFuture<AnalyticsQueryResponse> runQuery(FreeFormSqlAccount account, String workspaceId,
             String projectScope, String query, FreeFormSqlSubqueries.SubqueryReads subqueryReads,
-            long startMillis) {
+            Call call) {
         String queryId = UUID.randomUUID().toString();
         return freeFormSqlQueryDAO.execute(account, workspaceId, projectScope, query, queryId)
                 .handle((result, error) -> {
                     if (error != null) {
-                        throw mapExecutionError(error, startMillis);
+                        throw mapExecutionError(error, call);
                     }
                     return result;
                 })
@@ -345,10 +393,10 @@ public class FreeFormSqlQueryService {
                         yield CompletableFuture.completedFuture(result);
                     }
                     case ENFORCE -> verifyPolicies(account, workspaceId, projectScope, query, queryId, subqueryReads,
-                            startMillis).thenApply(verified -> result);
+                            call).thenApply(verified -> result);
                 })
                 .thenCompose(result -> {
-                    recordSuccess(result, startMillis);
+                    recordSuccess(result, call);
                     return resolveEntityNames(account, result, workspaceId);
                 });
     }
@@ -359,16 +407,29 @@ public class FreeFormSqlQueryService {
         String user = users.get(account);
         return freeFormSqlQueryDAO.explainPlan(account, workspaceId, projectScope, query)
                 .thenCompose(plan -> queryLogReader.entries(queryId, user)
-                        .thenApply(entries -> FreeFormSqlPolicyCheck.violation(database, user, entries, plan,
-                                subqueryReads)))
-                .thenApply(violation -> violation.map(found -> {
+                        .thenApply(entries -> checkEntries(account, user, workspaceId, projectScope, queryId,
+                                entries, plan, subqueryReads)));
+    }
+
+    private CheckOutcome checkEntries(FreeFormSqlAccount account, String user, String workspaceId,
+            String projectScope, String queryId, List<FreeFormSqlQueryLogEntry> entries, String plan,
+            FreeFormSqlSubqueries.SubqueryReads subqueryReads) {
+        var scopeMismatch = FreeFormSqlPolicyCheck.scopeMismatch(workspaceId, projectScope, entries);
+        if (scopeMismatch.isPresent()) {
+            // As loud as a missing policy: the query was bounded to a scope other than the caller's.
+            log.error("Free-form SQL post-run policy check found 'scope_mismatch', account '{}', query '{}', {}",
+                    account, queryId, scopeMismatch.get());
+            return CheckOutcome.SCOPE_MISMATCH;
+        }
+        return FreeFormSqlPolicyCheck.violation(database, user, entries, plan, subqueryReads)
+                .map(found -> {
                     // Not the query's fault: a row policy did not apply where it should. Loud on purpose. The query
                     // text is left out: it is the caller's, and the id finds it in query_log.
                     log.error("Free-form SQL post-run policy check found '{}' for account '{}', query '{}': {} ({})",
                             found.missingLog() ? "log_missing" : "violation", account, queryId, found.table(),
                             found.reason());
                     return found.missingLog() ? CheckOutcome.LOG_MISSING : CheckOutcome.VIOLATION;
-                }).orElse(CheckOutcome.VERIFIED));
+                }).orElse(CheckOutcome.VERIFIED);
     }
 
     /** Audit: runs the check and reports it; never throws, and never touches the request. */
@@ -380,34 +441,34 @@ public class FreeFormSqlQueryService {
                         if (error != null) {
                             log.warn("Free-form SQL post-run policy check could not run for query '{}'", queryId,
                                     error);
-                            count(CheckOutcome.CHECK_FAILED, account);
+                            count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
                         } else {
-                            count(outcome, account);
+                            count(outcome, account, Operation.RUN);
                         }
                     });
         } catch (RuntimeException e) {
             log.warn("Free-form SQL post-run policy check could not start for query '{}'", queryId, e);
-            count(CheckOutcome.CHECK_FAILED, account);
+            count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
         }
     }
 
     /** Enforce: fails closed on a violation, a missing log entry and on any failure to run the check. */
     private CompletableFuture<Void> verifyPolicies(FreeFormSqlAccount account, String workspaceId, String projectScope,
-            String query, String queryId, FreeFormSqlSubqueries.SubqueryReads subqueryReads, long startMillis) {
+            String query, String queryId, FreeFormSqlSubqueries.SubqueryReads subqueryReads, Call call) {
         return check(account, workspaceId, projectScope, query, queryId, subqueryReads).handle((outcome, error) -> {
             if (error != null) {
-                count(CheckOutcome.CHECK_FAILED, account);
+                count(CheckOutcome.CHECK_FAILED, account, call.operation());
                 // The check's own queries count against the account's concurrency cap, like the query did.
                 if (isTooManySimultaneousQueries(error)) {
-                    throw busy(startMillis, error);
+                    throw busy(call, error);
                 }
                 log.error("Free-form SQL post-run policy check could not run for query '{}'", queryId, error);
-                throw fail(Outcome.POLICY_CHECK_FAILED, startMillis, Response.Status.SERVICE_UNAVAILABLE,
+                throw fail(Outcome.POLICY_CHECK_FAILED, call, Response.Status.SERVICE_UNAVAILABLE,
                         "Query result withheld: its scope could not be verified");
             }
-            count(outcome, account);
+            count(outcome, account, call.operation());
             if (outcome != CheckOutcome.VERIFIED) {
-                throw fail(Outcome.POLICY_UNVERIFIED, startMillis, Response.Status.INTERNAL_SERVER_ERROR,
+                throw fail(Outcome.POLICY_UNVERIFIED, call, Response.Status.INTERNAL_SERVER_ERROR,
                         "Query result withheld: its scope could not be verified; this has been reported");
             }
             return null;
@@ -443,6 +504,15 @@ public class FreeFormSqlQueryService {
 
     private static AnalyticsQueryResponse toResponse(List<JsonNode> rows) {
         return AnalyticsQueryResponse.builder().results(rows).build();
+    }
+
+    /**
+     * The resolved tree lists the settings a query or any of its subqueries changes for itself, on a line of their
+     * own. Such a setting applies to that subquery's reads only and is absent from the query log, which records the
+     * query-level ones, so the post-run check could not see a scope changed this way.
+     */
+    static boolean containsScopedSettings(List<String> queryTree) {
+        return queryTree.stream().map(FreeFormSqlQueryService::firstToken).anyMatch(RESOLVED_SETTINGS_NODE::equals);
     }
 
     private static boolean containsSetNode(List<String> nodeLabels) {
@@ -543,65 +613,65 @@ public class FreeFormSqlQueryService {
                         .orElse(true));
     }
 
-    private void recordSuccess(FreeFormSqlResult result, long startMillis) {
-        duration.record(elapsed(startMillis), Outcome.SUCCESS.attributes);
+    private void recordSuccess(FreeFormSqlResult result, Call call) {
+        duration.record(call.elapsed(), call.attributes(Outcome.SUCCESS));
         resultRows.record(result.resultRows());
         bytesRead.record(result.readBytes());
     }
 
-    private WebApplicationException mapExecutionError(Throwable error, long startMillis) {
+    private WebApplicationException mapExecutionError(Throwable error, Call call) {
         if (findCause(error, NoSuchColumnException.class) != null) {
-            return error(Outcome.OTHER, startMillis, Response.Status.BAD_REQUEST, RESULT_SHAPE_MESSAGE, error);
+            return error(Outcome.OTHER, call, Response.Status.BAD_REQUEST, RESULT_SHAPE_MESSAGE, error);
         }
 
         if (findCause(error, UncheckedIOException.class) != null) {
             // A non-JSON 'result' value is a bad query shape (caller's fault, not infra), so a 400 rather than a 503.
-            return error(Outcome.OTHER, startMillis, Response.Status.BAD_REQUEST, INVALID_JSON_RESULT_MESSAGE, error);
+            return error(Outcome.OTHER, call, Response.Status.BAD_REQUEST, INVALID_JSON_RESULT_MESSAGE, error);
         }
 
         ServerException serverException = findCause(error, ServerException.class);
         if (serverException == null) {
             // No response from ClickHouse (connection/transport failure): an infrastructure problem, not a bad query,
             // so surface it as 5xx for alerting instead of a misleading 400.
-            return error(Outcome.OTHER, startMillis, Response.Status.SERVICE_UNAVAILABLE, EXECUTION_FAILED_MESSAGE,
+            return error(Outcome.OTHER, call, Response.Status.SERVICE_UNAVAILABLE, EXECUTION_FAILED_MESSAGE,
                     error);
         }
 
         int code = serverException.getCode();
         if (CH_LIMIT_CODES.contains(code)) {
             // Constant message: the raw ClickHouse text (which can carry schema/tenant details) stays in logs only.
-            return error(Outcome.CH_LIMIT, startMillis, Response.Status.BAD_REQUEST,
+            return error(Outcome.CH_LIMIT, call, Response.Status.BAD_REQUEST,
                     code == ClickHouseErrorCodes.TOO_MANY_BYTES ? BYTES_LIMIT_MESSAGE : LIMIT_MESSAGE, error);
         }
         if (code == CH_TOO_MANY_SIMULTANEOUS_QUERIES) {
-            return busy(startMillis, error);
+            return busy(call, error);
         }
         if (code == CH_ACCESS_DENIED) {
-            return error(Outcome.PERMISSION_DENIED, startMillis, Response.Status.BAD_REQUEST,
+            return error(Outcome.PERMISSION_DENIED, call, Response.Status.BAD_REQUEST,
                     ACCESS_DENIED_MESSAGE, error);
         }
         // ClickHouse responded with an error: the failure is attributable to the query, so return 4xx.
-        return error(Outcome.OTHER, startMillis, Response.Status.BAD_REQUEST, EXECUTION_FAILED_MESSAGE, error);
+        return error(Outcome.OTHER, call, Response.Status.BAD_REQUEST, EXECUTION_FAILED_MESSAGE, error);
     }
 
-    private WebApplicationException reject(Outcome outcome, long startMillis, String message, Throwable cause) {
+    private WebApplicationException reject(Outcome outcome, Call call, String message, Throwable cause) {
         log.info("Free-form SQL query rejected: {}", message, cause);
-        return fail(outcome, startMillis, Response.Status.BAD_REQUEST, message);
+        return fail(outcome, call, Response.Status.BAD_REQUEST, message);
     }
 
-    private WebApplicationException busy(long startMillis, Throwable cause) {
-        return error(Outcome.CH_BUSY, startMillis, Response.Status.TOO_MANY_REQUESTS,
+    private WebApplicationException busy(Call call, Throwable cause) {
+        return error(Outcome.CH_BUSY, call, Response.Status.TOO_MANY_REQUESTS,
                 "Too many queries are running; retry shortly", cause);
     }
 
-    private WebApplicationException error(Outcome outcome, long startMillis, Response.Status status, String message,
+    private WebApplicationException error(Outcome outcome, Call call, Response.Status status, String message,
             Throwable cause) {
         log.warn("Free-form SQL query failed: {}", message, cause);
-        return fail(outcome, startMillis, status, message);
+        return fail(outcome, call, status, message);
     }
 
-    private WebApplicationException fail(Outcome outcome, long startMillis, Response.Status status, String message) {
-        duration.record(elapsed(startMillis), outcome.attributes);
+    private WebApplicationException fail(Outcome outcome, Call call, Response.Status status, String message) {
+        duration.record(call.elapsed(), call.attributes(outcome));
         var response = Response.status(status).entity(new ErrorMessage(List.of(message)));
         if (status == Response.Status.TOO_MANY_REQUESTS) {
             response.header(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
@@ -632,7 +702,4 @@ public class FreeFormSqlQueryService {
         return serverException != null && serverException.getCode() == CH_TOO_MANY_SIMULTANEOUS_QUERIES;
     }
 
-    private static long elapsed(long startMillis) {
-        return System.currentTimeMillis() - startMillis;
-    }
 }

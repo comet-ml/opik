@@ -6,7 +6,7 @@ repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set, for example comet-ml/o
 summary_file="${GITHUB_STEP_SUMMARY:-/dev/null}"
 pr_link() { echo "[#$1](${GITHUB_SERVER_URL:-https://github.com}/$repo/pull/$1)"; }
 # The daily workflows commit with this git user.email, so any other author or committer means a person changed the PR.
-bot_email="github-actions@comet.com"
+bot_email="343190037+comet-ci-bot[bot]@users.noreply.github.com"
 kept_open=""
 
 keep_open() {

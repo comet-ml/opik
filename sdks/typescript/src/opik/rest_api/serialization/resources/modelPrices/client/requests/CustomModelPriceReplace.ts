@@ -10,12 +10,14 @@ export const CustomModelPriceReplace: core.serialization.Schema<
     Omit<OpikApi.CustomModelPriceReplace, "dryRun">
 > = core.serialization.object({
     rows: core.serialization.list(JsonNode),
+    fields: core.serialization.list(JsonNode).optional(),
     expectedVersion: core.serialization.property("expected_version", core.serialization.number().optional()),
 });
 
 export declare namespace CustomModelPriceReplace {
     export interface Raw {
         rows: JsonNode.Raw[];
+        fields?: JsonNode.Raw[] | null;
         expected_version?: number | null;
     }
 }

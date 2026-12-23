@@ -1,0 +1,68 @@
+---
+headline: AI fluency
+og:description: The AI fluency score measures how well your engineers get value
+  from coding agents, across four habits, with a concrete next step for each,
+  worked out from your own sessions.
+og:site_name: Opik Documentation
+og:title: AI fluency - Opik
+title: AI fluency
+---
+
+Spend tells you what your coding agents cost. It doesn't tell you whether the money is well spent. Two teams with the same bill can get very different value from it: one hands the agent whole tasks and lets it test and commit its own work, the other asks it questions and finishes everything by hand.
+
+The **AI fluency** score measures that difference. It rates, from 0 to 100, how well your engineers get value from coding agents, across four habits, and tells you the next step that would move each one. Every figure is worked out from your own sessions, so it describes what your team actually does rather than what a survey says it does.
+
+<Frame>
+  <img src="/img/v2/cost-intelligence/ai_fluency.png" alt="The AI fluency panel on Home: an overall score of 70 out of 100, and the four categories, Hands-off, Plan and prove, Efficient usage and Teaches the agent, each with its question, 12-week trend, score and a next step" />
+</Frame>
+
+<Note>
+  **AI fluency requires content capture.** Several measures read what the
+  developer asked and which commands the agent ran, so the score only works with
+  [content capture](/cost-intelligence/data-privacy-security#the-content-capture-control)
+  turned on. Without it, the score shows **--** and **Needs content capture**.
+  Sessions from before content capture was turned on are never scored.
+</Note>
+
+## Four habits that make agents pay off
+
+The score is built from four categories. Each one looks at a habit that separates teams getting real leverage from their agents from teams that mostly use them to answer questions.
+
+**Hands-off** is about delegation. The agent is most valuable when it is handed a whole task and carries it through to a finished, committed change, rather than answering one question at a time while the developer does the rest.
+
+**Plan and prove** is about bookends. Work that starts with an agreed approach and ends with the agent checking its own result goes wrong less often, and costs less to fix when it does.
+
+**Efficient usage** is about not paying for more than the work needs: the right model for each job, and a context that carries only what is actually used.
+
+**Teaches the agent** is about memory. A team that writes down what it learns, in instruction files and skills, stops re-explaining the same things to the agent in every session.
+
+## From score to next step
+
+The score lives on the **Home** page: an overall figure out of 100 in the top bar, and a breakdown by category further down, each with its trend over the last 12 weeks. It covers the whole organization; it describes how the team works with agents, not how individuals rank.
+
+A score on its own doesn't tell you what to change, so every category comes with a **Next step**: one concrete change, picked from wherever the category is weakest that week. Act on it, and the trend shows whether the habit moved.
+
+<Tip>
+  Read the trend, not the week. A single week moves with what the team happened
+  to work on. A category that climbs over several weeks after you act on its
+  next step is the signal that the habit changed.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Reduce coding agent spend"
+    icon="fa-regular fa-arrow-trend-down"
+    href="/cost-intelligence/reduce-agent-spend"
+  >
+    Find where the money goes and price the savings on your own traffic.
+  </Card>
+  <Card
+    title="Data, privacy and security"
+    icon="fa-regular fa-lock"
+    href="/cost-intelligence/data-privacy-security"
+  >
+    What content capture stores, and how to turn it on.
+  </Card>
+</CardGroup>

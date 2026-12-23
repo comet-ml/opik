@@ -30,7 +30,7 @@ import { AgentAction, AgentFinish } from "@langchain/core/agents";
 
 type JsonNode = Record<string, unknown>;
 export interface OpikCallbackHandlerOptions {
-  tags?: [];
+  tags?: string[];
   metadata?: JsonNode;
   projectName?: string;
   client?: Opik;
@@ -170,7 +170,7 @@ export class OpikCallbackHandler
         name,
         input,
         tags: this.options.tags,
-        metadata,
+        metadata: { ...metadata, ...this.options.metadata },
         threadId: this.options.metadata?.threadId as string | undefined,
       });
 

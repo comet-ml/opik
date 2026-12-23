@@ -11,10 +11,9 @@ import opik
 from .utils import (
     console,
     debug_print,
-    dataset_to_csv_rows,
     prepare_project_export_dir,
     should_skip_file,
-    write_csv_data,
+    write_dataset_csv_data,
     write_json_data,
     print_export_summary,
 )
@@ -80,7 +79,7 @@ def export_single_dataset(
 
         # Save to file using the appropriate format
         if format.lower() == "csv":
-            write_csv_data(dataset_data, dataset_file, dataset_to_csv_rows)
+            write_dataset_csv_data(dataset_data, dataset_file)
         else:
             write_json_data(dataset_data, dataset_file)
 
@@ -246,7 +245,7 @@ def export_experiment_datasets(
 
             # Save to file using the appropriate format
             if format.lower() == "csv":
-                write_csv_data(dataset_data, dataset_file, dataset_to_csv_rows)
+                write_dataset_csv_data(dataset_data, dataset_file)
             else:
                 write_json_data(dataset_data, dataset_file)
 

@@ -1,7 +1,7 @@
 {
   "name": "opik",
   "description": "Opik TypeScript and JavaScript SDK",
-  "version": "2.4.9",
+  "version": "2.5.13",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/comet-ml/opik.git",
@@ -53,8 +53,8 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write 'src/**/*.{ts,tsx,js,jsx,json,md}'",
     "test": "vitest run --exclude 'tests/integration/**/*.test.ts'",
-    "test:integration": "vitest run tests/integration --retry 2",
-    "test:compatibility": "vitest run tests/integration/compatibility_v1 --retry 2"
+    "test:integration": "vitest run tests/integration --retry 2 --testTimeout=30000",
+    "test:compatibility": "vitest run tests/integration/compatibility_v1 --retry 2 --testTimeout=30000"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

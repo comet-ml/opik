@@ -38,6 +38,7 @@ class RawDashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -54,6 +55,8 @@ class RawDashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -75,6 +78,7 @@ class RawDashboardsClient:
                 "size": size,
                 "name": name,
                 "project_id": project_id,
+                "dashboard_ids": dashboard_ids,
                 "sorting": sorting,
                 "filters": filters,
             },
@@ -90,6 +94,17 @@ class RawDashboardsClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -122,6 +137,7 @@ class RawDashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -264,6 +280,7 @@ class RawDashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -492,6 +509,7 @@ class AsyncRawDashboardsClient:
         size: typing.Optional[int] = None,
         name: typing.Optional[str] = None,
         project_id: typing.Optional[str] = None,
+        dashboard_ids: typing.Optional[str] = None,
         sorting: typing.Optional[str] = None,
         filters: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
@@ -508,6 +526,8 @@ class AsyncRawDashboardsClient:
         name : typing.Optional[str]
 
         project_id : typing.Optional[str]
+
+        dashboard_ids : typing.Optional[str]
 
         sorting : typing.Optional[str]
 
@@ -529,6 +549,7 @@ class AsyncRawDashboardsClient:
                 "size": size,
                 "name": name,
                 "project_id": project_id,
+                "dashboard_ids": dashboard_ids,
                 "sorting": sorting,
                 "filters": filters,
             },
@@ -544,6 +565,17 @@ class AsyncRawDashboardsClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -576,6 +608,7 @@ class AsyncRawDashboardsClient:
             For project scope, specify either project_id or project_name. If project_name is provided and the project does not exist, it will be created. Ignored when project_id is provided. If neither is provided, the dashboard is created at workspace level.
 
         type : typing.Optional[DashboardWriteType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 
@@ -718,6 +751,7 @@ class AsyncRawDashboardsClient:
         name : typing.Optional[str]
 
         type : typing.Optional[DashboardUpdatePublicType]
+            Deprecated: the dashboard type will be removed and dashboards will accept any widget type
 
         description : typing.Optional[str]
 

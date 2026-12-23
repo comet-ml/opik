@@ -1,8 +1,6 @@
 import React from "react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/ui/hover-card";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import { useIsFeatureEnabled } from "@/contexts/feature-toggles-provider";
-import { FeatureToggleKeys } from "@/types/feature-toggles";
 import CostBreakdownContent from "./CostBreakdownContent";
 import { CostBreakdownTarget, costOfTarget } from "./types";
 
@@ -12,16 +10,17 @@ type CostBreakdownHoverCardProps = {
   children: React.ReactElement;
 };
 
+export const hasCostBreakdown = (target?: CostBreakdownTarget) =>
+  !!target && costOfTarget(target) > 0;
+
 const CostBreakdownHoverCard: React.FC<CostBreakdownHoverCardProps> = ({
   target,
   tooltip,
   children,
 }) => {
-  const isModelPricesEnabled = useIsFeatureEnabled(
-    FeatureToggleKeys.MODEL_PRICES_ENABLED,
-  );
+  const hasBreakdown = hasCostBreakdown(target);
 
-  if (!isModelPricesEnabled || !target || costOfTarget(target) <= 0) {
+  if (!target || !hasBreakdown) {
     return <TooltipWrapper content={tooltip}>{children}</TooltipWrapper>;
   }
 

@@ -80,6 +80,7 @@ export const MODEL_PRICES_REST_ENDPOINT = "/v1/private/model-prices";
 export const AGENT_INSIGHTS_REST_ENDPOINT = "/v1/private/agent-insights/";
 export const GUARDRAIL_POLICIES_REST_ENDPOINT =
   "/v1/private/guardrails/policies/";
+export const GUARDRAIL_MODELS_REST_ENDPOINT = "/v1/private/guardrails/models/";
 export const TOPICS_REST_ENDPOINT = "/v1/private/topics";
 // OAuth endpoints are public (no /v1/private prefix); served by opik-backend's MCP OAuth AS.
 export const OAUTH_REST_ENDPOINT = "/oauth/";
@@ -94,6 +95,9 @@ export const THREADS_KEY = "threads";
 export const PROVIDERS_KEYS_KEY = "provider-keys";
 export const OPENROUTER_REGION_KEY = "openrouter-region";
 export const ALERTS_KEY = "alerts";
+export const GUARDRAIL_MODELS_KEY = "guardrail-models";
+export const GUARDRAIL_MODEL_KEY = "guardrail-model";
+export const GUARDRAIL_TRAINING_RUNS_KEY = "guardrail-training-runs";
 export const AUTOMATIONS_KEY = "automations";
 export const PROJECTS_KEY = "projects";
 export const PROJECT_KEY = "project";
@@ -122,7 +126,7 @@ export const OLLIE_CREDITS_KEY = "ollie-credits";
 export const GUARDRAILS_ENABLED_KEY = "guardrails-enabled";
 export const GUARDRAIL_POLICIES_KEY = "guardrail-policies";
 export const GUARDRAIL_POLICY_KEY = "guardrail-policy";
-export const MODEL_PRICES_KEY = "model-prices";
+export const MODEL_PRICE_CATALOG_KEY = "model-price-catalog";
 export const MODEL_PRICE_HISTORY_KEY = "model-price-history";
 export const MODEL_PRICE_RESOLVE_KEY = "model-price-resolve";
 export const VIEW_VERSION_KEY = "view-version";

@@ -2,7 +2,6 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.domain.topics.TopicWorkspaceService;
-import com.comet.opik.infrastructure.FeatureFlags;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
 import com.comet.opik.infrastructure.TopicsStage;
@@ -35,7 +34,6 @@ public class ServiceTogglesResource {
     private final @NonNull OpikConfiguration config;
     private final @NonNull TopicWorkspaceService topicWorkspaces;
     private final @NonNull Provider<RequestContext> requestContext;
-    private final @NonNull FeatureFlags featureFlags;
     private final @NonNull OrganizationResolver organizationResolver;
 
     @GET
@@ -43,11 +41,14 @@ public class ServiceTogglesResource {
             @ApiResponse(responseCode = "200", description = "Service Toggles", content = @Content(schema = @Schema(implementation = ServiceTogglesConfig.class)))})
     public Response getToggles() {
         ServiceTogglesConfig toggles = config.getServiceToggles();
+        boolean pythonEvaluatorAllowed = toggles.isPythonEvaluatorAllowed(requestContext.get().getUserName());
         return Response.ok()
                 .entity(toggles.withCustomChartsEnabledForWorkspace(config.getCustomCharts().isEnabled(toggles))
                         .withTopicsEnabled(isTopicsEnabled())
-                        .withCostCenterEnabled(featureFlags.isModelPricesEnabled()
-                                && !organizationResolver.organizationsManagedByComet()))
+                        .withPythonEvaluatorEnabled(pythonEvaluatorAllowed)
+                        .withTraceThreadPythonEvaluatorEnabled(pythonEvaluatorAllowed)
+                        .withSpanUserDefinedMetricPythonEnabled(pythonEvaluatorAllowed)
+                        .withCostCenterEnabled(!organizationResolver.organizationsManagedByComet()))
                 .build();
     }
 

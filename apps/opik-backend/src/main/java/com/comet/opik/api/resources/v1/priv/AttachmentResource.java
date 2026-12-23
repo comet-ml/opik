@@ -12,8 +12,10 @@ import com.comet.opik.api.attachment.StartMultipartUploadRequest;
 import com.comet.opik.api.attachment.StartMultipartUploadResponse;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.domain.attachment.AttachmentService;
+import com.comet.opik.infrastructure.JacksonConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.redaction.RedactionGuard;
+import com.comet.opik.utils.Offload;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -28,6 +30,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
@@ -41,7 +44,7 @@ import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.io.IOUtils;
+import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -60,6 +63,7 @@ public class AttachmentResource {
 
     private final @NonNull AttachmentService attachmentService;
     private final @NonNull Provider<RequestContext> requestContext;
+    private final @NonNull @Config JacksonConfig jacksonConfig;
 
     @POST
     @Path("/upload-start")
@@ -134,12 +138,24 @@ public class AttachmentResource {
                 .entityId(entityId)
                 .mimeType(mimeType)
                 .build();
-        attachmentService.uploadAttachment(attachmentInfo, IOUtils.toByteArray(inputStream), workspaceId, userName);
+        attachmentService.uploadAttachment(attachmentInfo, readBody(inputStream), workspaceId, userName);
 
         log.info("Completed upload attachment for file '{}', on workspace_id '{}' for user '{}'", fileName,
                 workspaceId, userName);
 
         return Response.noContent().build();
+    }
+
+    // Reads past the limit to tell a body of exactly the limit from a larger one.
+    private byte[] readBody(InputStream inputStream) throws IOException {
+        int maxSize = Math.toIntExact(jacksonConfig.getMaxRequestSizeBytes());
+        byte[] data = inputStream.readNBytes(maxSize);
+        if (inputStream.read() != -1) {
+            throw new ClientErrorException(
+                    "Request body exceeds the maximum allowed size of %d bytes".formatted(maxSize),
+                    Response.Status.REQUEST_ENTITY_TOO_LARGE);
+        }
+        return data;
     }
 
     @GET
@@ -168,6 +184,7 @@ public class AttachmentResource {
         log.info("Attachment list for workspace_id '{}', by '{}'", workspaceId, searchCriteria);
 
         var attachmentPage = attachmentService.list(page, size, searchCriteria, path)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
@@ -233,6 +250,7 @@ public class AttachmentResource {
         log.info("Delete attachments on workspace_id '{}' with request '{}'", workspaceId, request);
 
         attachmentService.delete(request)
+                .transform(Offload::subscribeOnOriginal)
                 .contextWrite(ctx -> setRequestContext(ctx, requestContext))
                 .block();
 
