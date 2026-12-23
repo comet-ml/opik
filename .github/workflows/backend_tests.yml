@@ -70,102 +70,8 @@ jobs:
                 TIMES_DIR: ${{ runner.temp }}/class-times
               run: ../../.github/scripts/discover-backend-tests.sh
 
-    # After a pom.xml change the exact key of the Maven cache below misses, and every test group would download the
-    # new artifacts from Maven Central at the same time, which gets the runners rate limited. This job downloads them
-    # once, and the groups add only those files to the cache they restore. It cannot stop the tests: a group that
-    # gets no files downloads what it misses, as before. On such a run the groups start after its compile and one
-    # small test class; on other runs it ends after the cache lookup.
-    resolve-new-maven-dependencies:
-        name: Download new Maven dependencies
-        runs-on: ubuntu-latest
-        timeout-minutes: 15
-        continue-on-error: true
-        outputs:
-          has_files: ${{ steps.new-files.outputs.has_files }}
-        defaults:
-          run:
-            working-directory: apps/opik-backend/
-        steps:
-            - name: Checkout
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                fetch-depth: 1
-                persist-credentials: false
-                sparse-checkout: apps/opik-backend
-
-            - name: Set up JDK 25
-              uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-              with:
-                java-version: '25'
-                distribution: 'corretto'
-
-            # Same key as the test groups below: change both together
-            - name: Read the Maven version
-              id: maven
-              shell: bash
-              run: |
-                version=$(mvn -v | sed -n '1s/^Apache Maven \([0-9.]*\).*/\1/p') || true
-                if [[ -z "$version" ]]; then
-                  echo "::warning::No Maven version was read from 'mvn -v', so the Maven cache key does not have it"
-                fi
-                echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
-
-            - name: Look up the Maven repository of the tests
-              id: lookup
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-              with:
-                path: ~/.m2/repository
-                key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
-                lookup-only: true
-
-            - name: Restore the last Maven repository of the tests
-              if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
-              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-              with:
-                path: ~/.m2/repository
-                key: ${{ steps.lookup.outputs.cache-primary-key }}
-                restore-keys: |
-                  backend-tests-maven-v1-${{ runner.os }}-
-
-            # The goals of the groups (clean, test), with one small test class: Surefire downloads its JUnit provider
-            # only when it runs a test. A failure only leaves fewer files for the groups. Maven has its own time limit,
-            # well under the one of the job, so that the files it got before a slow or refused download still reach them.
-            - name: Download the new dependencies
-              id: new-files
-              if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
-              shell: bash
-              run: |
-                # File lists, not times: Maven gives a downloaded file the date of the server copy.
-                # A *.lastUpdated file records a failed download, and would stop the groups from trying again. A *.tmp
-                # file is a download that did not end.
-                export LC_ALL=C
-                list_files() { (mkdir -p ~/.m2/repository && cd ~/.m2/repository && find . -type f ! -name '*.lastUpdated' ! -name '*.tmp' | sort); }
-                list_files > "$RUNNER_TEMP/files-before.txt"
-                if ! timeout 8m mvn -B -ntp clean test -Dspotless.skip=true -Dresolve.skip=true -Dtest=OffloadConfigTest; then
-                  echo "::warning::The Maven run failed or took over 8 minutes, so the test groups may download some dependencies themselves"
-                fi
-                list_files | comm -13 "$RUNNER_TEMP/files-before.txt" - > "$RUNNER_TEMP/new-files.txt"
-                echo "$(wc -l < "$RUNNER_TEMP/new-files.txt") new files"
-                cd ~/.m2/repository
-                if [[ -s "$RUNNER_TEMP/new-files.txt" ]]; then
-                  tar -cf "$RUNNER_TEMP/new-maven-files.tar" -T "$RUNNER_TEMP/new-files.txt"
-                  echo "has_files=true" >> "$GITHUB_OUTPUT"
-                fi
-
-            - name: Upload the new dependencies
-              if: ${{ steps.new-files.outputs.has_files == 'true' }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-              with:
-                name: backend-new-maven-files
-                path: ${{ runner.temp }}/new-maven-files.tar
-                compression-level: 0
-                # A group re-run after this sees no file, and downloads what it misses
-                retention-days: 7
-
     run-backend-tests:
-        needs: [discover-tests, resolve-new-maven-dependencies]
-        # The tests run even when the job above fails
-        if: ${{ !cancelled() && needs.discover-tests.result == 'success' }}
+        needs: discover-tests
         name: ${{ matrix.name }}
         runs-on: ubuntu-latest
         timeout-minutes: ${{ matrix.timeout }}
@@ -228,8 +134,7 @@ jobs:
             # On top of the "cache: maven" above: other workflows save that key first, from a job that only compiles,
             # so it has no test plugins and no test dependencies. After a pom.xml change or a Maven upgrade the last
             # cache is restored, so only what changed is downloaded. When this cache is missing, the job still has
-            # the one above. Bump "v1" when the mvn command or the JDK below changes: that starts a clean
-            # cache. Bump it in resolve-new-maven-dependencies too, or that job looks up another cache.
+            # the one above. Bump "v1" when the mvn command or the JDK below changes: that starts a clean cache.
             - name: Restore the Maven repository of the tests
               id: maven-cache
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -238,31 +143,6 @@ jobs:
                 key: backend-tests-maven-v1-${{ runner.os }}-${{ steps.maven.outputs.version }}-${{ hashFiles('apps/opik-backend/pom.xml') }}
                 restore-keys: |
                   backend-tests-maven-v1-${{ runner.os }}-
-
-            - name: Download the new Maven dependencies
-              id: new-maven-files
-              if: ${{ needs.resolve-new-maven-dependencies.outputs.has_files == 'true' }}
-              continue-on-error: true
-              timeout-minutes: 2
-              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-              with:
-                name: backend-new-maven-files
-                path: ${{ runner.temp }}/new-maven-files
-
-            - name: Add the new Maven dependencies
-              if: ${{ needs.resolve-new-maven-dependencies.outputs.has_files == 'true' }}
-              shell: bash
-              env:
-                DOWNLOAD_OUTCOME: ${{ steps.new-maven-files.outcome }}
-              run: |
-                if [[ "$DOWNLOAD_OUTCOME" != "success" ]]; then
-                  echo "::warning::The new Maven dependencies were not downloaded, so this job gets them from Maven Central"
-                  exit 0
-                fi
-                mkdir -p ~/.m2/repository
-                if ! tar -xf "$RUNNER_TEMP/new-maven-files/new-maven-files.tar" -C ~/.m2/repository; then
-                  echo "::warning::The new Maven dependencies were not all unpacked, so this job may get some from Maven Central"
-                fi
 
             # The test servers load a saved ClickHouse schema (ClickHouseSchemaSnapshot) instead of replaying every
             # migration. Each file name holds the exact key the tests compute, so a stale file is never loaded. The cache
