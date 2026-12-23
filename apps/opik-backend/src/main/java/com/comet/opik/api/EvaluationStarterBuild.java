@@ -27,7 +27,7 @@ public record EvaluationStarterBuild(
         String harness,
         EvaluationStarterBuildStatus status,
         String goal,
-        @Schema(description = "The proposed cases and checks, once the build is ready") JsonNode proposal,
+        @Schema(description = "The proposed cases and checks, once the build is ready. Once accepted, also the name the set was created with") JsonNode proposal,
         String failureReason,
         @Schema(description = "The dataset or test suite created from the build; null until accepted") UUID datasetId,
         Instant createdAt,

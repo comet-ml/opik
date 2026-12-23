@@ -1703,7 +1703,7 @@ evaluationStarters:
   # Description: How long a build may stay in progress before it reads as failed
   buildTimeout: ${EVALUATION_STARTERS_BUILD_TIMEOUT:-15m}
   # Default: 15
-  # Description: Cases a build may propose
+  # Description: Cases a build, or a client that picks the traces itself, may propose
   maxCases: ${EVALUATION_STARTERS_MAX_CASES:-15}
 
 # Environment CRUD configuration
@@ -2292,8 +2292,8 @@ serviceToggles:
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
   # Default: false
   # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
-  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
-  #   offer reads 'unavailable' and cases come from the code.
+  #   answers 404, as on a deployment without the feature. Starting an Ollie build also needs ollieEnabled; without
+  #   it that returns 409 and everything else works, as a client can pick the traces itself.
   evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
   # Default: false
   # Description: Whether Opik Connect (`opik connect`: a local daemon that runs bridge commands from Ollie on the

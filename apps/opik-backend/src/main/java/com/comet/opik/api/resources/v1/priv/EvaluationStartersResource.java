@@ -2,8 +2,10 @@ package com.comet.opik.api.resources.v1.priv;
 
 import com.codahale.metrics.annotation.Timed;
 import com.comet.opik.api.Dataset;
+import com.comet.opik.api.EvaluationStarter;
 import com.comet.opik.api.EvaluationStarterBuild;
 import com.comet.opik.api.EvaluationStarterBuildRequest;
+import com.comet.opik.api.EvaluationStarterGuide;
 import com.comet.opik.api.EvaluationStarterOffer;
 import com.comet.opik.api.EvaluationStarterProposal;
 import com.comet.opik.api.error.ErrorMessage;
@@ -24,6 +26,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import jakarta.ws.rs.Consumes;
@@ -80,6 +83,26 @@ public class EvaluationStartersResource {
         return Response.ok(offer).build();
     }
 
+    @GET
+    @Path("/guide")
+    @Operation(operationId = "getEvaluationStarterGuide", summary = "Get the guide of an evaluation starter", description = "Returns which traces make good cases for a starter, what its checks look for, and recent traces of the project to read first. For a client that picks the traces itself.", responses = {
+            @ApiResponse(responseCode = "200", description = "Guide", content = @Content(schema = @Schema(implementation = EvaluationStarterGuide.class))),
+            @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
+            @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+    })
+    @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
+    public Response getGuide(@QueryParam("project_id") @NotNull UUID projectId,
+            @QueryParam("starter_id") @NotBlank String starterId) {
+        requireEnabled();
+        EvaluationStarterGuide guide = service.getGuide(projectId, EvaluationStarter.fromId(starterId))
+                .transform(Offload::subscribeOnOriginal)
+                .contextWrite(ctx -> setRequestContext(ctx, requestContext))
+                .block();
+
+        return Response.ok(guide).build();
+    }
+
     @PUT
     @Path("/dismissal")
     @Operation(operationId = "dismissEvaluationStarters", summary = "Dismiss evaluation starters for a project", description = "Records that the user does not want starters offered for the project. Starters can still be built on request.", responses = {
@@ -118,7 +141,7 @@ public class EvaluationStartersResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "The caller lacks project data view or dataset create", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "404", description = "Project not found", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "409", description = "A dataset with this name already exists", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
+            @ApiResponse(responseCode = "409", description = "A dataset with this name already exists, or the Idempotency-Key was used for another create", content = @Content(schema = @Schema(implementation = ErrorMessage.class)))
     })
     @RequiredPermissions({WorkspaceUserPermission.DATASET_CREATE, WorkspaceUserPermission.PROJECT_DATA_VIEW})
     @RateLimited

@@ -15,6 +15,8 @@ import java.util.Arrays;
 public enum EvaluationStarterFlow {
     /** Cases written from the user's code; no build. */
     CODE("code"),
+    /** Traces the client picked itself, e.g. a coding agent reading the project; no build. */
+    TRACES("traces"),
     /** Cases built from traces for a starter the user picked. */
     STARTER("starter"),
     /** Cases built from traces for a goal the user described. */

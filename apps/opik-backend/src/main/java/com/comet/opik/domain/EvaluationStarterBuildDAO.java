@@ -82,11 +82,12 @@ interface EvaluationStarterBuildDAO {
     @SqlUpdate("UPDATE evaluation_starter_builds SET client_id = :clientId WHERE workspace_id = :workspaceId AND id = :id")
     void setClientId(@Bind("workspaceId") String workspaceId, @Bind("id") UUID id, @Bind("clientId") String clientId);
 
-    // The key a client sent with a create, so a repeat of that request finds what the first one made.
+    // The key a client sent with a create, so a repeat of that request finds what the first one made. The latest,
+    // as a key is used again once its set is deleted.
     @SqlQuery("SELECT " + COLUMNS + """
             FROM evaluation_starter_builds
             WHERE workspace_id = :workspaceId AND client_id = :clientId AND status = 'accepted'
-            ORDER BY id
+            ORDER BY id DESC
             LIMIT 1
             """)
     Optional<EvaluationStarterBuild> findAcceptedByClientId(@Bind("workspaceId") String workspaceId,

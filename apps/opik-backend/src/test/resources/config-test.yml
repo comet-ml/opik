@@ -1771,7 +1771,7 @@ evaluationStarters:
   # Description: How long a build may stay in progress before it reads as failed
   buildTimeout: 15m
   # Default: 15
-  # Description: Cases a build may propose
+  # Description: Cases a build, or a client that picks the traces itself, may propose
   maxCases: 15
 
 # Environment CRUD configuration

@@ -141,7 +141,7 @@ public class ServiceTogglesConfig {
         return ollieEnabled && agentInsightsEnabled;
     }
 
-    /** Builds run on Ollie; without it starters still work from the code. */
+    /** Builds run on Ollie; without them a client picks the traces itself or writes the cases from the code. */
     @JsonIgnore
     public boolean isEvaluationStarterBuildsActive() {
         return evaluationStartersEnabled && ollieEnabled;
