@@ -7,16 +7,24 @@ from typing import Any
 
 import httpx
 import litellm
+import tenacity
 
 import opik.exceptions
 from opik.api_objects import opik_client
 from opik.message_processing.emulation import models
 from opik.evaluation.metrics import base_metric, score_result
 from opik.rest_api.core.api_error import ApiError
+from opik.rest_client_configurator.retry_decorator import RETRYABLE_STATUS_CODES
 
 LOGGER = logging.getLogger(__name__)
 
 RESOLVE_TIMEOUT_SECONDS = 5
+RESOLVE_ATTEMPTS = 3
+SPAN_REJECTED_STATUS_CODES = frozenset({400, 422})
+
+# Opik 2.5.13 and older answer 503 with this message when model prices are turned off, which a
+# retry can't change. From 2.5.14 a 503 from resolve only means the organization lookup failed.
+PRICES_TURNED_OFF_MESSAGE = "Custom model prices are disabled"
 
 
 @dataclasses.dataclass
@@ -64,6 +72,37 @@ def _opik_rest_client() -> Any:
     return opik_client.get_client_cached().rest_client
 
 
+def _is_temporary(error: BaseException) -> bool:
+    if isinstance(error, ApiError):
+        prices_turned_off = (
+            isinstance(error.body, dict)
+            and error.body.get("message") == PRICES_TURNED_OFF_MESSAGE
+        )
+        return error.status_code in RETRYABLE_STATUS_CODES and not prices_turned_off
+    return isinstance(
+        error, (httpx.ConnectError, httpx.RemoteProtocolError, httpx.TimeoutException)
+    )
+
+
+# The SDK's REST retries don't cover model_prices, and adding it there would also retry the
+# prices-turned-off 503 for every SDK caller, so the optimizer retries resolve itself.
+@tenacity.retry(
+    stop=tenacity.stop_after_attempt(RESOLVE_ATTEMPTS),
+    wait=tenacity.wait_exponential(multiplier=3, min=5, max=15),
+    retry=tenacity.retry_if_exception(_is_temporary),
+    reraise=True,
+)
+def _resolve_with_retries(resolve: Callable[..., Any], **request: Any) -> Any:
+    return resolve(**request)
+
+
+# An ApiError's text carries the response headers and body, such as a proxy's error page.
+def _describe(error: Exception) -> str:
+    if isinstance(error, ApiError):
+        return f"HTTP {error.status_code}"
+    return type(error).__name__
+
+
 # Opik prices a span from its full usage with the organization's model prices, so asking it gives
 # the cost the span shows in Opik, cache reads and writes included, without a second calculator.
 class _OpikPrices:
@@ -72,12 +111,14 @@ class _OpikPrices:
         self._resolve: Callable[..., Any] | None = None
         self._available = True
         self._unpriced: set[tuple[str, str]] = set()
-        self._costs: dict[tuple[str, str, tuple[tuple[str, int], ...]], float] = {}
+        self._costs: dict[
+            tuple[str, str, tuple[tuple[str, int], ...]], float | None
+        ] = {}
         self._lock = threading.Lock()
 
-    # One failure turns Opik pricing off for the run, so the rest of its spans aren't priced a
-    # second way. Scoring threads share this instance, so the lock keeps concurrent failures to
-    # a single warning.
+    # Once Opik can't answer, even after retries, pricing stays off for the run, so later spans
+    # don't each wait through the retries again. Scoring threads share this instance, so the
+    # lock keeps concurrent failures to a single warning.
     def _disable(self, reason: object) -> None:
         with self._lock:
             if not self._available:
@@ -125,14 +166,26 @@ class _OpikPrices:
         if resolve is None:
             return None
         try:
-            resolution = resolve(
+            resolution = _resolve_with_retries(
+                resolve,
                 model=model,
                 provider=provider,
                 usage=dict(counts),
                 request_options={"timeout_in_seconds": RESOLVE_TIMEOUT_SECONDS},
             )
-        except (ApiError, httpx.HTTPError) as error:
-            self._disable(error)
+        except ApiError as error:
+            if error.status_code in SPAN_REJECTED_STATUS_CODES:
+                LOGGER.debug(
+                    "Opik couldn't price a %s span (%s); using LiteLLM's price for it.",
+                    model,
+                    _describe(error),
+                )
+                self._costs[key] = None
+                return None
+            self._disable(_describe(error))
+            return None
+        except httpx.HTTPError as error:
+            self._disable(_describe(error))
             return None
         if resolution.cost_source == "none":
             self._unpriced.add(pair)
@@ -269,8 +322,10 @@ class SpanCost(base_metric.BaseMetric):
         - Prioritizes existing `total_cost` from spans over calculated costs
         - Prices spans without `total_cost` the way Opik prices them, including your
           organization's model prices and cached tokens
-        - Falls back to LiteLLM's public prices when Opik can't price a span (an older
-          Opik, model prices turned off, no connection, or a model Opik has no price for)
+        - Retries Opik on temporary errors, and uses LiteLLM's public prices for the rest
+          of the run when Opik can't answer (an older Opik, model prices turned off, no
+          connection after the retries)
+        - Uses LiteLLM's price for a model Opik has no price for, or a span Opik rejects
         - Spans without usage data or without a recognized model will be skipped
         - Returns a soft-failed score when `task_span` is missing
     """
