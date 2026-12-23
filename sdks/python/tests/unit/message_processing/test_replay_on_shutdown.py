@@ -396,3 +396,43 @@ def test_opik_end__flush__replays_parked_messages_through_the_public_boundary(
     assert result.dropped_messages == 0
     assert result.dropped_items == 0
     assert sorted(tree.id for tree in fake_backend.trace_trees) == PARKED_TRACE_IDS
+
+
+class TestFlushReportsParkedMessages:
+    """`flush()` must not report success while messages are still parked."""
+
+    def test_flush__server_still_unreachable__returns_false(
+        self, fake_file_upload_manager
+    ):
+        st, rm, processor = _build(
+            fake_file_upload_manager,
+            rm=_make_disconnected_replay_manager(server_is_back=False),
+        )
+        try:
+            _park_failed(rm)
+
+            assert st.flush(timeout=5) is False
+            assert rm.database_manager.failed_messages_count() == 3
+            assert _delivered(processor) == []
+        finally:
+            st.close(flush=False)
+
+    def test_flush__message_parked_during_uploads__returns_false(
+        self, streamer_stack, fake_file_upload_manager
+    ):
+        st, rm, _ = streamer_stack
+
+        def park_during_upload_flush(timeout, sleep_time):
+            # A replayed message whose send fails is parked again while the
+            # upload manager is still being flushed.
+            rm.database_manager.register_message(
+                _create_trace_message(message_id=99, trace_id="trace-late"),
+                status=db_manager.MessageStatus.failed,
+            )
+            return True
+
+        with mock.patch.object(
+            fake_file_upload_manager, "flush", park_during_upload_flush
+        ):
+            assert st.flush(timeout=5) is False
+        assert rm.database_manager.failed_messages_count() == 1

@@ -176,8 +176,23 @@ class ReplayManager(threading.Thread):
         self._check_replay_callback()
         start = time.monotonic()
         self._replay_failed_messages(timeout)
-        if timeout is None or time.monotonic() - start < timeout:
-            return True
+
+        # A replay started by the background loop may still be running: the
+        # call above returns at once in that case, and the messages it holds
+        # are marked in progress, so they are not counted as parked yet.
+        remaining = (
+            None if timeout is None else max(0.0, timeout - (time.monotonic() - start))
+        )
+        if not self._db_manager.wait_for_replay_to_finish(remaining):
+            return False
+
+        # Report success only when nothing is left parked, whatever the time
+        # budget was. Replayed messages are handed back to the streamer, which
+        # parks them again if sending fails.
+        return self.has_no_failed_messages()
+
+    def has_no_failed_messages(self) -> bool:
+        """Whether no message is parked for replay."""
         return self._db_manager.failed_messages_count() == 0
 
     def _loop(self) -> None:

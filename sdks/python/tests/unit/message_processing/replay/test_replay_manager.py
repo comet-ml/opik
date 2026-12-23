@@ -303,6 +303,76 @@ class TestFlush:
         assert db_msg is not None
         assert db_msg.status == db_manager.MessageStatus.failed
 
+    def test_flush__callback_failure__returns_false_and_keeps_message_parked(
+        self, manager: replay_manager.ReplayManager
+    ):
+        manager.database_manager.register_message(
+            _create_trace_message(message_id=1),
+            status=db_manager.MessageStatus.failed,
+        )
+        manager.set_replay_callback(mock.Mock(side_effect=RuntimeError("send error")))
+
+        assert manager.flush() is False
+        assert manager.database_manager.failed_messages_count() == 1
+
+    def test_flush__another_replay_in_progress__waits_for_it_and_reports_parked(
+        self, manager: replay_manager.ReplayManager
+    ):
+        for i in range(3):
+            manager.database_manager.register_message(
+                _create_trace_message(message_id=i + 1, trace_id=f"trace-{i}"),
+                status=db_manager.MessageStatus.failed,
+            )
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_failing_callback(message: messages.BaseMessage) -> None:
+            started.set()
+            release.wait(5)
+            raise RuntimeError("still down")
+
+        manager.set_replay_callback(slow_failing_callback)
+        # Stands in for the background loop replaying on its own.
+        background = threading.Thread(target=manager._replay_failed_messages)
+        background.start()
+        try:
+            assert started.wait(5)
+            threading.Timer(0.2, release.set).start()
+            # The messages are in progress, not parked, while the replay runs.
+            assert manager.flush(timeout=5) is False
+        finally:
+            release.set()
+            background.join(timeout=5)
+
+        assert manager.database_manager.failed_messages_count() == 3
+
+    def test_flush__another_replay_in_progress_past_timeout__returns_false(
+        self, manager: replay_manager.ReplayManager
+    ):
+        manager.database_manager.register_message(
+            _create_trace_message(message_id=1),
+            status=db_manager.MessageStatus.failed,
+        )
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_callback(message: messages.BaseMessage) -> None:
+            started.set()
+            release.wait(5)
+
+        manager.set_replay_callback(slow_callback)
+        background = threading.Thread(target=manager._replay_failed_messages)
+        background.start()
+        try:
+            assert started.wait(5)
+            start = time.monotonic()
+            assert manager.flush(timeout=0.2) is False
+            assert time.monotonic() - start < 2
+        finally:
+            release.set()
+            background.join(timeout=5)
+
 
 class TestLoopConnectionRestored:
     def test_loop__connection_restored__replays_failed_messages(

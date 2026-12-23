@@ -456,15 +456,27 @@ class DBManager:
         # self.__lock__, so without this guard two simultaneous callers could
         # both see the same rows before either has had a chance to mark them
         # as in-progress.
+        deadline = None if timeout is None else time.monotonic() + timeout
         if not self._replay_mutex.acquire(blocking=False):
             LOGGER.debug("Replay already in progress - skipping concurrent call")
             return 0
 
-        deadline = None if timeout is None else time.monotonic() + timeout
         try:
             return self._replay_failed_messages_impl(replay_callback, deadline)
         finally:
             self._replay_mutex.release()
+
+    def wait_for_replay_to_finish(self, timeout: Optional[float] = None) -> bool:
+        """Blocks until no replay is in progress, for at most ``timeout`` seconds.
+
+        Returns False if a replay was still running when the time ran out.
+        """
+        if not self._replay_mutex.acquire(
+            timeout=-1 if timeout is None else max(0.0, timeout)
+        ):
+            return False
+        self._replay_mutex.release()
+        return True
 
     def _replay_failed_messages_impl(
         self, replay_callback: ReplayCallback, deadline: Optional[float]
