@@ -698,6 +698,26 @@ class DBManager:
             last_seen_id = batch[-1].id
             yield batch
 
+    def has_no_failed_messages(self, timeout: Optional[float] = None) -> bool:
+        """Return True only if no failed messages remain, checked under the replay mutex.
+
+        Holding the mutex while counting closes the race where a concurrent
+        replay has claimed (but not yet resolved) the last failed messages:
+        such messages are invisible to a plain count, so the check waits for
+        the replay to finish instead of reporting success early. Returns
+        False if the mutex cannot be acquired within ``timeout`` seconds.
+        """
+        if timeout is None:
+            acquired = self._replay_mutex.acquire()
+        else:
+            acquired = self._replay_mutex.acquire(timeout=max(0.0, timeout))
+        if not acquired:
+            return False
+        try:
+            return self.failed_messages_count() == 0
+        finally:
+            self._replay_mutex.release()
+
     def failed_messages_count(self) -> int:
         """Returns the number of failed messages in the DB or -1 if not initialized, closed, or failed."""
         if not self.initialized:
