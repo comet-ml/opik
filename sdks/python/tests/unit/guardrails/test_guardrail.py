@@ -3,7 +3,14 @@ import pytest
 
 import opik
 import opik.exceptions as exceptions
-from opik.guardrails import Guardrail, PII, Topic, rest_api_client, schemas
+from opik.guardrails import (
+    CustomClassifier,
+    Guardrail,
+    PII,
+    Topic,
+    rest_api_client,
+    schemas,
+)
 from opik.guardrails.rules import rule as rule_module
 from opik.message_processing.messages import GuardrailBatchMessage
 from opik.rest_api import core as rest_api_core
@@ -235,6 +242,47 @@ def _recorded_guardrail_batches(guardrail, monkeypatch):
     return batches
 
 
+def test_guardrail_validate__tracing_disabled__validates_without_sending_batch(
+    fake_backend, monkeypatch
+):
+    guardrail = Guardrail(rules=[_PassingLocalRule()])
+    batches = _recorded_guardrail_batches(guardrail, monkeypatch)
+
+    opik.set_tracing_active(False)
+    try:
+        result = guardrail.validate("some text")
+    finally:
+        opik.reset_tracing_to_config_default()
+
+    assert result.validation_passed is True
+    assert len(result.validations) == 1
+    assert batches == []
+
+
+def test_guardrail_validate__distributed_trace__batch_uses_span_trace_and_project(
+    fake_backend, monkeypatch
+):
+    guardrail = Guardrail(rules=[_PassingLocalRule()])
+    batches = _recorded_guardrail_batches(guardrail, monkeypatch)
+
+    @opik.track(project_name="remote-project")
+    def validate():
+        return guardrail.validate("some text")
+
+    result = validate(
+        opik_distributed_trace_headers={
+            "opik_trace_id": "remote-trace",
+            "opik_parent_span_id": "remote-parent",
+        }
+    )
+
+    assert result.validation_passed is True
+    assert len(batches) == 1
+    item = batches[0].batch[0]
+    assert item.entity_id == "remote-trace"
+    assert item.project_name == "remote-project"
+
+
 def test_guardrail_validate__no_rules__no_guardrail_batch_sent(
     fake_backend, monkeypatch
 ):
@@ -261,4 +309,37 @@ def test_guardrail_validate__rule_produced_results__guardrail_batch_sent(
     assert len(batches) == 1
     assert [item.name for item in batches[0].batch] == [
         schemas.ValidationType.LLM_JUDGE
+    ]
+
+
+def test_guardrail_validate__fine_tuned_model_says_yes__validation_failed_raised(
+    fake_backend, monkeypatch
+):
+    calls = _record_opik_calls(
+        monkeypatch,
+        schemas.ValidationResponse(
+            validation_passed=False,
+            validations=[
+                schemas.ValidationResult(
+                    validation_passed=False,
+                    type=schemas.ValidationType.CUSTOM_CLASSIFIER,
+                    validation_config={"model_id": "model-1"},
+                    validation_details={"score": 0.99},
+                )
+            ],
+        ),
+    )
+    guardrail = Guardrail(rules=[CustomClassifier(model_id="model-1")])
+
+    with pytest.raises(exceptions.GuardrailValidationFailed) as exception_info:
+        guardrail.validate("I'll refund the full amount to your card today.")
+
+    assert calls[0]["validations"] == [
+        {
+            "type": schemas.ValidationType.CUSTOM_CLASSIFIER,
+            "config": {"model_id": "model-1"},
+        }
+    ]
+    assert [failed.type for failed in exception_info.value.failed_validations] == [
+        schemas.ValidationType.CUSTOM_CLASSIFIER
     ]

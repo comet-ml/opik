@@ -170,7 +170,7 @@ def _print_oql_examples() -> None:
     )
 
 
-def _validate_filter_syntax(filter_string: str) -> None:
+def validate_filter_syntax(filter_string: str) -> None:
     """Validate OQL filter syntax, printing user-friendly errors and raising ValueError."""
     from opik.api_objects import opik_query_language
 
@@ -458,7 +458,7 @@ def export_traces(
 
     # Validate filter syntax before using it
     if filter_string and filter_string.strip():
-        _validate_filter_syntax(filter_string)
+        validate_filter_syntax(filter_string)
 
     skipped_count = 0
     had_errors = False
@@ -968,7 +968,7 @@ def export_project_traces(
 
         # Validate filter syntax before doing anything else
         if filter_string and filter_string.strip():
-            _validate_filter_syntax(filter_string)
+            validate_filter_syntax(filter_string)
 
         # Initialize client
         if api_key:
@@ -1057,6 +1057,7 @@ def export_single_project(
         - ``traces_had_errors`` (bool): True if any page fetch or write error occurred;
           the manifest is left incomplete so the next run resumes from where it left off.
     """
+    manifest: Optional[ExportManifest] = None
     try:
         # Trace files are written directly into the project directory.
         project_traces_dir = project_dir
@@ -1209,6 +1210,19 @@ def export_single_project(
     except Exception as e:
         console.print(f"[red]Error exporting project {project_name}: {e}[/red]")
         return (0, 0, 0, True)
+    finally:
+        # A sqlite3 connection is only freed by the cyclic garbage collector, so
+        # close the manifest here; otherwise export_manifest.db stays open after
+        # the export, which on Windows also locks the project directory.
+        if manifest is not None:
+            try:
+                manifest.close()
+            except Exception:
+                LOGGER.warning(
+                    "Failed to close the export manifest in %s",
+                    project_dir,
+                    exc_info=True,
+                )
 
 
 @click.command(name="traces")

@@ -299,13 +299,35 @@ class TestRecursiveAnonymizer:
 
         # Verify the results
         assert result["level1_text"] == "[ANON:depth 1 - should be processed]"
-        assert (
-            result["level1"]["level2_text"] == "depth 2 - should be processed"
-        )  # Unchanged due to depth limit
-        assert (
-            result["level1"]["level2"]["level3_text"]
-            == "depth 3 - should NOT be processed"
-        )  # Unchanged
+        # Once the cap is reached, the rest of the subtree is replaced rather
+        # than returned raw.
+        assert result["level1"]["level2_text"] == "[max depth reached]"
+        assert result["level1"]["level2"] == "[max depth reached]"
+
+    def test_recursive_anonymizer__max_depth_reached__warns_once(self, caplog):
+        import logging
+
+        class TrackingAnonymizer(RecursiveAnonymizer):
+            def __init__(self):
+                super().__init__(max_depth=1)
+
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                return data
+
+        anonymizer = TrackingAnonymizer()
+        with caplog.at_level(
+            logging.WARNING, logger="opik.anonymizer.recursive_anonymizer"
+        ):
+            result = anonymizer.anonymize(
+                {"first": {"secret": "value"}, "second": {"secret": "value"}}
+            )
+
+        assert result["first"] == "[max depth reached]"
+        assert result["second"] == "[max depth reached]"
+        warnings = [
+            record for record in caplog.records if "max_depth" in record.message
+        ]
+        assert len(warnings) == 1
 
     def test_recursive_anonymizer__non_string_types__preserves_unchanged(self):
         """Test that non-string types are preserved without calling anonymize_text."""
@@ -524,11 +546,8 @@ class TestRecursiveAnonymizer:
 
         # With max_depth=3, strings at depth 1, 2, 3 should be processed, but depth 4+ should not
 
-        # Verify the structure - strings beyond max_depth should remain unchanged
-        assert (
-            "depth 4 - should NOT be processed"
-            in result["level1"]["level2"]["level3"]["text_at_level4"]
-        )
+        # Verify the structure - data beyond max_depth is redacted, not kept raw
+        assert result["level1"]["level2"]["level3"] == "[max depth reached]"
 
         # The strings within max_depth should be processed
         # With max_depth=3, only strings at depth 1 and 2 get processed
@@ -558,3 +577,97 @@ class TestRecursiveAnonymizer:
         assert len(calls_log) == 2
         for field_name in calls_log:
             assert field_name in expected_field_names
+
+
+class TestRecursiveAnonymizerDictKeys:
+    def test_recursive_anonymizer__default_settings__dict_keys_not_anonymized(self):
+        """Applying anonymize_text to key names would rename fields, so key
+        handling is opt-in."""
+
+        class RedactEverything(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                return "[REDACTED]"
+
+        result = RedactEverything().anonymize({"nickname": "bob"})
+
+        assert result == {"nickname": "[REDACTED]"}
+
+    def test_recursive_anonymizer__dict_keys_enabled__keys_anonymized_with_field_path(
+        self,
+    ):
+        calls: List[Dict[str, Any]] = []
+
+        class KeyAware(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                calls.append({"data": data, "field_name": kwargs.get("field_name")})
+                return data.upper()
+
+        result = KeyAware(anonymize_dict_keys=True).anonymize(
+            {"user": {"k": "v"}}, field_name="input"
+        )
+
+        assert result == {"USER": {"K": "V"}}
+        assert {"data": "k", "field_name": "input.user.k"} in calls
+        assert {"data": "user", "field_name": "input.user"} in calls
+
+
+class TestRecursiveAnonymizerSetsAndNamedTuples:
+    def test_recursive_anonymizer__set_and_frozenset__anonymizes_strings_and_preserves_type(
+        self,
+    ):
+        calls: List[Any] = []
+
+        class RedactEmail(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                calls.append(kwargs.get("field_name"))
+                return data.replace("alice@example.com", "[EMAIL]")
+
+        anonymizer = RedactEmail()
+
+        set_result = anonymizer.anonymize(
+            {"alice@example.com", 42}, field_name="emails"
+        )
+        assert isinstance(set_result, set)
+        assert set_result == {"[EMAIL]", 42}
+        assert calls == ["emails"]
+
+        calls.clear()
+        frozenset_result = anonymizer.anonymize(
+            frozenset({"alice@example.com", ("alice@example.com", 1)}),
+            field_name="frozen",
+        )
+        assert isinstance(frozenset_result, frozenset)
+        assert frozenset_result == frozenset({"[EMAIL]", ("[EMAIL]", 1)})
+        assert set(calls) == {"frozen", "frozen.0"}
+
+    def test_recursive_anonymizer__empty_set_and_frozenset__preserved(self):
+        class Upper(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                return data.upper()
+
+        anonymizer = Upper()
+        assert anonymizer.anonymize(set()) == set()
+        assert isinstance(anonymizer.anonymize(set()), set)
+        assert anonymizer.anonymize(frozenset()) == frozenset()
+        assert isinstance(anonymizer.anonymize(frozenset()), frozenset)
+
+    def test_recursive_anonymizer__namedtuple__preserves_type_and_uses_field_names(
+        self,
+    ):
+        from collections import namedtuple
+
+        User = namedtuple("User", ["email", "age"])
+        calls: List[Dict[str, Any]] = []
+
+        class TrackingAnonymizer(RecursiveAnonymizer):
+            def anonymize_text(self, data: str, **kwargs: Any) -> str:
+                calls.append({"data": data, "field_name": kwargs.get("field_name")})
+                return "[REDACTED]"
+
+        result = TrackingAnonymizer().anonymize(
+            User(email="alice@example.com", age=30), field_name="user"
+        )
+
+        assert isinstance(result, User)
+        assert result == User(email="[REDACTED]", age=30)
+        assert calls == [{"data": "alice@example.com", "field_name": "user.email"}]

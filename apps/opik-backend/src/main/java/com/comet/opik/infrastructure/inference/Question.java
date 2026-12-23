@@ -9,6 +9,7 @@ import lombok.NonNull;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -36,13 +37,29 @@ public sealed interface Question {
         }
     }
 
+    /**
+     * A yes/no question, answered as P(true). With a {@link FineTunedModel}, it is answered by that model instead of
+     * the decision model: still noul, still P(true). Left out of the wire when null, so a question without one is
+     * sent exactly as before.
+     */
     @Builder(toBuilder = true)
-    record NoulQuestion(@NonNull JsonNode instructions, NoulCriteria criteria) implements Question {
+    record NoulQuestion(@NonNull JsonNode instructions, NoulCriteria criteria, FineTunedModel fineTunedModel)
+            implements
+                Question {
 
         @Override
         public void validate() {
             requireContent(instructions, "instructions");
         }
+    }
+
+    /**
+     * A model the caller trained through the training runs API, named by the run that trained it, each run being its
+     * own model. The adapter is opik-inference's, in the cell's own storage under this deployment and the run id; a
+     * cell that serves no fine-tuned models yet refuses the question as an {@code invalid_request} naming the field.
+     */
+    @Builder(toBuilder = true)
+    record FineTunedModel(@NonNull UUID runId) {
     }
 
     /** Optional descriptions of what a yes (near 1) and a no (near 0) mean. */

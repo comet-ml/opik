@@ -9,6 +9,7 @@ from ..types.automation_rule_evaluator_public import AutomationRuleEvaluatorPubl
 from ..types.automation_rule_evaluator_update import AutomationRuleEvaluatorUpdate
 from ..types.automation_rule_evaluator_write import AutomationRuleEvaluatorWrite
 from ..types.log_page import LogPage
+from ..types.online_scoring_status_list import OnlineScoringStatusList
 from .raw_client import AsyncRawAutomationRuleEvaluatorsClient, RawAutomationRuleEvaluatorsClient
 
 # this is used as the default value for optional parameters
@@ -217,7 +218,12 @@ class AutomationRuleEvaluatorsClient:
         return _response.data
 
     def get_evaluator_logs_by_id(
-        self, id: str, *, size: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        size: typing.Optional[int] = None,
+        trace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> LogPage:
         """
         Get automation rule evaluator logs by id
@@ -227,6 +233,8 @@ class AutomationRuleEvaluatorsClient:
         id : str
 
         size : typing.Optional[int]
+
+        trace_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -242,7 +250,36 @@ class AutomationRuleEvaluatorsClient:
         client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
         client.automation_rule_evaluators.get_evaluator_logs_by_id(id='id', )
         """
-        _response = self._raw_client.get_evaluator_logs_by_id(id, size=size, request_options=request_options)
+        _response = self._raw_client.get_evaluator_logs_by_id(
+            id, size=size, trace_id=trace_id, request_options=request_options
+        )
+        return _response.data
+
+    def get_online_scoring_statuses(
+        self, trace_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> OnlineScoringStatusList:
+        """
+        Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it
+
+        Parameters
+        ----------
+        trace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        OnlineScoringStatusList
+            Online scoring statuses
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.automation_rule_evaluators.get_online_scoring_statuses(trace_id='trace_id', )
+        """
+        _response = self._raw_client.get_online_scoring_statuses(trace_id, request_options=request_options)
         return _response.data
 
 
@@ -467,7 +504,12 @@ class AsyncAutomationRuleEvaluatorsClient:
         return _response.data
 
     async def get_evaluator_logs_by_id(
-        self, id: str, *, size: typing.Optional[int] = None, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        size: typing.Optional[int] = None,
+        trace_id: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> LogPage:
         """
         Get automation rule evaluator logs by id
@@ -477,6 +519,8 @@ class AsyncAutomationRuleEvaluatorsClient:
         id : str
 
         size : typing.Optional[int]
+
+        trace_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -495,5 +539,37 @@ class AsyncAutomationRuleEvaluatorsClient:
             await client.automation_rule_evaluators.get_evaluator_logs_by_id(id='id', )
         asyncio.run(main())
         """
-        _response = await self._raw_client.get_evaluator_logs_by_id(id, size=size, request_options=request_options)
+        _response = await self._raw_client.get_evaluator_logs_by_id(
+            id, size=size, trace_id=trace_id, request_options=request_options
+        )
+        return _response.data
+
+    async def get_online_scoring_statuses(
+        self, trace_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> OnlineScoringStatusList:
+        """
+        Get, per rule, why an experiment trace has no score from it yet: retrying, failed or skipped. A rule with no entry has scored the trace or not reported on it
+
+        Parameters
+        ----------
+        trace_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        OnlineScoringStatusList
+            Online scoring statuses
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.automation_rule_evaluators.get_online_scoring_statuses(trace_id='trace_id', )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_online_scoring_statuses(trace_id, request_options=request_options)
         return _response.data

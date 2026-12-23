@@ -1,17 +1,20 @@
 package com.comet.opik.domain;
 
+import com.comet.opik.TestConfigUtils;
 import com.comet.opik.api.DatasetItem;
 import com.comet.opik.api.ExperimentExecutionRequest;
 import com.comet.opik.api.LlmProvider;
 import com.comet.opik.domain.llm.LlmProviderFactory;
 import com.comet.opik.domain.llm.langchain4j.OpikUserMessage;
 import com.comet.opik.domain.template.MustacheParser;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
 import dev.langchain4j.model.openai.internal.chat.SystemMessage;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -24,17 +27,24 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @DisplayName("ExperimentMessageRenderer Test")
 class ExperimentMessageRendererTest {
+
+    private static final TemplateConfig TEMPLATE_CONFIG = TestConfigUtils.loadConfigTest().getTemplates();
+    private static final int MAX_RENDERED_CHARS = TEMPLATE_CONFIG.maxRenderedChars();
+    private static final String LIMIT_MESSAGE = "Rendered template exceeds max characters '%d'"
+            .formatted(MAX_RENDERED_CHARS);
 
     private LlmProviderFactory llmProviderFactory;
     private ExperimentMessageRenderer renderer;
@@ -42,7 +52,7 @@ class ExperimentMessageRendererTest {
     @BeforeEach
     void setUp() {
         llmProviderFactory = Mockito.mock(LlmProviderFactory.class);
-        renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory);
+        renderer = new ExperimentMessageRenderer(new MustacheParser(), llmProviderFactory, TEMPLATE_CONFIG);
     }
 
     @Nested
@@ -204,6 +214,89 @@ class ExperimentMessageRendererTest {
             var content = rendered.getFirst().content();
             assertThat(content).hasSize(1);
             assertThat(content.get(0).get("text").asText()).isEqualTo("Nothing to classify");
+        }
+
+        @Test
+        void renderMessagesKeepsInlineImagesLargerThanTheBudgetAloneOrInAList() {
+            var largeImages = Stream.generate(() -> "data:image/png;base64,%s"
+                    .formatted(RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS)))
+                    .limit(3)
+                    .toList();
+            var single = randomName();
+            var list = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    single, new TextNode(largeImages.getFirst()),
+                    list, JsonUtils.valueToTree(largeImages.subList(1, 3)))));
+            var listPart = imagePart("{{%s}}".formatted(list));
+            ((ObjectNode) listPart.get("image_url")).put("detail", "low");
+
+            var actual = renderer.renderMessages(
+                    List.of(userMessage(imagePart("{{%s}}".formatted(single)), listPart)), context);
+
+            var expectedSecond = imagePart(largeImages.get(1));
+            ((ObjectNode) expectedSecond.get("image_url")).put("detail", "low");
+            var expectedThird = imagePart(largeImages.get(2));
+            ((ObjectNode) expectedThird.get("image_url")).put("detail", "low");
+            var expected = List.of(userMessage(imagePart(largeImages.getFirst()), expectedSecond, expectedThird));
+            assertThat(actual).isEqualTo(expected);
+        }
+
+        @Test
+        void renderMessagesKeepsASectionBesideAListVariableAndDoesNotExpandTheList() {
+            var urls = Stream.generate(() -> "https://example.com/%s.png".formatted(randomName())).limit(2).toList();
+            var list = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    "a", new TextNode("yes"), list, JsonUtils.valueToTree(urls))));
+
+            var actual = renderer.renderMessages(
+                    List.of(userMessage(imagePart("{{#a}}https://cdn/{{/a}}{{%s}}".formatted(list)))), context);
+
+            var expectedUrl = "https://cdn/%s".formatted(JsonUtils.valueToTree(urls).toString());
+            assertThat(actual).isEqualTo(List.of(userMessage(imagePart(expectedUrl))));
+        }
+
+        @Test
+        void renderMessagesRejectsMessagesThatTogetherExceedTheBudget() {
+            var name = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(
+                    name, new TextNode(RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2 + 1)))));
+            var message = ExperimentExecutionRequest.PromptVariant.Message.builder()
+                    .role("user").content(new TextNode("{{%s}}".formatted(name))).build();
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(message, message), context))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        @Test
+        void renderMessagesCountsAnInlineImageAgainOnEachRepeat() {
+            var name = randomName();
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(name, new TextNode(
+                    "data:image/png;base64,%s".formatted(
+                            RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 2))))));
+            var parts = Collections.nCopies(4, imagePart("{{%s}}".formatted(name))).toArray(JsonNode[]::new);
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(parts)), context))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        @Test
+        void renderMessagesRejectsAListExpansionLargerThanTheBudget() {
+            var name = randomName();
+            var urls = Collections.nCopies(50, "https://example.com/%s.png".formatted(randomName()));
+            var context = renderer.buildTemplateContext(datasetItem(Map.of(name, JsonUtils.valueToTree(urls))));
+            var image = imagePart("{{%s}}".formatted(name));
+            ((ObjectNode) image.get("image_url")).put("detail",
+                    RandomStringUtils.secure().nextAlphanumeric(MAX_RENDERED_CHARS / 40));
+
+            assertThatThrownBy(() -> renderer.renderMessages(List.of(userMessage(image)), context))
+                    .isExactlyInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(LIMIT_MESSAGE);
+        }
+
+        private static String randomName() {
+            return "var%s".formatted(RandomStringUtils.secure().nextAlphabetic(8));
         }
 
         static Stream<Arguments> nonListValues() {

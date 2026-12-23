@@ -14,6 +14,18 @@ export enum PROVIDER_TYPE {
 
 export type COMPOSED_PROVIDER_TYPE = PROVIDER_TYPE | string;
 
+export type OpenRouterRegion = "global" | "eu" | "us" | "unknown";
+
+export type UnavailableDecisionModel = {
+  model: string;
+  region: OpenRouterRegion;
+};
+
+export type OpenRouterRegionInfo = {
+  region: OpenRouterRegion;
+  unavailable_decision_models?: UnavailableDecisionModel[];
+};
+
 export interface ProviderGridOption {
   value: COMPOSED_PROVIDER_TYPE;
   label: string;
@@ -82,14 +94,18 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_6_ASTRA = "gpt-6-astra",
   GPT_6_ASTRA_HEALTHCARE = "gpt-6-astra-healthcare",
   GPT_6_LUNA = "gpt-6-luna",
+  GPT_6_LUNA_HEALTHCARE = "gpt-6-luna-healthcare",
   GPT_6_SOL = "gpt-6-sol",
   GPT_6_1_SOL = "gpt-6.1-sol",
   GPT_6_1_SOL_HEALTHCARE = "gpt-6.1-sol-healthcare",
   GPT_6_1_TERRA = "gpt-6.1-terra",
+  GPT_6_1_TERRA_HEALTHCARE = "gpt-6.1-terra-healthcare",
   GPT_6_2_ASTRA = "gpt-6.2-astra",
   GPT_6_2_ASTRA_HEALTHCARE = "gpt-6.2-astra-healthcare",
   GPT_6_2_SOL = "gpt-6.2-sol",
   GPT_6_2_SOL_HEALTHCARE = "gpt-6.2-sol-healthcare",
+  GPT_6_3_ASTRA = "gpt-6.3-astra",
+  GPT_6_3_ASTRA_HEALTHCARE = "gpt-6.3-astra-healthcare",
   GPT_IMAGE_1 = "gpt-image-1",
   GPT_IMAGE_1_MINI = "gpt-image-1-mini",
   GPT_IMAGE_1_5 = "gpt-image-1.5",
@@ -113,6 +129,7 @@ export enum PROVIDER_MODEL_TYPE {
   GPT_O3_PRO = "o3-pro",
   GPT_O4_MINI = "o4-mini",
   GPT_O4_MINI_DEEP_RESEARCH = "o4-mini-deep-research",
+  GPT_LIVE_1_2 = "gpt-live-1.2",
 
   //  <----- anthropic
   CLAUDE_SONNET_3_7 = "claude-3-7-sonnet-20250219",
@@ -163,6 +180,9 @@ export enum PROVIDER_MODEL_TYPE {
   ALLENAI_OLMO_3_1_32B_INSTRUCT = "allenai/olmo-3.1-32b-instruct",
   ALLENAI_OLMO_3_1_32B_THINK = "allenai/olmo-3.1-32b-think",
   ALPINDALE_GOLIATH_120B = "alpindale/goliath-120b",
+  AMAZON_ERGO_1_0 = "amazon/ergo-1.0",
+  AMAZON_ERGO_1_0_BATCH = "amazon/ergo-1.0:batch",
+  AMAZON_ERGO_1_0_TEE = "amazon/ergo-1.0:tee",
   AMAZON_NOVA_2_LITE_V1 = "amazon/nova-2-lite-v1",
   AMAZON_NOVA_LITE_V1 = "amazon/nova-lite-v1",
   AMAZON_NOVA_MICRO_V1 = "amazon/nova-micro-v1",
@@ -184,6 +204,9 @@ export enum PROVIDER_MODEL_TYPE {
   ANTHROPIC_CLAUDE_HAIKU_4_5_BATCH = "anthropic/claude-haiku-4.5:batch",
   ANTHROPIC_CLAUDE_HAIKU_5_5 = "anthropic/claude-haiku-5.5",
   ANTHROPIC_CLAUDE_HAIKU_5_5_BATCH = "anthropic/claude-haiku-5.5:batch",
+  ANTHROPIC_CLAUDE_MYTHOS_5 = "anthropic/claude-mythos-5",
+  ANTHROPIC_CLAUDE_MYTHOS_5_1 = "anthropic/claude-mythos-5.1",
+  ANTHROPIC_CLAUDE_MYTHOS_5_2 = "anthropic/claude-mythos-5.2",
   ANTHROPIC_CLAUDE_OPUS_4 = "anthropic/claude-opus-4",
   ANTHROPIC_CLAUDE_OPUS_4_1 = "anthropic/claude-opus-4.1",
   ANTHROPIC_CLAUDE_OPUS_4_1_BATCH = "anthropic/claude-opus-4.1:batch",
@@ -231,6 +254,7 @@ export enum PROVIDER_MODEL_TYPE {
   BAIDU_ERNIE_4_5_300B_A47B = "baidu/ernie-4.5-300b-a47b",
   BAIDU_ERNIE_4_5_VL_28B_A3B = "baidu/ernie-4.5-vl-28b-a3b",
   BAIDU_ERNIE_4_5_VL_424B_A47B = "baidu/ernie-4.5-vl-424b-a47b",
+  BAIDU_ERNIE_5_5_FLASH_PREVIEW = "baidu/ernie-5.5-flash-preview",
   BAIDU_ERNIE_5_5_FLASH_PREVIEW_FREE = "baidu/ernie-5.5-flash-preview:free",
   BAIDU_ERNIE_LIGHT_DT_1_0_INTL = "baidu/ernie-light-dt-1.0-intl",
   BAIDU_QIANFAN_OCR_FAST = "baidu/qianfan-ocr-fast",
@@ -288,6 +312,10 @@ export enum PROVIDER_MODEL_TYPE {
   DEEPSEEK_DEEPSEEK_V4_1_FLASH = "deepseek/deepseek-v4.1-flash",
   DEEPSEEK_DEEPSEEK_V4_1_FLASH_1017 = "deepseek/deepseek-v4.1-flash-1017",
   DEEPSEEK_DEEPSEEK_V4_1_FLASH_1017_BATCH = "deepseek/deepseek-v4.1-flash-1017:batch",
+  DEEPSEEK_DEEPSEEK_V4_1_FLASH_1017_TEE = "deepseek/deepseek-v4.1-flash-1017:tee",
+  DEEPSEEK_DEEPSEEK_V4_1_FLASH_1214 = "deepseek/deepseek-v4.1-flash-1214",
+  DEEPSEEK_DEEPSEEK_V4_1_FLASH_1214_BATCH = "deepseek/deepseek-v4.1-flash-1214:batch",
+  DEEPSEEK_DEEPSEEK_V4_1_FLASH_1214_TEE = "deepseek/deepseek-v4.1-flash-1214:tee",
   DEEPSEEK_DEEPSEEK_V4_1_FLASH_BATCH = "deepseek/deepseek-v4.1-flash:batch",
   DOTS_STUDIO_DOTS_3_NOTE_PREVIEW_FREE = "dots-studio/dots-3-note-preview:free",
   ELEUTHERAI_LLEMMA_7B = "eleutherai/llemma_7b",
@@ -318,6 +346,7 @@ export enum PROVIDER_MODEL_TYPE {
   GOOGLE_GEMINI_3_1_FLASH_IMAGE_PREVIEW = "google/gemini-3.1-flash-image-preview",
   GOOGLE_GEMINI_3_1_FLASH_LITE = "google/gemini-3.1-flash-lite",
   GOOGLE_GEMINI_3_1_FLASH_LITE_IMAGE = "google/gemini-3.1-flash-lite-image",
+  GOOGLE_GEMINI_3_1_FLASH_LITE_IMAGE_BATCH = "google/gemini-3.1-flash-lite-image:batch",
   GOOGLE_GEMINI_3_1_FLASH_LITE_PREVIEW = "google/gemini-3.1-flash-lite-preview",
   GOOGLE_GEMINI_3_1_FLASH_LITE_BATCH = "google/gemini-3.1-flash-lite:batch",
   GOOGLE_GEMINI_3_1_PRO_PREVIEW = "google/gemini-3.1-pro-preview",
@@ -341,7 +370,11 @@ export enum PROVIDER_MODEL_TYPE {
   GOOGLE_GEMINI_4_HYDROGEN_BATCH = "google/gemini-4-hydrogen:batch",
   GOOGLE_GEMINI_4_NEON = "google/gemini-4-neon",
   GOOGLE_GEMINI_4_NEON_BATCH = "google/gemini-4-neon:batch",
+  GOOGLE_GEMINI_HELIUM = "google/gemini-helium",
+  GOOGLE_GEMINI_HELIUM_BATCH = "google/gemini-helium:batch",
   GOOGLE_GEMINI_NANO_BANANA_2_1 = "google/gemini-nano-banana-2.1",
+  GOOGLE_GEMINI_NANO_BANANA_2_1_BATCH = "google/gemini-nano-banana-2.1:batch",
+  GOOGLE_GEMINI_NANO_BANANA_3 = "google/gemini-nano-banana-3",
   GOOGLE_GEMINI_OMNI_1_1_FLASH = "google/gemini-omni-1.1-flash",
   GOOGLE_GEMINI_OMNI_1_2_FLASH = "google/gemini-omni-1.2-flash",
   GOOGLE_GEMMA_2_27B_IT = "google/gemma-2-27b-it",
@@ -357,11 +390,14 @@ export enum PROVIDER_MODEL_TYPE {
   GOOGLE_GEMMA_3N_E4B_IT_FREE = "google/gemma-3n-e4b-it:free",
   GOOGLE_GEMMA_4_26B_A4B_IT = "google/gemma-4-26b-a4b-it",
   GOOGLE_GEMMA_4_26B_A4B_IT_FREE = "google/gemma-4-26b-a4b-it:free",
+  GOOGLE_GEMMA_4_26B_A4B_IT_TEE = "google/gemma-4-26b-a4b-it:tee",
   GOOGLE_GEMMA_4_31B_IT = "google/gemma-4-31b-it",
   GOOGLE_GEMMA_4_31B_IT_BATCH = "google/gemma-4-31b-it:batch",
   GOOGLE_GEMMA_4_31B_IT_FREE = "google/gemma-4-31b-it:free",
+  GOOGLE_GEMMA_4_31B_IT_TEE = "google/gemma-4-31b-it:tee",
   GOOGLE_LYRIA_3_CLIP_PREVIEW = "google/lyria-3-clip-preview",
   GOOGLE_LYRIA_3_PRO_PREVIEW = "google/lyria-3-pro-preview",
+  GOOGLE_LYRIA_4 = "google/lyria-4",
   GRYPHE_MYTHOMAX_L2_13B = "gryphe/mythomax-l2-13b",
   IBM_GRANITE_GRANITE_4_0_H_MICRO = "ibm-granite/granite-4.0-h-micro",
   IBM_GRANITE_GRANITE_4_1_8B = "ibm-granite/granite-4.1-8b",
@@ -386,6 +422,7 @@ export enum PROVIDER_MODEL_TYPE {
   INCLUSIONAI_LING_3_0_TINY = "inclusionai/ling-3.0-tiny",
   INCLUSIONAI_LING_3_0_TINY_FREE = "inclusionai/ling-3.0-tiny:free",
   INCLUSIONAI_LING_3_1_FLASH = "inclusionai/ling-3.1-flash",
+  INCLUSIONAI_LING_3_2_AIR = "inclusionai/ling-3.2-air",
   INCLUSIONAI_LING_3_2_FLASH = "inclusionai/ling-3.2-flash",
   INCLUSIONAI_LING_3_2_FLASH_FREE = "inclusionai/ling-3.2-flash:free",
   INCLUSIONAI_LINGSANTE_3_1_AIR_VL = "inclusionai/lingsante-3.1-air-vl",
@@ -395,6 +432,7 @@ export enum PROVIDER_MODEL_TYPE {
   INFERENCE_NET_SCHEMATRON_V2_TURBO = "inference-net/schematron-v2-turbo",
   INFLECTION_INFLECTION_3_PI = "inflection/inflection-3-pi",
   INFLECTION_INFLECTION_3_PRODUCTIVITY = "inflection/inflection-3-productivity",
+  JUICE_JUICE_1 = "juice/juice-1",
   KT_MIDM_K_3_0_PRO = "kt/midm-k-3.0-pro",
   KWAIPILOT_KAT_CODER_AIR_V2_5 = "kwaipilot/kat-coder-air-v2.5",
   KWAIPILOT_KAT_CODER_PRO = "kwaipilot/kat-coder-pro",
@@ -435,6 +473,9 @@ export enum PROVIDER_MODEL_TYPE {
   META_LLAMA_LLAMA_GUARD_4_12B = "meta-llama/llama-guard-4-12b",
   META_LLAMA_LLAMA_GUARD_4_12B_FREE = "meta-llama/llama-guard-4-12b:free",
   META_MUSE_EMBER = "meta/muse-ember",
+  META_MUSE_EMBER_1_1 = "meta/muse-ember-1.1",
+  META_MUSE_EMBER_1_1_FREE = "meta/muse-ember-1.1:free",
+  META_MUSE_GLIMMER_1_5 = "meta/muse-glimmer-1.5",
   META_MUSE_GLIMMER_30B = "meta/muse-glimmer-30b",
   META_MUSE_GLIMMER_30B_BATCH = "meta/muse-glimmer-30b:batch",
   META_MUSE_SPARK_1_1 = "meta/muse-spark-1.1",
@@ -467,6 +508,7 @@ export enum PROVIDER_MODEL_TYPE {
   MINIMAX_MINIMAX_M3_1_FLASH = "minimax/minimax-m3.1-flash",
   MINIMAX_MINIMAX_M3_BATCH = "minimax/minimax-m3:batch",
   MINIMAX_MINIMAX_M3_FREE = "minimax/minimax-m3:free",
+  MINIMAX_MINIMAX_M4 = "minimax/minimax-m4",
   MISTRALAI_CODESTRAL_2501 = "mistralai/codestral-2501",
   MISTRALAI_CODESTRAL_2508 = "mistralai/codestral-2508",
   MISTRALAI_CODESTRAL_2508_BATCH = "mistralai/codestral-2508:batch",
@@ -483,6 +525,8 @@ export enum PROVIDER_MODEL_TYPE {
   MISTRALAI_MINISTRAL_8B = "mistralai/ministral-8b",
   MISTRALAI_MINISTRAL_8B_2512 = "mistralai/ministral-8b-2512",
   MISTRALAI_MINISTRAL_8B_2512_BATCH = "mistralai/ministral-8b-2512:batch",
+  MISTRALAI_MISTRAL_5_FLASH = "mistralai/mistral-5-flash",
+  MISTRALAI_MISTRAL_5_NANO = "mistralai/mistral-5-nano",
   MISTRALAI_MISTRAL_7B_INSTRUCT = "mistralai/mistral-7b-instruct",
   MISTRALAI_MISTRAL_7B_INSTRUCT_V0_1 = "mistralai/mistral-7b-instruct-v0.1",
   MISTRALAI_MISTRAL_7B_INSTRUCT_V0_2 = "mistralai/mistral-7b-instruct-v0.2",
@@ -536,6 +580,7 @@ export enum PROVIDER_MODEL_TYPE {
   MOONSHOTAI_KIMI_K3_1_PRO = "moonshotai/kimi-k3.1-pro",
   MOONSHOTAI_KIMI_K3_1_PRO_BATCH = "moonshotai/kimi-k3.1-pro:batch",
   MOONSHOTAI_KIMI_K3_BATCH = "moonshotai/kimi-k3:batch",
+  MOONSHOTAI_KIMI_K3_TEE = "moonshotai/kimi-k3:tee",
   MOONSHOTAI_KIMI_LINEAR_48B_A3B_INSTRUCT = "moonshotai/kimi-linear-48b-a3b-instruct",
   MORPH_MORPH_V3_FAST = "morph/morph-v3-fast",
   MORPH_MORPH_V3_FAST_BATCH = "morph/morph-v3-fast:batch",
@@ -545,6 +590,7 @@ export enum PROVIDER_MODEL_TYPE {
   NEVERSLEEP_LLAMA_3_1_LUMIMAID_8B = "neversleep/llama-3.1-lumimaid-8b",
   NEVERSLEEP_NOROMAID_20B = "neversleep/noromaid-20b",
   NEX_AGI_DEEPSEEK_V3_1_NEX_N1 = "nex-agi/deepseek-v3.1-nex-n1",
+  NEX_AGI_NEX_IC = "nex-agi/nex-ic",
   NEX_AGI_NEX_N2_MINI = "nex-agi/nex-n2-mini",
   NEX_AGI_NEX_N2_PRO = "nex-agi/nex-n2-pro",
   NEX_AGI_NEX_N2_PRO_FREE = "nex-agi/nex-n2-pro:free",
@@ -653,6 +699,7 @@ export enum PROVIDER_MODEL_TYPE {
   OPENAI_GPT_5_5_PRO = "openai/gpt-5.5-pro",
   OPENAI_GPT_5_5_PRO_BATCH = "openai/gpt-5.5-pro:batch",
   OPENAI_GPT_5_5_BATCH = "openai/gpt-5.5:batch",
+  OPENAI_GPT_5_6_CYBER = "openai/gpt-5.6-cyber",
   OPENAI_GPT_5_6_LUNA = "openai/gpt-5.6-luna",
   OPENAI_GPT_5_6_LUNA_PRO = "openai/gpt-5.6-luna-pro",
   OPENAI_GPT_5_6_LUNA_PRO_BATCH = "openai/gpt-5.6-luna-pro:batch",
@@ -694,6 +741,8 @@ export enum PROVIDER_MODEL_TYPE {
   OPENAI_GPT_6_2_SOL_PRO = "openai/gpt-6.2-sol-pro",
   OPENAI_GPT_6_2_SOL_PRO_BATCH = "openai/gpt-6.2-sol-pro:batch",
   OPENAI_GPT_6_2_SOL_BATCH = "openai/gpt-6.2-sol:batch",
+  OPENAI_GPT_6_3_ASTRA = "openai/gpt-6.3-astra",
+  OPENAI_GPT_6_3_ASTRA_BATCH = "openai/gpt-6.3-astra:batch",
   OPENAI_GPT_AUDIO = "openai/gpt-audio",
   OPENAI_GPT_AUDIO_MINI = "openai/gpt-audio-mini",
   OPENAI_GPT_CHAT_LATEST = "openai/gpt-chat-latest",
@@ -754,6 +803,8 @@ export enum PROVIDER_MODEL_TYPE {
   POOLSIDE_LAGUNA_XS_2 = "poolside/laguna-xs.2",
   POOLSIDE_LAGUNA_XS_2_FREE = "poolside/laguna-xs.2:free",
   PRIME_INTELLECT_INTELLECT_3 = "prime-intellect/intellect-3",
+  PRIME_INTELLECT_INTELLECT_4 = "prime-intellect/intellect-4",
+  PRIME_INTELLECT_INTELLECT_4_FREE = "prime-intellect/intellect-4:free",
   PRISM_ML_TERNARY_BONSAI_2_27B = "prism-ml/ternary-bonsai-2-27b",
   PRISM_ML_TERNARY_BONSAI_2_9B = "prism-ml/ternary-bonsai-2-9b",
   QWEN_QWEN_2_5_72B_INSTRUCT = "qwen/qwen-2.5-72b-instruct",
@@ -807,6 +858,7 @@ export enum PROVIDER_MODEL_TYPE {
   QWEN_QWEN3_VL_8B_THINKING = "qwen/qwen3-vl-8b-thinking",
   QWEN_QWEN3_5_122B_A10B = "qwen/qwen3.5-122b-a10b",
   QWEN_QWEN3_5_27B = "qwen/qwen3.5-27b",
+  QWEN_QWEN3_5_27B_TEE = "qwen/qwen3.5-27b:tee",
   QWEN_QWEN3_5_35B_A3B = "qwen/qwen3.5-35b-a3b",
   QWEN_QWEN3_5_397B_A17B = "qwen/qwen3.5-397b-a17b",
   QWEN_QWEN3_5_9B = "qwen/qwen3.5-9b",
@@ -815,6 +867,7 @@ export enum PROVIDER_MODEL_TYPE {
   QWEN_QWEN3_5_PLUS_02_15 = "qwen/qwen3.5-plus-02-15",
   QWEN_QWEN3_5_PLUS_20260420 = "qwen/qwen3.5-plus-20260420",
   QWEN_QWEN3_6_27B = "qwen/qwen3.6-27b",
+  QWEN_QWEN3_6_27B_TEE = "qwen/qwen3.6-27b:tee",
   QWEN_QWEN3_6_35B_A3B = "qwen/qwen3.6-35b-a3b",
   QWEN_QWEN3_6_FLASH = "qwen/qwen3.6-flash",
   QWEN_QWEN3_6_MAX_PREVIEW = "qwen/qwen3.6-max-preview",
@@ -830,17 +883,23 @@ export enum PROVIDER_MODEL_TYPE {
   QWEN_QWEN3_8_27B = "qwen/qwen3.8-27b",
   QWEN_QWEN3_8_27B_BATCH = "qwen/qwen3.8-27b:batch",
   QWEN_QWEN3_8_27B_FREE = "qwen/qwen3.8-27b:free",
+  QWEN_QWEN3_8_27B_TEE = "qwen/qwen3.8-27b:tee",
   QWEN_QWEN3_8_FLASH = "qwen/qwen3.8-flash",
+  QWEN_QWEN3_8_FLASH_NEXT = "qwen/qwen3.8-flash-next",
   QWEN_QWEN3_8_MAX = "qwen/qwen3.8-max",
   QWEN_QWEN3_8_MAX_0902 = "qwen/qwen3.8-max-0902",
   QWEN_QWEN3_8_MAX_0902_BATCH = "qwen/qwen3.8-max-0902:batch",
   QWEN_QWEN3_8_MAX_PRIME = "qwen/qwen3.8-max-prime",
   QWEN_QWEN3_8_OMNI_FLASH = "qwen/qwen3.8-omni-flash",
+  QWEN_QWEN4_35B_A3B = "qwen/qwen4-35b-a3b",
+  QWEN_QWEN4_35B_A3B_BATCH = "qwen/qwen4-35b-a3b:batch",
+  QWEN_QWEN4_35B_A3B_TEE = "qwen/qwen4-35b-a3b:tee",
   QWEN_QWEN4_MAX = "qwen/qwen4-max",
   QWEN_QWQ_32B = "qwen/qwq-32b",
   RADIXARK_DAISYROSE_27B = "radixark/daisyrose-27b",
   RAIFLE_SORCERERLM_8X22B = "raifle/sorcererlm-8x22b",
   RECURSIVE_FLINT_V1_0_FREE = "recursive/flint-v1.0:free",
+  RECURSIVE_FLINT_V1_1_FREE = "recursive/flint-v1.1:free",
   REFLECTION_BEAM_1_0_501B_A23B = "reflection/beam-1.0-501b-a23b",
   REKA_REKA_EDGE = "reka/reka-edge",
   REKAAI_REKA_EDGE = "rekaai/reka-edge",
@@ -859,6 +918,8 @@ export enum PROVIDER_MODEL_TYPE {
   SAO10K_L3_3_EURYALE_70B = "sao10k/l3.3-euryale-70b",
   SCALEDOWN_EXTRACT = "scaledown/extract",
   SCALEDOWN_SUMMARIZE = "scaledown/summarize",
+  SCALEDOWN_TOOLCALL_FAST_FREE = "scaledown/toolcall-fast:free",
+  SCALEDOWN_TOOLCALL_FREE = "scaledown/toolcall:free",
   STEALTH_CROUTON_ALPHA = "stealth/crouton-alpha",
   STEALTH_OX_ALPHA = "stealth/ox-alpha",
   STEALTH_SPACE_BUNNY_ALPHA = "stealth/space-bunny-alpha",
@@ -867,6 +928,7 @@ export enum PROVIDER_MODEL_TYPE {
   STEPFUN_STEP_3_5_FLASH = "stepfun/step-3.5-flash",
   STEPFUN_STEP_3_5_FLASH_FREE = "stepfun/step-3.5-flash:free",
   STEPFUN_STEP_3_7_FLASH = "stepfun/step-3.7-flash",
+  STEPFUN_STEP_5 = "stepfun/step-5",
   STEPFUN_STEP_5_PREVIEW = "stepfun/step-5-preview",
   SWITCHPOINT_ROUTER = "switchpoint/router",
   TENCENT_HUNYUAN_A13B_INSTRUCT = "tencent/hunyuan-a13b-instruct",
@@ -887,6 +949,7 @@ export enum PROVIDER_MODEL_TYPE {
   THEDRUMMER_UNSLOPNEMO_12B = "thedrummer/unslopnemo-12b",
   THINKINGMACHINES_INKLING = "thinkingmachines/inkling",
   THINKINGMACHINES_INKLING_2_MINI = "thinkingmachines/inkling-2-mini",
+  THINKINGMACHINES_INKLING_2_MINI_TEE = "thinkingmachines/inkling-2-mini:tee",
   THINKINGMACHINES_INKLING_2_SMALL = "thinkingmachines/inkling-2-small",
   THINKINGMACHINES_INKLING_2_SMALL_FREE = "thinkingmachines/inkling-2-small:free",
   THINKINGMACHINES_INKLING_SMALL = "thinkingmachines/inkling-small",
@@ -955,37 +1018,51 @@ export enum PROVIDER_MODEL_TYPE {
   Z_AI_GLM_5 = "z-ai/glm-5",
   Z_AI_GLM_5_TURBO = "z-ai/glm-5-turbo",
   Z_AI_GLM_5_1 = "z-ai/glm-5.1",
+  Z_AI_GLM_5_1_TEE = "z-ai/glm-5.1:tee",
   Z_AI_GLM_5_2 = "z-ai/glm-5.2",
   Z_AI_GLM_5_2_BATCH = "z-ai/glm-5.2:batch",
   Z_AI_GLM_5_2_FREE = "z-ai/glm-5.2:free",
   Z_AI_GLM_5_3 = "z-ai/glm-5.3",
   Z_AI_GLM_5_3_FLASH = "z-ai/glm-5.3-flash",
   Z_AI_GLM_5_3_FLASH_BATCH = "z-ai/glm-5.3-flash:batch",
+  Z_AI_GLM_5_3_FLASH_TEE = "z-ai/glm-5.3-flash:tee",
   Z_AI_GLM_5_3_FLASHX = "z-ai/glm-5.3-flashx",
   Z_AI_GLM_5_3_FLASHX_LEGAL = "z-ai/glm-5.3-flashx-legal",
   Z_AI_GLM_5_3_PRIME = "z-ai/glm-5.3-prime",
   Z_AI_GLM_5_3_BATCH = "z-ai/glm-5.3:batch",
+  Z_AI_GLM_5_3_FREE = "z-ai/glm-5.3:free",
+  Z_AI_GLM_5_4 = "z-ai/glm-5.4",
   Z_AI_GLM_5V_TURBO = "z-ai/glm-5v-turbo",
   ANTHROPIC_CLAUDE_FABLE_LATEST = "~anthropic/claude-fable-latest",
   ANTHROPIC_CLAUDE_HAIKU_LATEST = "~anthropic/claude-haiku-latest",
   ANTHROPIC_CLAUDE_OPUS_LATEST = "~anthropic/claude-opus-latest",
   ANTHROPIC_CLAUDE_SONNET_LATEST = "~anthropic/claude-sonnet-latest",
   DEEPSEEK_DEEPSEEK_FLASH_LATEST = "~deepseek/deepseek-flash-latest",
+  DEEPSEEK_DEEPSEEK_FLASH_LATEST_TEE = "~deepseek/deepseek-flash-latest:tee",
   DEEPSEEK_DEEPSEEK_PRO_LATEST = "~deepseek/deepseek-pro-latest",
   DEEPSEEK_DEEPSEEK_V4_FLASH_LATEST = "~deepseek/deepseek-v4-flash-latest",
+  GOOGLE_GEMINI_CARBON_LATEST = "~google/gemini-carbon-latest",
   GOOGLE_GEMINI_FLASH_LATEST = "~google/gemini-flash-latest",
+  GOOGLE_GEMINI_HELIUM_LATEST = "~google/gemini-helium-latest",
+  GOOGLE_GEMINI_HYDROGEN_LATEST = "~google/gemini-hydrogen-latest",
+  GOOGLE_GEMINI_NEON_LATEST = "~google/gemini-neon-latest",
   GOOGLE_GEMINI_PRO_LATEST = "~google/gemini-pro-latest",
   MOONSHOTAI_KIMI_LATEST = "~moonshotai/kimi-latest",
+  MOONSHOTAI_KIMI_LATEST_TEE = "~moonshotai/kimi-latest:tee",
+  MOONSHOTAI_KIMI_PRO_LATEST = "~moonshotai/kimi-pro-latest",
   OPENAI_GPT_ASTRA_LATEST = "~openai/gpt-astra-latest",
   OPENAI_GPT_LATEST = "~openai/gpt-latest",
   OPENAI_GPT_LUNA_LATEST = "~openai/gpt-luna-latest",
   OPENAI_GPT_MINI_LATEST = "~openai/gpt-mini-latest",
   OPENAI_GPT_SOL_LATEST = "~openai/gpt-sol-latest",
   OPENAI_GPT_TERRA_LATEST = "~openai/gpt-terra-latest",
+  RECURSIVE_FLINT_LATEST_FREE = "~recursive/flint-latest:free",
   UNBIASED_PARETO_LATEST = "~unbiased/pareto-latest",
   X_AI_GROK_LATEST = "~x-ai/grok-latest",
   Z_AI_GLM_FLASH_LATEST = "~z-ai/glm-flash-latest",
+  Z_AI_GLM_FLASH_LATEST_TEE = "~z-ai/glm-flash-latest:tee",
   Z_AI_GLM_LATEST = "~z-ai/glm-latest",
+  Z_AI_GLM_LATEST_FREE = "~z-ai/glm-latest:free",
 
   //   <----- gemini
   AQA = "aqa",
@@ -1080,6 +1157,10 @@ export type PROVIDER_MODELS_TYPE = {
     label: string;
   }[];
 };
+
+export type HIDDEN_PROVIDER_MODELS_TYPE = Partial<
+  Record<PROVIDER_TYPE, PROVIDER_MODEL_TYPE[]>
+>;
 
 /** OpenAI (OPIK-6833): canonical set of pipeline-mode values. Lives in this lower-layer types/
  * module, so the persisted-config type, the form schema's Zod enum, and the runtime normaliser all
@@ -1293,6 +1374,7 @@ export interface LLMGeminiConfigsType {
   throttling?: number;
   maxConcurrentRequests?: number;
   thinkingLevel?: GeminiThinkingLevel;
+  custom_parameters?: Record<string, unknown> | null;
 }
 
 export interface LLMVertexAIConfigsType {
@@ -1303,6 +1385,7 @@ export interface LLMVertexAIConfigsType {
   thinkingLevel?: GeminiThinkingLevel;
   throttling?: number;
   maxConcurrentRequests?: number;
+  custom_parameters?: Record<string, unknown> | null;
 }
 
 export interface LLMCustomConfigsType {

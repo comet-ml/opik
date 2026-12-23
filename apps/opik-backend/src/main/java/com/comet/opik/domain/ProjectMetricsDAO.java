@@ -1877,6 +1877,8 @@ class ProjectMetricsDAOImpl implements ProjectMetricsDAO {
                             filterQueryBuilder.bind(statement, filters, FilterStrategy.SPAN);
                             filterQueryBuilder.bind(statement, filters, FilterStrategy.SPAN_FEEDBACK_SCORES);
                             filterQueryBuilder.bind(statement, filters, FilterStrategy.SPAN_FEEDBACK_SCORES_IS_EMPTY);
+                            FilterQueryBuilder.bindSpanTraceWindow(statement, filters, projectId,
+                                    request.uuidFromTime(), request.uuidToTime());
                         });
             } else {
                 Optional.ofNullable(request.traceFilters())

@@ -260,6 +260,8 @@ class ThreadDAOImpl implements ThreadDAO {
      * before it moved to another thread, or a trace the filters reject. That changes no result: spans_agg is joined to
      * traces_final, and span_weeks only bounds the weeks read.
      */
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     @VisibleForTesting
     static final String SELECT_TRACES_THREADS_BY_PROJECT_IDS = """
             WITH <if(annotation_queue_filters || annotation_queue_id)>annotation_queue_memberships AS (
@@ -818,7 +820,7 @@ class ThreadDAOImpl implements ThreadDAO {
             <if(sort_fields)> ORDER BY <sort_fields>, last_updated_at DESC, thread_model_id DESC, id <else> ORDER BY last_updated_at DESC, start_time ASC, nullIf(end_time, toDateTime64('1970-01-01 00:00:00.000', 9)) DESC, thread_model_id DESC, id <endif>
             <endif>
             LIMIT :limit <if(page_pushdown)><else><if(offset)>OFFSET :offset<endif><endif>
-            SETTINGS query_plan_join_swap_table = false, log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', query_plan_join_swap_table = false, log_comment = '<log_comment>'
             ;
             """;
 
@@ -1183,6 +1185,8 @@ class ThreadDAOImpl implements ThreadDAO {
      * environment skip them while the thread has a real trace. A thread made only of placeholders falls back to them
      * and still shows what the updates carried.
      ***/
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     // query_plan_join_swap_table=false: spans_agg is 1:1 in rows with traces but orders of magnitude smaller in
     // bytes, so 'auto' ranks them as a tie and can pick the traces payload as the hash build side (OPIK-8511).
     @VisibleForTesting
@@ -1502,7 +1506,7 @@ class ThreadDAOImpl implements ThreadDAO {
             LEFT JOIN feedback_scores_agg fsagg ON fsagg.entity_id = tt.thread_model_id
             LEFT JOIN comments_final c ON c.entity_id = tt.thread_model_id
             LEFT JOIN thread_annotation_queues ttaq ON ttaq.thread_id = tt.thread_model_id
-            SETTINGS query_plan_join_swap_table = false, log_comment = '<log_comment>'
+            SETTINGS join_algorithm = 'hash', query_plan_join_swap_table = false, log_comment = '<log_comment>'
             """;
 
     /***
@@ -2197,7 +2201,12 @@ class ThreadDAOImpl implements ThreadDAO {
                     .add("log_comment", getLogComment("search_threads", workspaceId, userName,
                             "limit:" + limit));
 
-            if (shouldUseTracesFinalIdsPrefilter(criteria, template)) {
+            // Given threads reuse the page pushdown find runs on its resolved page: every read narrows to them,
+            // and the filters still apply in full.
+            boolean narrowedToThreads = CollectionUtils.isNotEmpty(criteria.threadIds());
+            if (narrowedToThreads) {
+                template.add("page_pushdown", true);
+            } else if (shouldUseTracesFinalIdsPrefilter(criteria, template)) {
                 template.add("traces_final_ids", true);
             }
 
@@ -2207,6 +2216,9 @@ class ThreadDAOImpl implements ThreadDAO {
                     .bind("workspace_id", workspaceId);
 
             bindTraceThreadSearchCriteria(criteria, statement);
+            if (narrowedToThreads) {
+                statement.bind("page_thread_ids", criteria.threadIds().toArray(String[]::new));
+            }
 
             InstrumentAsyncUtils.Segment segment = startSegment("threads", "Clickhouse", "threadsSearch");
 

@@ -19,12 +19,17 @@ import ru.yandex.clickhouse.ClickHouseConnectionImpl;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @UtilityClass
 public class MigrationUtils {
 
     public static final String MYSQL_CHANGELOG_FILE = "liquibase/db-app-state/changelog.xml";
     public static final String CLICKHOUSE_CHANGELOG_FILE = "liquibase/db-app-analytics/changelog.xml";
+
+    /** Shared ClickHouse servers that already hold the database of this JVM. */
+    private static final Set<String> MIGRATED_SHARED_SERVERS = ConcurrentHashMap.newKeySet();
 
     public static void runMysqlDbMigration(Jdbi jdbi) {
         try (var handle = jdbi.open()) {
@@ -35,21 +40,44 @@ public class MigrationUtils {
 
     public static void runMysqlDbMigration(MySQLContainer mysqlContainer) {
         try (var connection = mysqlContainer.createConnection("")) {
-            runDbMigration(MYSQL_CHANGELOG_FILE, MySQLContainerUtils.migrationParameters(),
+            runDbMigration(MYSQL_CHANGELOG_FILE,
+                    MySQLContainerUtils.migrationParameters(mysqlContainer.getDatabaseName()),
                     new JdbcConnection(connection));
         } catch (SQLException e) {
             throw new RuntimeException("Failed to run MySQL DB migration", e);
         }
     }
 
+    /**
+     * Applies the ClickHouse changelog. An empty server gets the saved schema first when there is one, see
+     * {@link ClickHouseSchemaSnapshot}.
+     */
     public static void runClickhouseDbMigration(ClickHouseContainer container) {
-        try (var connection = container.createConnection("")) {
-            DatabaseConnection dbConnection = new JdbcConnection(
-                    new ClickHouseConnectionImpl(connection.getMetaData().getURL()));
-            runDbMigration(CLICKHOUSE_CHANGELOG_FILE, ClickHouseContainerUtils.migrationParameters(), dbConnection);
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to run ClickHouse DB migration", e);
+        if (ForkDatabases.isSharedByForks(container)) {
+            migrateSharedClickHouse(container);
+            return;
         }
+        ClickHouseSchemaSnapshot.migrate(container, () -> runClickhouseChangelog(container, CLICKHOUSE_CHANGELOG_FILE));
+    }
+
+    /**
+     * On a server the forks share, the changelog builds the base database, once, and this JVM copies it into its own
+     * database. The changelog cannot build a second database on the same server: its ledger is one for the server,
+     * and a changeset moves the ledger tables themselves.
+     */
+    private static void migrateSharedClickHouse(ClickHouseContainer container) {
+        if (MIGRATED_SHARED_SERVERS.contains(container.getContainerId())) {
+            return;
+        }
+        ForkDatabases.locked(() -> {
+            var parameters = ClickHouseContainerUtils.migrationParameters(ForkDatabases.BASE_NAME);
+            ClickHouseSchemaSnapshot.migrate(container,
+                    () -> runClickhouseChangelog(container, CLICKHOUSE_CHANGELOG_FILE, parameters));
+            ClickHouseSchemaSnapshot.copyDatabase(container, ForkDatabases.BASE_NAME,
+                    ClickHouseContainerUtils.DATABASE_NAME);
+        });
+        // Only once it worked: a failure here then shows again in the next class, not as missing tables
+        MIGRATED_SHARED_SERVERS.add(container.getContainerId());
     }
 
     /**
@@ -59,10 +87,15 @@ public class MigrationUtils {
      * other suite would then run it too.
      */
     public static void runClickhouseChangelog(ClickHouseContainer container, String changeLogFile) {
+        runClickhouseChangelog(container, changeLogFile, ClickHouseContainerUtils.migrationParameters());
+    }
+
+    private static void runClickhouseChangelog(ClickHouseContainer container, String changeLogFile,
+            Map<String, String> parameters) {
         try (var connection = container.createConnection("")) {
             DatabaseConnection dbConnection = new JdbcConnection(
                     new ClickHouseConnectionImpl(connection.getMetaData().getURL()));
-            runDbMigration(changeLogFile, ClickHouseContainerUtils.migrationParameters(), dbConnection);
+            runDbMigration(changeLogFile, parameters, dbConnection);
         } catch (SQLException e) {
             throw new RuntimeException("Failed to run ClickHouse changelog " + changeLogFile, e);
         }

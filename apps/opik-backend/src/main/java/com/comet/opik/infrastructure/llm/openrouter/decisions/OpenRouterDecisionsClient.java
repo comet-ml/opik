@@ -4,9 +4,12 @@ import com.comet.opik.api.LlmProvider;
 import com.comet.opik.infrastructure.LlmProviderClientConfig;
 import com.comet.opik.infrastructure.RetriableHttpClient;
 import com.comet.opik.infrastructure.llm.LlmProviderClientApiConfig;
+import com.comet.opik.infrastructure.llm.customllm.ProviderRequestRefusedException;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsClient;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsResponse;
+import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
+import com.comet.opik.infrastructure.llm.openrouter.OpenRouterRegion;
 import com.comet.opik.utils.RetryUtils;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.InternalServerErrorException;
@@ -75,6 +78,12 @@ public class OpenRouterDecisionsClient implements DecisionsClient {
     @Override
     public Mono<DecisionsResponse> decide(@NonNull DecisionsRequest request,
             @NonNull LlmProviderClientApiConfig config) {
+        var refusal = findRegionRefusal(request.model(), config);
+        if (refusal.isPresent()) {
+            log.warn("Refused OpenRouter decisions request, the model isn't served in the region, model '{}',"
+                    + " reason '{}'", request.model(), refusal.get());
+            return Mono.error(new ProviderRequestRefusedException(refusal.get()));
+        }
         var httpRequest = RetriableHttpClient.Request.<DecisionsResponse>builder()
                 .requestFunction(httpClient -> httpClient.target(llmProviderClientConfig.getOpenRouterDecisionsUrl()))
                 .requestCustomizer(builder -> {
@@ -93,6 +102,14 @@ public class OpenRouterDecisionsClient implements DecisionsClient {
                 .responseFunction(this::processResponse)
                 .build();
         return client.executePostWithRetry(httpRequest);
+    }
+
+    private Optional<ProviderRequestRefusedException.Reason> findRegionRefusal(String model,
+            LlmProviderClientApiConfig config) {
+        return OpenRouterDecisionModel.findUnservedRegion(model,
+                OpenRouterRegion.fromUrl(llmProviderClientConfig.getOpenRouterDecisionsUrl()),
+                OpenRouterRegion.effective(config.baseUrl(), llmProviderClientConfig.getOpenRouterUrl()))
+                .map(OpenRouterDecisionModel::refusalIn);
     }
 
     private DecisionsResponse processResponse(Response response) {

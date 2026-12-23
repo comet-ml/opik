@@ -17,10 +17,11 @@ import com.comet.opik.domain.evaluation.OnlineEvaluationRecorder;
 import com.comet.opik.domain.evaluators.UserLog;
 import com.comet.opik.domain.llm.ChatCompletionService;
 import com.comet.opik.domain.llm.LlmProviderFactory;
-import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.domain.llm.structuredoutput.InstructionStrategy;
+import com.comet.opik.domain.template.RenderBudget;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.infrastructure.TemplateConfig;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.llm.decisions.DecisionModels;
 import com.comet.opik.infrastructure.llm.decisions.DecisionsRequest;
@@ -65,6 +66,8 @@ import static com.comet.opik.infrastructure.log.LogContextAware.wrapWithMdc;
 public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<SpanToScoreLlmAsJudge> {
 
     private final ServiceTogglesConfig serviceTogglesConfig;
+
+    private final TemplateConfig templateConfig;
     private final ChatCompletionService aiProxyService;
     private final Logger userFacingLogger;
     private final LlmProviderFactory llmProviderFactory;
@@ -76,6 +79,7 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
     @Inject
     public OnlineScoringSpanLlmAsJudgeScorer(@NonNull @Config("onlineScoring") OnlineScoringConfig config,
             @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceTogglesConfig,
+            @NonNull @Config("templates") TemplateConfig templateConfig,
             @NonNull RedissonReactiveClient redisson,
             @NonNull FeedbackScoreService feedbackScoreService,
             @NonNull ChatCompletionService aiProxyService,
@@ -88,6 +92,7 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
             @NonNull DecisionScoringService decisionScoringService) {
         super(config, redisson, feedbackScoreService, traceService, spanService, SPAN_LLM_AS_JUDGE,
                 Constants.SPAN_LLM_AS_JUDGE);
+        this.templateConfig = templateConfig;
         this.serviceTogglesConfig = serviceTogglesConfig;
         this.aiProxyService = aiProxyService;
         this.userFacingLogger = UserFacingLoggingFactory.getLogger(OnlineScoringSpanLlmAsJudgeScorer.class);
@@ -145,11 +150,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 .flatMap(scores -> storeSpanScores(scores, span, message.userName(), message.workspaceId()))
                 .doOnNext(withMdc(mdc, loggedScores -> userFacingLogger
                         .info("Scores for spanId '{}' stored successfully:\n\n{}", span.id(), loggedScores)))
-                .doOnError(withMdc(mdc, error -> userFacingLogger
-                        .error("Unexpected error while scoring spanId '{}' with rule '{}', error type '{}'",
-                                span.id(), message.ruleName(),
-                                // the type only: a provider's text can be in any message of the chain
-                                ProviderFailures.rootType(error))))
+                .doOnError(withMdc(mdc,
+                        error -> logScoringFailure(userFacingLogger, "spanId", span.id(), message.ruleName(), error)))
                 .then();
     }
 
@@ -258,7 +260,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 userFacingLogger.info("Evaluating with decision model spanId '{}' sampled by rule '{}'", span.id(),
                         message.ruleName());
                 var request = decisionScoringService.buildRequest(code.model().name(),
-                        OnlineScoringEngine.renderMessages(code.messages(), code.variables(), span),
+                        OnlineScoringEngine.renderMessages(code.messages(), code.variables(), span,
+                                new RenderBudget(templateConfig.maxRenderedChars())),
                         code.schema());
                 var unsupported = DecisionScoringService.unsupportedScoreNames(code.schema());
                 if (!unsupported.isEmpty()) {
@@ -345,8 +348,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                     requests = buildPlainRequests(message, span, modelName);
                 }
             } catch (Exception exception) {
-                userFacingLogger.error("Error preparing LLM request for spanId '{}':",
-                        span.id(), exception);
+                OnlineScoringEngine.logPreparingLlmRequestError(userFacingLogger, log, "spanId", span.id(),
+                        exception);
                 throw exception;
             }
 
@@ -378,13 +381,15 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
                 + " with per-string truncation hints, or jq(type=span, id=%s,"
                 + " expression='<path>') for a specific section")
                 .formatted(span.id(), span.id());
-        ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span, new InstructionStrategy(),
-                onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson);
-        ChatRequest structuredRequest = OnlineScoringEngine.prepareSpanLlmRequest(
-                message.llmAsJudgeCode(), span,
-                llmProviderFactory.getStructuredOutputStrategy(modelName),
-                onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson);
+        // One render, one budget: both requests carry the same messages.
+        var renderedMessages = OnlineScoringEngine.renderCappedSpanMessages(message.llmAsJudgeCode(), span,
+                onlineScoringConfig.getMaxPromptFieldChars(), drillDownHint, spanStructureJson,
+                new RenderBudget(templateConfig.maxRenderedChars()));
+        ChatRequest scoreRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                message.llmAsJudgeCode().schema(),
+                InstructionStrategy.forProvider(llmProviderFactory.getLlmProvider(modelName)));
+        ChatRequest structuredRequest = OnlineScoringEngine.buildChatRequest(renderedMessages,
+                message.llmAsJudgeCode().schema(), llmProviderFactory.getStructuredOutputStrategy(modelName));
         // REQUIRED on the first call only forces ≥1 tool call; follow-ups switch to AUTO in
         // handleToolCalls so the model can decide when to stop investigating. Providers that reject
         // a forced choice outright get AUTO here too — see firstRoundToolChoice.
@@ -406,7 +411,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
         ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
                 message.llmAsJudgeCode(), span,
                 llmProviderFactory.getStructuredOutputStrategy(modelName),
-                onlineScoringConfig.getMaxPromptFieldChars(), INLINE_TRUNCATION_HINT, spanStructureJson);
+                onlineScoringConfig.getMaxPromptFieldChars(), INLINE_TRUNCATION_HINT, spanStructureJson,
+                new RenderBudget(templateConfig.maxRenderedChars()));
         return LlmRequests.builder().score(scoreRequest).structured(scoreRequest).build();
     }
 
@@ -414,7 +420,8 @@ public class OnlineScoringSpanLlmAsJudgeScorer extends OnlineScoringBaseScorer<S
     private LlmRequests buildPlainRequests(SpanToScoreLlmAsJudge message, Span span, String modelName) {
         ChatRequest scoreRequest = OnlineScoringEngine.prepareSpanLlmRequest(
                 message.llmAsJudgeCode(), span,
-                llmProviderFactory.getStructuredOutputStrategy(modelName));
+                llmProviderFactory.getStructuredOutputStrategy(modelName),
+                new RenderBudget(templateConfig.maxRenderedChars()));
         return LlmRequests.builder().score(scoreRequest).structured(scoreRequest).build();
     }
 

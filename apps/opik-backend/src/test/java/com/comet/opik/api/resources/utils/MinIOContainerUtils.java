@@ -22,6 +22,14 @@ public class MinIOContainerUtils {
     public static final String MINIO_BUCKET = "test-bucket";
 
     public static GenericContainer<?> newMinIOContainer() {
+        var container = newSharedMinIOContainer();
+        // A server for each test JVM: every class uses the same bucket
+        return ForkDatabases.ENABLED
+                ? container.withLabel(RedisContainerUtils.FORK_LABEL, ForkDatabases.forkLabel())
+                : container;
+    }
+
+    private static GenericContainer<?> newSharedMinIOContainer() {
         return new GenericContainer<>(
                 DockerImageName.parse("docker.io/cloudpirates/image-minio:RELEASE.2025-10-15T17-29-55Z-hardened"))
                 .withExposedPorts(9000)
@@ -42,12 +50,17 @@ public class MinIOContainerUtils {
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(MINIO_USER, MINIO_PASSWORD)))
                 .build()) {
-            if (!doesBucketExist(s3, MINIO_BUCKET)) {
-                s3.createBucket(CreateBucketRequest.builder().bucket(MINIO_BUCKET).build());
-            }
+            createBucketIfMissing(s3, MINIO_BUCKET);
         }
         System.setProperty("aws.accessKeyId", MINIO_USER);
         System.setProperty("aws.secretAccessKey", MINIO_PASSWORD);
+    }
+
+    /** The container is reused between test classes and reruns, so a bucket can already be there. */
+    public static void createBucketIfMissing(S3Client s3, String bucketName) {
+        if (!doesBucketExist(s3, bucketName)) {
+            s3.createBucket(CreateBucketRequest.builder().bucket(bucketName).build());
+        }
     }
 
     private static boolean doesBucketExist(S3Client s3Client, String bucketName) {

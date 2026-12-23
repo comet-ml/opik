@@ -4,6 +4,8 @@ Bulk-read endpoints pair a paged endpoint with a cursor stream: `POST .../stream
 request. Callers page by sending a cursor taken from the last row they received, and stop at the first page that comes
 back shorter than the limit. Unlike `LIMIT/OFFSET`, a page costs about the same no matter how deep into the data it is.
 
+General reactive rules (schedulers, Reactor context, cancellation) are in [reactive.md](reactive.md).
+
 Existing streams to copy from:
 
 | Stream | Resource | DAO query | Cursor |

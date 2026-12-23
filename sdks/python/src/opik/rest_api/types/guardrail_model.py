@@ -5,6 +5,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .guardrail_model_config import GuardrailModelConfig
 from .guardrail_training_run import GuardrailTrainingRun
 
 
@@ -15,11 +16,12 @@ class GuardrailModel(UniversalBaseModel):
     Unique in the workspace, ignoring case; never changes
     """
 
-    description: str = pydantic.Field()
+    description: typing.Optional[str] = pydantic.Field(default=None)
     """
-    What the model flags: the question its adapter is trained and served on
+    A note for people on what the model is for; the classifier never sees it
     """
 
+    config: GuardrailModelConfig
     serving_run: typing.Optional[GuardrailTrainingRun] = None
     latest_run: typing.Optional[GuardrailTrainingRun] = None
     created_at: typing.Optional[dt.datetime] = None

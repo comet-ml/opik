@@ -1,8 +1,11 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.utils.CommaSeparatedSetDeserializer;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -14,26 +17,42 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.With;
 
+import java.util.Set;
+
 @Data
 @NoArgsConstructor
 // Only for @With; kept from Jackson so config.yml keeps binding through the no-args constructor and its defaults.
 @AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonCreator(mode = JsonCreator.Mode.DISABLED))
 public class ServiceTogglesConfig {
 
+    // The toggles endpoint returns isPythonEvaluatorAllowed for the caller here, so check that method, not this field.
     @Valid @JsonProperty
+    @With
     @NotNull boolean pythonEvaluatorEnabled;
-    @JsonProperty
+    // Comet user names allowed Python evaluators; empty means every user. Not sent to the frontend, which reads
+    // pythonEvaluatorEnabled for its own user. Check isPythonEvaluatorAllowed instead.
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonDeserialize(using = CommaSeparatedSetDeserializer.class)
+    @Schema(hidden = true)
+    @NotNull Set<String> pythonEvaluatorUsers = Set.of();
+    // Set per request by the toggles endpoint, never from config: the caller's isPythonEvaluatorAllowed, since one check
+    // covers trace, thread and span Python evaluators. Kept as fields because the frontend reads them.
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
     @NotNull boolean traceThreadPythonEvaluatorEnabled;
     @JsonProperty
     @NotNull boolean spanLlmAsJudgeEnabled;
-    @JsonProperty
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @With
+    @Getter(AccessLevel.NONE)
     @NotNull boolean spanUserDefinedMetricPythonEnabled;
     @JsonProperty
     @NotNull boolean guardrailsEnabled;
     @JsonProperty
     @NotNull boolean guardrailsValidationsEnabled;
     @JsonProperty
-    @NotNull boolean guardrailsTrainingEnabled;
+    @NotNull boolean guardrailsFineTuningEnabled;
     @JsonProperty
     @NotNull boolean opikAIEnabled;
     @JsonProperty
@@ -44,8 +63,6 @@ public class ServiceTogglesConfig {
     @NotNull boolean exportEnabled;
     @JsonProperty
     @NotNull boolean costIntelligenceEnabled;
-    @JsonProperty
-    @NotNull boolean modelPricesEnabled;
     @JsonProperty
     @NotNull boolean datasetVersioningEnabled;
     @JsonProperty
@@ -77,9 +94,16 @@ public class ServiceTogglesConfig {
     @JsonProperty
     @NotNull boolean agentInsightsGuidanceEnabled;
     @JsonProperty
+    @NotNull boolean evaluationStartersEnabled;
+    @JsonProperty
+    @NotNull boolean opikConnectEnabled;
+    @JsonProperty
     @NotNull boolean projectHomepageEnabled;
     @JsonProperty
     @NotNull boolean annotationQueueAutomationEnabled;
+    // Defaults on so a config that omits the key keeps Studio runs as they were before this toggle existed.
+    @JsonProperty
+    @NotNull boolean optimizationStudioRunsEnabled = true;
     @JsonProperty
     @NotNull boolean eventBridgeAlertsEnabled;
 
@@ -100,9 +124,27 @@ public class ServiceTogglesConfig {
     @Getter(AccessLevel.NONE)
     boolean topicsEnabled;
 
+    /**
+     * The one check for every Python evaluator, trace, thread and span alike: they are on, and either no users are
+     * listed in {@link #pythonEvaluatorUsers} or the user is one of them. Creating or editing a rule checks the caller;
+     * running one checks the user who last saved it. Once users are listed, a null user, such as a message queued
+     * before that user was recorded, is not allowed.
+     */
+    @JsonIgnore
+    public boolean isPythonEvaluatorAllowed(String userName) {
+        return pythonEvaluatorEnabled
+                && (pythonEvaluatorUsers.isEmpty() || (userName != null && pythonEvaluatorUsers.contains(userName)));
+    }
+
     @JsonIgnore
     public boolean isAgentInsightsActive() {
         return ollieEnabled && agentInsightsEnabled;
+    }
+
+    /** Builds run on Ollie; without it starters still work from the code. */
+    @JsonIgnore
+    public boolean isEvaluationStarterBuildsActive() {
+        return evaluationStartersEnabled && ollieEnabled;
     }
 
     @JsonIgnore

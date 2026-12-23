@@ -132,24 +132,14 @@ databaseAnalytics:
   #   definition ('cluster') isn't visible from the node. Leave false for single-shard / non-Distributed deployments;
   #   turn true only for the Distributed (Hyperscale) topology.
   clusterHealthCheckEnabled: ${ANALYTICS_DB_CLUSTER_HEALTH_CHECK_ENABLED:-false}
-  #  Default: false
-  #  Description: How span and trace input/output are written to ClickHouse. true writes each payload and its slim copy
-  #   from the parsed JSON without reparsing it, embeds them in JSONEachRow rows as raw JSON, and writes bulk insert rows
-  #   straight into the request body while it is sent, so the batch is never buffered (each insert then holds its
-  #   pooled connection while its rows are serialized). false is the string path: payloads serialized to strings, slim
-  #   copies reparsed from them, and bulk insert bodies buffered before the connection is taken.
-  #   Turn it on together with a larger clientMaxOpenConnections (20 was tested), sized to ClickHouse's headroom: at
-  #   the default 10, large batches can wait past the pool's lease timeout. Watch opik.clickhouse.client.pool.pending
-  #   to see inserts waiting for a connection; turning it off again restores the string path.
-  streamPayloads: ${ANALYTICS_DB_STREAM_PAYLOADS:-false}
-  #  Default: 10
+  #  Default: 20
   #  Description: Size of the ClickHouse v2 client's connection pool per backend instance. Every JSONEachRow bulk insert
   #   and v2 query holds one connection for its whole request, including ClickHouse's async-insert wait, so this caps how
   #   many run at once; a request that cannot get one within 10s is retried by the client. Every backend instance opens
   #   up to this many, so ClickHouse sees instances x this: keep that within its max_concurrent_queries headroom, and
   #   raise it only while opik.clickhouse.client.pool.pending stays above zero and ClickHouse insert and read latency
   #   have room. max_open_connections in queryParameters does not apply here: it only reaches the R2DBC driver.
-  clientMaxOpenConnections: ${ANALYTICS_DB_CLIENT_MAX_OPEN_CONNECTIONS:-10}
+  clientMaxOpenConnections: ${ANALYTICS_DB_CLIENT_MAX_OPEN_CONNECTIONS:-20}
   #  Default: false
   #  Description: Gates the 'clickhouse-cold-storage-disk' health check, which fails readiness when the 'cold_s3'
   #   tiered-storage disk isn't reachable from the node. Leave false for deployments without tier storage (OSS Docker);
@@ -338,6 +328,23 @@ customCharts:
   #  Description: Cap on distinct ids resolved to names in one result. Above it no row gets a name column, rather
   #   than labelling some and not others.
   maxNameLookupIds: ${CUSTOM_CHARTS_MAX_NAME_LOOKUP_IDS:-5000}
+  #  Default: 3
+  #  Description: How many dashboard and Insights Views widget queries one workspace may run at once, across every
+  #   backend pod. A widget query that finds every slot taken waits up to widgetSlotWait, then answers 429 with
+  #   Retry-After. Ollie's chart authoring (POST /v1/internal/analytics-queries) is not counted: our internal model
+  #   runs those queries.
+  #   Keep it plus maxConcurrentPublicQueriesPerWorkspace below the EXTENDED account's per-replica
+  #   max_concurrent_queries_for_user.
+  #   If Redis is unreachable the limit is skipped and only that ClickHouse cap applies.
+  maxConcurrentWidgetQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_WIDGET_QUERIES_PER_WORKSPACE:-3}
+  #  Default: 1
+  #  Description: How many public analytics-queries calls (API keys and the Opik MCP server) one workspace may run at
+  #   once, across every backend pod. Its own pool, so these callers cannot starve the widgets. Above it the call
+  #   answers 429 with Retry-After at once.
+  maxConcurrentPublicQueriesPerWorkspace: ${CUSTOM_CHARTS_MAX_CONCURRENT_PUBLIC_QUERIES_PER_WORKSPACE:-1}
+  #  Default: 30s
+  #  Description: How long a widget query waits for a free slot before answering 429. Between 0s and 120s.
+  widgetSlotWait: ${CUSTOM_CHARTS_WIDGET_SLOT_WAIT:-30s}
 
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
@@ -531,6 +538,12 @@ openTelemetry:
   # Default: 3h
   # Description: how long it takes to expire non-used keys
   ttl: ${OTEL_TTL_INTERVAL:-3h}
+  # Default: 3
+  # Description: retries of a trace or span batch insert on a transient ClickHouse error, such as a timeout. 0 to 5
+  insertRetries: ${OTEL_INSERT_RETRIES:-3}
+  # Default: 100ms
+  # Description: wait before the first insert retry, doubled on each retry after it. At most 1s, so the retries add at most about 46s to a request, with jitter
+  insertBackoff: ${OTEL_INSERT_BACKOFF:-100ms}
 
 # Authentication configuration. This is not enabled by default for open source installations.
 authentication:
@@ -578,9 +591,9 @@ authentication:
   requestRetryMaxBackoff: ${AUTH_REQUEST_RETRY_MAX_BACKOFF:-1s}
   # Default: 10m
   # Description: How long a workspace's organization, as Comet reported it, is reused before Comet is asked again.
-  #   Used for organization settings such as custom model prices. After this time, requests still get the old
-  #   answer at once while Comet is asked again in the background, so a workspace moved to another organization
-  #   picks up the new one shortly after this time. Between 1m and 60m.
+  #   Used for organization settings such as custom model prices. After this time, one request asks Comet again
+  #   while the others still get the old answer at once, so a workspace moved to another organization picks up the
+  #   new one shortly after this time. Between 1m and 60m.
   organizationCacheTTL: ${AUTH_ORGANIZATION_CACHE_TTL:-10m}
   # Default: 60m
   # Description: How long the last known organization of a workspace is kept, for when Comet can't be reached and
@@ -592,14 +605,28 @@ authentication:
   #   When Comet itself fails (a 5xx, or no answer in time), a workspace with no known organization gets none for
   #   this time, without asking Comet. Each attempt already retries per requestMaxRetries with backoff, so this is
   #   the pause between those rounds: shorter notices recovery sooner but sends more calls to a failing Comet.
+  #   If the request asking Comet for a workspace's organization never finishes, another may ask after this time.
   #   Between 1s and 5m; a value above organizationCacheStaleTTL is capped at it.
   organizationCacheRetryAfterFailure: ${AUTH_ORGANIZATION_CACHE_RETRY_AFTER_FAILURE:-30s}
+  # Default: 50ms
+  # Description: While one request asks Comet for a workspace's organization and nothing is cached yet, how often the
+  #   other requests of that workspace check Redis for its answer. Shorter answers them sooner but reads Redis more.
+  #   Between 10ms and 1s.
+  organizationLookupPollInterval: ${AUTH_ORGANIZATION_LOOKUP_POLL_INTERVAL:-50ms}
 
 # Liveness health check for the shared outbound HTTP client (see shared_http_client under healthChecks)
 sharedHttpClientHealthCheck:
   # Default: 1s
   # Description: Probe timeout (connect + read) for the shared_http_client liveness health check.
   timeout: ${SHARED_HTTP_CLIENT_HEALTH_CHECK_TIMEOUT:-1s}
+
+modelPrices:
+  # Default: 2s
+  # Description: How long a span write, or an LLM-as-judge spend limit, waits for the workspace's organization and its
+  #   custom model prices. After that the spans are priced with built-in prices and stamped 1.1;fb, so they can be
+  #   found later. It sits on the span write path, so it also bounds how much a slow Comet or MySQL can add to a span
+  #   batch. Between 100ms and 30s.
+  loadTimeout: ${MODEL_PRICES_LOAD_TIMEOUT:-2s}
 
 # OAuth 2.1 Authorization Server for hosted/local Opik MCP
 mcpOAuth:
@@ -709,6 +736,18 @@ jacksonConfig:
   #   rejected with 413 before the body is read. Requests without a Content-Length (e.g. chunked)
   #   fall through and are bounded by maxDocumentLength during parsing.
   maxRequestSizeBytes: ${JACKSON_MAX_REQUEST_SIZE_BYTES:-536870912}
+
+# Request scheduler (Offload.virtualThreads()): every resource chain starts on it and resumes its own logic on it
+# after its last client call, e.g. streamed responses write each row there instead of on the ClickHouse driver thread
+offload:
+  # Default: server.maxThreads, resolved at startup since only the server factory knows it
+  # Minimum: server.maxThreads (startup fails below it). Maximum: 100000
+  # Description: Most virtual threads running request work at once; further tasks queue
+  virtualThreadsCap: ${OFFLOAD_VIRTUAL_THREADS_CAP:-}
+  # Default: 100000 (Reactor's boundedElastic default)
+  # Description: Most tasks queued per thread beyond the cap; once full, new tasks are rejected. Between 1 and
+  #   1000000
+  virtualThreadsQueueSize: ${OFFLOAD_VIRTUAL_THREADS_QUEUE_SIZE:-100000}
 
 # Configuration for batch operations
 batchOperations:
@@ -907,9 +946,10 @@ rateLimit:
       errorMessage: "You have exceeded the rate limit for dashboard widget queries in this workspace. Please try again later."
     analyticsQueries:
       # Default: 120
-      # Description: how many queries the public analytics-queries endpoint (API keys and the Opik MCP server) allows
-      #   per workspace in the specified time bucket. Separate from dashboardWidgetQueries, so programmatic callers
-      #   cannot use up the budget of dashboard and insights view viewers.
+      # Description: how many runs and saves the public analytics-queries and dashboard-saved-queries endpoints (API
+      #   keys and the Opik MCP server) allow per workspace in the specified time bucket, together: both query
+      #   ClickHouse as the EXTENDED user. Separate from dashboardWidgetQueries, so programmatic callers cannot use up
+      #   the budget of dashboard and insights view viewers.
       limit: ${RATE_LIMIT_ANALYTICS_QUERIES_PER_WORKSPACE_LIMIT:-120}
       # Default: 60
       # Description: Time bucket size in seconds
@@ -919,7 +959,21 @@ rateLimit:
       # Description: User facing bucket name
       userFacingBucketName: analytics_queries
       # Description: Rate limit error message
-      errorMessage: "You have exceeded the rate limit for analytics queries in this workspace. Please try again later."
+      errorMessage: "You have exceeded the rate limit for analytics queries and saved chart queries in this workspace. Please try again later."
+    webhookTest:
+      # Default: 10
+      # Description: how many alert webhook tests are allowed per workspace in the specified time bucket. Each test
+      #   sends a request to a URL the caller chooses, and a user checking a webhook needs only a few.
+      limit: ${RATE_LIMIT_WEBHOOK_TEST_PER_WORKSPACE_LIMIT:-10}
+      # Default: 60
+      # Description: Time bucket size in seconds
+      durationInSeconds: ${RATE_LIMIT_WEBHOOK_TEST_DURATION_IN_SEC:-60}
+      # Description: Header name to use for rate limiting
+      headerName: Webhook-Test
+      # Description: User facing bucket name
+      userFacingBucketName: webhook_test
+      # Description: Rate limit error message
+      errorMessage: "You have exceeded the rate limit for alert webhook tests in this workspace. Please try again later."
     getSpans:
       # Default: 30
       # Description: how many getSpansByProject queries are allowed per workspace in the specified time bucket
@@ -1104,6 +1158,24 @@ encryption:
   # Description: Encryption key to use when storing sensitive information
   key: ${OPIK_ENCRYPTION_KEY:-'GiTHubiLoVeYouAA'}
 
+# Optimization Studio job credential
+optimizerJobCredential:
+  # Default: empty
+  # Description: Key that encrypts the user's Opik API key in Optimization Studio jobs: the base64 of 32 random bytes,
+  # given to opik-python-backend under the same variable and to no other service. Needed only with authentication:
+  # without it, an optimization that carries an API key fails to start. Never reuse OPIK_ENCRYPTION_KEY.
+  # Rotate in this order: give opik-python-backend the new key, keeping the old one as
+  # OPIK_OPTIMIZER_JOB_CREDENTIAL_PREVIOUS_KEY; then switch this key; drop the previous one once the queue has drained.
+  key: "${OPIK_OPTIMIZER_JOB_CREDENTIAL_KEY:-}"
+
+# Configuration for rendering user-authored prompt templates (LLM-as-judge rules, prompts, Playground)
+templates:
+  # Default: 4000000
+  # Description: Most characters one request (an online evaluation or a Playground run) may render from its
+  # templates, across all its messages and parts. A request that would exceed it fails, which bounds the memory
+  # rendering can take. Inline media used once doesn't count, so large images aren't limited by it.
+  maxRenderedChars: ${TEMPLATES_MAX_RENDERED_CHARS:-4000000}
+
 # Configuration for Online Scoring
 onlineScoring:
   # Default: 500 ms
@@ -1146,6 +1218,11 @@ onlineScoring:
   #   length. 4 ≈ natural-language English. Lower for code/JSON-heavy workloads (≈ 2) — yields a more
   #   pessimistic estimate so the agentic-tools path engages earlier.
   agenticToolsCharsPerToken: ${ONLINE_SCORING_AGENTIC_TOOLS_CHARS_PER_TOKEN:-4}
+  # Default: 100
+  # Description: Trace ids per search while thread LLM-as-judge streams a thread's bodies under the agentic-tools
+  #   threshold (1-2000), for a judge that can take the tools path. A thread that crosses the threshold holds at
+  #   most one chunk beyond it in heap.
+  threadIdsFirstReadChunkSize: ${ONLINE_SCORING_THREAD_IDS_FIRST_READ_CHUNK_SIZE:-100}
   # Default: 52428800 (50 MB)
   # Description: Maximum total bytes of attachment data injected as multimodal content per judge invocation.
   #   Every injected attachment is re-sent on every follow-up tool round, so cost is multiplicative.
@@ -1176,6 +1253,11 @@ onlineScoring:
   # Description: Delay between attachment-lookup retries (see attachmentFetchMaxRetries). Worst-case added
   #   latency ≈ attachmentFetchMaxRetries × this, and only for entities that expect an attachment. 50ms-5s.
   attachmentFetchRetryDelay: ${ONLINE_SCORING_ATTACHMENT_FETCH_RETRY_DELAY:-300ms}
+  # Default: 1d
+  # Description: How long the UI can read why a rule has not scored an experiment trace yet; after it the rule's
+  #   logs remain the record. Every status written renews it. 1h-1d, and at least twice every stream's
+  #   pendingMessageDuration, so a retrying status outlasts the wait for the next delivery.
+  scoringStatusTtl: ${ONLINE_SCORING_STATUS_TTL:-1d}
   ## scorer: options from AutomationRuleEvaluatorType
   ## streamName: the name of the stream in redis
   ## codec: 'json' when there are non-java consumers, 'java' for java consumers only
@@ -1480,6 +1562,11 @@ annotationQueueRouting:
   # Description: Maximum number of buffer members read per page when flushing, and therefore the most entities one
   #   stream message can carry (100-5000)
   jobBatchSize: ${ANNOTATION_QUEUE_ROUTING_JOB_BATCH_SIZE:-1000}
+  # Default: 4
+  # Description: Automation filter searches one routing message runs at once (1-16). Each is a ClickHouse query,
+  #   and up to consumerBatchSize messages are processed at once per replica, so the ceiling on concurrent searches
+  #   per replica is the product of the two.
+  searchConcurrency: ${ANNOTATION_QUEUE_ROUTING_SEARCH_CONCURRENCY:-4}
   # Default: 1s
   # Description: How often to poll Redis for new routing work. Together with consumerBatchSize and
   #   claimIntervalRatio this sets the throughput ceiling: new messages per second per replica is about
@@ -1598,10 +1685,43 @@ optimizationStalledReaper:
   #   reintroduces that starvation risk.
   candidateScanFactor: ${OPTIMIZATION_STALLED_REAPER_CANDIDATE_SCAN_FACTOR:-10}
 
+# Evaluation starters: ready-made dataset and test suite definitions offered per project
+evaluationStarters:
+  # Default: 10
+  # Description: Traces a project needs before starters are built from its traces; below it cases come from the code
+  minTraces: ${EVALUATION_STARTERS_MIN_TRACES:-10}
+  # Default: 7d
+  # Description: How far back traces and spans are counted to decide which starters to suggest
+  signalWindow: ${EVALUATION_STARTERS_SIGNAL_WINDOW:-7d}
+  # Default: 3
+  # Description: Starters suggested first; the rest are offered on request
+  maxSuggested: ${EVALUATION_STARTERS_MAX_SUGGESTED:-3}
+  # Default: http://react-svc:8080/opik/ollie/generate-evaluation-starter
+  # Description: Platform endpoint that starts a starter build on the Ollie pod
+  triggerUrl: ${EVALUATION_STARTERS_TRIGGER_URL:-http://react-svc:8080/opik/ollie/generate-evaluation-starter}
+  # Default: 15m
+  # Description: How long a build may stay in progress before it reads as failed
+  buildTimeout: ${EVALUATION_STARTERS_BUILD_TIMEOUT:-15m}
+  # Default: 15
+  # Description: Cases a build may propose
+  maxCases: ${EVALUATION_STARTERS_MAX_CASES:-15}
+
 # Environment CRUD configuration
 environment:
   # Maximum number of environments allowed per workspace.
   maxPerWorkspace: ${OPIK_ENVIRONMENT_MAX_PER_WORKSPACE:-100}
+  # Default: 10
+  # Description: Trace batches one pod auto-creates environments for at once. A batch over the cap skips auto-create
+  #   and logs a warning; the next batch with the same name creates it.
+  autoCreateConcurrency: ${OPIK_ENVIRONMENT_AUTO_CREATE_CONCURRENCY:-10}
+  # Default: 2s
+  # Description: How long auto-create waits for the workspace's create lock before it skips the batch. Between 100ms
+  #   and 1m.
+  autoCreateLockWait: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_WAIT:-2s}
+  # Default: 10s
+  # Description: How long auto-create holds the workspace's create lock at most. Between 100ms and 5m. One insert of
+  #   the new names takes milliseconds.
+  autoCreateLockLease: ${OPIK_ENVIRONMENT_AUTO_CREATE_LOCK_LEASE:-10s}
 
 # Data retention policy enforcement
 # Spans gate (OPIK-8364): unlike the trace sweeps, the spans retention sweeps cannot prune to partitions - their range
@@ -1680,10 +1800,16 @@ llmProviderTokenAuth:
   #     link-local (including the cloud metadata endpoint 169.254.169.254), RFC 1918 private
   #     ranges, IPv6 unique-local (fc00::/7), multicast, wildcard, and unresolvable hosts
   #   - relaxed: no destination restrictions, for deployments whose auth service is internal
-  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. This
-  # strict default protects cloud; note that the docker-compose and Helm distributions ship
-  # 'relaxed' explicitly, so self-hosted installs are NOT covered by this default
+  # Description: SSRF guard applied to the customer-supplied token URL before each fetch. The Helm
+  # chart and docker-compose ship this strict default too
   destinationGuard: ${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, IPv6
+  #   ones no wider than /48, and none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${LLM_PROVIDER_TOKEN_AUTH_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
 
 llmProviderClient:
   # Default: 3
@@ -1726,6 +1852,13 @@ llmProviderClient:
   #   - relaxed: no destination restrictions, for deployments whose providers run on internal networks
   # Description: Destination policy for user-configured LLM provider base URLs
   destinationGuard: ${LLM_PROVIDER_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, IPv6
+  #   ones no wider than /48, and none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${LLM_PROVIDER_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -1740,6 +1873,13 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: ${LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, IPv6
+  #   ones no wider than /48, and none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  videoUrlDestinationGuardAllowedCidrs: "${LLM_PROVIDER_VIDEO_URL_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1805,7 +1945,9 @@ llmProviderClient:
   # Default: https://openrouter.ai/api/alpha/decisions
   # Description: OpenRouter Decisions API URL, used by decisions models such as TypeSafe Jev. It lives outside
   #   /api/v1, so it can't be derived from openRouterUrl. Also used when a workspace's OpenRouter provider sets a
-  #   custom base URL: that URL only applies to chat models
+  #   custom base URL: that URL only applies to chat models. OpenRouter serves TypeSafe Jev only on openrouter.ai, so
+  #   Jev evaluations are refused, without a call, when this URL, openRouterUrl or the workspace's base URL is on
+  #   eu.openrouter.ai or us.openrouter.ai
   openRouterDecisionsUrl: ${LLM_PROVIDER_OPENROUTER_DECISIONS_URL:-https://openrouter.ai/api/alpha/decisions}
 
   vertexAIClient:
@@ -1852,10 +1994,14 @@ cacheManager:
     # Description: Dynamically created caches with their respective time to live in seconds
     automationRules: ${CACHE_MANAGER_AUTOMATION_RULES_DURATION:-PT1S}
     # Default: PT1S
-    # Description: Cache TTL for the annotation queue routing guard, read once per feedback score
-    #   event. Kept short because a stale negative is silent: the events it turns away are dropped
-    #   at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
+    # Description: Cache TTL for the annotation queue routing guard, read on every trace, span, score,
+    #   comment and guardrail event. Kept short because a stale negative is silent: the events it turns away
+    #   are dropped at the guard and there is no backfill, so this is the floor under the eviction on rule writes.
     annotation_queue_automations: ${CACHE_MANAGER_ANNOTATION_QUEUE_AUTOMATIONS_DURATION:-PT1S}
+    # Default: PT60S
+    # Description: Cache TTL for an organization's custom model prices, read once per span batch. A save evicts
+    #   the entry, so this only bounds how long a stale entry written back by a read that raced the save can live.
+    model_prices: ${CACHE_MANAGER_MODEL_PRICES_DURATION:-PT60S}
     # Default: PT1H
     # Description: Cache TTL for the per-project size estimate (ScopeMetadata) gating dynamic sorting.
     # The estimate scans all of the project's spans, so cache misses are expensive by design.
@@ -1865,6 +2011,10 @@ cacheManager:
     # Default: PT30M
     # Description: Cache TTL for the max(timeout_mark_thread_as_inactive) across all workspaces, used to compute the closing job lookback window
     max_timeout_mark_thread_as_inactive: ${CACHE_MANAGER_MAX_TIMEOUT_MARK_THREAD_AS_INACTIVE_DURATION:-PT30M}
+    # Default: PT5M
+    # Description: Cache TTL for what a guardrail check reads of a custom classifier model, its prompt and its
+    #   serving run. The writes that change them evict the entry, so the TTL only bounds an eviction that was missed.
+    guardrail_model_checks: ${CACHE_MANAGER_GUARDRAIL_MODEL_CHECKS_DURATION:-PT5M}
     # Default: PT10S
     # Description: Cache TTL for the compare-view target projects, whose answer doesn't depend on page/size.
     # One read of a large experiment is dozens of requests that differ only by page, so the entry only has to
@@ -1975,6 +2125,11 @@ attachmentsConfig:
   # Description: Minimum size (bytes) for base64 strings to be considered attachments
   # Default: 256000 (256KB)
   stripMinSize: ${ATTACHMENTS_STRIP_MIN_SIZE:-256000}
+  # Default: 2
+  # Description: Most attachment downloads one read runs at once to put attachments back into span and trace
+  #  payloads (strip_attachments=false), across every span or trace of that read. Downloads hold the boundedElastic
+  #  threads and S3 connections every request shares. At most 64
+  reinjectConcurrency: ${ATTACHMENTS_REINJECT_CONCURRENCY:-2}
 
 # Per-organization features the platform switches on (guardrails today), asked for on demand by the endpoints that
 # need them, and only when authentication is enabled.
@@ -2049,8 +2204,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: true
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: ${TOGGLE_PYTHON_EVALUATOR_ENABLED:-"true"}
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: "${TOGGLE_PYTHON_EVALUATOR_USERS:-}"
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: ${TOGGLE_GUARDRAILS_ENABLED:-"false"}
@@ -2058,17 +2220,12 @@ serviceToggles:
   # Description: Whether or not the backend runs guardrails itself: the checks on opik-inference (POST /v1/private/guardrails/validations) and the guardrail policies API
   guardrailsValidationsEnabled: ${TOGGLE_GUARDRAILS_VALIDATIONS_ENABLED:-"false"}
   # Default: false
-  # Description: Whether or not workspaces can train their own guardrail models: the guardrail models API
-  guardrailsTrainingEnabled: ${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}
-  # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: ${TOGGLE_TRACE_THREAD_PYTHON_EVALUATOR_ENABLED:-"true"}
+  # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
+  # TOGGLE_GUARDRAILS_TRAINING_ENABLED, the toggle's first name, is read as a fallback; set the new one
+  guardrailsFineTuningEnabled: ${TOGGLE_GUARDRAILS_FINE_TUNING_ENABLED:-${TOGGLE_GUARDRAILS_TRAINING_ENABLED:-"false"}}
   # Default: false
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: ${TOGGLE_SPAN_LLM_AS_JUDGE_ENABLED:-"true"}
-  # Default: true
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: ${TOGGLE_SPAN_USER_DEFINED_METRIC_PYTHON_ENABLED:-"true"}
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: ${TOGGLE_OPIK_AI_ENABLED:-"false"}
@@ -2093,9 +2250,6 @@ serviceToggles:
   # Default: false
   # Description: Whether or not the Cost Intelligence (AI Spend) feature is enabled
   costIntelligenceEnabled: ${TOGGLE_COST_INTELLIGENCE_ENABLED:-"false"}
-  # Default: false
-  # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
-  modelPricesEnabled: ${TOGGLE_MODEL_PRICES_ENABLED:-"false"}
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: ${TOGGLE_OPENAI_PROVIDER_ENABLED:-"true"}
@@ -2137,6 +2291,17 @@ serviceToggles:
   #   useful" and the other guidance controls when it is off.
   agentInsightsGuidanceEnabled: ${TOGGLE_AGENT_INSIGHTS_GUIDANCE_ENABLED:-"false"}
   # Default: false
+  # Description: Whether evaluation starters are enabled. When false, every /v1/private/evaluation-starters endpoint
+  #   answers 404, as on a deployment without the feature. Builds from traces also need ollieEnabled; without it the
+  #   offer reads 'unavailable' and cases come from the code.
+  evaluationStartersEnabled: ${TOGGLE_EVALUATION_STARTERS_ENABLED:-"false"}
+  # Default: false
+  # Description: Whether Opik Connect (`opik connect`: a local daemon that runs bridge commands from Ollie on the
+  #   user's machine) is available. When false, connect pairing is refused, connected connect runners are told to
+  #   stop (410) and removed, they are left out of runner lists, and every bridge command endpoint is refused.
+  #   `opik endpoint` runners are unaffected.
+  opikConnectEnabled: ${TOGGLE_OPIK_CONNECT_ENABLED:-"false"}
+  # Default: false
   # Description: Whether the project homepage is enabled. When false, the Ollie page is the default project page.
   projectHomepageEnabled: ${TOGGLE_PROJECT_HOMEPAGE_ENABLED:-"false"}
   # Default: false
@@ -2144,6 +2309,11 @@ serviceToggles:
   #   listener, the Redis buffer flush job and the routing consumer all stay dormant, and the UI hides the
   #   automation controls on annotation queues.
   annotationQueueAutomationEnabled: ${TOGGLE_ANNOTATION_QUEUE_AUTOMATION_ENABLED:-"true"}
+  # Default: true
+  # Description: Whether new Optimization Studio runs can start. When false, a request that starts a Studio run
+  #   answers 503 before anything is saved or queued, so the optimizer never runs Python code, and the UI says the
+  #   Studio is limited. Past runs and optimizations logged from the SDK are not affected.
+  optimizationStudioRunsEnabled: ${TOGGLE_OPTIMIZATION_STUDIO_RUNS_ENABLED:-"true"}
   # Default: false
   # Description: Whether every triggered alert is also published to the deployment's AWS EventBridge bus
   #   (see alertsEventBridge). Publishing is best-effort and never affects webhook delivery.
@@ -2332,12 +2502,31 @@ queues:
   # Default: 14 days
   # Description: Default TTL for jobs in queues (how long job data is kept in Redis)
   defaultJobTtl: ${OPIK_QUEUES_DEFAULT_JOB_TTL:-14 days}
+  # Default: 10 minutes
+  # Description: Default time RQ keeps a finished job (its result_ttl)
+  defaultResultTtl: ${OPIK_QUEUES_DEFAULT_RESULT_TTL:-10 minutes}
+  # Default: 1 day
+  # Description: Default time RQ keeps a failed job, an orphaned one included (its failure_ttl). RQ can mark a job
+  # failed while it still runs, so keep it at least the job timeout. For jobs opik-backend writes, it replaces
+  # opik-python-backend's RQ_WORKER_TTL_FAILURE, which applies only to jobs without a failure_ttl.
+  defaultFailureTtl: ${OPIK_QUEUES_DEFAULT_FAILURE_TTL:-1 day}
+  # Default: 6 hours
+  # Description: Default job timeout: the longest run RQ allows a job
+  defaultJobTimeout: ${OPIK_QUEUES_DEFAULT_JOB_TIMEOUT:-6 hours}
   # Per-queue specific configurations
   queues:
     # Optimizer cloud queue configuration
     opik:optimizer-cloud:
       # Job TTL for optimizer jobs
       jobTTl: ${OPIK_OPTIMIZER_QUEUE_JOB_TTL:-1 day}
+      # Time RQ keeps a finished optimizer job
+      resultTtl: ${OPIK_OPTIMIZER_QUEUE_RESULT_TTL:-10 minutes}
+      # Time RQ keeps a failed optimizer job, an orphaned one included. At least jobTimeout: RQ can mark a
+      # running job failed, so a shorter value expires its hash mid-run.
+      failureTtl: ${OPIK_OPTIMIZER_QUEUE_FAILURE_TTL:-1 day}
+      # Optimization run timeout (OPTSTUDIO_EXECUTION_TIMEOUT in opik-python-backend, 6 hours) plus a margin.
+      # The longest run RQ allows: keep it above that timeout.
+      jobTimeout: ${OPIK_OPTIMIZER_QUEUE_JOB_TIMEOUT:-390 minutes}
 
 # Webhook configuration
 webhook:
@@ -2374,11 +2563,18 @@ webhook:
   # Default: 5s
   # Description: HTTP connection timeout for webhook calls
   connectionTimeout: ${WEBHOOK_CONNECTION_TIMEOUT:-5s}
-  # Default: relaxed
+  # Default: strict
   # Description: Outbound destination policy for webhook URLs. 'strict' refuses loopback,
-  #   link-local, private and unresolvable destinations; 'relaxed' allows them, as self-hosted
-  #   deployments legitimately point webhooks at internal services
-  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-relaxed}
+  #   link-local, private and unresolvable destinations; 'relaxed' allows them, for deployments
+  #   that point webhooks at internal services
+  destinationGuard: ${WEBHOOK_DESTINATION_GUARD:-strict}
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in
+  #   strict mode, e.g. 10.20.30.40/32,10.20.30.41/32, for destinations behind a private network such as a private link.
+  #   Only ranges inside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7 are accepted, IPv6
+  #   ones no wider than /48, and none holding a cloud metadata address. Keep them tight: the exact addresses, or a subnet that holds only them,
+  #   never the whole network the deployment runs in
+  destinationGuardAllowedCidrs: "${WEBHOOK_DESTINATION_GUARD_ALLOWED_CIDRS:-}"
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -2410,6 +2606,10 @@ webhook:
     # Default: 3m
     # Description: Time-to-live for debouncing buckets in Redis
     bucketTtl: ${WEBHOOK_DEBOUNCING_BUCKET_TTL:-3m}
+    # Default: 5s
+    # Description: Interval between alert job executions, which check for buckets ready to be sent. From 1s to 1m,
+    # and windowSize plus this interval plus alertJobTimeout must be less than bucketTtl
+    alertJobInterval: ${WEBHOOK_DEBOUNCING_ALERT_JOB_INTERVAL:-5s}
     # Default: 4s
     # Description: Timeout for alert job execution
     alertJobTimeout: ${WEBHOOK_DEBOUNCING_ALERT_JOB_TIMEOUT:-4s}
@@ -2615,8 +2815,17 @@ inference:
   #  Description: opik-inference base URL. Required when ai-labels, guardrail checks or Topics are on. Whenever set: https,
   #  or http only to localhost or a loopback address; the backend refuses to start with any other URL
   url: ${OPIK_INFERENCE_URL:-${AI_LABELS_INFERENCE_URL:-}}
-  #  Description: opik-inference deployment credential, from a secret. Required with url. Never logged.
+  #  Description: opik-inference deployment credential, from a secret. Required with url unless tokenFile is set.
+  #  Never logged.
   credential: ${OPIK_INFERENCE_CREDENTIAL:-${AI_LABELS_INFERENCE_CREDENTIAL:-}}
+  #  Description: A file holding the bearer token instead, such as a Kubernetes projected ServiceAccount token. When
+  #  set, every call sends its content, and credential, when set, only while the file is missing or empty. Never logged
+  tokenFile: ${OPIK_INFERENCE_TOKEN_FILE:-}
+  #  Default: 1m
+  #  Description: How long a token read from tokenFile is used before the file is read again, since Kubernetes rotates
+  #  it; 0 reads it on every call. At most 1m, well inside the 2 minutes between Kubernetes rewriting the file (at 80% of
+  #  the token's lifetime) and the old token expiring, for the shortest lifetime it allows (10 minutes)
+  tokenFileRefreshInterval: ${OPIK_INFERENCE_TOKEN_FILE_REFRESH_INTERVAL:-1m}
   #  Default: 5s
   #  Description: Per call to opik-inference, cut to the time left before the call's deadline
   connectTimeout: ${OPIK_INFERENCE_CONNECT_TIMEOUT:-${AI_LABELS_INFERENCE_CONNECT_TIMEOUT:-5s}}
@@ -2668,6 +2877,7 @@ inference:
     #  Default: 1000
     #  Description: Job ids in one batch status call
     maxStatusJobIds: ${OPIK_INFERENCE_MAX_STATUS_JOB_IDS:-1000}
+    maxStatusRunIds: ${OPIK_INFERENCE_MAX_STATUS_RUN_IDS:-1000}
   retry:
     #  Default: 2
     #  Description: Retries after the first attempt, for a retryable failure. A submit or embed answered with
@@ -2693,12 +2903,16 @@ inference:
     decideMargin: ${OPIK_INFERENCE_REALTIME_DECIDE_MARGIN:-1s}
 
 # ai-labels: AI-generated labels (e.g. a trace summary) for every ended trace in opted-in workspaces, computed by
-# opik-inference. Off by default and on only in Comet-hosted deployments; opt-in is the ai_label_workspaces table.
+# opik-inference. Off by default and on only in Comet-hosted deployments, for the workspaces in enabledWorkspaces.
 # Requires databaseAnalyticsDataModel.traceColumnsNonNullable (the cut-over traces table).
 aiLabels:
   #  Default: false
   #  Description: Runs the ai-labels job. Server-side only, never exposed to the UI.
   enabled: ${AI_LABELS_ENABLED:-false}
+  #  Default: empty (no workspace)
+  #  Description: Comma-separated workspace ids to label, or * for every workspace, those created later included; *
+  #  is for single-tenant deployments. Set in Helm, so a change needs a deploy. Quoted, since a bare * is a YAML alias
+  enabledWorkspaces: "${AI_LABELS_ENABLED_WORKSPACES:-}"
   #  Default: unset (the tasks bundled under ai-labels/tasks/)
   #  Description: Directory of task YAML to load instead of the bundled tasks
   tasksDir: ${AI_LABELS_TASKS_DIR:-}
@@ -2744,7 +2958,8 @@ aiLabels:
   #  Description: The most traces one submit turn renders
   chunkTraces: ${AI_LABELS_CHUNK_TRACES:-1000}
   #  Default: 4
-  #  Description: Finished jobs whose results are read in parallel
+  #  Description: Calls to opik-inference a tick makes at once: finished jobs whose results are read in parallel, then
+  #  the jobs its submit turns filled, sent in parallel (one workspace's jobs one after another)
   loadConcurrency: ${AI_LABELS_LOAD_CONCURRENCY:-4}
   #  Default: 200000
   #  Description: A tick stops starting job loads once it holds this many label and status rows
@@ -2765,6 +2980,10 @@ aiLabels:
   #  Default: 4
   #  Description: Traces rendered in parallel by a submit turn
   renderThreads: ${AI_LABELS_RENDER_THREADS:-4}
+  #  Default: 4
+  #  Description: Submit turns whose chunks render at once, the current turn's and the next ones'. Bounds the tick's
+  #  concurrent render reads on ClickHouse, and the chunks rendered but not admitted when the turns stop
+  renderConcurrency: ${AI_LABELS_RENDER_CONCURRENCY:-4}
   #  Default: 200
   #  Description: A trace's spans are read in start order up to this many; 200 keeps every span of 99.8% of traces
   maxSpansPerTrace: ${AI_LABELS_MAX_SPANS_PER_TRACE:-200}
@@ -2778,6 +2997,10 @@ aiLabels:
   #  Description: Each render query's max_execution_time on ClickHouse, as a duration (e.g. 20s), at least 1s and sent
   #  in whole seconds; at most tickBudget, so a slow read can't hold a tick
   renderMaxExecutionTime: ${AI_LABELS_RENDER_MAX_EXECUTION_TIME:-20s}
+  #  Default: 8589934592 (8 GiB)
+  #  Description: Each render query's max_memory_usage on ClickHouse, in bytes. One row's read reads its whole
+  #  granule, so this must cover the largest granule's input column
+  renderMaxMemoryUsage: ${AI_LABELS_RENDER_MAX_MEMORY_USAGE:-8589934592}
   #  Default: 1048576 (1 MiB)
   #  Description: A larger trace or span field is replaced whole in SQL, before it reaches the JVM
   maxFieldBytes: ${AI_LABELS_MAX_FIELD_BYTES:-1048576}
@@ -2849,11 +3072,12 @@ topics:
     #  Description: A known-Other prototype within this cosine of a topic prototype is dropped, so it cannot pull the
     #  topic's traces into Other. Depends on the embedding model's cosine spread
     otherGate: ${TOPICS_ALGORITHM_OTHER_GATE:-0.95}
-    #  Default: 0.96
-    #  Description: Two topics whose centres (the normalised mean of their members' vectors) have at least this cosine
-    #  are one theme split in two: a first build and every night fold the smaller into the larger. Above 1 never merges.
-    #  Depends on the embedding model's cosine spread
-    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-0.96}
+    #  Default: 2.0 (off)
+    #  Description: A discovery run and every nightly update fold the smaller of two topics into the larger when their
+    #  centres (the normalised mean of their members' vectors) have at least this cosine. Above 1
+    #  (at most 2) never merges. The value to switch it on with, such as 0.96, depends on the embedding model's cosine
+    #  spread
+    mergeCosine: ${TOPICS_ALGORITHM_MERGE_COSINE:-2.0}
     #  Default: 10
     #  Description: Most topics in a project's list. At most 100
     maxTopics: ${TOPICS_ALGORITHM_MAX_TOPICS:-10}
@@ -3001,10 +3225,6 @@ topics:
       #  Description: Rows per block of the run's reads: the window count's in-flight per-trace arrays and the window
       #  and page reads' vector column grow with it. From 1024 to 1048576
       maxBlockSize: ${TOPICS_RUN_READ_MAX_BLOCK_SIZE:-1024}
-      #  Default: 1d
-      #  Description: The topic counts read the window in slices of this much trace creation time, one query each, so
-      #  a query's memory follows the slice and not the window. From 1h to 7d
-      countSlice: ${TOPICS_RUN_READ_COUNT_SLICE:-1d}
   discovery:
     #  Default: 72h
     #  Description: A project's discovery run waits for its vectors backfill to drain. Past this long since the backfill
@@ -3178,8 +3398,7 @@ topics:
   #  Description: Comma-separated workspace ids topics run for, each as id or id:stage. Stages, in order: vectors,
   #  build, arrival, nightly, ui; a workspace at a stage runs that stage and every earlier one, and an id without a
   #  stage runs every stage. An unknown stage or an id listed with two stages stops the backend at startup. A listed
-  #  workspace runs only while it is also enabled in the ai_label_workspaces table. Set in Helm, so a change needs a
-  #  deploy
+  #  workspace runs only while aiLabels.enabledWorkspaces covers it too. Set in Helm, so a change needs a deploy
   enabledWorkspaces: ${TOPICS_ENABLED_WORKSPACES:-""}
   #  Topic on arrival: after the vectors of one workspace read are written, every live trace of a project with a
   #  saved topic list gets the topic of its nearest saved prototype (trace_topics, source arrival, no run_id). The
@@ -3312,30 +3531,116 @@ topics:
 # server-side only; the validations endpoint rejects a threshold sent by the caller.
 guardrails:
   # Default: 0.5
-  # Description: A PII check fails when any selected class scores at or above this
+  # Description: The threshold of a PII class missing from piiClassThresholds
   piiThreshold: ${GUARDRAILS_PII_THRESHOLD:-0.5}
+  # Description: Each PII class's threshold, evaluated with its question. A PII check fails when a selected class
+  # scores at or above its own, or when a pattern finds its value without asking. Tuned with the questions and
+  # patterns on public datasets: see GuardrailQuestions.PII_QUESTIONS
+  piiClassThresholds:
+    # Default: 0.65
+    PERSON: ${GUARDRAILS_PII_THRESHOLD_PERSON:-0.65}
+    # Default: 0.8
+    EMAIL_ADDRESS: ${GUARDRAILS_PII_THRESHOLD_EMAIL_ADDRESS:-0.8}
+    # Default: 0.49
+    PHONE_NUMBER: ${GUARDRAILS_PII_THRESHOLD_PHONE_NUMBER:-0.49}
+    # Default: 0.34
+    LOCATION: ${GUARDRAILS_PII_THRESHOLD_LOCATION:-0.34}
+    # Default: 0.59
+    CREDIT_CARD: ${GUARDRAILS_PII_THRESHOLD_CREDIT_CARD:-0.59}
+    # Default: 0.8
+    IP_ADDRESS: ${GUARDRAILS_PII_THRESHOLD_IP_ADDRESS:-0.8}
+    # Default: 0.8
+    URL: ${GUARDRAILS_PII_THRESHOLD_URL:-0.8}
+    # Default: 0.34
+    MEDICAL_LICENSE: ${GUARDRAILS_PII_THRESHOLD_MEDICAL_LICENSE:-0.34}
+    # Default: 0.4
+    BANK_ACCOUNT: ${GUARDRAILS_PII_THRESHOLD_BANK_ACCOUNT:-0.4}
+    # Default: 0.8
+    IBAN_CODE: ${GUARDRAILS_PII_THRESHOLD_IBAN_CODE:-0.8}
+    # Default: 0.3
+    GOVERNMENT_ID: ${GUARDRAILS_PII_THRESHOLD_GOVERNMENT_ID:-0.3}
+    # Default: 0.65
+    CRYPTO: ${GUARDRAILS_PII_THRESHOLD_CRYPTO:-0.65}
+    # Default: 0.7
+    NRP: ${GUARDRAILS_PII_THRESHOLD_NRP:-0.7}
   # Default: 0.3
   # Description: A topic counts as matched when its probability is at or above this
   topicThreshold: ${GUARDRAILS_TOPIC_THRESHOLD:-0.3}
   # Default: 0.4
   # Description: A prompt injection check fails when the probability is at or above this
   promptInjectionThreshold: ${GUARDRAILS_PROMPT_INJECTION_THRESHOLD:-0.4}
+  # Default: 0.5
+  # Description: A custom classifier check fails at this probability of a yes and above, as a PII check does
+  customClassifierThreshold: ${GUARDRAILS_CUSTOM_CLASSIFIER_THRESHOLD:-0.5}
 
 # Training data of the guardrail models a workspace trains (the guardrail models API): the limits a member's JSONL upload
-# is held to. The trainer on opik-inference applies the same rules and reads the same variables.
+# is held to. The trainer on opik-inference applies the same rules with caps of its own (20,000 rows and 32 MiB by
+# default) and fails a dataset over them as bad data: keep maxRows and maxFileSizeMb at or under the trainer's.
 guardrailsTrainingDataset:
-  # Default: 50
+  # Default: 10
   # Description: Largest training data file, in MB
-  maxFileSizeMb: ${GUARDRAILS_TRAINING_DATASET_MAX_FILE_SIZE_MB:-50}
+  maxFileSizeMb: ${GUARDRAILS_TRAINING_DATASET_MAX_FILE_SIZE_MB:-10}
   # Default: 20
   # Description: Fewest valid rows a file can train on
   minRows: ${GUARDRAILS_TRAINING_DATASET_MIN_ROWS:-20}
-  # Default: 50000
+  # Default: 5000
   # Description: Most valid rows a file can hold
-  maxRows: ${GUARDRAILS_TRAINING_DATASET_MAX_ROWS:-50000}
+  maxRows: ${GUARDRAILS_TRAINING_DATASET_MAX_ROWS:-5000}
   # Default: 5
   # Description: Fewest rows of each label, yes and no
   minRowsPerLabel: ${GUARDRAILS_TRAINING_DATASET_MIN_ROWS_PER_LABEL:-5}
   # Default: 12000
   # Description: Longest text of a row, in characters (Unicode code points, as Python's len() counts them); at most 100000
   maxTextLength: ${GUARDRAILS_TRAINING_DATASET_MAX_TEXT_LENGTH:-12000}
+
+# How guardrail models are trained on opik-inference, behind serviceToggles.guardrailsFineTuningEnabled
+guardrailsTraining:
+  # Default: S3_URI
+  # Description: How a training run's labelled rows reach opik-inference. INLINE sends them in the submit, so
+  #   opik-inference needs no access to this deployment's storage and no training_s3_prefixes for it; the rows go in
+  #   the request body, which has to fit the cell's max_training_body_bytes, 32 MiB by default, so
+  #   guardrailsTrainingDataset.maxFileSizeMb must stay within that. S3_URI names the stored file instead, which
+  #   opik-inference reads, so the cell's credentials must reach the bucket below and one of this deployment's
+  #   training_s3_prefixes must cover the key. Either way the rows are stored here first: that is what a retrain
+  #   reads and what a member downloads
+  datasetTransport: ${GUARDRAILS_TRAINING_DATASET_TRANSPORT:-S3_URI}
+  # Default: s3Config's bucket
+  # Description: The bucket a training run's dataset lives in, when it is not s3Config's. Same region and credentials
+  #   as s3Config. With datasetTransport S3_URI it is the one this deployment's opik-inference admits through its
+  #   training_s3_prefixes; with INLINE nothing outside this deployment reads it. Fixed for the deployment's
+  #   lifetime, with storagePrefix: a run's dataset is read at the key the settings derive, so changing either leaves
+  #   the datasets of existing runs behind
+  bucket: ${GUARDRAILS_TRAINING_BUCKET:-}
+  # Default: guardrails/
+  # Description: The key prefix, in that bucket, of a training run's dataset, which this side writes at
+  #   <prefix><workspace_id>/datasets/<run_id>/train.jsonl before the submit. The adapter a run trains is
+  #   opik-inference's own
+  storagePrefix: ${GUARDRAILS_TRAINING_STORAGE_PREFIX:-guardrails/}
+  # Default: 30s
+  # Description: How often the runs in flight are polled on opik-inference, one replica at a time
+  pollInterval: ${GUARDRAILS_TRAINING_POLL_INTERVAL:-30s}
+  # Default: 30s
+  # Description: How long after startup the first poll runs
+  startupDelay: ${GUARDRAILS_TRAINING_STARTUP_DELAY:-30s}
+  # Default: 25s
+  # Description: How long the poll holds its lock; below pollInterval, so the next poll is never skipped
+  lockDuration: ${GUARDRAILS_TRAINING_LOCK_DURATION:-25s}
+  # Default: 2m
+  # Description: How long a run opik-inference does not report is left alone, counted from the row's last write, before
+  #   a QUEUED one is submitted again and a RUNNING one is failed as lost; at least three pollIntervals
+  lostGracePeriod: ${GUARDRAILS_TRAINING_LOST_GRACE_PERIOD:-2m}
+  # Default: 3d
+  # Description: How long a QUEUED run opik-inference has not accepted (every submit refused, or unanswered in time) is
+  #   submitted again, counted from the run's creation, before it is failed as not accepted; at least lostGracePeriod.
+  #   A run opik-inference accepted and holds in its own queue is not subject to it
+  acceptDeadline: ${GUARDRAILS_TRAINING_ACCEPT_DEADLINE:-3d}
+  # Default: 20s
+  # Description: The deadline of each call to opik-inference about a run (submit, status, cancel), retries included
+  callDeadline: ${GUARDRAILS_TRAINING_CALL_DEADLINE:-20s}
+  # Default: 2
+  # Description: How many attempts one training gets: a run that fails with retryable true is trained again as a new
+  #   attempt, on the same dataset, until this many were made
+  maxAttempts: ${GUARDRAILS_TRAINING_MAX_ATTEMPTS:-2}
+  # Default: true
+  # Description: The poll job's kill switch; runs are still submitted on create and retrain
+  pollEnabled: ${GUARDRAILS_TRAINING_POLL_ENABLED:-true}

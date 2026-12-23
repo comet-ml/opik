@@ -3,13 +3,15 @@
 import type * as OpikApi from "../../api/index.js";
 import * as core from "../../core/index.js";
 import type * as serializers from "../index.js";
+import { GuardrailModelConfig } from "./GuardrailModelConfig.js";
 import { GuardrailTrainingRun } from "./GuardrailTrainingRun.js";
 
 export const GuardrailModel: core.serialization.ObjectSchema<serializers.GuardrailModel.Raw, OpikApi.GuardrailModel> =
     core.serialization.object({
         id: core.serialization.string().optional(),
         name: core.serialization.string(),
-        description: core.serialization.string(),
+        description: core.serialization.string().optional(),
+        config: GuardrailModelConfig,
         servingRun: core.serialization.property("serving_run", GuardrailTrainingRun.optional()),
         latestRun: core.serialization.property("latest_run", GuardrailTrainingRun.optional()),
         createdAt: core.serialization.property("created_at", core.serialization.date().optional()),
@@ -22,7 +24,8 @@ export declare namespace GuardrailModel {
     export interface Raw {
         id?: string | null;
         name: string;
-        description: string;
+        description?: string | null;
+        config: GuardrailModelConfig.Raw;
         serving_run?: GuardrailTrainingRun.Raw | null;
         latest_run?: GuardrailTrainingRun.Raw | null;
         created_at?: string | null;

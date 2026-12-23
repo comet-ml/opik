@@ -1,4 +1,4 @@
-FROM maven:3.10.0-amazoncorretto-25-al2023@sha256:2899182a821e1761e372858e86ed2c0315adae3831f665f0a0d75d51d4233e07 AS build
+FROM maven:3.10.3-amazoncorretto-25-al2023@sha256:0c2af2466c5316da4fc2998554fbe4fc0b026f442b8fd32f00446f38fba3579d AS build
 
 WORKDIR /opt/opik-backend
 
@@ -6,7 +6,10 @@ WORKDIR /opt/opik-backend
 # Lombok drops copyable annotations such as @Config from generated @Inject constructors, and Guice injects an empty
 # config object instead of the configured one.
 COPY pom.xml spotless.xml lombok.config ./
-RUN mvn dependency:go-offline
+# All that the package step below needs, so that it downloads nothing. go-offline alone misses some project
+# dependencies (resolve gets them) and the annotation processor (get, with the version of the pom).
+RUN mvn dependency:go-offline dependency:resolve \
+        dependency:get -Dartifact="org.mapstruct:mapstruct-processor:\${org.mapstruct.version}"
 
 # Copy source code
 COPY src/main ./src/main
@@ -18,14 +21,17 @@ ENV MAVEN_OPTS="-Xmx1G -XX:MaxMetaspaceSize=265m"
 # compilation (nothing consumes a test-jar), and source/javadoc skip drops
 # artifacts the runtime image never uses — trimming the package stage without
 # changing what ships. (-T is a no-op here: single-module build, no reactor.)
-RUN mvn versions:set -DnewVersion=${OPIK_VERSION} && \
+# sed sets the version, because the versions plugin is not in the dependency layer and would be downloaded each time.
+# The jar name has the version, and entrypoint.sh runs it by that name, so grep stops the build if it was not set.
+RUN sed -i "s|<version>1.0-SNAPSHOT</version>|<version>${OPIK_VERSION}</version>|" pom.xml && \
+    grep -q "^    <version>${OPIK_VERSION}</version>" pom.xml && \
     mvn clean package -Dmaven.test.skip=true -Dmaven.source.skip=true -Dmaven.javadoc.skip=true -Dspotless.skip=true
 
 ###############################
 # Plain AL2023 pinned to a dated release, not the amazoncorretto image: AL2023 locks yum to the base image's
 # release, so OS fixes only arrive with a newer one. Renovate moves the date forward weekly, and each date has
 # a fixed package set.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261127.0@sha256:47a249649c57ca32b2d4bd5f46149383d5852610eb2c6230e33ce9c3ab8c8459
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261217.0@sha256:fac8d9a44a3e7aa9bdff0457e32af541b2b317fe9673bf6cca3f0fc61f4670db
 
 # Same as the amazoncorretto:25-al2023 image, whose four Corretto packages are installed below.
 ENV LANG=C.UTF-8 \

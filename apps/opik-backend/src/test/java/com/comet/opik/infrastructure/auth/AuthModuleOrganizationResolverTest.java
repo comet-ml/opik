@@ -2,11 +2,8 @@ package com.comet.opik.infrastructure.auth;
 
 import com.comet.opik.infrastructure.AuthenticationConfig;
 import com.comet.opik.infrastructure.RetriableHttpClient;
-import com.comet.opik.infrastructure.ServiceTogglesConfig;
-import com.comet.opik.utils.AsyncUtils;
 import io.dropwizard.util.Duration;
 import org.apache.commons.lang3.RandomStringUtils;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -14,7 +11,6 @@ import org.redisson.api.RedissonReactiveClient;
 import reactor.test.StepVerifier;
 
 import java.util.List;
-import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,30 +38,11 @@ class AuthModuleOrganizationResolverTest {
     @MethodSource("authentication")
     void organizationResolverFollowsAuthentication(String name, AuthenticationConfig config,
             Class<? extends OrganizationResolver> expectedType, List<String> expectedOrganizationIds) {
-        var resolver = authModule.organizationResolver(config, toggles(true), RequestContext::new,
-                retriableHttpClient, redissonClient);
+        var resolver = authModule.organizationResolver(config, retriableHttpClient, redissonClient);
 
         assertThat(resolver).isExactlyInstanceOf(expectedType);
         StepVerifier.create(resolver.organizationId())
                 .expectNextSequence(expectedOrganizationIds)
-                .verifyComplete();
-        verifyNoInteractions(retriableHttpClient, redissonClient);
-    }
-
-    @Test
-    void organizationResolverWhenModelPricesAreOffMakesNoCometOrRedisCall() {
-        var request = RequestContext.builder()
-                .userName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .workspaceId(UUID.randomUUID().toString())
-                .workspaceName(RandomStringUtils.secure().nextAlphanumeric(10))
-                .cometCredentials(CometCredentials.apiKey(UUID.randomUUID().toString()))
-                .build();
-
-        var resolver = authModule.organizationResolver(enabledAuthentication(), toggles(false), () -> request,
-                retriableHttpClient, redissonClient);
-
-        StepVerifier.create(resolver.organizationId()
-                .contextWrite(ctx -> AsyncUtils.setRequestContext(ctx, request)))
                 .verifyComplete();
         verifyNoInteractions(retriableHttpClient, redissonClient);
     }
@@ -81,12 +58,7 @@ class AuthModuleOrganizationResolverTest {
                 .organizationCacheTTL(Duration.minutes(10))
                 .organizationCacheStaleTTL(Duration.minutes(60))
                 .organizationCacheRetryAfterFailure(Duration.seconds(30))
+                .organizationLookupPollInterval(Duration.milliseconds(50))
                 .build();
-    }
-
-    private static ServiceTogglesConfig toggles(boolean modelPricesEnabled) {
-        var toggles = new ServiceTogglesConfig();
-        toggles.setModelPricesEnabled(modelPricesEnabled);
-        return toggles;
     }
 }

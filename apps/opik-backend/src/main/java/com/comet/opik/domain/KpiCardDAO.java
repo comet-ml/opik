@@ -698,6 +698,13 @@ class KpiCardDAOImpl implements KpiCardDAO {
 
             var statement = bindPeriodBounds(buildStatement(connection, st, criteria, workspaceId), criteria);
             bindSpanFilters(statement, criteria.filters());
+            Optional.ofNullable(criteria.filters()).ifPresent(filters -> {
+                Instant priorStart = getPriorStart(criteria.intervalStart(),
+                        Optional.ofNullable(criteria.intervalEnd()).orElseGet(Instant::now));
+                FilterQueryBuilder.bindSpanTraceWindow(statement, filters, criteria.projectId(),
+                        instantToUUIDMapper.toLowerBound(priorStart),
+                        instantToUUIDMapper.toUpperBound(criteria.intervalEnd()));
+            });
 
             InstrumentAsyncUtils.Segment segment = startSegment("spanKpiCards", "Clickhouse", "kpi");
 

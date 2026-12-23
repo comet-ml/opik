@@ -2,7 +2,6 @@ package com.comet.opik.domain.topics;
 
 import com.comet.opik.api.ProjectTopics;
 import com.comet.opik.infrastructure.auth.RequestContext;
-import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
@@ -10,6 +9,8 @@ import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 import jakarta.annotation.Nullable;
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
 import reactor.core.publisher.Mono;
@@ -26,6 +27,8 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
  */
 @Singleton
 public class TopicsMetrics {
+
+    public static final String METER = "opik.topics";
 
     static final String API_STATUS_ERROR = "error";
 
@@ -72,11 +75,8 @@ public class TopicsMetrics {
     private final LongCounter degradedCalls;
     private final LongCounter nights;
 
-    public TopicsMetrics() {
-        this(GlobalOpenTelemetry.get().getMeter("opik.topics"));
-    }
-
-    TopicsMetrics(@NonNull Meter meter) {
+    @Inject
+    public TopicsMetrics(@NonNull @Named(METER) Meter meter) {
         this.runs = meter.counterBuilder("topics.runs")
                 .setDescription("Finished runs, by status (saved, failed) and error code; start_failed when the run "
                         + "could not start, abandoned when the project's next run found one its pod left running")

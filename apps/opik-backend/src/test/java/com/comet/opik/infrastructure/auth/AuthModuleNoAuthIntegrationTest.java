@@ -78,6 +78,9 @@ class AuthModuleNoAuthIntegrationTest {
     void testAuth__noAuthIsConfiguredAndDefaultWorkspaceIsINTheHeader__thenAcceptRequest() {
 
         var response = client.target(URL_TEMPLATE.formatted(baseURI))
+                // By name: the default workspace is shared with the other test classes of the run, which leave their
+                // own projects in it, and the default project exists only there.
+                .queryParam("name", DEFAULT_PROJECT)
                 .request()
                 .header(WORKSPACE_HEADER, DEFAULT_WORKSPACE_NAME)
                 .get();
@@ -93,6 +96,9 @@ class AuthModuleNoAuthIntegrationTest {
     void testAuth__noAuthIsConfiguredAndDefaultWorkspaceIsUsed__thenAcceptRequest() {
 
         var response = client.target(URL_TEMPLATE.formatted(baseURI))
+                // By name: the default workspace is shared with the other test classes of the run, which leave their
+                // own projects in it, and the default project exists only there.
+                .queryParam("name", DEFAULT_PROJECT)
                 .request()
                 .header(WORKSPACE_HEADER, DEFAULT_WORKSPACE_NAME)
                 .get();
@@ -119,6 +125,7 @@ class AuthModuleNoAuthIntegrationTest {
     @Test
     void testAuth__noAuthIsConfiguredAndNoWorkspaceIsProvidedUseDefault__thenAcceptRequest() {
         var response = client.target(URL_TEMPLATE.formatted(baseURI))
+                .queryParam("name", DEFAULT_PROJECT)
                 .request()
                 .get();
 

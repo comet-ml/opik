@@ -5,6 +5,7 @@ import typing
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.guardrail_model import GuardrailModel
+from ..types.guardrail_model_config import GuardrailModelConfig
 from ..types.guardrail_model_page import GuardrailModelPage
 from ..types.guardrail_training_run import GuardrailTrainingRun
 from ..types.guardrail_training_run_page import GuardrailTrainingRunPage
@@ -115,21 +116,25 @@ class GuardrailModelsClient:
         self,
         *,
         name: str,
-        description: str,
+        config: GuardrailModelConfig,
         file: typing.Dict[str, typing.Optional[typing.Any]],
+        description: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> None:
         """
-        Create a guardrail model and start its first training run from a labelled JSONL file
+        Create a guardrail model from its config and start its first training run from a labelled JSONL file; a rule can use the model once a training run completes
 
         Parameters
         ----------
         name : str
 
-        description : str
+        config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
+
+        description : typing.Optional[str]
+            A note for people on what the model is for; the classifier never sees it
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -141,12 +146,13 @@ class GuardrailModelsClient:
         Examples
         --------
         from Opik import OpikApi
+        from Opik import GuardrailModelConfig
         client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.guardrail_models.create_guardrail_model(name='name', description='description', file={'key': 'value'
+        client.guardrail_models.create_guardrail_model(name='name', config=GuardrailModelConfig(prompt='prompt', ), file={'key': 'value'
         }, )
         """
         _response = self._raw_client.create_guardrail_model(
-            name=name, description=description, file=file, request_options=request_options
+            name=name, config=config, file=file, description=description, request_options=request_options
         )
         return _response.data
 
@@ -202,16 +208,24 @@ class GuardrailModelsClient:
         return _response.data
 
     def update_guardrail_model(
-        self, id: str, *, description: str, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        description: typing.Optional[str] = OMIT,
+        config: typing.Optional[GuardrailModelConfig] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> None:
         """
-        Update a guardrail model's description; its name never changes
+        Update a guardrail model's description, its config or both; what is absent stays as it is, a blank description removes it, and the name never changes. A new config applies from the next check, with no retrain
 
         Parameters
         ----------
         id : str
 
-        description : str
+        description : typing.Optional[str]
+            A new note for people; a blank one removes the note
+
+        config : typing.Optional[GuardrailModelConfig]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -224,12 +238,67 @@ class GuardrailModelsClient:
         --------
         from Opik import OpikApi
         client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
-        client.guardrail_models.update_guardrail_model(id='id', description='description', )
+        client.guardrail_models.update_guardrail_model(id='id', )
         """
         _response = self._raw_client.update_guardrail_model(
-            id, description=description, request_options=request_options
+            id, description=description, config=config, request_options=request_options
         )
         return _response.data
+
+    def delete_guardrail_models(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail models by id, with their runs: all of them or none. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.guardrail_models.delete_guardrail_models(ids=['ids'], )
+        """
+        _response = self._raw_client.delete_guardrail_models(ids=ids, request_options=request_options)
+        return _response.data
+
+    def download_guardrail_training_run_dataset(
+        self, id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> typing.Iterator[bytes]:
+        """
+        The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {"text", "label"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted
+
+        Parameters
+        ----------
+        id : str
+
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[bytes]
+            The dataset
+
+        Examples
+        --------
+        from Opik import OpikApi
+        client = OpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        client.guardrail_models.download_guardrail_training_run_dataset(id='id', run_id='runId', )
+        """
+        with self._raw_client.download_guardrail_training_run_dataset(id, run_id, request_options=request_options) as r:
+            yield from r.data
 
     def find_guardrail_training_runs(
         self,
@@ -284,7 +353,7 @@ class GuardrailModelsClient:
         id : str
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -439,21 +508,25 @@ class AsyncGuardrailModelsClient:
         self,
         *,
         name: str,
-        description: str,
+        config: GuardrailModelConfig,
         file: typing.Dict[str, typing.Optional[typing.Any]],
+        description: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> None:
         """
-        Create a guardrail model and start its first training run from a labelled JSONL file
+        Create a guardrail model from its config and start its first training run from a labelled JSONL file; a rule can use the model once a training run completes
 
         Parameters
         ----------
         name : str
 
-        description : str
+        config : GuardrailModelConfig
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
+
+        description : typing.Optional[str]
+            A note for people on what the model is for; the classifier never sees it
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -465,15 +538,16 @@ class AsyncGuardrailModelsClient:
         Examples
         --------
         from Opik import AsyncOpikApi
+        from Opik import GuardrailModelConfig
         import asyncio
         client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
         async def main() -> None:
-            await client.guardrail_models.create_guardrail_model(name='name', description='description', file={'key': 'value'
+            await client.guardrail_models.create_guardrail_model(name='name', config=GuardrailModelConfig(prompt='prompt', ), file={'key': 'value'
             }, )
         asyncio.run(main())
         """
         _response = await self._raw_client.create_guardrail_model(
-            name=name, description=description, file=file, request_options=request_options
+            name=name, config=config, file=file, description=description, request_options=request_options
         )
         return _response.data
 
@@ -535,16 +609,24 @@ class AsyncGuardrailModelsClient:
         return _response.data
 
     async def update_guardrail_model(
-        self, id: str, *, description: str, request_options: typing.Optional[RequestOptions] = None
+        self,
+        id: str,
+        *,
+        description: typing.Optional[str] = OMIT,
+        config: typing.Optional[GuardrailModelConfig] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
     ) -> None:
         """
-        Update a guardrail model's description; its name never changes
+        Update a guardrail model's description, its config or both; what is absent stays as it is, a blank description removes it, and the name never changes. A new config applies from the next check, with no retrain
 
         Parameters
         ----------
         id : str
 
-        description : str
+        description : typing.Optional[str]
+            A new note for people; a blank one removes the note
+
+        config : typing.Optional[GuardrailModelConfig]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -559,13 +641,77 @@ class AsyncGuardrailModelsClient:
         import asyncio
         client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
         async def main() -> None:
-            await client.guardrail_models.update_guardrail_model(id='id', description='description', )
+            await client.guardrail_models.update_guardrail_model(id='id', )
         asyncio.run(main())
         """
         _response = await self._raw_client.update_guardrail_model(
-            id, description=description, request_options=request_options
+            id, description=description, config=config, request_options=request_options
         )
         return _response.data
+
+    async def delete_guardrail_models(
+        self, *, ids: typing.Sequence[str], request_options: typing.Optional[RequestOptions] = None
+    ) -> None:
+        """
+        Delete guardrail models by id, with their runs: all of them or none. Ids the workspace does not have are skipped
+
+        Parameters
+        ----------
+        ids : typing.Sequence[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        None
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.guardrail_models.delete_guardrail_models(ids=['ids'], )
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.delete_guardrail_models(ids=ids, request_options=request_options)
+        return _response.data
+
+    async def download_guardrail_training_run_dataset(
+        self, id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> typing.AsyncIterator[bytes]:
+        """
+        The labelled rows the run trained on, as stored for the trainer: JSON Lines in UTF-8, one {"text", "label"} object per line, sent as an attachment. An attempt after the first serves the file of the attempt it trains on. The file stays until the model is deleted
+
+        Parameters
+        ----------
+        id : str
+
+        run_id : str
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[bytes]
+            The dataset
+
+        Examples
+        --------
+        from Opik import AsyncOpikApi
+        import asyncio
+        client = AsyncOpikApi(api_key="YOUR_API_KEY", workspace_name="YOUR_WORKSPACE_NAME", )
+        async def main() -> None:
+            await client.guardrail_models.download_guardrail_training_run_dataset(id='id', run_id='runId', )
+        asyncio.run(main())
+        """
+        async with self._raw_client.download_guardrail_training_run_dataset(
+            id, run_id, request_options=request_options
+        ) as r:
+            async for data in r.data:
+                yield data
 
     async def find_guardrail_training_runs(
         self,
@@ -623,7 +769,7 @@ class AsyncGuardrailModelsClient:
         id : str
 
         file : typing.Dict[str, typing.Optional[typing.Any]]
-            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 50,000 rows, at least 5 per label, up to 12,000 characters each, 50 MB
+            JSON Lines in UTF-8, one {"text": "...", "label": "yes" | "no"} object per line, yes meaning the text violates. The deployment sets the limits; by default 20 to 5,000 rows, at least 5 per label, up to 12,000 characters each, 10 MB
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

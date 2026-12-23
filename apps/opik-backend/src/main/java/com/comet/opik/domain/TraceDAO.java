@@ -154,17 +154,22 @@ public interface TraceDAO {
 
     Mono<Map<UUID, UUID>> getProjectIdsByTraceIds(List<UUID> traceIds);
 
+    Mono<Map<UUID, Set<String>>> getThreadIdsByTraceIds(Set<UUID> traceIds);
+
     Mono<Map<UUID, Set<UUID>>> getAllProjectIdsByTraceIds(Set<UUID> traceIds);
 
     Mono<Map<UUID, Set<UUID>>> getAllProjectIdsByTraceIdsBounded(Set<UUID> traceIds);
 
+    Mono<Set<UUID>> getTraceIdsInProject(Set<UUID> traceIds, UUID projectId);
+
     Mono<Map<UUID, Instant>> getStartTimesByTraceIds(Set<UUID> traceIds, String workspaceId);
 
     /**
-     * Of the given ids, the ones an SDK logged — {@link Source#isLoggingSource} expressed as a query,
-     * so legacy {@code unknown} rows count as SDK the same way it treats {@code null}.
+     * Of the given ids, the {@code (project id, trace id)} pairs an SDK logged — {@link Source#isLoggingSource}
+     * expressed as a query, so legacy {@code unknown} rows count as SDK the same way it treats {@code null}. A trace
+     * id reused across projects is judged in each project on its own.
      */
-    Mono<Set<UUID>> getLoggingSourceIds(Set<UUID> projectIds, Set<UUID> traceIds);
+    Mono<Set<Pair<UUID, UUID>>> getLoggingSourceIds(Set<UUID> projectIds, Set<UUID> traceIds);
 
     /** Same as {@link #countTracesPerWorkspaceProject()}, broken down by user for the BI events. */
     Flux<WorkspaceProjectUserCount> getTraceBIInformationPerProject();
@@ -181,6 +186,9 @@ public interface TraceDAO {
     Mono<Trace> getPartialById(UUID id);
 
     Flux<Trace> search(int limit, TraceSearchCriteria criteria);
+
+    /** As {@link #search}, but emits each trace as it is mapped, so a cancel stops the read at the next row. */
+    Flux<Trace> searchUnbuffered(int limit, TraceSearchCriteria criteria);
 
     Mono<Long> countTraces(Set<UUID> projectIds);
 
@@ -461,9 +469,9 @@ class TraceDAOImpl implements TraceDAO {
      * Carries the {@code <id_weeks>} week bound — see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES} (OPIK-8332).
      */
     private static final String SELECT_LOGGING_SOURCE_IDS = """
-            SELECT id
+            SELECT project_id, id
             FROM (
-                SELECT id, argMax(source, last_updated_at) AS source
+                SELECT project_id, id, argMax(source, last_updated_at) AS source
                 FROM traces
                 WHERE workspace_id = :workspace_id
                 AND project_id IN :project_ids
@@ -1046,6 +1054,8 @@ class TraceDAOImpl implements TraceDAO {
      * On partitioned spans, with a page, a prefilter or a time window, {@code target_spans} and {@code spans_deduped}
      * are bounded to {@code trace_span_weeks}, sourced as described in {@link #SELECT_TRACES_SPANS_STATS}.
      */
+    // join_algorithm='hash': the default parallel_hash preallocates a hash table per thread; on these joins a single hash
+    // table uses a fraction of the memory and less CPU, at the same or lower latency (OPIK-9795).
     private static final String SELECT_BY_PROJECT_ID = """
             WITH <if(annotation_queue_filters || annotation_queue_id)>annotation_queue_memberships AS (
                 SELECT item_id AS trace_id, groupUniqArray(queue_id) AS annotation_queue_ids
@@ -1109,6 +1119,8 @@ class TraceDAOImpl implements TraceDAO {
                 FROM traces
                 WHERE workspace_id = :workspace_id
                 AND project_id = :project_id
+                <if(trace_ids)> AND id IN :trace_ids <endif>
+                <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
                 <if(last_received_id)> AND id \\< :last_received_id
                     AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         \\<= (toDate32(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:last_received_id), 'UTC'), 1))) <endif>
@@ -1118,7 +1130,7 @@ class TraceDAOImpl implements TraceDAO {
                 <if(uuid_to_time)> AND id \\<= :uuid_to_time
                     AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         \\<= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_to_time), 'UTC'), 1))) <endif>
-                <if(filters)> AND <filters> <endif>
+                <if(filters)><if(!guardrails_filters)> AND <filters> <endif><endif>
                 <if(annotation_queue_narrows)> AND id IN (SELECT trace_id FROM annotation_queue_trace_ids) <endif>
                 <if(annotation_queue_filters_match_unqueued)> AND id NOT IN (SELECT trace_id FROM annotation_queue_memberships AS taqi WHERE NOT (<annotation_queue_filters>)) <endif>
                 <if(search_text)> AND <search_text> <endif>
@@ -1583,6 +1595,8 @@ class TraceDAOImpl implements TraceDAO {
                 <endif>
                 WHERE workspace_id = :workspace_id
                 AND project_id = :project_id
+                <if(trace_ids)> AND id IN :trace_ids <endif>
+                <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
                 <if(uuid_from_time)> AND id >= :uuid_from_time
                     AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                         >= (toDate32(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:uuid_from_time), 'UTC'), 1))) <endif>
@@ -1712,7 +1726,7 @@ class TraceDAOImpl implements TraceDAO {
                   <if(!exclude_span_count)>, s.span_count AS span_count<endif>
                   <if(!exclude_llm_span_count)>, s.llm_span_count AS llm_span_count<endif>
                   <if(!exclude_has_tool_spans)>, s.has_tool_spans AS has_tool_spans<endif>
-                  , s.providers AS providers
+                  <if(!exclude_providers)>, s.providers AS providers<endif>
                   <if(!exclude_experiment)>, eaag.experiment_id, eaag.experiment_name, eaag.experiment_dataset_id, eaag.experiment_dataset_item_id<endif>
                   <if(!exclude_annotation_queues)>, taqi.annotation_queues AS annotation_queues<endif>
              FROM page_wide t
@@ -1720,13 +1734,13 @@ class TraceDAOImpl implements TraceDAO {
              LEFT JOIN feedback_scores_agg fsagg ON fsagg.entity_id = t.id
              LEFT JOIN span_feedback_scores_agg sfsagg ON sfsagg.trace_id = t.id
              <endif>
-             LEFT JOIN spans_agg s ON t.id = s.trace_id
+             <if(sort_has_span_statistics || !exclude_usage || !exclude_total_estimated_cost || !exclude_span_count || !exclude_llm_span_count || !exclude_has_tool_spans || !exclude_providers)>LEFT JOIN spans_agg s ON t.id = s.trace_id<endif>
              LEFT JOIN comments_agg c ON t.id = c.entity_id
              LEFT JOIN guardrails_agg gagg ON gagg.entity_id = t.id
              <if(sort_has_experiment || !exclude_experiment)>LEFT JOIN experiments_agg eaag ON eaag.trace_id = t.id<endif>
              <if(!exclude_annotation_queues)>LEFT JOIN trace_annotation_queue_ids taqi ON taqi.trace_id = t.id<endif>
              ORDER BY <if(sort_fields)> <sort_fields>, <endif>(workspace_id, project_id, id) DESC, last_updated_at DESC
-            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
+            SETTINGS join_algorithm = 'hash', log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
@@ -2607,6 +2621,19 @@ class TraceDAOImpl implements TraceDAO {
             ;
             """;
 
+    private static final String SELECT_THREAD_IDS_BY_TRACE_IDS = """
+            SELECT DISTINCT
+                project_id,
+                thread_id
+            FROM traces
+            WHERE workspace_id = :workspace_id
+            AND id IN :trace_ids
+            AND thread_id != ''
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
     /** Carries the {@code <id_weeks>} week bound — see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES} (OPIK-8332). */
     private static final String SELECT_PROJECT_IDS_BY_TRACE_IDS = """
             SELECT
@@ -2665,6 +2692,23 @@ class TraceDAOImpl implements TraceDAO {
             AND (toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1)))
                 \\<= (toDate32(UUIDv7ToDateTime(toUUID(:max_id), 'UTC')) - toIntervalDay(toDayOfWeek(UUIDv7ToDateTime(toUUID(:max_id), 'UTC'), 1)))
             AND workspace_id = :workspace_id
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
+    /**
+     * The given trace ids that the given project holds. OTel ingestion reads it to tell whether the trace a span names
+     * with {@code opik.trace_id} already lives in the request's header project.
+     * <p>
+     * Carries the {@code <id_weeks>} week bound — see {@link #SELECT_TARGET_PROJECTS_FOR_TRACES} (OPIK-8332).
+     */
+    private static final String SELECT_TRACE_IDS_IN_PROJECT = """
+            SELECT DISTINCT id
+            FROM traces
+            WHERE workspace_id = :workspace_id
+            AND project_id = :project_id
+            AND id IN :trace_ids
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
             SETTINGS log_comment = '<log_comment>'
             ;
             """;
@@ -3213,6 +3257,10 @@ class TraceDAOImpl implements TraceDAO {
      * 2300), so the set holds the row's own partition value. Emitted only once spans is that partitioned successor
      * ({@code spans_partitioned}): the legacy table has no partitions to prune, so there the subquery would be pure
      * cost. Non-v7 ids never reach spans (ingestion rejects them).
+     *
+     * <p>{@code join_algorithm = 'hash'}: the default lets ClickHouse pick {@code parallel_hash}, whose memory grows
+     * with {@code max_threads} rather than with the score rows, so every call peaked near 400 MiB at server-default
+     * threads. A single hash table keeps the peak proportional to the scores with the same latency.
      */
     @VisibleForTesting
     static final String SELECT_FEEDBACK_SCORES_STATS = """
@@ -3693,7 +3741,7 @@ class TraceDAOImpl implements TraceDAO {
                 mapFromArrays(groupArrayIf(name, kind = 'span'), groupArrayIf(value, kind = 'span')) AS span_feedback_scores
             FROM scores_per_project
             GROUP BY project_id
-            SETTINGS log_comment = '<log_comment>'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
+            SETTINGS log_comment = '<log_comment>', join_algorithm = 'hash'<if(topic_filters)>, max_execution_time = <topic_max_execution_time>, max_memory_usage = <topic_max_memory_usage><endif>
             ;
             """;
 
@@ -3924,7 +3972,7 @@ class TraceDAOImpl implements TraceDAO {
                 .bind("start_time", trace.startTime().toString())
                 .bind("thread_id", StringUtils.defaultIfBlank(trace.threadId(), ""));
 
-        StreamedPayload.bind(statement, streamPayloads(), trace.input(), trace.output(),
+        StreamedPayload.bind(statement, trace.input(), trace.output(),
                 TruncationUtils.toJsonString(trace.metadata()));
 
         bindEpochSentinel(statement, "end_time", trace.endTime());
@@ -4439,7 +4487,8 @@ class TraceDAOImpl implements TraceDAO {
 
     private Trace mapRowToTrace(Row row, RowMetadata rowMetadata, Set<Trace.TraceField> exclude) {
         @SuppressWarnings("unchecked")
-        List<String> providers = (List<String>) row.get(Trace.TraceField.PROVIDERS.getValue(), List.class);
+        List<String> providers = (List<String>) getValue(exclude, Trace.TraceField.PROVIDERS, row,
+                Trace.TraceField.PROVIDERS.getValue(), List.class);
 
         JsonNode metadata = getMetadataWithProviders(row, exclude, providers);
 
@@ -4830,7 +4879,11 @@ class TraceDAOImpl implements TraceDAO {
         // inside the prefilter.
         boolean annotationQueuePrefilter = template.getAttribute("annotation_queue_narrows") != null
                 && template.getAttribute("guardrails_filters") == null;
-        boolean usePrefilter = annotationQueuePrefilter
+        // Given trace ids key the aggregates on them even with guardrails filters: the prefilter then holds the
+        // given traces and leaves the filters, which a guardrails filter makes unusable there, to traces_deduped.
+        boolean traceIdsPrefilter = template.getAttribute("trace_ids") != null;
+        boolean usePrefilter = traceIdsPrefilter
+                || annotationQueuePrefilter
                 || (shouldUseTraceIdPrefilter(criteria, template) && !sortHasFeedbackScores);
 
         if (shouldPageKeyAggregates(template, sortHasFeedbackScores, sortHasSpanStatistics, sortHasExperiment)) {
@@ -4986,6 +5039,7 @@ class TraceDAOImpl implements TraceDAO {
                                 fields.contains(Trace.TraceField.LLM_SPAN_COUNT.getValue()));
                         template.add("exclude_has_tool_spans",
                                 fields.contains(Trace.TraceField.HAS_TOOL_SPANS.getValue()));
+                        template.add("exclude_providers", fields.contains(Trace.TraceField.PROVIDERS.getValue()));
                         template.add("exclude_experiment",
                                 fields.contains(Trace.TraceField.EXPERIMENT.getValue()));
                         template.add("exclude_annotation_queues",
@@ -5089,7 +5143,7 @@ class TraceDAOImpl implements TraceDAO {
                     traces,
                     trace -> TraceJsonRowMapper.toJsonRow(trace, userName, workspaceId, nowForBatch,
                             traceColumnsNonNullable(),
-                            configuration.getResponseFormatting().getTruncationSize(), streamPayloads()));
+                            configuration.getResponseFormatting().getTruncationSize()));
         });
     }
 
@@ -5531,6 +5585,33 @@ class TraceDAOImpl implements TraceDAO {
         }));
     }
 
+    @Override
+    public Mono<Map<UUID, Set<String>>> getThreadIdsByTraceIds(@NonNull Set<UUID> traceIds) {
+        if (traceIds.isEmpty()) {
+            return Mono.just(Map.of());
+        }
+
+        return asyncTemplate.nonTransaction(connection -> makeMonoContextAware((userName, workspaceId) -> {
+            var template = getSTWithLogComment(SELECT_THREAD_IDS_BY_TRACE_IDS, "get_thread_ids_by_trace_ids",
+                    workspaceId, userName, traceIds.size());
+
+            var idWeeks = idWeeks(traceIds);
+            idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+
+            var statement = connection.createStatement(template.render())
+                    .bind("trace_ids", traceIds.toArray(UUID[]::new))
+                    .bind("workspace_id", workspaceId);
+
+            idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+            return Flux.from(statement.execute())
+                    .flatMap(result -> result.map((row, rowMetadata) -> Map.entry(
+                            row.get("project_id", UUID.class), row.get("thread_id", String.class))))
+                    .collect(Collectors.groupingBy(Map.Entry::getKey,
+                            Collectors.mapping(Map.Entry::getValue, toSet())));
+        }));
+    }
+
     private Mono<Map<UUID, UUID>> collectTraceIdToProjectId(Statement statement) {
         return traceIdProjectIdPairs(statement)
                 .collect(toMap(Map.Entry::getKey, Map.Entry::getValue));
@@ -5558,6 +5639,30 @@ class TraceDAOImpl implements TraceDAO {
             var statement = connection.createStatement(template.render())
                     .bind("trace_ids", traceIds.toArray(UUID[]::new));
             return collectTraceIdToProjectIds(statement);
+        }));
+    }
+
+    @Override
+    @WithSpan
+    public Mono<Set<UUID>> getTraceIdsInProject(@NonNull Set<UUID> traceIds, @NonNull UUID projectId) {
+        Preconditions.checkArgument(CollectionUtils.isNotEmpty(traceIds), "Argument 'traceIds' must not be empty");
+
+        return asyncTemplate.nonTransaction(connection -> makeMonoContextAware((userName, workspaceId) -> {
+            var template = getSTWithLogComment(SELECT_TRACE_IDS_IN_PROJECT, "get_trace_ids_in_project", workspaceId,
+                    userName, "trace_ids_size=%s".formatted(traceIds.size()));
+
+            var idWeeks = idWeeks(traceIds);
+            idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+
+            var statement = connection.createStatement(template.render())
+                    .bind("trace_ids", traceIds.toArray(UUID[]::new))
+                    .bind("project_id", projectId);
+
+            idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+            return makeMonoContextAware(bindWorkspaceIdToMono(statement))
+                    .flatMapMany(result -> result.map((row, _) -> row.get("id", UUID.class)))
+                    .collect(Collectors.toSet());
         }));
     }
 
@@ -5617,7 +5722,7 @@ class TraceDAOImpl implements TraceDAO {
 
     @Override
     @WithSpan
-    public Mono<Set<UUID>> getLoggingSourceIds(Set<UUID> projectIds, Set<UUID> traceIds) {
+    public Mono<Set<Pair<UUID, UUID>>> getLoggingSourceIds(Set<UUID> projectIds, Set<UUID> traceIds) {
         if (CollectionUtils.isEmpty(projectIds) || CollectionUtils.isEmpty(traceIds)) {
             return Mono.just(Set.of());
         }
@@ -5638,7 +5743,8 @@ class TraceDAOImpl implements TraceDAO {
             idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
             return Flux.from(statement.execute())
-                    .flatMap(result -> result.map((row, metadata) -> row.get("id", UUID.class)))
+                    .flatMap(result -> result.map((row, metadata) -> Pair.of(row.get("project_id", UUID.class),
+                            row.get("id", UUID.class))))
                     .collect(toSet());
         }));
     }
@@ -5726,12 +5832,22 @@ class TraceDAOImpl implements TraceDAO {
 
     @Override
     public Flux<Trace> search(int limit, @NonNull TraceSearchCriteria criteria) {
-        return asyncTemplate.stream(connection -> findTraceStream(limit, criteria, connection))
-                .flatMap(result -> mapToDto(result, Set.of()))
+        return streamTraces(limit, criteria)
                 .buffer(limit > 100 ? limit / 2 : limit)
                 .concatWith(Mono.just(List.of()))
                 .flatMap(Flux::fromIterable)
                 .onErrorResume(ErrorUtils::isMalformedJsonPath, e -> Flux.empty());
+    }
+
+    @Override
+    public Flux<Trace> searchUnbuffered(int limit, @NonNull TraceSearchCriteria criteria) {
+        return streamTraces(limit, criteria)
+                .onErrorResume(ErrorUtils::isMalformedJsonPath, e -> Flux.empty());
+    }
+
+    private Flux<Trace> streamTraces(int limit, TraceSearchCriteria criteria) {
+        return asyncTemplate.stream(connection -> findTraceStream(limit, criteria, connection))
+                .flatMap(result -> mapToDto(result, Set.of()));
     }
 
     @Override
@@ -5760,17 +5876,40 @@ class TraceDAOImpl implements TraceDAO {
 
     private Flux<? extends Result> findTraceStream(int limit, @NonNull TraceSearchCriteria criteria,
             Connection connection) {
-        log.info("Searching traces by '{}'", criteria);
+        // A search narrowed to given traces is automation routing, with up to a whole batch of ids: describe it by
+        // the parts routing sets and count the ids rather than listing them. Routing searches on every batch, so it
+        // logs at debug.
+        boolean routing = CollectionUtils.isNotEmpty(criteria.traceIds());
+        var loggedCriteria = routing
+                ? "projectId=%s, filters=%s, traceIds=[%d ids]".formatted(
+                        criteria.projectId(), criteria.filters(), criteria.traceIds().size())
+                : criteria.toString();
+        if (routing) {
+            log.debug("Searching traces by '{}'", loggedCriteria);
+        } else {
+            log.info("Searching traces by '{}'", loggedCriteria);
+        }
 
         return makeFluxContextAware((userName, workspaceId) -> {
             var logComment = getLogComment("find_trace_stream", workspaceId, userName,
-                    "limit:" + limit + ":" + criteria);
+                    "limit:" + limit + ":" + loggedCriteria);
             var template = newTraceThreadFindTemplate(
                     SELECT_BY_PROJECT_ID, criteria, TRACE_SEARCH_CLAUSE, traceColumnsNonNullable());
             addTracesPartitionedFlag(template);
             template.add("log_comment", logComment);
 
             bindTemplateExcludeFieldVariables(criteria, template);
+
+            // The given ids' weeks bound the reads keyed on them, see SELECT_TARGET_PROJECTS_FOR_TRACES.
+            var idWeeks = CollectionUtils.isEmpty(criteria.traceIds())
+                    ? Optional.<Long[]>empty()
+                    : idWeeks(criteria.traceIds());
+            if (CollectionUtils.isNotEmpty(criteria.traceIds())) {
+                template.add("trace_ids", true);
+            }
+            if (idWeeks.isPresent()) {
+                template.add("id_weeks", true);
+            }
 
             // The stream has no custom sorting, so only filters can make aggregates drive page selection.
             addAggregateKeyingFlags(template, criteria, false, false, false);
@@ -5785,12 +5924,20 @@ class TraceDAOImpl implements TraceDAO {
                     .bind("limit", limit);
 
             bindTraceThreadSearchCriteria(criteria, statement);
+            if (CollectionUtils.isNotEmpty(criteria.traceIds())) {
+                statement.bind("trace_ids", criteria.traceIds().toArray(UUID[]::new));
+            }
+            idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
             Segment segment = startSegment("traces", "Clickhouse", "findTraceStream");
 
             return Flux.from(statement.execute())
                     .doFinally(signalType -> {
-                        log.info("Closing trace search stream");
+                        if (routing) {
+                            log.debug("Closing trace search stream");
+                        } else {
+                            log.info("Closing trace search stream");
+                        }
                         endSegment(segment);
                     });
         });
@@ -5862,12 +6009,8 @@ class TraceDAOImpl implements TraceDAO {
     }
 
     private void bindStreamedPayload(TraceUpdate traceUpdate, Statement statement) {
-        StreamedPayload.bind(statement, streamPayloads(), traceUpdate.input(), traceUpdate.output(),
+        StreamedPayload.bind(statement, traceUpdate.input(), traceUpdate.output(),
                 Objects.toString(traceUpdate.metadata(), null));
-    }
-
-    private boolean streamPayloads() {
-        return configuration.getDatabaseAnalytics().isStreamPayloads();
     }
 
     private void bindBulkUpdateParams(TraceUpdate traceUpdate, Statement statement) {

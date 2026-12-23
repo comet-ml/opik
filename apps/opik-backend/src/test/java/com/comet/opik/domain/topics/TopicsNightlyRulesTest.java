@@ -3,6 +3,7 @@ package com.comet.opik.domain.topics;
 import com.comet.opik.domain.ailabels.AiLabelTask;
 import com.comet.opik.domain.topics.NightState.RetiredReason;
 import com.comet.opik.domain.topics.TopicProject.RunError;
+import com.comet.opik.infrastructure.ShippedConfig;
 import com.comet.opik.infrastructure.TopicsConfig.AlgorithmConfig;
 import com.comet.opik.infrastructure.inference.InferenceJson;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,13 +26,13 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -44,14 +45,16 @@ import static org.assertj.core.api.Assertions.within;
 @DisplayName("topics nightly update: rules")
 class TopicsNightlyRulesTest {
 
+    private static final int TOKENS_PER_PAIR = RandomUtils.secure().randomInt(10, 50);
     private static final AlgorithmConfig CONFIG = rulesConfig();
     private static final TopicTasks TASKS = new TopicTasks();
 
-    private static final LocalDate DISCOVERY = LocalDate.parse("2026-10-01");
-    private static final LocalDate NIGHT = LocalDate.parse("2026-10-20");
-    private static final Instant NIGHT_START = Instant.parse("2026-10-20T00:00:00Z");
+    private static final LocalDate NIGHT = LocalDate.now(ZoneOffset.UTC)
+            .minusDays(RandomUtils.secure().randomInt(1, 365));
+    private static final LocalDate DISCOVERY = NIGHT.minusDays(19);
+    private static final Instant NIGHT_START = NIGHT.atStartOfDay(ZoneOffset.UTC).toInstant();
     /** Inside the night's last 7 days. */
-    private static final Instant WINDOW_DAY = Instant.parse("2026-10-15T00:00:00Z");
+    private static final Instant WINDOW_DAY = NIGHT_START.minus(Duration.ofDays(5));
     private static final float[] EAST = {1, 0};
     private static final float[] NORTH = {0, 1};
     private static final float[] SOUTH = {0, -1};
@@ -74,7 +77,7 @@ class TopicsNightlyRulesTest {
             var verdicts = verdicts(
                     (tag, prompt, schema, maxTokens) -> {
                         assertThat(tag).isEqualTo("verify_naming");
-                        assertThat(maxTokens).isEqualTo(60 + 25 * 2);
+                        assertThat(maxTokens).isEqualTo(TASKS.verify().effectiveMaxTokens() + TOKENS_PER_PAIR * 2);
                         assertThat(schema).isEqualTo(TASKS.verify().schema());
                         assertThat(prompt).contains("PAIR 0", "PAIR 1").doesNotContain("PAIR 2");
                         return json("""
@@ -464,7 +467,7 @@ class TopicsNightlyRulesTest {
             var createdAt = new Instant[n];
             Arrays.fill(createdAt, WINDOW_DAY);
             var window = NightWindow.builder().texts(texts).vectors(rows).createdAt(createdAt)
-                    .from(Instant.parse("2026-09-20T00:00:00Z")).night(NIGHT_START).dimensions(2).build();
+                    .from(NIGHT_START.minus(Duration.ofDays(30))).night(NIGHT_START).dimensions(2).build();
             var state = state(1, topic("East", EAST));
 
             var topics = NightlyUpdate.liveTopics(state, window, new int[n], new boolean[n],
@@ -506,7 +509,7 @@ class TopicsNightlyRulesTest {
             var createdAt = new Instant[n];
             Arrays.fill(createdAt, WINDOW_DAY);
             var window = NightWindow.builder().texts(texts).vectors(rows).createdAt(createdAt)
-                    .from(Instant.parse("2026-09-20T00:00:00Z")).night(NIGHT_START).dimensions(d).build();
+                    .from(NIGHT_START.minus(Duration.ofDays(30))).night(NIGHT_START).dimensions(d).build();
             int examples = CONFIG.getNightlyTopicExamples();
 
             var actual = NightlyUpdate.liveTopics(state, window, before, recent, examples);
@@ -614,6 +617,30 @@ class TopicsNightlyRulesTest {
             assertThat(Arrays.stream(result.labels()).filter(label -> label == 0).count()).isEqualTo(25);
             assertThat(state.topic(0).getPrototypes()).containsExactly(EAST);
             assertThat(state.getOtherPrototypes()).containsExactly(SOUTH);
+        }
+
+        @Test
+        @DisplayName("with the shipped config two topics with near centres both stay and no LLM is called; a merge "
+                + "cosine of 0.96 folds them")
+        void nearTopicsStayByDefault() throws Exception {
+            // Cosine 0.98 to East.
+            float[] nearEast = {0.98f, 0.199f};
+            var vectors = new ArrayList<float[]>(Collections.nCopies(15, EAST));
+            vectors.addAll(Collections.nCopies(10, nearEast));
+            var config = ShippedConfig.load(Map.of()).getTopics().getAlgorithm();
+            var state = state(1, topic("East", EAST), topic("Near East", nearEast));
+
+            var result = drive(NightlyUpdate.run(state, window(vectors), 10, config, TASKS), NO_LLM);
+
+            assertThat(state.live()).containsExactly(0, 1);
+            assertThat(state.getTopics()).extracting(NightTopic::getSize).containsExactly(15, 10);
+            assertThat(result.labels()).containsOnly(0, 1);
+
+            var merging = ShippedConfig.load(Map.of("TOPICS_ALGORITHM_MERGE_COSINE", "0.96")).getTopics()
+                    .getAlgorithm();
+            var merged = state(1, topic("East", EAST), topic("Near East", nearEast));
+            TopicsTestAlgorithm.finished(NightlyUpdate.run(merged, window(vectors), 10, merging, TASKS));
+            assertThat(merged.live()).containsExactly(0);
         }
 
         @Test
@@ -793,11 +820,8 @@ class TopicsNightlyRulesTest {
         @DisplayName("small groups the naming merges into one new topic are born when their window share reaches 2%")
         void merged() {
             var state = state(1, topic("East", EAST), topic("North", NORTH));
-            // In two dimensions the newborn's two far groups average out next to East; merging is tested apart.
-            var noMerge = TopicsTestAlgorithm.config();
-            noMerge.setMergeCosine(2.0);
 
-            var result = drive(NightlyUpdate.run(state, window(twoSmall()), 10, noMerge, TASKS),
+            var result = drive(NightlyUpdate.run(state, window(twoSmall()), 10, CONFIG, TASKS),
                     named(Map.of("naming",
                             newTopics("{\"name\": \"Both\", \"definition\": \"B.\", \"clusters\": [0, 1]}"))));
 
@@ -1359,12 +1383,12 @@ class TopicsNightlyRulesTest {
         var config = TopicsTestAlgorithm.config();
         config.setNightlyMinTightness(0.80);
         config.setNightlyBigShare(0.02);
+        config.setNightlyVerifyTokensPerPair(TOKENS_PER_PAIR);
         return config;
     }
 
     private static NightState state(int rebuilds, NightTopic... topics) {
-        var ids = new AtomicLong(100);
-        return state(rebuilds, NIGHT, () -> new UUID(0, ids.getAndIncrement()), topics);
+        return state(rebuilds, NIGHT, TopicsTestAlgorithm.ID_GENERATOR::generateId, topics);
     }
 
     private static NightState state(int rebuilds, LocalDate night, Supplier<UUID> ids, NightTopic... topics) {
@@ -1383,7 +1407,7 @@ class TopicsNightlyRulesTest {
 
     private static NightTopic topic(String name, LocalDate born, float[]... prototypes) {
         return NightTopic.builder()
-                .id(UUID.nameUUIDFromBytes(name.getBytes()))
+                .id(TopicsTestAlgorithm.ID_GENERATOR.generateId())
                 .name(name)
                 .definition(name + " def")
                 .born(born)
@@ -1545,7 +1569,7 @@ class TopicsNightlyRulesTest {
             System.arraycopy(vectors.get(i), 0, rows, i * 2, 2);
         }
         return NightWindow.builder().texts(texts).vectors(rows).createdAt(createdAt)
-                .from(Instant.parse("2026-09-20T00:00:00Z")).night(NIGHT_START).dimensions(2).build();
+                .from(NIGHT_START.minus(Duration.ofDays(30))).night(NIGHT_START).dimensions(2).build();
     }
 
     /** One window trace per vector, each with its own random text. */
@@ -1554,7 +1578,7 @@ class TopicsNightlyRulesTest {
         var texts = new String[n];
         var rows = new float[n * 2];
         for (int i = 0; i < n; i++) {
-            texts[i] = UUID.randomUUID() + " " + RandomStringUtils.secure().nextAlphanumeric(10);
+            texts[i] = RandomStringUtils.secure().nextAlphanumeric(20);
             System.arraycopy(vectors.get(i), 0, rows, i * 2, 2);
         }
         return NightWindow.builder().texts(texts).vectors(rows).createdAt(createdAt)

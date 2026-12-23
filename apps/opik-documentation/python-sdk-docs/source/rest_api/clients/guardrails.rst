@@ -1,7 +1,8 @@
 Guardrails Client
 =================
 
-The Guardrails client provides methods for managing guardrails in the Opik platform.
+The Guardrails client runs guardrail checks on a text and logs guardrail results. To guard an application,
+prefer :class:`opik.guardrails.Guardrail`, which builds on this client and logs each check as a span.
 
 .. autoclass:: opik.rest_api.guardrails.client.GuardrailsClient
    :members:
@@ -16,20 +17,24 @@ Usage Example
 .. code-block:: python
 
    import opik
-   
+
    client = opik.Opik()
-   
-   # Validate content with guardrails
-   result = client.rest_client.guardrails.validate(
-       checks=[
+
+   # Check a text against a PII rule and a custom classifier
+   result = client.rest_client.guardrails.validate_guardrails(
+       text="Call me at 555-0123, and I'll refund you in full.",
+       validations=[
+           {"type": "PII", "config": {"entities": ["PHONE_NUMBER"]}},
            {
-               "name": "pii_check",
-               "enabled": True
+               "type": "CUSTOM_CLASSIFIER",
+               "config": {"prompt": "Does the text promise a refund or a discount the company does not offer?"},
            },
-           {
-               "name": "toxicity_check",
-               "enabled": True
-           }
        ],
-       input="This is the text to validate"
    )
+
+   print(result.validation_passed)
+   for validation in result.validations:
+       print(validation)
+
+A custom classifier's config holds either a ``prompt``, judged by Opik's model, or the ``model_id`` of a fine-tuned
+model. See `Custom classifiers <https://www.comet.com/docs/opik/guardrails/custom-classifiers>`_.

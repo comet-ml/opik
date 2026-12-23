@@ -620,6 +620,9 @@ class HierarchicalReflectiveOptimizer(BaseOptimizer):
         previous_iteration_score: float = initial_score
         self._history_builder.clear()
         self._iterations_completed = iteration
+        # The stop flag is per run: a previous optimize_prompt that stopped at
+        # max_trials or on convergence must not end this one before it starts.
+        self._should_stop_optimization = False
 
         while context.trials_completed < max_trials:
             # Check should_stop flag at start of each iteration
@@ -703,11 +706,18 @@ class HierarchicalReflectiveOptimizer(BaseOptimizer):
             previous_iteration_score = best_score
 
         # finish_reason, stopped_early, stop_reason are handled by base class
-        # Align with context in case trial accounting updated current_best_score.
-        if context.current_best_score is not None and (
-            best_score is None or improves_over(context.current_best_score, best_score)
+        # Align with context in case trial accounting updated current_best_score,
+        # taking its prompt too so the returned prompt and score stay a pair.
+        if (
+            context.current_best_score is not None
+            and context.current_best_prompt is not None
+            and (
+                best_score is None
+                or improves_over(context.current_best_score, best_score)
+            )
         ):
             best_score = context.current_best_score
+            best_prompts = context.current_best_prompt
         history_entries = self.get_history_entries()
         for entry in history_entries:
             entry.setdefault("trials_completed", context.trials_completed)

@@ -57,6 +57,9 @@ for result in results:
     print(result.experiment_id, passed)
 ```
 
+If you [sync the suite from a file](/evaluation/advanced/sync_test_suites), an item keeps its id while its `data`
+does not change, so its history continues across runs.
+
 ## Narrowing to dataset versions
 
 Without `dataset_versions`, results span every version of the item, including runs from before it was edited.
@@ -153,4 +156,5 @@ To see the input an experiment actually ran with, before a later edit, fetch its
 - [Exporting experiment results](/evaluation/advanced/export_experiment_results): export one experiment's full
   result set to CSV.
 - [Building test suites](/evaluation/advanced/building-test-suites): create test suites and run them.
+- [Sync test suites from a file](/evaluation/advanced/sync_test_suites): keep test cases in a file next to your code.
 - [Manage datasets](/evaluation/advanced/manage_datasets): dataset items, versions and tags.

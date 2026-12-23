@@ -19,6 +19,7 @@ const injectGitHubLink = () => {
     "quickstart_notebook",
     "evaluate_hallucination_metric", 
     "evaluate_moderation_metric",
+    "evaluate_reliability_across_trials",
     "dynamic_tracing_control",
   ];
   
@@ -42,6 +43,8 @@ const injectGitHubLink = () => {
     notebookPath = "/apps/opik-documentation/documentation/docs/cookbook/evaluate_hallucination_metric.ipynb";
   } else if (path.includes("evaluate_moderation_metric")) {
     notebookPath = "/apps/opik-documentation/documentation/docs/cookbook/evaluate_moderation_metric.ipynb";
+  } else if (path.includes("evaluate_reliability_across_trials")) {
+    notebookPath = "/apps/opik-documentation/documentation/docs/cookbook/evaluate_reliability_across_trials.ipynb";
   } else if (path.includes("dynamic_tracing_control")) {
     notebookPath = "/apps/opik-documentation/documentation/docs/cookbook/dynamic_tracing_cookbook.ipynb";
   } else {

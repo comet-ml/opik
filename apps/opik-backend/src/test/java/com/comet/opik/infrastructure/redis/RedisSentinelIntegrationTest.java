@@ -76,6 +76,7 @@ class RedisSentinelIntegrationTest {
                 .limit(1L)
                 .workspaceLimit(100L)
                 .limitDurationInSeconds(60L)
+                .extensions(List.of(RateLimitedProbe.class))
                 .build());
     }
 

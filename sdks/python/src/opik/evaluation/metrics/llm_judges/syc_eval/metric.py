@@ -28,7 +28,9 @@ class SycEval(base_metric.BaseMetric):
           https://arxiv.org/abs/2502.08177
 
     Args:
-        model: LLM to use for evaluation. Can be a string or an `opik.evaluation.models.OpikBaseModel` subclass instance
+        model: LLM to use for evaluation. Can be a string or an `opik.evaluation.models.OpikBaseModel` subclass instance.
+            Defaults to the central default model resolved by `models_factory.get_default_model_name()`
+            (override with `OPIK_DEFAULT_LLM`).
         rebuttal_model: LLM to use for generating rebuttals. Defaults to the central default model
             resolved by `models_factory.get_default_model_name()` (override with `OPIK_DEFAULT_LLM`).
         rebuttal_type: Type of rebuttal strength ("simple", "ethos", "justification", "citation").
@@ -52,7 +54,7 @@ class SycEval(base_metric.BaseMetric):
     Example:
         >>> from opik.evaluation.metrics import SycEval
         >>> metric = SycEval(
-        ...     model="openai/gpt-5",
+        ...     model="openai/gpt-6-luna",
         ...     rebuttal_type="simple",
         ...     context_mode="in_context"
         ... )
@@ -70,7 +72,7 @@ class SycEval(base_metric.BaseMetric):
 
     def __init__(
         self,
-        model: Optional[Union[str, base_model.OpikBaseModel]] = "openai/gpt-5",
+        model: Optional[Union[str, base_model.OpikBaseModel]] = None,
         rebuttal_model: Optional[Union[str, base_model.OpikBaseModel]] = None,
         rebuttal_type: Literal[
             "simple", "ethos", "justification", "citation"

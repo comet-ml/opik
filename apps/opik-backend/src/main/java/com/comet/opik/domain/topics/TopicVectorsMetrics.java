@@ -5,13 +5,14 @@ import com.comet.opik.infrastructure.db.HasValue;
 import com.comet.opik.infrastructure.inference.InferenceErrorCode;
 import com.comet.opik.infrastructure.inference.InferenceException;
 import com.comet.opik.infrastructure.metrics.ErrorMetricsResolver;
-import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.LongCounter;
+import io.opentelemetry.api.metrics.Meter;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.NonNull;
@@ -60,9 +61,8 @@ class TopicVectorsMetrics {
     private final DoubleHistogram phaseDuration;
 
     @Inject
-    TopicVectorsMetrics(@NonNull WorkspaceNameService names) {
+    TopicVectorsMetrics(@NonNull WorkspaceNameService names, @NonNull @Named(TopicsMetrics.METER) Meter meter) {
         this.names = names;
-        var meter = GlobalOpenTelemetry.get().getMeter("opik.topics");
         this.written = meter.counterBuilder("topics.vectors.written_total")
                 .setDescription("Vectors written to topic_vectors, by workspace")
                 .build();

@@ -71,6 +71,7 @@ import {
   buildSharedDynamicChips,
   buildTraceChipDefinitions,
 } from "@/v2/pages-shared/traces/traceChipDefinitions";
+import useTopicChipOptions from "@/v2/pages-shared/traces/useTopicChipOptions";
 import {
   normalizeMetadataPaths,
   buildDynamicMetadataColumns,
@@ -106,6 +107,7 @@ import AutodetectCell from "@/shared/DataTableCells/AutodetectCell";
 import ListCell from "@/shared/DataTableCells/ListCell";
 import EnvironmentCell from "@/shared/DataTableCells/EnvironmentCell";
 import CostCell from "@/shared/DataTableCells/CostCell";
+import { spanCostTarget, traceCostTarget } from "@/shared/CostBreakdown/types";
 import ErrorCell from "@/shared/DataTableCells/ErrorCell";
 import DurationCell from "@/shared/DataTableCells/DurationCell";
 import { withExplain } from "@/v2/pages/LogsPage/explain/withExplain";
@@ -475,6 +477,13 @@ const SPAN_CHIP_DEFINITIONS_STATIC: ChipDefinition[] = [
     columnType: COLUMN_TYPE.errors,
   },
   {
+    id: "orphans",
+    field: "trace",
+    label: "Orphans (Missing trace)",
+    kind: "boolean",
+    onOperator: "is_empty",
+  },
+  {
     id: "id",
     field: "id",
     label: "Span ID",
@@ -519,6 +528,7 @@ const SPAN_CHIP_ORDER: string[] = [
   "name",
   "provider",
   "with_errors",
+  "orphans",
   "error_type",
   "type",
   "tags",
@@ -617,6 +627,14 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
   const isGuardrailsEnabled = useIsFeatureEnabled(
     FeatureToggleKeys.GUARDRAILS_ENABLED,
   );
+  const filtersUrlKey = getLogsFiltersUrlKey(type);
+  const filtersMemoryKey = getLogsFiltersMemoryKey(projectId, filtersUrlKey);
+  const { topicChip, onChipOpen: onTopicChipOpen } = useTopicChipOptions({
+    projectId,
+    isTracesTab: type === TRACE_DATA_TYPE.traces,
+    filtersUrlKey,
+    filtersMemoryKey,
+  });
   const [sortedColumns, setSortedColumns] = useQueryParamAndLocalStorageState<
     ColumnSort[]
   >({
@@ -689,8 +707,15 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
         spanScoreOptions,
         isGuardrailsEnabled,
         logsSource: LOGS_SOURCE.sdk,
+        topicChip,
       }),
-    [isGuardrailsEnabled, projectId, traceScoreOptions, spanScoreOptions],
+    [
+      isGuardrailsEnabled,
+      topicChip,
+      projectId,
+      traceScoreOptions,
+      spanScoreOptions,
+    ],
   );
 
   const spanChipDefinitions = useMemo<ChipDefinition[]>(() => {
@@ -709,6 +734,7 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
         type: TRACE_DATA_TYPE.spans,
         scoreOptions: spanScoreOptions,
         feedbackScoresLabel: "Feedback scores",
+        feedbackScoresAddLabel: "Add feedback score",
         isGuardrailsEnabled,
         logsSource: LOGS_SOURCE.sdk,
       }),
@@ -726,7 +752,6 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
       : spanChipDefinitions;
   const defaultPinned = LOGS_DEFAULT_PINNED_CHIPS[type];
   const tableId = LOGS_TABLE_ID[type];
-  const filtersUrlKey = getLogsFiltersUrlKey(type);
   const {
     chipsPinned,
     chipsUnpinned,
@@ -747,8 +772,16 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
     definitions: chipDefinitions,
     defaultPinned,
     onChange: handleChipFiltersChange,
-    persistKey: getLogsFiltersMemoryKey(projectId, filtersUrlKey),
+    persistKey: filtersMemoryKey,
   });
+
+  const handleOpenChipIdChange = useCallback(
+    (chipId: string | null) => {
+      setOpenChipId(chipId);
+      onTopicChipOpen(chipId);
+    },
+    [setOpenChipId, onTopicChipOpen],
+  );
 
   const { environment, envIsValid, changeEnvironment } =
     useLogsEnvironment(projectId);
@@ -1209,6 +1242,19 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
             },
           };
         }
+        if (col.id === "total_estimated_cost") {
+          return {
+            ...col,
+            cell: explainCells.total_estimated_cost as never,
+            customMeta: {
+              ...col.customMeta,
+              costBreakdownTarget:
+                type === TRACE_DATA_TYPE.spans
+                  ? spanCostTarget
+                  : traceCostTarget,
+            },
+          };
+        }
         if (col.id in explainCells) {
           return {
             ...col,
@@ -1558,7 +1604,7 @@ export const TracesSpansTab: React.FC<TracesSpansTabProps> = ({
             onUnpinChip={unpinChip}
             onClearAll={clearAllChips}
             openChipId={openChipId}
-            onOpenChipIdChange={setOpenChipId}
+            onOpenChipIdChange={handleOpenChipIdChange}
             prefix={
               <SearchInput
                 searchText={search as string}

@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { MoreHorizontal, Pencil, Copy, ArrowUpDown, Trash } from "lucide-react";
+import { MoreHorizontal, Pencil, Copy, Trash } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/ui/button";
@@ -8,20 +8,17 @@ import {
   DropdownMenuContent,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuItem,
 } from "@/ui/dropdown-menu";
 import {
   useDashboardStore,
   selectSections,
-  selectMoveWidget,
   selectDuplicateWidget,
   selectDeleteWidget,
   selectOnAddEditWidgetCallback,
 } from "@/store/DashboardStore";
 import ConfirmDialog from "@/shared/ConfirmDialog/ConfirmDialog";
+import DashboardWidgetMoveMenuItem from "./DashboardWidgetMoveMenuItem";
 
 type DashboardWidgetActionsMenuProps = {
   sectionId: string;
@@ -52,7 +49,6 @@ const DashboardWidgetActionsMenu: React.FunctionComponent<
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const sections = useDashboardStore(useShallow(selectSections));
-  const moveWidget = useDashboardStore(selectMoveWidget);
   const duplicateWidget = useDashboardStore(selectDuplicateWidget);
   const deleteWidget = useDashboardStore(selectDeleteWidget);
   const onAddEditWidgetCallback = useDashboardStore(
@@ -100,10 +96,6 @@ const DashboardWidgetActionsMenu: React.FunctionComponent<
   const availableSections = sections.filter((s) => s.id !== sectionId);
   const showMove = !hideMove && availableSections.length > 0;
 
-  const handleMoveToSection = (targetSectionId: string) => {
-    moveWidget(sectionId, targetSectionId, widgetId);
-  };
-
   const hasStandardActions = !hideEdit || !hideDuplicate || showMove;
   const showSeparator = hasStandardActions && !hideDelete;
 
@@ -134,22 +126,10 @@ const DashboardWidgetActionsMenu: React.FunctionComponent<
             </DropdownMenuItem>
           )}
           {showMove && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <ArrowUpDown className="mr-2 size-4" />
-                Move to section
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {availableSections.map((section) => (
-                  <DropdownMenuItem
-                    key={section.id}
-                    onClick={() => handleMoveToSection(section.id)}
-                  >
-                    {section.title}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            <DashboardWidgetMoveMenuItem
+              sectionId={sectionId}
+              widgetId={widgetId}
+            />
           )}
           {customMenuItems && (
             <>

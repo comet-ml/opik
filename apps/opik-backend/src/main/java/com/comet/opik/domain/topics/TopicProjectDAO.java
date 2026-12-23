@@ -33,7 +33,7 @@ import java.util.UUID;
  * (the topic vectors tick), and the night fields {@code last_night} and {@code not_reached_nights} (the planner's night
  * pass, {@link TopicsNightPass}). A run moves {@code queued -> running -> saved | failed}, or through {@code cancelling} to
  * {@code failed}; every run statement is a compare-and-set on the project, the run id and the status it expects, so
- * one writer wins and a run that lost its row writes nothing. {@code failed_runs} and {@code first_failed_at} count
+ * one writer wins and a run that lost its row writes nothing. {@code failed_runs} counts
  * the failed discovery runs and nightly updates since the last saved one, and {@code last_failed_at} is when the last
  * of them failed: a labelling pass, a cancel that is not the run's fault and a stopped pod's requeue do not count. A row without {@code backfill_started_at} has no backfill yet; ClickHouse stays the only source of
  * which traces have no vector.
@@ -159,8 +159,6 @@ public interface TopicProjectDAO {
             UPDATE topic_projects
             SET run_error_code = IF(cancel_reason = 'deadline', 'timeout', 'cancelled'),
                 failed_runs = failed_runs + IF(cancel_reason = 'deadline' AND run_mode <> 'labels', 1, 0),
-                first_failed_at = IF(cancel_reason = 'deadline' AND run_mode <> 'labels',
-                    COALESCE(first_failed_at, run_started_at), first_failed_at),
                 last_failed_at = IF(cancel_reason = 'deadline' AND run_mode <> 'labels', :now, last_failed_at),
                 run_finished_at = :now, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
@@ -177,7 +175,6 @@ public interface TopicProjectDAO {
             UPDATE topic_projects
             SET run_error_code = 'abandoned',
                 failed_runs = failed_runs + IF(run_mode = 'labels', 0, 1),
-                first_failed_at = IF(run_mode = 'labels', first_failed_at, COALESCE(first_failed_at, run_started_at)),
                 last_failed_at = IF(run_mode = 'labels', last_failed_at, :now),
                 run_finished_at = :now, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
@@ -190,7 +187,6 @@ public interface TopicProjectDAO {
     @SqlUpdate("""
             UPDATE topic_projects
             SET failed_runs = IF(run_mode = 'labels', failed_runs, 0),
-                first_failed_at = IF(run_mode = 'labels', first_failed_at, NULL),
                 last_failed_at = IF(run_mode = 'labels', last_failed_at, NULL),
                 run_finished_at = :finishedAt, run_status = 'saved'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
@@ -204,7 +200,6 @@ public interface TopicProjectDAO {
             UPDATE topic_projects
             SET run_error_code = :code,
                 failed_runs = failed_runs + IF(run_mode = 'labels', 0, 1),
-                first_failed_at = IF(run_mode = 'labels', first_failed_at, COALESCE(first_failed_at, run_started_at)),
                 last_failed_at = IF(run_mode = 'labels', last_failed_at, :finishedAt),
                 run_finished_at = :finishedAt, run_status = 'failed'
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND run_id = :runId
@@ -258,7 +253,7 @@ public interface TopicProjectDAO {
             SELECT p.workspace_id, p.id AS project_id, s.backfill_started_at, s.backfill_drained_at,
                 COALESCE(s.backfill_traces_total, 0) AS backfill_traces_total,
                 COALESCE(s.backfill_traces_done, 0) AS backfill_traces_done,
-                COALESCE(s.failed_runs, 0) AS failed_runs, s.first_failed_at, s.run_finished_at,
+                COALESCE(s.failed_runs, 0) AS failed_runs, s.run_finished_at,
                 w.vectors_checked_at
             FROM projects p
             LEFT JOIN topic_projects s ON s.workspace_id = p.workspace_id AND s.project_id = p.id
@@ -295,13 +290,13 @@ public interface TopicProjectDAO {
             SET saved_runs = saved_runs + 1, first_built_at = COALESCE(first_built_at, :savedAt),
                 last_success_at = :savedAt, list_run_id = :runId, window_until = :windowUntil,
                 labels_fingerprint = IF(labels_complete, labels_fingerprint, NULL),
-                labels_complete = FALSE, other_vectors = :otherVectors, embed_model = :embedModel
+                labels_complete = FALSE, other_vectors = :otherVectors
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
     int saveList(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,
             @Nullable @Bind("expectedListRunId") UUID expectedListRunId, @Bind("runId") UUID runId,
             @Bind("savedAt") Instant savedAt, @Bind("windowUntil") Instant windowUntil,
-            @Nullable @Bind("otherVectors") PrototypeVectors otherVectors, @Bind("embedModel") String embedModel);
+            @Nullable @Bind("otherVectors") PrototypeVectors otherVectors);
 
     /** The workspace's next {@code limit} projects with a saved list, by project id after {@code after}. */
     @SqlQuery("""
@@ -320,7 +315,7 @@ public interface TopicProjectDAO {
     @SqlUpdate("""
             UPDATE topic_projects
             SET list_run_id = NULL, window_until = NULL, labels_complete = FALSE, labels_fingerprint = NULL,
-                other_vectors = NULL, embed_model = NULL
+                other_vectors = NULL
             WHERE workspace_id = :workspaceId AND project_id = :projectId
             AND (run_status IS NULL OR run_status IN (<ended>))
             """)
@@ -334,7 +329,7 @@ public interface TopicProjectDAO {
     @SqlUpdate("""
             UPDATE topic_projects
             SET saved_runs = saved_runs + 1, last_success_at = :savedAt, list_run_id = NULL, window_until = NULL,
-                labels_complete = FALSE, labels_fingerprint = NULL, other_vectors = NULL, embed_model = NULL
+                labels_complete = FALSE, labels_fingerprint = NULL, other_vectors = NULL
             WHERE workspace_id = :workspaceId AND project_id = :projectId AND list_run_id <=> :expectedListRunId
             """)
     int clearList(@Bind("workspaceId") String workspaceId, @Bind("projectId") UUID projectId,

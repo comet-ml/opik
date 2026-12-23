@@ -20,7 +20,7 @@ sdks/genui/js/src/authoring.ts    output shape (text and JSON Schema), repair pr
 sdks/genui/js/src/queries.ts      query contract for a widget input, ClickHouse schema reference
 sdks/genui/js/libraries/          one entry per library a view may declare
 sdks/genui/js/scripts/smoke.ts    the test suite
-sdks/genui/dev-host/check.mjs     the browser check of the sandbox
+sdks/genui/dev-host/tests/        the Playwright browser tests, the sandbox among them
 sdks/genui/python/                opik-genui: the same constants and texts, prompt(), repair_prompt()
 ```
 
@@ -32,7 +32,7 @@ A change a stored view could notice (bootstrap, CSP, base stylesheet, message sh
 
 ### The view is contained, not validated
 
-Nobody parses or lints the HTML. Safety comes from `sandbox="allow-scripts"`, the CSP with no network and no eval, the message source checks and the host page's `frame-src`, which alone stops a view navigating itself with data in the URL. Trusted Types is not enforced inside a view, so the guidance tells the author to render data as text. Never loosen them to make a view work; `dev-host/check.mjs` proves each forbidden path stays closed.
+Nobody parses or lints the HTML. Safety comes from `sandbox="allow-scripts"`, the CSP with no network and no eval, the message source checks and the host page's `frame-src`, which alone stops a view navigating itself with data in the URL. Trusted Types is not enforced inside a view, so the guidance tells the author to render data as text. Never loosen them to make a view work; `dev-host/tests/sandbox.spec.ts` proves each forbidden path stays closed.
 
 ### Guidance is per area, the rules are shared
 

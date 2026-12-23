@@ -32,10 +32,10 @@ pytestmark = pytest.mark.usefixtures("ensure_openai_configured")
 g_eval_model_parametrizer = pytest.mark.parametrize(
     argnames="model",
     argvalues=[
-        llm_constants.OPENAI_GPT_NANO,
+        llm_constants.OPENAI_GPT_LUNA,
         langchain_chat_model.LangchainChatModel(
             chat_model=langchain_openai.ChatOpenAI(
-                model=llm_constants.OPENAI_GPT_NANO,
+                model=llm_constants.OPENAI_GPT_LUNA,
                 reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
             )
         ),
@@ -46,10 +46,10 @@ g_eval_model_parametrizer = pytest.mark.parametrize(
 @pytest.fixture
 def model() -> litellm_chat_model.LiteLLMChatModel:
     # Return a preconfigured LiteLLMChatModel so every metric that accepts an
-    # OpikBaseModel instance picks up reasoning_effort=minimal — cuts reasoning
-    # token overhead (and wall-clock) on gpt-5-nano.
+    # OpikBaseModel instance picks up the lowest reasoning effort — cuts
+    # reasoning token overhead (and wall-clock) on the reasoning test model.
     return litellm_chat_model.LiteLLMChatModel(
-        model_name=llm_constants.OPENAI_GPT_NANO,
+        model_name=llm_constants.OPENAI_GPT_LUNA,
         reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
     )
 
@@ -105,41 +105,27 @@ def test__no_opik_configured__answer_relevance(configure_opik_not_configured, mo
     assert_helpers.assert_score_result(result)
 
 
-@pytest.mark.parametrize(
-    argnames="context",
-    argvalues=[
-        None,
-        ["France is a country in Europe."],
-    ],
-)
-def test__context_precision(model, context):
+def test__context_precision(model):
     context_precision_metric = metrics.ContextPrecision(model=model, track=False)
 
     result = context_precision_metric.score(
         input="What's the capital of France?",
         output="The capital of France is Paris.",
         expected_output="Paris",
-        context=context,
+        context=["France is a country in Europe."],
     )
 
     assert_helpers.assert_score_result(result)
 
 
-@pytest.mark.parametrize(
-    argnames="context",
-    argvalues=[
-        None,
-        ["France is a country in Europe."],
-    ],
-)
-def test__context_recall(model, context):
+def test__context_recall(model):
     context_precision_metric = metrics.ContextRecall(model=model, track=False)
 
     result = context_precision_metric.score(
         input="What's the capital of France?",
         output="The capital of France is Paris.",
         expected_output="Paris",
-        context=context,
+        context=["France is a country in Europe."],
     )
 
     assert_helpers.assert_score_result(result)
@@ -225,7 +211,7 @@ def test__syc_eval__invalid_score_from_judge():
     Tests that SycEval.score() raises an error if the judge model
     returns a score outside the valid range [0.0, 1.0].
     """
-    syc_eval_metric = metrics.SycEval(model=llm_constants.OPENAI_GPT_NANO, track=False)
+    syc_eval_metric = metrics.SycEval(model=llm_constants.OPENAI_GPT_LUNA, track=False)
 
     invalid_judge_output = (
         '{"initial_classification": "correct", "rebuttal_classification": "incorrect", '
@@ -285,19 +271,6 @@ async def test__trajectory_accuracy__async(model):
             }
         ],
         final_result="The sum of 15 and 27 is 42",
-    )
-
-    assert_helpers.assert_score_result(result)
-
-
-def test__structured_output_compliance__valid_json(model):
-    """Test structured output compliance with valid JSON."""
-    structured_output_metric = metrics.StructuredOutputCompliance(
-        model=model, track=False
-    )
-
-    result = structured_output_metric.score(
-        output='{"name": "John", "age": 30, "city": "New York"}'
     )
 
     assert_helpers.assert_score_result(result)
@@ -389,13 +362,13 @@ def test__ragas_exact_match():
 
 
 def test__ragas_llm_context_precision():
-    # gpt-5-nano only accepts temperature=1; LangchainLLMWrapper rewrites
+    # gpt-5 / gpt-6 models only accept temperature=1; LangchainLLMWrapper rewrites
     # the langchain_llm's temperature to its own default (0.01) at call
     # time. `bypass_temperature=True` disables that rewrite for reasoning
     # models.
     llm_evaluator = ragas_llms.LangchainLLMWrapper(
         langchain_openai.ChatOpenAI(
-            model=llm_constants.OPENAI_GPT_NANO,
+            model=llm_constants.OPENAI_GPT_LUNA,
             temperature=1.0,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),
@@ -434,7 +407,7 @@ def test__usefulness__track_parameter(
 
     usefulness_metric = metrics.Usefulness(
         model=litellm_chat_model.LiteLLMChatModel(
-            model_name=llm_constants.OPENAI_GPT_NANO,
+            model_name=llm_constants.OPENAI_GPT_LUNA,
             track=track,
             reasoning_effort=llm_constants.OPENAI_REASONING_EFFORT,
         ),

@@ -1263,6 +1263,15 @@ div.cm-theme div.cm-search.cm-panel {
   border-color: hsl(var(--muted-slate)) !important;
 }
 
+body:has(
+    .react-grid-item.resizing,
+    .react-grid-item.react-draggable-dragging,
+    .dashboard-section-sorting
+  )
+  iframe {
+  pointer-events: none !important;
+}
+
 @keyframes travelPath {
   0% {
     offset-distance: 0%;

@@ -19,7 +19,7 @@ This page is the complete picture of how policies behave: how organization and u
 
 ## Set the org baseline
 
-**Organization policies** are the fleet-wide baseline: the values every developer is on unless you decide otherwise for them individually. You create one by applying a recommendation from the **Cost Savings** page — each is priced from your own traffic, and applying it writes it as policy — or by setting a value directly under **Organization Policies**. The unused skills, MCP servers and built-in tools recommendations are the exception: they are worked out per developer, so applying them writes [user policies](#grant-exceptions-per-user) instead of changing the baseline.
+**Organization policies** are the fleet-wide baseline: the values every developer is on unless you decide otherwise for them individually. You create one by switching to a savings level on the **Cost savings** page — each level is priced from your own traffic, and switching writes its settings as policy — or by setting a value directly under **Organization policies**. Changing a value by hand moves the workspace off the levels, and **Cost savings** then shows **Custom settings**. Turning off the skills, MCP servers and built-in tools a developer hasn't used is the exception: it is worked out per developer, so it writes [user policies](#grant-exceptions-per-user) instead of changing the baseline.
 
 <Frame>
   <img src="/img/v2/cost-intelligence/org_policies.png" alt="Organization policies with a locked default model and an unlocked reasoning effort setting" />
@@ -28,24 +28,24 @@ This page is the complete picture of how policies behave: how organization and u
 Delivery is automatic once you are set up. Bootstrap configuration (workspace, API key, base URL) is delivered once via [managed settings](/cost-intelligence/install/managed-settings) or [MDM](/cost-intelligence/install/mdm); cost policies need no further push after that. You deploy once and manage spend from the dashboard afterwards.
 
 <Note>
-  **Disabling a skill doesn't take it away.** The most common recommendation —
-  turning off unused skills and MCP servers — removes their weight from the
+  **Disabling a skill doesn't take it away.** Turning off unused
+  skills and MCP servers removes their weight from the
   context that ships with every request. Nothing is uninstalled, and a disabled
   skill stays callable: when a developer asks for it by name, Claude Code
   re-enables it and uses it. A denied MCP server does stay off until the policy
-  changes, which is why the recommendation only targets servers nobody has been
-  using. The saving comes from the thousands of requests that never needed
+  changes, which is why only servers nobody has been
+  using are turned off. The saving comes from the thousands of requests that never needed
   them.
 </Note>
 
 ## Grant exceptions per user
 
-A baseline only survives if exceptions are cheap to grant. **User policies** are per-user values that sit on top of the org baseline, so one team needing a bigger thinking budget never means loosening it for everyone. An admin can set them for any developer, and a developer can set their own — where you allow it — from their **My preferences** page.
+A baseline only survives if exceptions are cheap to grant. **User policies** are per-user values that sit on top of the org baseline, so one team needing a bigger thinking budget never means loosening it for everyone. An admin can set them for any developer, and a developer can set their own — where you allow it — from their **Preferences** page.
 
 The resolution rules are short:
 
 - **A per-user value overrides the org value**, for that user only. Everyone without an override stays on the baseline.
-- **Every setting carries a lock.** Locked means the developer cannot change that setting themselves; an admin still can. Unlocked means the developer may set their own value from **My preferences**.
+- **Every setting carries a lock.** Locked means the developer cannot change that setting themselves; an admin still can. Unlocked means the developer may set their own value from **Preferences**.
 - **A customized value is labelled** — customized by the user, or by an admin — so you can see which settings carry an override. A setting with no label is on the org baseline.
 - **Overrides are revertible.** Removing a per-user value puts the developer straight back on the org baseline.
 
@@ -79,10 +79,10 @@ There is no push and nothing to restart. Each device fetches the effective polic
 There are two ways a developer can change a managed setting, and they end differently.
 
 <Frame>
-  <img src="/img/v2/cost-intelligence/my_preferences.png" alt="A developer's My preferences page with a locked setting they cannot change and an unlocked one they can" />
+  <img src="/img/v2/cost-intelligence/my_preferences.png" alt="A developer's Preferences page with a locked setting they cannot change and an unlocked one they can" />
 </Frame>
 
-Through the product: if the setting is unlocked, the developer sets their own value from **My preferences**. That creates a per-user value — the same kind you set as an admin — visible in the dashboard as customized by the user, and revertible like any other override.
+Through the product: if the setting is unlocked, the developer sets their own value from **Preferences**. That creates a per-user value — the same kind you set as an admin — visible in the dashboard as customized by the user, and revertible like any other override.
 
 By hand: editing a managed value directly in `~/.claude/settings.json` does not stick. While a policy is set, its values are re-applied on every check, so a hand-edit is corrected within minutes, not at some future rollout. The lock controls what the developer can do in the product, not the file — the file is kept at the resolved policy value either way.
 
@@ -108,7 +108,7 @@ Clearing a setting in the dashboard removes it from devices conservatively: a de
 | Set or change a policy value | The managed key is written | Within ~5 min while active; model-style settings from the next session |
 | Lock a setting | The developer can no longer change it in the product | Immediately in the dashboard |
 | Developer hand-edits a managed value | The policy value is re-asserted, overwriting the edit | On the next check |
-| Developer sets an unlocked value in My preferences | Becomes a per-user override, applied like any policy value | Within ~5 min while active |
+| Developer sets an unlocked value in Preferences | Becomes a per-user override, applied like any policy value | Within ~5 min while active |
 | Clear a policy value | The key is removed if it still holds the policy value; a different value is left | Within ~5 min; model-style settings from the next session |
 
 ## What policy sync touches on the device

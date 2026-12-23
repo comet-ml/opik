@@ -18,7 +18,7 @@ import java.util.UUID;
  * for it, the expected output of each step of the discovery run. {@code generate.py} there regenerates the expected
  * outputs; its docstring lists the inputs.
  */
-final class TopicsFixture {
+public final class TopicsFixture {
 
     static final int DIMENSIONS = TopicEmbedding.DIMENSIONS;
     private static final String DIR = "/topics/fixture/";
@@ -40,6 +40,16 @@ final class TopicsFixture {
     /** The backend's k-means grouping of the window, per unique text, that {@code expected.json} was built on. */
     final int[] javaGroups;
 
+    /** The fixture's traces, for a test outside this package to seed its projects with. */
+    public TopicsTestData.Traces traces() {
+        return new TopicsTestData.Traces(traceIds, createdAt, intents, vectors, night);
+    }
+
+    /** The recorded discovery answer, for a test outside this package to stub opik-inference with. */
+    public JsonNode discoveryAnswer() {
+        return discoveryAnswer;
+    }
+
     private TopicsFixture() {
         var window = json("window.json");
         night = Instant.parse(window.get("night").asText());
@@ -59,7 +69,7 @@ final class TopicsFixture {
         javaGroups = ints(json("java_kmeans.json").get("groups"));
     }
 
-    static TopicsFixture load() {
+    public static TopicsFixture load() {
         return new TopicsFixture();
     }
 
@@ -86,7 +96,7 @@ final class TopicsFixture {
         return out;
     }
 
-    int size() {
+    public int size() {
         return intents.length;
     }
 

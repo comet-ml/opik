@@ -20,7 +20,7 @@ This SDK lives under `sdks/python`.
 See also `../../AGENTS.md#build-test-and-development-commands` for full monorepo commands.
 Run commands from `sdks/python` unless noted.
 
-- `pip install -r tests/test_requirements.txt && pytest tests/unit tests/integration tests/e2e`: install test dependencies and run standard tests.
+- `pip install -e ".[evaluation]" && pip install -r tests/test_requirements.txt && pytest tests/unit tests/integration tests/e2e`: install test dependencies and run standard tests. LiteLLM ships in the `evaluation` extra, not in the base package, and the LLM-judge, simulated-user and `opik.integrations.litellm` tests import it directly.
 - `pytest tests/e2e_library_integration tests/e2e_smoke`: run higher-cost integration coverage.
 - `cd "$(git rev-parse --show-toplevel)" && make precommit`: run formatting, linting, and mypy hooks on changed files (vs origin/main) via the root pre-commit config.
 - `opik configure --use_local` (or `opik configure`): local SDK configuration for local/dev environments.
@@ -36,6 +36,7 @@ Run commands from `sdks/python` unless noted.
 
 ## Testing Guidelines
 
+- When creating or modifying tests under `tests/`, follow the conventions in `.agents/skills/python-sdk/testing.md`.
 - Prefer unit tests (`tests/unit`) for behavior changes.
 - Add integration tests when touching backend or integration behavior, and e2e tests for cross-system flows.
 - Use existing fixture patterns in `tests/unit` and `tests/library_integration`.

@@ -19,7 +19,7 @@ from ...core import runtime
 from ...api_objects import chat_prompt
 from ...api_objects.types import MetricFunction
 from ...agents import OptimizableAgent
-from ...utils.candidate_selection import select_candidate
+from ...utils.candidate_selection import objective_score, select_candidate
 from .ops import candidate_ops
 from .types import OpikDataInst
 
@@ -331,7 +331,7 @@ class OpikGEPAAdapter(GEPAAdapter[OpikDataInst, dict[str, Any], dict[str, Any]])
                 selection = select_candidate(
                     candidates=candidates,
                     policy="best_by_metric",
-                    metric=lambda item, output: self._metric(item, output),
+                    metric=self._metric,
                     dataset_item=dataset_item,
                     candidate_logprobs=None,
                     rng=random.Random(0),
@@ -342,13 +342,11 @@ class OpikGEPAAdapter(GEPAAdapter[OpikDataInst, dict[str, Any], dict[str, Any]])
                 ):
                     best_score = selection.candidate_scores[selection.chosen_index]
                 else:
-                    metric_result = self._metric(dataset_item, selection.output)
-                    if hasattr(metric_result, "value"):
-                        best_score = float(metric_result.value)  # type: ignore[arg-type]
-                    elif hasattr(metric_result, "score"):
-                        best_score = float(metric_result.score)  # type: ignore[arg-type]
-                    else:
-                        best_score = float(metric_result)  # type: ignore[arg-type]
+                    selected_score = objective_score(
+                        self._metric(dataset_item, selection.output),
+                        self._metric_name,
+                    )
+                    best_score = 0.0 if selected_score is None else selected_score
                 return selection.output, best_score
 
             for inst in batch:
@@ -404,13 +402,12 @@ class OpikGEPAAdapter(GEPAAdapter[OpikDataInst, dict[str, Any], dict[str, Any]])
             best_output = candidates[0]
             best_score = float("-inf")
             for candidate in candidates:
-                metric_result = self._metric(dataset_item, candidate)
-                if hasattr(metric_result, "value"):
-                    score = float(metric_result.value)  # type: ignore[arg-type]
-                elif hasattr(metric_result, "score"):
-                    score = float(metric_result.score)  # type: ignore[arg-type]
-                else:
-                    score = float(metric_result)  # type: ignore[arg-type]
+                score = objective_score(
+                    self._metric(dataset_item, candidate), self._metric_name
+                )
+                # No objective ranks as 0.0, as in select_candidate and in the
+                # score this path records for such a row.
+                score = 0.0 if score is None else score
                 if improves_over(score, best_score):
                     best_score = score
                     best_output = candidate

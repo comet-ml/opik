@@ -13,6 +13,7 @@ import com.comet.opik.domain.FeedbackScoreService;
 import com.comet.opik.domain.SpanService;
 import com.comet.opik.domain.TraceSearchCriteria;
 import com.comet.opik.domain.TraceService;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.OnlineScoringConfig;
 import com.comet.opik.infrastructure.OnlineScoringStreamConfigurationAdapter;
 import com.comet.opik.infrastructure.auth.RequestContext;
@@ -152,6 +153,19 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
     }
 
     /**
+     * Logs a failed evaluation to the rule's logs. Only a refusal's message is shown: any other message in the chain
+     * can be what the provider answered, so for those only the type is.
+     */
+    protected static void logScoringFailure(@NonNull Logger userFacingLogger, String idName, Object id,
+            String ruleName, @NonNull Throwable error) {
+        ProviderFailures.refusalMessage(error).ifPresentOrElse(
+                reason -> userFacingLogger.error("Scoring request refused, {} '{}', rule '{}', reason '{}'",
+                        idName, id, ruleName, reason),
+                () -> userFacingLogger.error("Unexpected error while scoring {} '{}' with rule '{}', error type '{}'",
+                        idName, id, ruleName, ProviderFailures.rootType(error)));
+    }
+
+    /**
      * Propagates the workspace/user the message belongs to onto the reactive context for the whole
      * scoring chain (feedback-score persistence reads it). Per-message throughput and error metrics are
      * attributed automatically by {@link BaseRedisSubscriber} from {@link #messageContext(Object)}.
@@ -223,6 +237,14 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
                         Collectors.mapping(FeedbackScoreItem::value, Collectors.toList())));
     }
 
+    protected static List<TraceFilter> threadFilters(String threadId) {
+        return List.of(TraceFilter.builder()
+                .field(TraceField.THREAD_ID)
+                .operator(Operator.EQUAL)
+                .value(threadId)
+                .build());
+    }
+
     /**
      * Retrieves the full thread context for a given thread ID, recursively fetching traces until no more are found.
      *
@@ -237,11 +259,7 @@ public abstract class OnlineScoringBaseScorer<M extends RedisSubscriberMessage> 
 
         return Flux.defer(() -> traceService.search(TRACE_PAGE_LIMIT, TraceSearchCriteria.builder()
                 .projectId(projectId)
-                .filters(List.of(TraceFilter.builder()
-                        .field(TraceField.THREAD_ID)
-                        .operator(Operator.EQUAL)
-                        .value(threadId)
-                        .build()))
+                .filters(threadFilters(threadId))
                 .lastReceivedId(lastReceivedIdRef.get())
                 .build())
                 .collectList()

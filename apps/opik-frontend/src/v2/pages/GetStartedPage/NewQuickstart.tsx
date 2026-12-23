@@ -6,12 +6,14 @@ import AgentOnboardingOverlay from "./AgentOnboarding/AgentOnboardingOverlay";
 import {
   AGENT_ONBOARDING_KEY,
   AGENT_ONBOARDING_STEPS,
-  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
-  DEFAULT_ONBOARDING_FLOW,
   GUIDED_MOBILE_ONBOARDING_FLOW_FEATURE_FLAG_KEY,
   GUIDED_MOBILE_ONBOARDING_VARIANTS,
   MANUAL_ONBOARDING_KEY,
 } from "./AgentOnboarding/AgentOnboardingContext";
+import {
+  AI_ASSISTED_OPIK_SKILLS_FEATURE_FLAG_KEY,
+  DEFAULT_ONBOARDING_FLOW,
+} from "@/v2/pages-shared/onboarding/useOnboardingFlow";
 import { useActiveWorkspaceName } from "@/store/AppStore";
 import useProjectByName from "@/api/projects/useProjectByName";
 import { IntegrationExplorer } from "@/v2/pages-shared/onboarding/IntegrationExplorer";

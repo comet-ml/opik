@@ -35,11 +35,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      # Build only: the source tree checks (lint, typecheck, unit tests) all run
-      # against the working tree, so they miss anything that only breaks in a clean
-      # Docker build context -- e.g. a COPY of a directory that git dropped because
-      # it went empty. amd64 only: build_apps.yml runs on PRs that change the Dockerfile
-      # or package files, the only inputs that can break one arch alone.
+      # The source tree checks (lint, typecheck, unit tests) all run against the
+      # working tree, so they miss anything that only breaks in a clean Docker build
+      # context -- e.g. a COPY of a directory that git dropped because it went empty.
+      # amd64 only: build_apps.yml runs on PRs that change the Dockerfile or package
+      # files, the only inputs that can break one arch alone.
       #
       # No layer cache: nearly every run is triggered by an apps/opik-frontend/** change,
       # which invalidates the Dockerfile's `COPY . .` by construction, so the
@@ -59,7 +59,12 @@ jobs:
           file: apps/opik-frontend/Dockerfile
           platforms: linux/amd64
           push: false
-          load: false
+          # Loaded for the nginx test below, then discarded.
+          load: true
+          tags: opik-frontend:ci
           # Default is on: provenance attestation exists to verify a published
           # image's origin, and this one is discarded.
           provenance: false
+
+      - name: Test nginx access log masking
+        run: apps/opik-frontend/test-nginx-log-masking.sh opik-frontend:ci

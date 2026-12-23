@@ -14,7 +14,7 @@ def get_span_type(run: Dict[str, Any]) -> SpanType:
     if run.get("run_type") in ["llm", "tool"]:
         return cast(SpanType, run.get("run_type"))
 
-    if run.get("run_type") in ["prompt"]:
+    if run.get("run_type") in ["prompt", "retriever"]:
         return cast(SpanType, "tool")
 
     return cast(SpanType, "general")
@@ -22,6 +22,16 @@ def get_span_type(run: Dict[str, Any]) -> SpanType:
 
 def is_root_run(run_dict: Dict[str, Any]) -> bool:
     return run_dict.get("parent_run_id") is None
+
+
+def is_batched_llm_run(run_dict: Dict[str, Any]) -> bool:
+    """Whether the run is one prompt of an LLM or chat model call over several.
+
+    LangChain passes ``batch_size`` (the number of prompts in the call) to the
+    start callback of every LLM and chat model run.
+    """
+    batch_size = (run_dict.get("extra") or {}).get("batch_size")
+    return isinstance(batch_size, int) and batch_size > 1
 
 
 def extract_tool_description(run_dict: Dict[str, Any]) -> Optional[str]:
@@ -75,7 +85,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
     The classification relies on the ``langgraph_*`` metadata LangGraph attaches to every
     run inside a graph execution:
 
-    * LLM and tool runs are always meaningful.
+    * LLM, tool and retriever runs are always meaningful.
     * Runs without ``langgraph_*`` metadata are not part of a graph execution (plain
       LangChain/LCEL) and are out of scope — never flagged.
     * Within a graph, the only meaningful chain run is the node boundary itself, whose run
@@ -83,7 +93,7 @@ def is_internal_langgraph_run(run_dict: Dict[str, Any]) -> bool:
       ``langgraph_node`` but a different run name, so ``name != langgraph_node`` flags them.
     * ``__start__``/``__end__`` appear as their own node but are still plumbing.
     """
-    if run_dict.get("run_type") in ("llm", "tool"):
+    if run_dict.get("run_type") in ("llm", "tool", "retriever"):
         return False
 
     metadata = _run_metadata_dict(run_dict)
@@ -213,7 +223,9 @@ def parse_graph_interrupt_value(error_traceback: str) -> Optional[str]:
     # Decode escape sequences for string values
     if was_quoted_string:
         try:
-            value = value.encode("utf-8").decode("unicode_escape")
+            # unicode_escape reads each byte as a character. Escape non-ASCII
+            # code points first so literal text survives alongside repr escapes.
+            value = value.encode("ascii", "backslashreplace").decode("unicode_escape")
         except (UnicodeDecodeError, AttributeError):
             # If decoding fails, return the original value
             pass
@@ -239,6 +251,43 @@ def is_langgraph_parent_command(error_traceback: str) -> bool:
         re.search(r"langgraph\.errors\.ParentCommand", error_traceback)
         or error_traceback.startswith("ParentCommand(")
     )
+
+
+_TRACEBACK_HEADER = "Traceback (most recent call last):\n"
+_CHAINED_EXCEPTION_SEPARATOR = re.compile(
+    r"^(?:The above exception was the direct cause of the following exception:"
+    r"|During handling of the above exception, another exception occurred:)$",
+    re.MULTILINE,
+)
+
+
+def get_exception_type(error_traceback: str) -> str:
+    """
+    Get the exception class name from a run's error string.
+
+    LangChain stores a run's error as ``repr(error)`` followed by the traceback,
+    e.g. ``ValueError('boom')Traceback ...``. The name is taken from the first
+    unindented line after the first traceback header of the last section
+    (``module.Name: message``), which Python writes from the real class, so a
+    custom ``__repr__`` (such as pydantic's ``ValidationError``) does not matter.
+    Sections are split at the lines Python writes between chained exceptions,
+    so a traceback quoted in the raised exception's message is not read as the
+    raised one. Otherwise, the name is the identifier that starts the repr,
+    when ``(`` follows it. Falls back to ``"Exception"`` when neither is found.
+    """
+    final_section = _CHAINED_EXCEPTION_SEPARATOR.split(error_traceback)[-1]
+    _, header, frames = final_section.partition(_TRACEBACK_HEADER)
+    if header:
+        for line in frames.splitlines():
+            if line and not line[0].isspace():
+                # e.g. "module.func.<locals>.Name: message" -> "Name"
+                name = line.split(":", 1)[0].rsplit(".", 1)[-1]
+                if name.isidentifier():
+                    return name
+                break
+
+    match = re.match(r"[^\W\d]\w*(?=\()", error_traceback)
+    return match.group(0) if match else "Exception"
 
 
 def extract_resume_value_from_command(obj: Any) -> Optional[str]:

@@ -9,7 +9,12 @@ import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUs
 import com.comet.opik.api.sorting.SortableFields;
 import com.comet.opik.api.sorting.SortingField;
 import com.comet.opik.api.sorting.SpanSortingFactory;
+import com.comet.opik.domain.cost.BatchPricer;
 import com.comet.opik.domain.cost.CostService;
+import com.comet.opik.domain.cost.CostSource;
+import com.comet.opik.domain.cost.CostVersion;
+import com.comet.opik.domain.cost.PriceLayers;
+import com.comet.opik.domain.cost.PriceLookupCaller;
 import com.comet.opik.domain.filter.FilterQueryBuilder;
 import com.comet.opik.domain.filter.FilterStrategy;
 import com.comet.opik.domain.sorting.SortingQueryBuilder;
@@ -24,10 +29,12 @@ import com.comet.opik.infrastructure.db.JsonEachRowBulkInsert;
 import com.comet.opik.utils.ClickHouseDateTimeFormat;
 import com.comet.opik.utils.ErrorUtils;
 import com.comet.opik.utils.JsonUtils;
+import com.comet.opik.utils.Offload;
 import com.comet.opik.utils.TruncationUtils;
 import com.comet.opik.utils.UsageUtils;
 import com.comet.opik.utils.WeeklyPartitions;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.Lists;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -51,11 +58,14 @@ import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
+import javax.annotation.Nullable;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -106,6 +116,13 @@ public class SpanDAO {
     /** The {@code MergeTree} shard beneath the {@code Distributed} wrapper, and the mutation target once it is live. */
     private static final String SPANS_LOCAL_TABLE = "spans_local";
 
+    private static final int PRICING_CHUNK_SIZE = 100;
+
+    /** Each metadata key pricing reads, by the column {@link #SELECT_PRICING_INPUTS_BY_IDS} extracts it into. */
+    static final Map<String, String> PRICING_METADATA_COLUMNS = Map.of(
+            CostService.METADATA_MODEL_KEY, "metadata_model",
+            CostService.METADATA_COST_KEY, "metadata_cost");
+
     private static final String SPAN_SEARCH_CLAUSE = """
             (ilike(id, :search_text)
             OR ilike(trace_id, :search_text)
@@ -124,6 +141,11 @@ public class SpanDAO {
      * 2. When the span exists in the database but the provided span has different values for the fields such as end_time, input, output, metadata and tags.
      **/
     // The old_span read carries the <id_weeks> bound, see SELECT_TARGET_PROJECTS_FOR_SPANS.
+    // total_estimated_cost_version comes from the row the cost comes from: a 0 cost can carry a version now (a free
+    // organization row, a failed price load), so picking the two separately could label a cost with another's version.
+    // When both costs are 0 the cost is the same either way, so the version that says how it was priced wins, unless
+    // the client sent the 0: its blank version is what marks a cost the client set, and it's blank like an unpriced 0,
+    // so only cost_from_client tells the two apart.
     private static final String INSERT = """
             INSERT INTO spans (
                 id,
@@ -214,7 +236,9 @@ public class SpanDAO {
                     new_span.total_estimated_cost
                 ) as total_estimated_cost,
                 multiIf(
-                    LENGTH(old_span.total_estimated_cost_version) > 0, old_span.total_estimated_cost_version,
+                    old_span.total_estimated_cost > 0, old_span.total_estimated_cost_version,
+                    new_span.total_estimated_cost > 0 OR new_span.cost_from_client, new_span.total_estimated_cost_version,
+                    notEmpty(old_span.total_estimated_cost_version), old_span.total_estimated_cost_version,
                     new_span.total_estimated_cost_version
                 ) as total_estimated_cost_version,
                 multiIf(
@@ -277,6 +301,7 @@ public class SpanDAO {
                     :provider as provider,
                     toDecimal128(:total_estimated_cost, 12) as total_estimated_cost,
                     :total_estimated_cost_version as total_estimated_cost_version,
+                    <if(cost_from_client)> true <else> false <endif> as cost_from_client,
                     :tags as tags,
                     mapFromArrays(:usage_keys, :usage_values) as usage,
                     :error_info as error_info,
@@ -396,6 +421,9 @@ public class SpanDAO {
      */
     //TODO: refactor to implement proper conflict resolution
     // The old_span read carries the <id_weeks> bound, see SELECT_TARGET_PROJECTS_FOR_SPANS.
+    // The cost and its version are the update's whenever it sets them, even at 0, as UPDATE writes them: a cost the
+    // client sent or the organization's rows priced is a real 0, not a missing price. An update that can't price the
+    // span sets neither, or only the version that marks it, and keeps the stored cost.
     private static final String PARTIAL_INSERT = """
             INSERT INTO spans (
                 id, project_id, workspace_id, trace_id, parent_span_id, name, type,
@@ -464,16 +492,8 @@ public class SpanDAO {
                     LENGTH(old_span.provider) > 0, old_span.provider,
                     new_span.provider
                 ) as provider,
-                multiIf(
-                    new_span.total_estimated_cost > 0, new_span.total_estimated_cost,
-                    old_span.total_estimated_cost > 0, old_span.total_estimated_cost,
-                    new_span.total_estimated_cost
-                ) as total_estimated_cost,
-                multiIf(
-                    LENGTH(new_span.total_estimated_cost_version) > 0, new_span.total_estimated_cost_version,
-                    LENGTH(old_span.total_estimated_cost_version) > 0, old_span.total_estimated_cost_version,
-                    new_span.total_estimated_cost_version
-                ) as total_estimated_cost_version,
+                <if(total_estimated_cost)> new_span.total_estimated_cost <else> old_span.total_estimated_cost <endif> as total_estimated_cost,
+                <if(total_estimated_cost_version)> new_span.total_estimated_cost_version <else> old_span.total_estimated_cost_version <endif> as total_estimated_cost_version,
                 multiIf(
                     notEmpty(new_span.tags), new_span.tags,
                     notEmpty(old_span.tags), old_span.tags,
@@ -1589,6 +1609,16 @@ public class SpanDAO {
             ;
             """;
 
+    private static final String SELECT_TRACE_IDS_BY_SPAN_IDS = """
+            SELECT DISTINCT trace_id
+            FROM spans
+            WHERE workspace_id = :workspace_id
+            AND id IN :ids
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
     /**
      * Split-A of the span stats: the per-project span aggregates, computed in the level that reads {@code spans FINAL}
      * ({@code spans_stats}). When {@code spans} is a {@code Distributed} table, each subquery reading it runs on the
@@ -2042,7 +2072,37 @@ public class SpanDAO {
             ;
             """;
 
-    /** The {@code spans} read carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}. */
+    /**
+     * What a batch update prices each span from, read as {@link #BULK_UPDATE} reads the row it writes over. Of the
+     * metadata it reads only the keys pricing reads, into {@link #PRICING_METADATA_COLUMNS}, so a span's whole metadata
+     * never reaches the service. Carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
+     */
+    static final String SELECT_PRICING_INPUTS_BY_IDS = """
+            SELECT
+                id,
+                model,
+                provider,
+                usage,
+                JSONExtractRaw(metadata, 'model') AS metadata_model,
+                JSONExtractRaw(metadata, 'cost') AS metadata_cost,
+                total_estimated_cost,
+                total_estimated_cost_version
+            FROM spans
+            WHERE id IN :ids AND workspace_id = :workspace_id
+            <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
+            ORDER BY (workspace_id, project_id, trace_id, id) DESC, last_updated_at DESC
+            LIMIT 1 BY id
+            SETTINGS log_comment = '<log_comment>'
+            ;
+            """;
+
+    /**
+     * The {@code spans} read carries the {@code <id_weeks>} bound — see {@link #SELECT_TARGET_PROJECTS_FOR_SPANS}.
+     * <p>
+     * With {@code <priced_spans>}, each span gets its own cost and version from the parallel {@code :priced_*} arrays,
+     * found by its id; a span missing from them keeps its stored ones. A blank priced cost writes only the version, and
+     * {@code short_circuit_function_evaluation = 'force_enable'} keeps {@code toDecimal128} off the rows it skips.
+     */
     private static final String BULK_UPDATE = """
             INSERT INTO spans (
                 id,
@@ -2089,8 +2149,8 @@ public class SpanDAO {
                 <if(metadata)> payload.metadata <else> stored_span.metadata <endif> as metadata,
                 <if(model)> :model <else> stored_span.model <endif> as model,
                 <if(provider)> :provider <else> stored_span.provider <endif> as provider,
-                <if(total_estimated_cost)> toDecimal128(:total_estimated_cost, 12) <else> stored_span.total_estimated_cost <endif> as total_estimated_cost,
-                <if(total_estimated_cost_version)> :total_estimated_cost_version <else> stored_span.total_estimated_cost_version <endif> as total_estimated_cost_version,
+                <if(total_estimated_cost)> toDecimal128(:total_estimated_cost, 12) <elseif(priced_spans)> if(notEmpty(stored_span.priced_cost), toDecimal128(stored_span.priced_cost, 12), stored_span.total_estimated_cost) <else> stored_span.total_estimated_cost <endif> as total_estimated_cost,
+                <if(total_estimated_cost_version)> :total_estimated_cost_version <elseif(priced_spans)> if(stored_span.priced_index > 0, arrayElement(:priced_versions, stored_span.priced_index), stored_span.total_estimated_cost_version) <else> stored_span.total_estimated_cost_version <endif> as total_estimated_cost_version,
                 """
             + TagOperations.tagUpdateFragment("stored_span.tags")
             + """
@@ -2108,7 +2168,7 @@ public class SpanDAO {
                         <if(environment)> :environment <else> stored_span.environment <endif> as environment
                     FROM input('input String, output String, metadata String, input_slim String, output_slim String') AS payload
                     CROSS JOIN (
-                        SELECT *
+                        SELECT *<if(priced_spans)>, indexOf(:priced_ids, toString(id)) AS priced_index, arrayElement(:priced_costs, priced_index) AS priced_cost<endif>
                         FROM spans
                         WHERE id IN :ids AND workspace_id = :workspace_id
                         <if(id_weeks)>AND toYYYYMMDD(toDate32(id_at) - toIntervalDay(toDayOfWeek(id_at, 1))) IN :id_weeks<endif>
@@ -2118,10 +2178,6 @@ public class SpanDAO {
                     SETTINGS log_comment = '<log_comment>', short_circuit_function_evaluation = 'force_enable'
                     FORMAT Values (:input, :output, :metadata, :input_slim, :output_slim)
                     """;
-
-    // ESTIMATED COST CHANGE
-    // 1.1 - Added cached tokens for OpenAI
-    private static final String ESTIMATED_COST_VERSION = "1.1";
 
     /**
      * Sort mapping applied under {@code spanColumnsNonNullable}: {@code nullIf} restores an absent (epoch)
@@ -2141,58 +2197,56 @@ public class SpanDAO {
     private final @NonNull InstantToUUIDMapper instantToUUIDMapper;
 
     @WithSpan
-    public Mono<Void> insert(@NonNull Span span) {
+    public Mono<Void> insert(@NonNull Span span, @NonNull PriceLayers priceLayers) {
         return Mono.from(connectionFactory.create())
-                .flatMapMany(connection -> insert(span, connection))
+                .flatMapMany(connection -> insert(span, connection, priceLayers))
                 .then();
     }
 
     @WithSpan
-    public Mono<Long> batchInsert(List<Span> spans) {
+    public Mono<Long> batchInsert(List<Span> spans, @NonNull PriceLayers priceLayers) {
 
         Preconditions.checkArgument(CollectionUtils.isNotEmpty(spans), "Spans list must not be empty");
 
-        return insertJsonEachRow(spans);
+        return insertJsonEachRow(spans, priceLayers);
     }
 
     /**
      * Span rows streamed as JSONEachRow through the v2 client. Replaced an R2DBC insert that bound 27
      * named parameters per row. See {@link SpanJsonRowMapper} for the per-column notes.
      */
-    private Mono<Long> insertJsonEachRow(List<Span> spans) {
+    private Mono<Long> insertJsonEachRow(List<Span> spans, PriceLayers priceLayers) {
         return makeMonoContextAware((userName, workspaceId) -> {
             // One value for the whole batch, rendered once rather than per row. makeMonoContextAware is
             // deferContextual, so this already runs on subscription and again on a resubscription.
             String nowForBatch = Instant.now().toString();
 
+            // Resolved here, not in the mapper: pricing belongs to this DAO, and the prices were loaded once for
+            // the whole batch before the rows are mapped. The pricer resolves each of the batch's models once.
+            var pricer = CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN);
+            boolean nonNullable = spanColumnsNonNullable();
+            int truncationSize = configuration.getResponseFormatting().getTruncationSize();
             return jsonBulkInsert.insert(
                     SPANS_TABLE,
                     getLogComment("batch_insert_spans", workspaceId, userName, spans.size()),
                     spans,
                     span -> {
-                        // Resolved here, not in the mapper: the cost model and the version constant both
-                        // belong to this DAO, and the binder stamps the version only for a cost it
-                        // computed itself that came out positive.
-                        BigDecimal cost = span.totalEstimatedCost() != null
-                                ? span.totalEstimatedCost()
-                                : calculateCost(span);
-                        String costVersion = span.totalEstimatedCost() == null
-                                && cost.compareTo(BigDecimal.ZERO) > 0
-                                        ? ESTIMATED_COST_VERSION
-                                        : "";
+                        var cost = costOf(span, pricer);
 
-                        return SpanJsonRowMapper.toJsonRow(span, userName, workspaceId, nowForBatch, cost,
-                                costVersion, spanColumnsNonNullable(),
-                                configuration.getResponseFormatting().getTruncationSize(), streamPayloads());
+                        return SpanJsonRowMapper.toJsonRow(span, userName, workspaceId, nowForBatch, cost.cost(),
+                                cost.version(), nonNullable, truncationSize);
                     });
         });
     }
 
-    private Publisher<? extends Result> insert(Span span, Connection connection) {
+    private Publisher<? extends Result> insert(Span span, Connection connection, PriceLayers priceLayers) {
         return makeFluxContextAware((userName, workspaceId) -> {
             var template = newInsertTemplate(workspaceId, userName);
             var idWeeks = idWeeks(Set.of(span.id()));
             idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+            if (span.totalEstimatedCost() != null) {
+                template.add("cost_from_client", true);
+            }
             var statement = connection.createStatement(template.render())
                     .bind("id", span.id())
                     .bind("project_id", span.projectId())
@@ -2202,7 +2256,7 @@ public class SpanDAO {
                     .bind("start_time", span.startTime().toString())
                     .bind("model", StringUtils.defaultIfBlank(span.model(), ""))
                     .bind("provider", StringUtils.defaultIfBlank(span.provider(), ""));
-            StreamedPayload.bind(statement, streamPayloads(), span.input(), span.output(),
+            StreamedPayload.bind(statement, span.input(), span.output(),
                     Objects.toString(span.metadata(), ""));
             if (span.parentSpanId() != null) {
                 statement.bind("parent_span_id", span.parentSpanId());
@@ -2244,7 +2298,7 @@ public class SpanDAO {
 
             TruncationUtils.bindTruncationThreshold(statement, "truncation_threshold", configuration);
 
-            bindCost(span, statement, "");
+            bindCost(span, statement, "", priceLayers);
 
             bindNanSentinel(statement, "ttft", span.ttft());
 
@@ -2353,18 +2407,21 @@ public class SpanDAO {
     }
 
     @WithSpan
-    public Mono<Long> update(@NonNull UUID id, @NonNull SpanUpdate spanUpdate, Span existingSpan) {
+    public Mono<Long> update(@NonNull UUID id, @NonNull SpanUpdate spanUpdate, Span existingSpan,
+            @NonNull PriceLayers priceLayers) {
         return Mono.from(connectionFactory.create())
-                .flatMapMany(connection -> update(id, spanUpdate, connection, existingSpan))
+                .flatMapMany(connection -> update(id, spanUpdate, connection, existingSpan, priceLayers))
                 .flatMap(Result::getRowsUpdated)
                 .reduce(0L, Long::sum);
     }
 
     @WithSpan
-    public Mono<Long> partialInsert(@NonNull UUID id, @NonNull UUID projectId, @NonNull SpanUpdate spanUpdate) {
+    public Mono<Long> partialInsert(@NonNull UUID id, @NonNull UUID projectId, @NonNull SpanUpdate spanUpdate,
+            @NonNull PriceLayers priceLayers) {
+        var cost = costToWrite(spanUpdate, false, priceLayers);
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
-                    var template = newUpdateTemplate(spanUpdate, PARTIAL_INSERT, false, "partial_insert_span",
+                    var template = newUpdateTemplate(spanUpdate, PARTIAL_INSERT, cost, "partial_insert_span",
                             workspaceId, userName);
                     var idWeeks = idWeeks(Set.of(id));
                     idWeeks.ifPresent(_ -> template.add("id_weeks", true));
@@ -2382,7 +2439,7 @@ public class SpanDAO {
                         statement.bind("parent_span_id", "");
                     }
 
-                    bindUpdateParams(spanUpdate, statement, false);
+                    bindUpdateParams(spanUpdate, statement, cost);
 
                     // PARTIAL_INSERT builds the full new_span row, so end_time/ttft are referenced unconditionally and
                     // must always be bound (sentinel or null for an absent value) — unlike the conditional UPDATE
@@ -2407,25 +2464,20 @@ public class SpanDAO {
     }
 
     private Publisher<? extends Result> update(UUID id, SpanUpdate spanUpdate, Connection connection,
-            Span existingSpan) {
-        var finalUpdate = spanUpdate.model() != null || spanUpdate.usage() != null || spanUpdate.provider() != null
-                ? spanUpdate.toBuilder()
-                        .model(spanUpdate.model() != null ? spanUpdate.model() : existingSpan.model())
-                        .provider(spanUpdate.provider() != null ? spanUpdate.provider() : existingSpan.provider())
-                        .usage(spanUpdate.usage() != null ? spanUpdate.usage() : existingSpan.usage())
-                        .build()
-                : spanUpdate;
-
+            Span existingSpan, PriceLayers priceLayers) {
+        // Priced once, so the SQL names the cost columns exactly when the binder binds them. The stored values fill in
+        // the pricing only: written back, the stored metadata would carry the provider its read adds.
+        var cost = costToWrite(withStoredPricingInputs(spanUpdate, existingSpan), isManualCost(existingSpan),
+                priceLayers);
         return makeFluxContextAware((userName, workspaceId) -> {
-            var template = newUpdateTemplate(finalUpdate, UPDATE, isManualCost(existingSpan), "update_span",
-                    workspaceId, userName);
+            var template = newUpdateTemplate(spanUpdate, UPDATE, cost, "update_span", workspaceId, userName);
             var idWeeks = idWeeks(Set.of(id));
             idWeeks.ifPresent(_ -> template.add("id_weeks", true));
             var statement = connection.createStatement(template.render());
             statement.bind("id", id);
             idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
 
-            bindUpdateParams(finalUpdate, statement, isManualCost(existingSpan));
+            bindUpdateParams(spanUpdate, statement, cost);
 
             bindUserNameAndWorkspace(statement, userName, workspaceId);
 
@@ -2436,7 +2488,7 @@ public class SpanDAO {
         });
     }
 
-    private void bindUpdateParams(SpanUpdate spanUpdate, Statement statement, boolean isManualCostExist) {
+    private void bindUpdateParams(SpanUpdate spanUpdate, Statement statement, Optional<SpanCost> cost) {
         if (StringUtils.isNotBlank(spanUpdate.name())) {
             statement.bind("name", spanUpdate.name());
         }
@@ -2458,18 +2510,12 @@ public class SpanDAO {
         Optional.ofNullable(spanUpdate.errorInfo())
                 .ifPresent(errorInfo -> statement.bind("error_info", JsonUtils.readTree(errorInfo).toString()));
 
-        if (spanUpdate.totalEstimatedCost() != null) {
-            // Update with new manually set cost
-            statement.bind("total_estimated_cost", spanUpdate.totalEstimatedCost().toString());
-            statement.bind("total_estimated_cost_version", "");
-        } else if (!isManualCostExist && isUpdateCostRecalculationAvailable(spanUpdate)) {
-            // Calculate estimated cost only in case Span doesn't have manually set cost
-            BigDecimal estimatedCost = CostService.calculateCost(spanUpdate.model(), spanUpdate.provider(),
-                    spanUpdate.usage(), spanUpdate.metadata());
-            statement.bind("total_estimated_cost", estimatedCost.toString());
-            statement.bind("total_estimated_cost_version",
-                    estimatedCost.compareTo(BigDecimal.ZERO) > 0 ? ESTIMATED_COST_VERSION : "");
-        }
+        cost.ifPresent(spanCost -> {
+            if (spanCost.cost() != null) {
+                statement.bind("total_estimated_cost", spanCost.cost().toString());
+            }
+            statement.bind("total_estimated_cost_version", spanCost.version());
+        });
 
         TruncationUtils.bindTruncationThreshold(statement, "truncation_threshold", configuration);
 
@@ -2484,15 +2530,11 @@ public class SpanDAO {
     }
 
     private void bindStreamedPayload(SpanUpdate spanUpdate, Statement statement) {
-        StreamedPayload.bind(statement, streamPayloads(), spanUpdate.input(), spanUpdate.output(),
+        StreamedPayload.bind(statement, spanUpdate.input(), spanUpdate.output(),
                 Objects.toString(spanUpdate.metadata(), null));
     }
 
-    private boolean streamPayloads() {
-        return configuration.getDatabaseAnalytics().isStreamPayloads();
-    }
-
-    private ST newUpdateTemplate(SpanUpdate spanUpdate, String sql, boolean isManualCostExist, String queryName,
+    private ST newUpdateTemplate(SpanUpdate spanUpdate, String sql, Optional<SpanCost> cost, String queryName,
             String workspaceId, String userName) {
         var template = getSTWithLogComment(sql, queryName, workspaceId, userName, "");
         if (StringUtils.isNotBlank(spanUpdate.name())) {
@@ -2521,12 +2563,12 @@ public class SpanDAO {
         Optional.ofNullable(spanUpdate.errorInfo())
                 .ifPresent(errorInfo -> template.add("error_info", JsonUtils.readTree(errorInfo).toString()));
 
-        // If we have manual cost in update OR if we can calculate it and user didn't set manual cost before
-        boolean shouldRecalculateEstimatedCost = !isManualCostExist && isUpdateCostRecalculationAvailable(spanUpdate);
-        if (spanUpdate.totalEstimatedCost() != null || shouldRecalculateEstimatedCost) {
-            template.add("total_estimated_cost", "total_estimated_cost");
+        cost.ifPresent(spanCost -> {
+            if (spanCost.cost() != null) {
+                template.add("total_estimated_cost", "total_estimated_cost");
+            }
             template.add("total_estimated_cost_version", "total_estimated_cost_version");
-        }
+        });
         Optional.ofNullable(spanUpdate.ttft())
                 .ifPresent(ttft -> template.add("ttft", ttft));
         Optional.ofNullable(spanUpdate.source())
@@ -2868,6 +2910,8 @@ public class SpanDAO {
                 getValue(exclude, SpanField.PROVIDER, row, SpanField.PROVIDER.getValue(), String.class), null);
 
         JsonNode metadata = getMetadataWithProvider(row, exclude, provider);
+        String costVersion = StringUtils.defaultIfBlank(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST_VERSION, row,
+                "total_estimated_cost_version", String.class), null);
 
         return Span.builder()
                 .id(row.get("id", UUID.class))
@@ -2898,14 +2942,11 @@ public class SpanDAO {
                 .model(StringUtils.defaultIfBlank(getValue(exclude, SpanField.MODEL, row, "model", String.class),
                         null))
                 .provider(provider)
-                .totalEstimatedCost(
-                        Optional.ofNullable(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST, row,
-                                "total_estimated_cost", BigDecimal.class))
-                                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0)
-                                .orElse(null))
-                .totalEstimatedCostVersion(
-                        StringUtils.defaultIfBlank(getValue(exclude, SpanField.TOTAL_ESTIMATED_COST_VERSION, row,
-                                "total_estimated_cost_version", String.class), null))
+                .totalEstimatedCost(storedCostOf(
+                        getValue(exclude, SpanField.TOTAL_ESTIMATED_COST, row, "total_estimated_cost",
+                                BigDecimal.class),
+                        costVersion))
+                .totalEstimatedCostVersion(costVersion)
                 .feedbackScores(Optional
                         .ofNullable(getValue(exclude, SpanField.FEEDBACK_SCORES, row, "feedback_scores_list",
                                 List.class))
@@ -3037,15 +3078,83 @@ public class SpanDAO {
                 .onErrorResume(ErrorUtils::isMalformedJsonPath, e -> Flux.empty());
     }
 
-    private BigDecimal calculateCost(Span span) {
-        // Later we could just use span.model(), but now it's still located inside metadata
-        String model = StringUtils.isNotBlank(span.model())
-                ? span.model()
-                : Optional.ofNullable(span.metadata())
-                        .map(metadata -> metadata.get("model"))
-                        .map(JsonNode::asText).orElse("");
+    // A null cost writes only the version and keeps the stored cost.
+    record SpanCost(@Nullable BigDecimal cost, String version) {
+    }
 
-        return CostService.calculateCost(model, span.provider(), span.usage(), span.metadata());
+    // A cost the client sent always wins, even 0, and gets a blank version.
+    private SpanCost costOf(Span span, PriceLayers priceLayers) {
+        return costOf(span, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
+    }
+
+    private SpanCost costOf(Span span, BatchPricer pricer) {
+        if (span.totalEstimatedCost() != null) {
+            return new SpanCost(span.totalEstimatedCost(), "");
+        }
+        var priced = pricer.price(modelToPrice(span.model(), span.metadata()), span.provider(), span.usage(),
+                span.metadata());
+        return new SpanCost(priced.cost(), CostVersion.of(priced, pricer.layers(), span.usage()));
+    }
+
+    // An update recomputes the cost only for a span whose cost the client never set, and only when the new cost is
+    // positive or the organization's rows set it, so a missing price never wipes a cost already stored. When the
+    // organization's prices failed to load, a span with usage still gets the 1.1;fb mark, so it can be found later.
+    static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists, PriceLayers priceLayers) {
+        return costToWrite(spanUpdate, manualCostExists, CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN));
+    }
+
+    private static Optional<SpanCost> costToWrite(SpanUpdate spanUpdate, boolean manualCostExists,
+            BatchPricer pricer) {
+        if (spanUpdate.totalEstimatedCost() != null) {
+            return Optional.of(new SpanCost(spanUpdate.totalEstimatedCost(), ""));
+        }
+        if (manualCostExists) {
+            return Optional.empty();
+        }
+        var priced = pricer.price(modelToPrice(spanUpdate.model(), spanUpdate.metadata()), spanUpdate.provider(),
+                spanUpdate.usage(), spanUpdate.metadata());
+        var version = CostVersion.of(priced, pricer.layers(), spanUpdate.usage());
+        if (priced.cost().signum() > 0 || priced.source() == CostSource.ORGANIZATION) {
+            return Optional.of(new SpanCost(priced.cost(), version));
+        }
+        if (CostVersion.isLoadFailed(version)) {
+            return Optional.of(new SpanCost(null, version));
+        }
+        return Optional.empty();
+    }
+
+    // Later we could just use the model, but some clients still log it only inside metadata.
+    private static String modelToPrice(@Nullable String model, @Nullable JsonNode metadata) {
+        return StringUtils.isNotBlank(model)
+                ? model
+                : Optional.ofNullable(metadata)
+                        .map(node -> node.get(CostService.METADATA_MODEL_KEY))
+                        .map(JsonNode::asText)
+                        .orElse("");
+    }
+
+    static boolean repricesSpan(@NonNull SpanUpdate spanUpdate) {
+        return spanUpdate.totalEstimatedCost() == null && changesPricingInputs(spanUpdate);
+    }
+
+    // Blank as the writes read it: they keep the stored model or provider when the update's is blank.
+    private static boolean changesPricingInputs(SpanUpdate spanUpdate) {
+        return spanUpdate.usage() != null || StringUtils.isNotBlank(spanUpdate.model())
+                || StringUtils.isNotBlank(spanUpdate.provider());
+    }
+
+    private static SpanUpdate withStoredPricingInputs(SpanUpdate spanUpdate, Span storedSpan) {
+        if (!changesPricingInputs(spanUpdate)) {
+            return spanUpdate;
+        }
+        return spanUpdate.toBuilder()
+                .model(StringUtils.isNotBlank(spanUpdate.model()) ? spanUpdate.model() : storedSpan.model())
+                .provider(StringUtils.isNotBlank(spanUpdate.provider())
+                        ? spanUpdate.provider()
+                        : storedSpan.provider())
+                .usage(spanUpdate.usage() != null ? spanUpdate.usage() : storedSpan.usage())
+                .metadata(spanUpdate.metadata() != null ? spanUpdate.metadata() : storedSpan.metadata())
+                .build();
     }
 
     private Flux<? extends Result> findSpanStream(int limit, SpanSearchCriteria criteria, Connection connection) {
@@ -3328,6 +3437,8 @@ public class SpanDAO {
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.SPAN);
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.FEEDBACK_SCORES);
                     filterQueryBuilder.bind(statement, filters, FilterStrategy.FEEDBACK_SCORES_IS_EMPTY);
+                    FilterQueryBuilder.bindSpanTraceWindow(statement, filters, spanSearchCriteria.projectId(),
+                            spanSearchCriteria.uuidFromTime(), spanSearchCriteria.uuidToTime());
                 });
         Optional.ofNullable(spanSearchCriteria.lastReceivedSpanId())
                 .ifPresent(lastReceivedSpanId -> statement.bind("last_received_span_id", lastReceivedSpanId));
@@ -3372,6 +3483,32 @@ public class SpanDAO {
      */
     private Optional<Long[]> idWeeks(Collection<UUID> ids) {
         return WeeklyPartitions.weeksOf(ids).map(weeks -> weeks.toArray(Long[]::new));
+    }
+
+    @WithSpan
+    public Mono<Set<UUID>> getTraceIdsBySpanIds(@NonNull Set<UUID> spanIds) {
+        if (spanIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = getSTWithLogComment(SELECT_TRACE_IDS_BY_SPAN_IDS, "get_trace_ids_by_span_ids",
+                            workspaceId, userName, spanIds.size());
+
+                    var idWeeks = idWeeks(spanIds);
+                    idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+
+                    var statement = connection.createStatement(template.render())
+                            .bind("ids", spanIds.toArray(UUID[]::new))
+                            .bind("workspace_id", workspaceId);
+
+                    idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+                    return Flux.from(statement.execute());
+                }))
+                .flatMap(result -> result.map((row, rowMetadata) -> row.get("trace_id", UUID.class)))
+                .collect(Collectors.toSet());
     }
 
     @WithSpan
@@ -3545,11 +3682,6 @@ public class SpanDAO {
         return span.totalEstimatedCost() != null && StringUtils.isBlank(span.totalEstimatedCostVersion());
     }
 
-    private boolean isUpdateCostRecalculationAvailable(SpanUpdate spanUpdate) {
-        return CostService.calculateCost(spanUpdate.model(), spanUpdate.provider(), spanUpdate.usage(),
-                spanUpdate.metadata()).compareTo(BigDecimal.ZERO) > 0;
-    }
-
     // Bind the usage map as parallel key/value arrays for the Map(String, Int64) CAST. UsageUtils
     // drops null token counts (a null value would fail the CAST with CANNOT_CONVERT_TYPE, code 70).
     private static void bindUsage(Statement statement, Map<String, Integer> usage) {
@@ -3558,29 +3690,42 @@ public class SpanDAO {
         statement.bind("usage_values", sanitized.values().toArray(Integer[]::new));
     }
 
-    private void bindCost(Span span, Statement statement, String index) {
-        if (span.totalEstimatedCost() != null) {
-            // Cost is set manually by the user
-            statement.bind("total_estimated_cost" + index, span.totalEstimatedCost().toString());
-            statement.bind("total_estimated_cost_version" + index, "");
-        } else {
-            BigDecimal estimatedCost = calculateCost(span);
-            statement.bind("total_estimated_cost" + index, estimatedCost.toString());
-            statement.bind("total_estimated_cost_version" + index,
-                    estimatedCost.compareTo(BigDecimal.ZERO) > 0 ? ESTIMATED_COST_VERSION : "");
-        }
+    private void bindCost(Span span, Statement statement, String index, PriceLayers priceLayers) {
+        var cost = costOf(span, priceLayers);
+        statement.bind("total_estimated_cost" + index, cost.cost().toString());
+        statement.bind("total_estimated_cost_version" + index, cost.version());
     }
 
+    /**
+     * Unlike {@link #update}, it never creates a span: only the ids already stored are written. An update that changes
+     * the usage, model or provider reprices each span from its own stored values, as {@link #update} does; any other
+     * update reads nothing first and keeps the stored costs.
+     */
     @WithSpan
-    public Mono<Void> bulkUpdate(@NonNull Set<UUID> ids, @NonNull SpanUpdate update, boolean mergeTags) {
+    public Mono<Void> bulkUpdate(@NonNull Set<UUID> ids, @NonNull SpanUpdate update, boolean mergeTags,
+            @NonNull PriceLayers priceLayers) {
         Preconditions.checkArgument(!ids.isEmpty(), "ids must not be empty");
         log.info("Bulk updating '{}' spans", ids.size());
 
+        Mono<Map<UUID, SpanCost>> costs = repricesSpan(update)
+                ? getPricingInputsByIds(ids)
+                        .buffer(PRICING_CHUNK_SIZE)
+                        .concatMap(storedSpans -> Offload.cpu(() -> costsToWrite(storedSpans, update, priceLayers)))
+                        .<Map<UUID, SpanCost>>collect(HashMap::new, Map::putAll)
+                : Mono.just(Map.of());
+        return costs.flatMap(costsById -> bulkUpdate(ids, update, mergeTags, costsById))
+                .doOnSuccess(__ -> log.info("Completed bulk update for '{}' spans", ids.size()));
+    }
+
+    private Mono<Void> bulkUpdate(Set<UUID> ids, SpanUpdate update, boolean mergeTags, Map<UUID, SpanCost> costs) {
         return Mono.from(connectionFactory.create())
                 .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
                     var template = newBulkUpdateTemplate(update, BULK_UPDATE, mergeTags, workspaceId, userName);
                     var idWeeks = idWeeks(ids);
                     idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+                    if (!costs.isEmpty()) {
+                        template.add("priced_spans", true);
+                    }
                     var query = template.render();
 
                     var statement = connection.createStatement(query)
@@ -3589,6 +3734,7 @@ public class SpanDAO {
 
                     bindUserNameAndWorkspace(statement, userName, workspaceId);
                     bindBulkUpdateParams(update, statement);
+                    bindPricedSpans(statement, costs);
                     TruncationUtils.bindTruncationThreshold(statement, "truncation_threshold", configuration);
 
                     Segment segment = startSegment("spans", "Clickhouse", "bulk_update");
@@ -3596,8 +3742,85 @@ public class SpanDAO {
                     return Flux.from(statement.execute())
                             .doFinally(signalType -> endSegment(segment));
                 }))
-                .then()
-                .doOnSuccess(__ -> log.info("Completed bulk update for '{}' spans", ids.size()));
+                .then();
+    }
+
+    private Flux<Span> getPricingInputsByIds(Set<UUID> ids) {
+        return Mono.from(connectionFactory.create())
+                .flatMapMany(connection -> makeFluxContextAware((userName, workspaceId) -> {
+                    var template = getSTWithLogComment(SELECT_PRICING_INPUTS_BY_IDS, "get_span_pricing_inputs",
+                            workspaceId, userName, ids.size());
+                    var idWeeks = idWeeks(ids);
+                    idWeeks.ifPresent(_ -> template.add("id_weeks", true));
+                    var statement = connection.createStatement(template.render())
+                            .bind("ids", ids.toArray(UUID[]::new))
+                            .bind("workspace_id", workspaceId);
+                    idWeeks.ifPresent(weeks -> statement.bind("id_weeks", weeks));
+
+                    Segment segment = startSegment("spans", "Clickhouse", "get_pricing_inputs_by_ids");
+
+                    return Flux.from(statement.execute())
+                            .doFinally(signalType -> endSegment(segment));
+                }))
+                .flatMap(result -> result.map((row, rowMetadata) -> pricingInputsOf(row)));
+    }
+
+    private static Span pricingInputsOf(Row row) {
+        String costVersion = StringUtils.defaultIfBlank(row.get("total_estimated_cost_version", String.class), null);
+        return Span.builder()
+                .id(row.get("id", UUID.class))
+                .model(StringUtils.defaultIfBlank(row.get("model", String.class), null))
+                .provider(StringUtils.defaultIfBlank(row.get("provider", String.class), null))
+                .usage(UsageUtils.toIntegerUsage(row.get("usage", Map.class)))
+                .metadata(pricingMetadataOf(row))
+                .totalEstimatedCost(storedCostOf(row.get("total_estimated_cost", BigDecimal.class), costVersion))
+                .totalEstimatedCostVersion(costVersion)
+                .build();
+    }
+
+    private static JsonNode pricingMetadataOf(Row row) {
+        var metadata = JsonUtils.createObjectNode();
+        PRICING_METADATA_COLUMNS.forEach((key, column) -> putRawJson(metadata, key, row.get(column, String.class)));
+        return metadata;
+    }
+
+    private static void putRawJson(ObjectNode node, String field, @Nullable String raw) {
+        if (StringUtils.isNotBlank(raw)) {
+            node.set(field, JsonUtils.getJsonNodeFromString(raw));
+        }
+    }
+
+    // A stored 0 is a missing price, except one the organization's rows priced: that span is free
+    private static @Nullable BigDecimal storedCostOf(@Nullable BigDecimal cost, @Nullable String costVersion) {
+        return Optional.ofNullable(cost)
+                .filter(value -> value.compareTo(BigDecimal.ZERO) > 0 || CostVersion.isOrganizationPriced(costVersion))
+                .orElse(null);
+    }
+
+    private Map<UUID, SpanCost> costsToWrite(List<Span> storedSpans, SpanUpdate update, PriceLayers priceLayers) {
+        var pricer = CostService.batchPricer(priceLayers, PriceLookupCaller.SPAN);
+        var costs = new HashMap<UUID, SpanCost>();
+        for (Span storedSpan : storedSpans) {
+            costToWrite(withStoredPricingInputs(update, storedSpan), isManualCost(storedSpan), pricer)
+                    .ifPresent(cost -> costs.put(storedSpan.id(), cost));
+        }
+        return costs;
+    }
+
+    private static void bindPricedSpans(Statement statement, Map<UUID, SpanCost> costs) {
+        if (costs.isEmpty()) {
+            return;
+        }
+        var priced = List.copyOf(costs.entrySet());
+        statement.bind("priced_ids", priced.stream()
+                .map(entry -> entry.getKey().toString())
+                .toArray(String[]::new));
+        statement.bind("priced_costs", priced.stream()
+                .map(entry -> Optional.ofNullable(entry.getValue().cost()).map(BigDecimal::toPlainString).orElse(""))
+                .toArray(String[]::new));
+        statement.bind("priced_versions", priced.stream()
+                .map(entry -> entry.getValue().version())
+                .toArray(String[]::new));
     }
 
     private ST newBulkUpdateTemplate(SpanUpdate spanUpdate, String sql, boolean mergeTags, String workspaceId,
