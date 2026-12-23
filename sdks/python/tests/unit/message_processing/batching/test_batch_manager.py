@@ -2,6 +2,7 @@ from unittest import mock
 import time
 
 from opik.message_processing import messages
+from opik.message_processing.batching import base_batcher
 from opik.message_processing.batching import batch_manager
 from opik.message_processing.batching import batchers
 
@@ -80,6 +81,64 @@ def test_batch_manager__flush_is_called__all_batchers_are_flushed():
     tested.flush()
     integers_batcher.flush.assert_called_once()
     strings_batcher.flush.assert_called_once()
+
+
+def test_batch_manager__flush__failing_batcher__remaining_batchers_still_flushed_and_error_raised():
+    failing_batcher = mock.Mock()
+    failing_batcher.flush.side_effect = RuntimeError("queue put failed")
+    strings_batcher = mock.Mock()
+
+    tested = batch_manager.BatchManager({int: failing_batcher, str: strings_batcher})
+
+    with pytest.raises(RuntimeError, match="queue put failed"):
+        tested.flush()
+
+    failing_batcher.flush.assert_called_once()
+    strings_batcher.flush.assert_called_once()
+
+
+def test_base_batcher__flush_callback_fails_on_first_batch__remaining_batches_delivered_and_drop_recorded():
+    delivered = []
+
+    def flush_callback(message):
+        if not delivered and message.batch[0].name == "first":
+            raise RuntimeError("queue put failed")
+        delivered.append(message)
+
+    data_loss_tracker = mock.Mock()
+
+    class OneMessagePerBatchBatcher(base_batcher.BaseBatcher):
+        def _create_batches_from_accumulated_messages(self):
+            return [
+                messages.AddTraceFeedbackScoresBatchMessage(batch=[message])
+                for message in self._accumulated_messages
+            ]
+
+        def add(self, message):
+            self._accumulated_messages.append(message)
+
+    tested = OneMessagePerBatchBatcher(
+        flush_callback=flush_callback,
+        max_batch_size=100,
+        flush_interval_seconds=60,
+        data_loss_tracker=data_loss_tracker,
+    )
+    for name in ["first", "second", "third"]:
+        tested.add(
+            messages.FeedbackScoreMessage(
+                id=name, project_name="project", name=name, value=1.0, source="sdk"
+            )
+        )
+
+    with pytest.raises(RuntimeError, match="queue put failed"):
+        tested.flush()
+
+    assert [message.batch[0].name for message in delivered] == ["second", "third"]
+    assert tested.is_empty()
+    data_loss_tracker.record.assert_called_once()
+    recorded = data_loss_tracker.record.call_args.args[0]
+    assert recorded.item_count == 1
+    assert "queue put failed" in recorded.detail
 
 
 def test_batch_manager__flush_then_stop__accumulated_data_is_flushed_and_thread_is_stopped():
