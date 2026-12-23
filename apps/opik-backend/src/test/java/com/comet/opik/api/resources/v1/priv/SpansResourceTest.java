@@ -2492,47 +2492,51 @@ class SpansResourceTest {
             var workspaceId = UUID.randomUUID().toString();
             AuthTestUtils.mockTargetWorkspace(wireMock.server(), API_KEY, workspaceName, workspaceId, USER);
 
-            long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
-            long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
-            long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
-            long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
+            // system.errors counts for the whole server, so another test JVM on it can move a counter during one
+            // attempt. An insert that raises these errors moves it in every attempt.
+            Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
+                long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
+                long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
+                long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
+                long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
 
-            // Cover every null/non-null branch of the fields this PR touches in the span bulk insert:
-            // - endTime: null (row A) + non-null (row B)
-            // - lastUpdatedAt: null (row A) + non-null (row B)
-            // - usage: null (row A) + non-empty Map (row B)
-            // - totalEstimatedCost: null (row A, calculated path) + explicit BigDecimal (row B)
-            var rowA = podamFactory.manufacturePojo(Span.class).toBuilder()
-                    .endTime(null)
-                    .duration(null)
-                    .lastUpdatedAt(null)
-                    .usage(null)
-                    .totalEstimatedCost(null)
-                    .feedbackScores(null)
-                    .build();
-            var rowB = podamFactory.manufacturePojo(Span.class).toBuilder()
-                    .usage(Map.of("prompt_tokens", 12, "completion_tokens", 7))
-                    .totalEstimatedCost(new java.math.BigDecimal("0.000123456789"))
-                    .feedbackScores(null)
-                    .build();
+                // Cover every null/non-null branch of the nullable fields in the span bulk insert:
+                // - endTime: null (row A) + non-null (row B)
+                // - lastUpdatedAt: null (row A) + non-null (row B)
+                // - usage: null (row A) + non-empty Map (row B)
+                // - totalEstimatedCost: null (row A, calculated path) + explicit BigDecimal (row B)
+                var rowA = podamFactory.manufacturePojo(Span.class).toBuilder()
+                        .endTime(null)
+                        .duration(null)
+                        .lastUpdatedAt(null)
+                        .usage(null)
+                        .totalEstimatedCost(null)
+                        .feedbackScores(null)
+                        .build();
+                var rowB = podamFactory.manufacturePojo(Span.class).toBuilder()
+                        .usage(Map.of("prompt_tokens", 12, "completion_tokens", 7))
+                        .totalEstimatedCost(new java.math.BigDecimal("0.000123456789"))
+                        .feedbackScores(null)
+                        .build();
 
-            spanResourceClient.batchCreateSpans(List.of(rowA, rowB), API_KEY, workspaceName);
+                spanResourceClient.batchCreateSpans(List.of(rowA, rowB), API_KEY, workspaceName);
 
-            // The spans batch path writes JSONEachRow and so cannot reach the FORMAT Values
-            // fast-path at all. These counters stay as a guard against it regressing back to a
-            // Values-bound insert, which is what tripped them. See OPIK-5694.
-            assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
-                    .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
-                    .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
-                    .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
-                    .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
-                    .isZero();
+                // The spans batch path writes JSONEachRow and so cannot reach the FORMAT Values
+                // fast-path at all. These counters stay as a guard against it regressing back to a
+                // Values-bound insert, which is what tripped them. See OPIK-5694.
+                assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
+                        .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
+                        .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
+                        .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
+                        .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
+                        .isZero();
+            });
         }
 
         @MethodSource("com.comet.opik.api.resources.v1.priv.SpansResourceTest#invalidIds")

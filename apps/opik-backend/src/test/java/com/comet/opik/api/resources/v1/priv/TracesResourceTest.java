@@ -3888,63 +3888,73 @@ class TracesResourceTest {
 
             var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(16);
 
-            long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
-            long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
-            long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
-            long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
+            // system.errors counts for the whole server, so another test JVM on it can move a counter during one
+            // attempt. An insert that raises these errors moves it in every attempt.
+            Awaitility.await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
+                long parseInputBefore = readClickHouseErrorCount(templateAsync, 27);
+                long convertTypeBefore = readClickHouseErrorCount(templateAsync, 70);
+                long illegalArgBefore = readClickHouseErrorCount(templateAsync, 43);
+                long parseQuotedBefore = readClickHouseErrorCount(templateAsync, 26);
 
-            // Cover every null/non-null branch of the fields this PR touches:
-            // - endTime: null (row A) + non-null (rows B / C)
-            // - lastUpdatedAt: null (row A) + non-null (rows B / C)
-            // - visibilityMode: null (row A) + DEFAULT (row B) + HIDDEN (row C)
-            var rowA = factory.manufacturePojo(Trace.class).toBuilder()
-                    .projectName(projectName)
-                    .endTime(null)
-                    .duration(null)
-                    .lastUpdatedAt(null)
-                    .visibilityMode(null)
-                    .usage(null)
-                    .feedbackScores(null)
-                    .build();
-            var rowB = factory.manufacturePojo(Trace.class).toBuilder()
-                    .projectName(projectName)
-                    .visibilityMode(VisibilityMode.DEFAULT)
-                    .usage(null)
-                    .feedbackScores(null)
-                    .build();
-            var rowC = factory.manufacturePojo(Trace.class).toBuilder()
-                    .projectName(projectName)
-                    .visibilityMode(VisibilityMode.HIDDEN)
-                    .usage(null)
-                    .feedbackScores(null)
-                    .build();
+                // Cover every null/non-null branch of the nullable fields:
+                // - endTime: null (row A) + non-null (rows B / C)
+                // - lastUpdatedAt: null (row A) + non-null (rows B / C)
+                // - visibilityMode: null (row A) + DEFAULT (row B) + HIDDEN (row C)
+                var rowA = factory.manufacturePojo(Trace.class).toBuilder()
+                        .projectName(projectName)
+                        .endTime(null)
+                        .duration(null)
+                        .lastUpdatedAt(null)
+                        .visibilityMode(null)
+                        .usage(null)
+                        .feedbackScores(null)
+                        .build();
+                var rowB = factory.manufacturePojo(Trace.class).toBuilder()
+                        .projectName(projectName)
+                        .visibilityMode(VisibilityMode.DEFAULT)
+                        .usage(null)
+                        .feedbackScores(null)
+                        .build();
+                var rowC = factory.manufacturePojo(Trace.class).toBuilder()
+                        .projectName(projectName)
+                        .visibilityMode(VisibilityMode.HIDDEN)
+                        .usage(null)
+                        .feedbackScores(null)
+                        .build();
 
-            var traces = List.of(rowA, rowB, rowC);
+                var traces = List.of(rowA, rowB, rowC);
 
-            traceResourceClient.batchCreateTraces(traces, API_KEY, workspaceName);
+                traceResourceClient.batchCreateTraces(traces, API_KEY, workspaceName);
 
-            for (var trace : traces) {
-                Trace retrieved = traceResourceClient.getById(trace.id(), workspaceName, API_KEY);
-                assertThat(retrieved).as("trace %s should be persisted", trace.id()).isNotNull();
-                assertThat(retrieved.id()).isEqualTo(trace.id());
-            }
+                for (var trace : traces) {
+                    Trace retrieved = traceResourceClient.getById(trace.id(), workspaceName, API_KEY);
+                    assertThat(retrieved).as("trace %s should be persisted", trace.id()).isNotNull();
+                    assertThat(retrieved.id()).isEqualTo(trace.id());
+                }
 
-            // The trace batch path writes JSONEachRow and cannot reach the Values fast-path; the
-            // side-effect trace_threads INSERT still goes through it, so that is the live arm here.
-            // These counters are silent in production (the inserts succeed) but pollute
-            // system.errors and pod stderr. See OPIK-5694.
-            assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
-                    .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
-                    .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
-                    .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
-                    .isZero();
-            assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
-                    .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
-                    .isZero();
+                // The threads are inserted after the response
+                var projectId = getProjectId(projectName, workspaceName, API_KEY);
+                Awaitility.await().untilAsserted(() -> assertThat(traces).allSatisfy(trace -> assertThat(
+                        traceResourceClient.getTraceThread(trace.threadId(), projectId, API_KEY, workspaceName))
+                        .isNotNull()));
+
+                // The trace batch path writes JSONEachRow and cannot reach the Values fast-path; the
+                // side-effect trace_threads INSERT still goes through it, so that is the live arm here.
+                // These counters are silent in production (the inserts succeed) but pollute
+                // system.errors and pod stderr. See OPIK-5694.
+                assertThat(readClickHouseErrorCount(templateAsync, 70) - convertTypeBefore)
+                        .as("CANNOT_CONVERT_TYPE (70): NULL bound to non-nullable last_updated_at")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 27) - parseInputBefore)
+                        .as("CANNOT_PARSE_INPUT_ASSERTION_FAILED (27): function expressions in Values cells")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 43) - illegalArgBefore)
+                        .as("ILLEGAL_TYPE_OF_ARGUMENT (43): same fast-path fallback path")
+                        .isZero();
+                assertThat(readClickHouseErrorCount(templateAsync, 26) - parseQuotedBefore)
+                        .as("CANNOT_PARSE_QUOTED_STRING (26): same fast-path fallback path")
+                        .isZero();
+            });
         }
 
         @MethodSource("com.comet.opik.api.resources.v1.priv.TracesResourceTest#invalidIds")
