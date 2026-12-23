@@ -102,11 +102,12 @@ def should_skip_file(file_path: Path, force: bool) -> bool:
 
 
 # Spreadsheets read a cell that starts with one of these as a formula, so a leading
-# quote keeps it text. Quotes already in front are counted, so removing one quote
-# gives back the exact value. Plain numbers such as "-0.5" stay as they are: a
-# spreadsheet reads them as the same number.
-_FORMULA_START = re.compile(r"'*[=+\-@\t\r]")
-_PLAIN_NUMBER = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
+# quote keeps it text. Some also skip leading spaces or read a full-width "=".
+# Quotes already in front are counted, so removing one quote gives back the exact
+# value. Plain numbers such as "-0.5" stay as they are: a spreadsheet reads them
+# as the same number.
+_FORMULA_START = re.compile(r"'*([=+\-@\t\r]|[\s\u200b]*[=\uff1d])")
+_PLAIN_NUMBER = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*")
 
 
 def _as_spreadsheet_text(value: Any) -> Any:
