@@ -22,13 +22,24 @@ describe("Contains Metric", () => {
       expect(result.reason).toContain("not found in output");
     });
 
-    it("should handle empty strings correctly", async () => {
+    it("should score an empty output against a non-empty substring", async () => {
       const result = await contains.score({ output: "", substring: "test" });
       expect(result.value).toBe(0.0);
-
-      const result2 = await contains.score({ output: "test", substring: "" });
-      expect(result2.value).toBe(1.0);
     });
+
+    it.each(["", null])(
+      "should reject invalid substring %s clearly",
+      async (substring) => {
+        const result = contains.score({
+          output: "test",
+          substring: substring as string,
+        });
+        await expect(result).rejects.toThrow(TypeError);
+        await expect(result).rejects.toThrow(
+          /^substring must be a non-empty string$/,
+        );
+      },
+    );
   });
 
   describe("case-sensitive", () => {
@@ -50,6 +61,64 @@ describe("Contains Metric", () => {
         substring: "Hello",
       });
       expect(result2.value).toBe(1.0);
+    });
+  });
+
+  describe("Unicode", () => {
+    const CAFE_COMPOSED = "café";
+    const CAFE_DECOMPOSED = "café";
+
+    it.each([
+      ["Main STRASSE 5", "straße"],
+      ["main straße 5", "STRASSE"],
+      ["main ẞ 5", "ss"],
+      ["ﬁle not found", "FILE"],
+      ["οδοσήμανση", "ΟΔΟΣ"],
+    ])(
+      "should match %s and %s by Unicode case folding",
+      async (output, substring) => {
+        const result = await new Contains().score({ output, substring });
+        expect(result.value).toBe(1.0);
+      },
+    );
+
+    it("should keep the dotless i apart from i, as Python's casefold does", async () => {
+      const result = await new Contains().score({
+        output: "kısa",
+        substring: "KISA",
+      });
+      expect(result.value).toBe(0.0);
+    });
+
+    it("should not fold case when case-sensitive", async () => {
+      const result = await new Contains("contains", true, true).score({
+        output: "Main STRASSE 5",
+        substring: "straße",
+      });
+      expect(result.value).toBe(0.0);
+    });
+
+    describe.each([true, false])("caseSensitive=%s", (caseSensitive) => {
+      const contains = new Contains("contains", true, caseSensitive);
+
+      it.each([
+        [`the ${CAFE_DECOMPOSED} menu`, CAFE_COMPOSED],
+        [`the ${CAFE_COMPOSED} menu`, CAFE_DECOMPOSED],
+      ])(
+        "should match canonically equivalent text (%#)",
+        async (output, substring) => {
+          const result = await contains.score({ output, substring });
+          expect(result.value).toBe(1.0);
+        },
+      );
+
+      it("should match a substring that starts with a combining mark", async () => {
+        const result = await contains.score({
+          output: "áb",
+          substring: "́b",
+        });
+        expect(result.value).toBe(1.0);
+      });
     });
   });
 

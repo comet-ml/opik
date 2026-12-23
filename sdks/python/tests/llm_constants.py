@@ -8,7 +8,7 @@ is a one-line change to the value — every test picks it up automatically.
 Naming convention
 -----------------
 * ``<PROVIDER>_<FAMILY>`` — the plain model id as the provider's own client
-  expects it (e.g. ``OPENAI_GPT_NANO = "gpt-5-nano"``). When the provider
+  expects it (e.g. ``OPENAI_GPT_LUNA = "gpt-6-luna"``). When the provider
   bumps the family we just bump the value here.
 * ``LITELLM_<PROVIDER>_<FAMILY>`` — the ``provider/model`` form LiteLLM,
   DSPy and CrewAI use (derived from the plain constant).
@@ -23,11 +23,10 @@ readability and avoids false-coupling with real model identifiers.
 # ---------------------------------------------------------------------------
 # OpenAI
 # ---------------------------------------------------------------------------
-# Default chat model: gpt-5-nano — the latest cheap+fast tier. gpt-4o-mini is
-# on the sunset path. When OpenAI bumps the "nano" tier again we only update
-# the value here.
-OPENAI_GPT_NANO = "gpt-5-nano"
-OPENAI_SORA = "sora-2"
+# Default chat model: gpt-6-luna — the latest cheap+fast tier, which replaced
+# gpt-5-nano when OpenAI retired it. gpt-4o-mini is on the sunset path. When
+# OpenAI bumps the "luna" tier again we only update the value here.
+OPENAI_GPT_LUNA = "gpt-6-luna"
 OPENAI_DECISIONS = "gpt-6-luna"
 
 # gpt-4o-mini kept only for CrewAI v0 — v0's hard pin on litellm==1.74.9
@@ -37,15 +36,24 @@ OPENAI_DECISIONS = "gpt-6-luna"
 # gpt-4o-mini.
 OPENAI_GPT_4O_MINI = "gpt-4o-mini"
 
-LITELLM_OPENAI_GPT_NANO = f"openai/{OPENAI_GPT_NANO}"
-LITELLM_OPENAI_GPT_4O_MINI = f"openai/{OPENAI_GPT_4O_MINI}"
-AISUITE_OPENAI_GPT_NANO = f"openai:{OPENAI_GPT_NANO}"
+# gpt-5.6-luna for suites whose Python 3.10 job installs library releases that
+# predate gpt-6: litellm<1.97 (setup.py's 3.10 cap) and
+# llama-index-llms-openai 0.7.x only treat gpt-5.x names as reasoning models.
+# For gpt-6-luna litellm rejects reasoning_effort and sends max_tokens, which
+# the API refuses, and llama-index rejects the model name outright.
+OPENAI_GPT_5_LUNA = "gpt-5.6-luna"
 
-# gpt-5 family members are reasoning models — they spend `max_tokens` on
-# internal reasoning before emitting visible content. Tests that cap
+LITELLM_OPENAI_GPT_LUNA = f"openai/{OPENAI_GPT_LUNA}"
+LITELLM_OPENAI_GPT_4O_MINI = f"openai/{OPENAI_GPT_4O_MINI}"
+LITELLM_OPENAI_GPT_5_LUNA = f"openai/{OPENAI_GPT_5_LUNA}"
+AISUITE_OPENAI_GPT_LUNA = f"openai:{OPENAI_GPT_LUNA}"
+
+# gpt-5 / gpt-6 family members are reasoning models — they spend `max_tokens`
+# on internal reasoning before emitting visible content. Tests that cap
 # `max_tokens` must pass this to leave room for actual output; we use the
-# lowest supported setting so reasoning overhead stays minimal.
-OPENAI_REASONING_EFFORT = "minimal"
+# lowest supported setting so reasoning overhead stays minimal. gpt-6 refuses
+# the gpt-5 floor "minimal" with a 400; its floor is "none".
+OPENAI_REASONING_EFFORT = "none"
 
 # ---------------------------------------------------------------------------
 # Anthropic
@@ -87,6 +95,13 @@ LITELLM_BEDROCK_CLAUDE_SONNET = f"bedrock/{BEDROCK_CLAUDE_SONNET}"
 # ---------------------------------------------------------------------------
 # Default chat model: mistral-small-latest — the cheap+fast tier.
 MISTRAL_SMALL = "mistral-small-latest"
+
+# ---------------------------------------------------------------------------
+# Ollama
+# ---------------------------------------------------------------------------
+# A small local model. The integration tests fake the server, but this is
+# still the id the client is called with and the value asserted on the span.
+OLLAMA_LLAMA = "llama3.2"
 
 # ---------------------------------------------------------------------------
 # Together AI

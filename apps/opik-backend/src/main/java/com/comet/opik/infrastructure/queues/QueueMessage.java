@@ -25,6 +25,8 @@ public record QueueMessage(
         JobStatus status,
         String origin,
         long timeoutInSec,
+        long resultTtlInSec,
+        long failureTtlInSec,
         String description,
         // Additional metadata
         String createdBy,

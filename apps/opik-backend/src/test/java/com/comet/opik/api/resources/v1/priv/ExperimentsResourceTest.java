@@ -56,6 +56,7 @@ import com.comet.opik.api.resources.utils.ExperimentsTestUtils;
 import com.comet.opik.api.resources.utils.ListComparators;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.ProtectedEndpoint;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.StatsUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -177,6 +178,9 @@ import static com.comet.opik.api.resources.utils.TestUtils.toURLEncodedQueryPara
 import static com.comet.opik.api.resources.utils.resources.ExperimentTestAssertions.EXPERIMENT_IGNORED_FIELDS;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.EXPERIMENT_CREATE;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.EXPERIMENT_VIEW;
+import static com.comet.opik.infrastructure.auth.WorkspaceUserPermission.TRACE_SPAN_THREAD_LOG;
 import static com.comet.opik.utils.ValidationUtils.SCALE;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
@@ -421,6 +425,49 @@ class ExperimentsResourceTest {
             try (var response = experimentResourceClient.callCreate(experiment, apiKey, workspaceName)) {
                 assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_FORBIDDEN);
             }
+        }
+
+        static Stream<ProtectedEndpoint> protectedEndpoints() {
+            var base = "/v1/private/experiments";
+            var id = UUID.randomUUID();
+            return Stream.of(
+                    ProtectedEndpoint.get(base, EXPERIMENT_VIEW),
+                    ProtectedEndpoint.get(base + "/" + id, EXPERIMENT_VIEW),
+                    ProtectedEndpoint.post(base, EXPERIMENT_CREATE),
+                    ProtectedEndpoint.put(base + "/cancel", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.post(base + "/execute", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.patch(base + "/" + id, EXPERIMENT_CREATE),
+                    ProtectedEndpoint.patch(base + "/batch", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.post(base + "/delete", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.post(base + "/finish", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.post(base + "/items", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.post(base + "/items/delete", EXPERIMENT_CREATE),
+                    ProtectedEndpoint.put(base + "/items/bulk", EXPERIMENT_CREATE, TRACE_SPAN_THREAD_LOG),
+                    ProtectedEndpoint.get(base + "/groups", EXPERIMENT_VIEW),
+                    ProtectedEndpoint.get(base + "/groups/aggregations", EXPERIMENT_VIEW),
+                    ProtectedEndpoint.post(base + "/stream", EXPERIMENT_VIEW),
+                    ProtectedEndpoint.get(base + "/items/" + id, EXPERIMENT_VIEW),
+                    ProtectedEndpoint.post(base + "/items/stream", EXPERIMENT_VIEW),
+                    ProtectedEndpoint.get(base + "/feedback-scores/names", EXPERIMENT_VIEW));
+        }
+
+        @ParameterizedTest
+        @MethodSource("protectedEndpoints")
+        @DisplayName("Experiment endpoints pass exactly their required permissions to auth endpoint")
+        void annotatedEndpointPassesExactlyItsRequiredPermissionsToAuthEndpoint(ProtectedEndpoint endpoint) {
+            endpoint.assertSendsRequiredPermissions(wireMock.server(), client, baseURI);
+        }
+
+        @ParameterizedTest
+        @MethodSource("permissionDenials")
+        @DisplayName("Experiment endpoints return 403 when a required permission is denied")
+        void annotatedEndpointReturnsForbiddenWhenRequiredPermissionDenied(ProtectedEndpoint endpoint,
+                WorkspaceUserPermission deniedPermission) {
+            endpoint.assertForbiddenWhenDenied(wireMock.server(), client, baseURI, deniedPermission);
+        }
+
+        static Stream<Arguments> permissionDenials() {
+            return ProtectedEndpoint.permissionDenials(protectedEndpoints());
         }
     }
 
@@ -4476,6 +4523,36 @@ class ExperimentsResourceTest {
 
     private void createScoreAndAssert(FeedbackScoreBatch batch, String apiKey, String workspaceName) {
         traceResourceClient.feedbackScores(batch.scores(), apiKey, workspaceName);
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class GroupingKeyHandling {
+
+        @Test
+        @DisplayName("group by a dictionary key written in bracket notation")
+        void groupByDictionaryKeyInBracketNotation() {
+            var workspaceName = UUID.randomUUID().toString();
+            var workspaceId = UUID.randomUUID().toString();
+            var apiKey = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var experiment = generateExperiment().toBuilder()
+                    .metadata(JsonUtils.getJsonNodeFromString("{\"model-name\":\"gpt-4o\"}"))
+                    .build();
+            experimentResourceClient.create(experiment, apiKey, workspaceName);
+
+            var key = "$['model-name']";
+            var groups = List.of(GroupBy.builder().field(METADATA).key(key).type(FieldType.DICTIONARY).build());
+
+            var groupsResponse = experimentResourceClient.findGroups(groups, Set.of(ExperimentType.REGULAR),
+                    null, null, apiKey, workspaceName, HttpStatus.SC_OK);
+            var aggregationsResponse = experimentResourceClient.findGroupsAggregations(groups,
+                    Set.of(ExperimentType.REGULAR), null, null, apiKey, workspaceName, HttpStatus.SC_OK);
+
+            assertThat(groupsResponse.content()).hasSize(1).containsKey("gpt-4o");
+            assertThat(aggregationsResponse.content()).hasSize(1).containsKey("gpt-4o");
+        }
     }
 
     @Nested

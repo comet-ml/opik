@@ -35,6 +35,7 @@ public enum FieldType {
     },
     ERROR_CONTAINER("error_container"),
     COMMENTS("comments"),
+    EXISTENCE("existence"),
     CUSTOM("custom"),
     ;
 

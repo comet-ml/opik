@@ -45,6 +45,10 @@ vi.mock(
   }),
 );
 
+vi.mock("@/shared/SyntaxHighlighter/SyntaxHighlighter", () => ({
+  default: () => <pre data-testid="raw" />,
+}));
+
 vi.mock(
   "@/v2/pages-shared/ExperimentFeedbackScoresViewer/ExperimentFeedbackScoresViewer",
   () => ({ default: () => null }),
@@ -99,5 +103,33 @@ describe("CompareExperimentsViewer", () => {
     // second one; the strip must carry both, under the same tags.
     expect(textPlaceholders).toEqual(["[image_0]", "[image_1]"]);
     expect(stripPlaceholders).toEqual(["[image_0]", "[image_1]"]);
+  });
+
+  it("shows only the conversation, not the output keys the messages view skips", async () => {
+    render(
+      <TooltipProvider>
+        <CompareExperimentsViewer
+          experimentItem={{
+            ...buildItem(),
+            output: {
+              id: "chatcmpl-1",
+              model: "gpt-4o",
+              choices: [
+                {
+                  index: 0,
+                  message: { role: "assistant", content: "Yes" },
+                  finish_reason: "stop",
+                },
+              ],
+            },
+          }}
+          openTrace={vi.fn()}
+          sectionIdx={0}
+        />
+      </TooltipProvider>,
+    );
+
+    await screen.findByTestId("messages");
+    expect(screen.queryByTestId("raw")).toBeNull();
   });
 });

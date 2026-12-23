@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../api";
-import { AxiosError } from "axios";
+import { getServerMessage } from "@/plugins/comet/lib/serverMessage";
 import { useToast } from "@/ui/use-toast";
 import { UserPermission } from "../types";
 
@@ -16,15 +16,6 @@ export interface UpdateWorkspaceUsersPermissionsVariables {
 
 const UPDATE_WORKSPACE_USERS_PERMISSIONS_ENDPOINT =
   "/permissions/workspace/users";
-
-const extractServerMessage = (error: unknown): string => {
-  const axiosError = error as AxiosError<{ message?: string; msg?: string }>;
-  return (
-    axiosError?.response?.data?.message ||
-    axiosError?.response?.data?.msg ||
-    "Failed to update workspace user permissions"
-  );
-};
 
 async function updateWorkspaceUsersPermissionsRequest(
   variables: UpdateWorkspaceUsersPermissionsVariables,
@@ -54,7 +45,10 @@ export function useUpdateWorkspaceUsersPermissionsMutation() {
       });
     },
     onError: (error) => {
-      const message = extractServerMessage(error);
+      const message = getServerMessage(
+        error,
+        "Failed to update workspace user permissions",
+      );
       toast({ description: message, variant: "destructive" });
     },
   });

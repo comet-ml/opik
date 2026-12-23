@@ -17,7 +17,7 @@ export declare namespace DashboardSavedQueriesClient {
 }
 
 /**
- * Internal endpoints for the queries Ollie chart widgets run
+ * Saved queries Ollie chart and view widgets run
  */
 export class DashboardSavedQueriesClient {
     protected readonly _options: NormalizedClientOptions<DashboardSavedQueriesClient.Options>;
@@ -27,27 +27,123 @@ export class DashboardSavedQueriesClient {
     }
 
     /**
-     * Saves the query of an Ollie chart so a dashboard widget can reference it by id.
+     * Gets a saved chart query of the caller's workspace by id, its SQL as saved, placeholders included. Returns 501 when Custom Charts or its public endpoints are not enabled.
+     *
+     * @param {string} id
+     * @param {OpikApi.GetDashboardQueryRequest} request
+     * @param {DashboardSavedQueriesClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link OpikApi.ForbiddenError}
+     * @throws {@link OpikApi.NotFoundError}
+     * @throws {@link OpikApi.TooManyRequestsError}
+     * @throws {@link OpikApi.NotImplementedError}
+     *
+     * @example
+     *     await client.dashboardSavedQueries.getDashboardQuery("id")
+     */
+    public getDashboardQuery(
+        id: string,
+        request: OpikApi.GetDashboardQueryRequest = {},
+        requestOptions?: DashboardSavedQueriesClient.RequestOptions,
+    ): core.HttpResponsePromise<OpikApi.DashboardSavedQuery> {
+        return core.HttpResponsePromise.fromPromise(this.__getDashboardQuery(id, request, requestOptions));
+    }
+
+    private async __getDashboardQuery(
+        id: string,
+        _request: OpikApi.GetDashboardQueryRequest = {},
+        requestOptions?: DashboardSavedQueriesClient.RequestOptions,
+    ): Promise<core.WithRawResponse<OpikApi.DashboardSavedQuery>> {
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.OpikApiEnvironment.Default,
+                `v1/private/dashboard-saved-queries/${core.url.encodePathParam(id)}`,
+            ),
+            method: "GET",
+            headers: _headers,
+            queryParameters: requestOptions?.queryParams,
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            withCredentials: true,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: serializers.DashboardSavedQuery.parseOrThrow(_response.body, {
+                    unrecognizedObjectKeys: "passthrough",
+                    allowUnrecognizedUnionMembers: true,
+                    allowUnrecognizedEnumValues: true,
+                    skipValidation: true,
+                    breadcrumbsPrefix: ["response"],
+                }),
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            switch (_response.error.statusCode) {
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
+                case 404:
+                    throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
+                case 429:
+                    throw new OpikApi.TooManyRequestsError(_response.error.body, _response.rawResponse);
+                case 501:
+                    throw new OpikApi.NotImplementedError(_response.error.body, _response.rawResponse);
+                default:
+                    throw new errors.OpikApiError({
+                        statusCode: _response.error.statusCode,
+                        body: _response.error.body,
+                        rawResponse: _response.rawResponse,
+                    });
+            }
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "GET",
+            "/v1/private/dashboard-saved-queries/{id}",
+        );
+    }
+
+    /**
+     * Saves the SQL of a chart so an ollie_chart dashboard widget or a view input can reference it by id and run it over the dashboard's date range, through the {{window_start}} and {{window_end}} placeholders. The SQL is checked as a widget run would check it, and rejected with 400 if a run would reject it. Returns 501 when Custom Charts or its public endpoints are not enabled.
      *
      * @param {OpikApi.DashboardSavedQuery} request
      * @param {DashboardSavedQueriesClient.RequestOptions} requestOptions - Request-specific configuration.
      *
+     * @throws {@link OpikApi.BadRequestError}
+     * @throws {@link OpikApi.ForbiddenError}
      * @throws {@link OpikApi.UnprocessableEntityError}
+     * @throws {@link OpikApi.TooManyRequestsError}
      * @throws {@link OpikApi.NotImplementedError}
+     * @throws {@link OpikApi.ServiceUnavailableError}
      *
      * @example
-     *     await client.dashboardSavedQueries.createDashboardSavedQuery({
+     *     await client.dashboardSavedQueries.saveDashboardQuery({
      *         sql: "sql"
      *     })
      */
-    public createDashboardSavedQuery(
+    public saveDashboardQuery(
         request: OpikApi.DashboardSavedQuery,
         requestOptions?: DashboardSavedQueriesClient.RequestOptions,
     ): core.HttpResponsePromise<OpikApi.DashboardSavedQuery> {
-        return core.HttpResponsePromise.fromPromise(this.__createDashboardSavedQuery(request, requestOptions));
+        return core.HttpResponsePromise.fromPromise(this.__saveDashboardQuery(request, requestOptions));
     }
 
-    private async __createDashboardSavedQuery(
+    private async __saveDashboardQuery(
         request: OpikApi.DashboardSavedQuery,
         requestOptions?: DashboardSavedQueriesClient.RequestOptions,
     ): Promise<core.WithRawResponse<OpikApi.DashboardSavedQuery>> {
@@ -63,7 +159,7 @@ export class DashboardSavedQueriesClient {
                 (await core.Supplier.get(this._options.baseUrl)) ??
                     (await core.Supplier.get(this._options.environment)) ??
                     environments.OpikApiEnvironment.Default,
-                "v1/internal/dashboard-saved-queries",
+                "v1/private/dashboard-saved-queries",
             ),
             method: "POST",
             headers: _headers,
@@ -96,10 +192,18 @@ export class DashboardSavedQueriesClient {
 
         if (_response.error.reason === "status-code") {
             switch (_response.error.statusCode) {
+                case 400:
+                    throw new OpikApi.BadRequestError(_response.error.body, _response.rawResponse);
+                case 403:
+                    throw new OpikApi.ForbiddenError(_response.error.body, _response.rawResponse);
                 case 422:
                     throw new OpikApi.UnprocessableEntityError(_response.error.body, _response.rawResponse);
+                case 429:
+                    throw new OpikApi.TooManyRequestsError(_response.error.body, _response.rawResponse);
                 case 501:
                     throw new OpikApi.NotImplementedError(_response.error.body, _response.rawResponse);
+                case 503:
+                    throw new OpikApi.ServiceUnavailableError(_response.error.body, _response.rawResponse);
                 default:
                     throw new errors.OpikApiError({
                         statusCode: _response.error.statusCode,
@@ -113,93 +217,7 @@ export class DashboardSavedQueriesClient {
             _response.error,
             _response.rawResponse,
             "POST",
-            "/v1/internal/dashboard-saved-queries",
-        );
-    }
-
-    /**
-     * Gets a dashboard saved query by id.
-     *
-     * @param {string} id
-     * @param {OpikApi.GetDashboardSavedQueryRequest} request
-     * @param {DashboardSavedQueriesClient.RequestOptions} requestOptions - Request-specific configuration.
-     *
-     * @throws {@link OpikApi.NotFoundError}
-     * @throws {@link OpikApi.NotImplementedError}
-     *
-     * @example
-     *     await client.dashboardSavedQueries.getDashboardSavedQuery("id")
-     */
-    public getDashboardSavedQuery(
-        id: string,
-        request: OpikApi.GetDashboardSavedQueryRequest = {},
-        requestOptions?: DashboardSavedQueriesClient.RequestOptions,
-    ): core.HttpResponsePromise<OpikApi.DashboardSavedQuery> {
-        return core.HttpResponsePromise.fromPromise(this.__getDashboardSavedQuery(id, request, requestOptions));
-    }
-
-    private async __getDashboardSavedQuery(
-        id: string,
-        _request: OpikApi.GetDashboardSavedQueryRequest = {},
-        requestOptions?: DashboardSavedQueriesClient.RequestOptions,
-    ): Promise<core.WithRawResponse<OpikApi.DashboardSavedQuery>> {
-        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
-            this._options?.headers,
-            mergeOnlyDefinedHeaders({
-                "Comet-Workspace": requestOptions?.workspaceName ?? this._options?.workspaceName,
-            }),
-            requestOptions?.headers,
-        );
-        const _response = await core.fetcher({
-            url: core.url.join(
-                (await core.Supplier.get(this._options.baseUrl)) ??
-                    (await core.Supplier.get(this._options.environment)) ??
-                    environments.OpikApiEnvironment.Default,
-                `v1/internal/dashboard-saved-queries/${core.url.encodePathParam(id)}`,
-            ),
-            method: "GET",
-            headers: _headers,
-            queryParameters: requestOptions?.queryParams,
-            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
-            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
-            withCredentials: true,
-            abortSignal: requestOptions?.abortSignal,
-            fetchFn: this._options?.fetch,
-            logging: this._options.logging,
-        });
-        if (_response.ok) {
-            return {
-                data: serializers.DashboardSavedQuery.parseOrThrow(_response.body, {
-                    unrecognizedObjectKeys: "passthrough",
-                    allowUnrecognizedUnionMembers: true,
-                    allowUnrecognizedEnumValues: true,
-                    skipValidation: true,
-                    breadcrumbsPrefix: ["response"],
-                }),
-                rawResponse: _response.rawResponse,
-            };
-        }
-
-        if (_response.error.reason === "status-code") {
-            switch (_response.error.statusCode) {
-                case 404:
-                    throw new OpikApi.NotFoundError(_response.error.body, _response.rawResponse);
-                case 501:
-                    throw new OpikApi.NotImplementedError(_response.error.body, _response.rawResponse);
-                default:
-                    throw new errors.OpikApiError({
-                        statusCode: _response.error.statusCode,
-                        body: _response.error.body,
-                        rawResponse: _response.rawResponse,
-                    });
-            }
-        }
-
-        return handleNonStatusCodeError(
-            _response.error,
-            _response.rawResponse,
-            "GET",
-            "/v1/internal/dashboard-saved-queries/{id}",
+            "/v1/private/dashboard-saved-queries",
         );
     }
 }

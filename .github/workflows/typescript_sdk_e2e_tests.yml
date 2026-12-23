@@ -29,7 +29,7 @@ env:
   OPIK_ENABLE_LITELLM_MODELS_MONITORING: False
   OPIK_SENTRY_ENABLE: False
   OPIK_ANALYTICS_ENABLE: False
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
   OPENAI_ORG_ID: ${{ secrets.OPENAI_ORG_ID }}
   OPIK_URL_OVERRIDE: http://localhost:8080
   OPIK_CONSOLE_LOGGING_LEVEL: DEBUG
@@ -44,7 +44,7 @@ jobs:
     outputs:
       node_versions: ${{ steps.pick.outputs.versions }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: .github/actions/select-e2e-matrix
           sparse-checkout-cone-mode: false
@@ -101,10 +101,10 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Login to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -120,7 +120,7 @@ jobs:
           docker tag "ghcr.io/comet-ml/opik/opik-python-backend:$TAG" ghcr.io/comet-ml/opik/opik-python-backend:latest
 
       - name: Set up Node.js ${{matrix.node_version}}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{matrix.node_version}}
 
@@ -160,7 +160,7 @@ jobs:
           npm run test:integration -- --reporter=default --reporter=junit --outputFile.junit=${{ github.workspace }}/test_results_node${{matrix.node_version}}.xml
 
       - name: Publish Test Report
-        uses: EnricoMi/publish-unit-test-result-action/linux@v2
+        uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
         if: always()
         with:
           action_fail: true
@@ -175,9 +175,18 @@ jobs:
           CONTAINER="${PROJECT_NAME:-opik}-backend-1"
           docker logs "$CONTAINER" > ${{ github.workspace }}/opik-backend_node${{matrix.node_version}}.log 2>&1 || echo "Could not capture logs from $CONTAINER"
 
-      - name: Attach BE log
+      # GitHub masks secrets in logs, not in uploaded artifacts.
+      - name: Check BE log for secrets
+        id: secret-scan
         if: failure()
-        uses: actions/upload-artifact@v7
+        env:
+          SCAN_SECRET_OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS: ${{ secrets.OPENAI_API_KEY_TYPESCRIPT_SDK_TESTS }}
+          SCAN_SECRET_ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS: ${{ secrets.ANTHROPIC_API_KEY_TYPESCRIPT_SDK_TESTS }}
+        run: python3 .github/scripts/check_reports_for_secrets.py "${{ github.workspace }}/opik-backend_node${{matrix.node_version}}.log"
+
+      - name: Attach BE log
+        if: failure() && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opik-backend-log-node${{matrix.node_version}}
           path: ${{ github.workspace }}/opik-backend_node${{matrix.node_version}}.log

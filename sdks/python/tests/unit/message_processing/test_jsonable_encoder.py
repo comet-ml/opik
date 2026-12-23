@@ -4,6 +4,7 @@ import decimal
 import importlib
 import uuid
 import warnings
+from collections import defaultdict, namedtuple
 from datetime import date, datetime, timezone
 from threading import Lock
 from typing import Any, Optional
@@ -85,6 +86,85 @@ def test_jsonable_encoder__repeated_objects_in_list():
     assert all("Cyclic reference" not in str(item) for item in encoded)
 
 
+def _self_referencing_dict():
+    data = {}
+    data["self"] = data
+    return data, {"self": f"<Cyclic reference to dict id={id(data)}>"}
+
+
+def _self_referencing_list():
+    data = []
+    data.append(data)
+    return data, [f"<Cyclic reference to list id={id(data)}>"]
+
+
+def _dict_list_cycle():
+    data = {"a": 1}
+    data["items"] = [data]
+    return data, {"a": 1, "items": [f"<Cyclic reference to dict id={id(data)}>"]}
+
+
+def _tuple_list_cycle():
+    inner = []
+    data = (inner,)
+    inner.append(data)
+    return data, [[f"<Cyclic reference to tuple id={id(data)}>"]]
+
+
+def _self_referencing_defaultdict():
+    data = defaultdict(list)
+    data["self"] = data
+    return data, {"self": f"<Cyclic reference to defaultdict id={id(data)}>"}
+
+
+def _namedtuple_list_cycle():
+    namedtuple_type = namedtuple("NamedTupleCycle", ["items"])
+    inner = []
+    data = namedtuple_type(inner)
+    inner.append(data)
+    return data, [[f"<Cyclic reference to NamedTupleCycle id={id(data)}>"]]
+
+
+def _self_referencing_object_array():
+    data = np.empty(1, dtype=object)
+    data[0] = data
+    return data, [f"<Cyclic reference to ndarray id={id(data)}>"]
+
+
+def _shared_list_in_sibling_branches():
+    shared = [1, 2]
+    return {"left": shared, "right": shared}, {"left": [1, 2], "right": [1, 2]}
+
+
+def _shared_dict_in_sibling_branches():
+    shared = {"value": 1}
+    return [shared, shared], [{"value": 1}, {"value": 1}]
+
+
+@pytest.mark.parametrize(
+    "build_input_and_expected",
+    [
+        _self_referencing_dict,
+        _self_referencing_list,
+        _dict_list_cycle,
+        _tuple_list_cycle,
+        _self_referencing_defaultdict,
+        _namedtuple_list_cycle,
+        _self_referencing_object_array,
+        _shared_list_in_sibling_branches,
+        _shared_dict_in_sibling_branches,
+    ],
+)
+def test_jsonable_encoder__container_references__cycle_marker_only_at_repeated_container(
+    build_input_and_expected,
+):
+    data, expected = build_input_and_expected()
+
+    actual = jsonable_encoder.encode(data)
+
+    assert actual == expected
+
+
 @pytest.mark.parametrize(
     "obj",
     [
@@ -117,6 +197,68 @@ def test_jsonable_encoder__common_types(obj):
 )
 def test_jsonable_encoder__converted_to_list(obj):
     assert list(obj) == jsonable_encoder.encode(obj)
+
+
+@pytest.mark.parametrize(
+    "obj,expected",
+    [
+        (np.int64(6), 6),
+        (np.int32(-7), -7),
+        (np.uint8(200), 200),
+        (np.float32(2.5), 2.5),
+        (np.float16(0.5), 0.5),
+        (np.bool_(True), True),
+        (np.bool_(False), False),
+    ],
+)
+def test_jsonable_encoder__numpy_scalar__converted_to_python_primitive(obj, expected):
+    encoded = jsonable_encoder.encode(obj)
+
+    assert encoded == expected
+
+
+def test_jsonable_encoder__numpy_scalar_types__are_exact_python_types():
+    assert type(jsonable_encoder.encode(np.int64(6))) is int
+    assert type(jsonable_encoder.encode(np.float32(2.0))) is float
+    assert type(jsonable_encoder.encode(np.bool_(True))) is bool
+
+
+def test_jsonable_encoder__numpy_longdouble__converted_to_float():
+    encoded = jsonable_encoder.encode(np.longdouble(1.5))
+
+    assert encoded == 1.5
+    assert type(encoded) is float
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_jsonable_encoder__numpy_non_finite_float__same_as_python_float(value):
+    encoded_numpy_float32 = jsonable_encoder.encode(np.float32(value))
+    encoded_numpy_float64 = jsonable_encoder.encode(np.float64(value))
+    encoded_python_float = jsonable_encoder.encode(float(value))
+
+    assert type(encoded_numpy_float32) is float
+    assert str(encoded_numpy_float32) == str(encoded_python_float)
+    assert str(encoded_numpy_float64) == str(encoded_python_float)
+
+
+def test_jsonable_encoder__numpy_datetime64__stays_readable_text():
+    encoded = jsonable_encoder.encode(np.datetime64("2020-01-01T00:00:00", "ns"))
+
+    assert encoded == "2020-01-01T00:00:00.000000000"
+
+
+def test_jsonable_encoder__numpy_timedelta64__stays_text_with_unit():
+    assert jsonable_encoder.encode(np.timedelta64(5, "s")) == "5 seconds"
+
+
+def test_jsonable_encoder__numpy_scalars_inside_containers__converted():
+    encoded = jsonable_encoder.encode(
+        {"total": np.int64(6), "flags": [np.bool_(True)], "mean": np.float32(2.0)}
+    )
+
+    assert encoded == {"total": 6, "flags": [True], "mean": 2.0}
+    assert type(encoded["total"]) is int
+    assert type(encoded["flags"][0]) is bool
 
 
 @pytest.mark.parametrize(
@@ -310,3 +452,31 @@ def test_pydantic_utilities__import_does_not_emit_v1_py314_warning():
         in str(w.message)
         for w in caught
     )
+
+
+def test_jsonable_encoder__dict_with_tuple_and_frozenset_keys__keys_stringified_and_values_kept():
+    encoded = jsonable_encoder.encode(
+        {
+            (1, 2): {"result": [10, 20]},
+            frozenset({3}): "set-value",
+            "regular_key": 42,
+        }
+    )
+
+    assert encoded == {
+        "(1, 2)": {"result": [10, 20]},
+        "frozenset({3})": "set-value",
+        "regular_key": 42,
+    }
+
+
+def test_jsonable_encoder__tuple_key_colliding_with_str_key__both_kept():
+    encoded = jsonable_encoder.encode({(1, 2): "t", "(1, 2)": "s"})
+
+    assert encoded == {"(1, 2)": "s", "(1, 2) [tuple]": "t"}
+
+
+def test_jsonable_encoder__frozenset_key__stringified_in_sorted_order():
+    encoded = jsonable_encoder.encode({frozenset({"b", "a", "c"}): 1})
+
+    assert encoded == {"frozenset({'a', 'b', 'c'})": 1}

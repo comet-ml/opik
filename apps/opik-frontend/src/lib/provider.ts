@@ -7,6 +7,7 @@ import {
   OpenAiPipelineMode,
   BEDROCK_API_VALUES,
   BedrockApi,
+  OpenRouterRegion,
 } from "@/types/providers";
 import {
   CUSTOM_PROVIDER_MODEL_PREFIX,
@@ -17,8 +18,24 @@ import {
   getLatestProviderModelsSnapshot,
   KNOWN_PROVIDER_TYPES,
 } from "@/lib/modelRegistryStore";
+import { getOpenRouterRegionShortName } from "@/lib/openRouterRegion";
 
-export const getProviderDisplayName = (providerKey: ProviderObject) => {
+export const getProviderTypeLabel = (
+  provider: PROVIDER_TYPE,
+  openRouterRegion?: OpenRouterRegion,
+) => {
+  const label = PROVIDERS[provider]?.label ?? "";
+  const regionShortName =
+    provider === PROVIDER_TYPE.OPEN_ROUTER
+      ? getOpenRouterRegionShortName(openRouterRegion)
+      : undefined;
+  return regionShortName ? `${label} (${regionShortName})` : label;
+};
+
+export const getProviderDisplayName = (
+  providerKey: ProviderObject,
+  openRouterRegion?: OpenRouterRegion,
+) => {
   const { provider, provider_name } = providerKey;
 
   if (provider === PROVIDER_TYPE.CUSTOM) {
@@ -29,7 +46,7 @@ export const getProviderDisplayName = (providerKey: ProviderObject) => {
     return provider_name ?? PROVIDERS[provider]?.label ?? "";
   }
 
-  return PROVIDERS[provider]?.label ?? "";
+  return getProviderTypeLabel(provider, openRouterRegion);
 };
 
 export const getProviderIcon = (providerKey: ProviderObject) => {

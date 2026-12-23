@@ -1,6 +1,7 @@
 package com.comet.opik.domain;
 
 import com.clickhouse.client.api.Client;
+import com.clickhouse.client.api.metadata.NoSuchColumnException;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.api.query.Records;
 import com.comet.opik.infrastructure.db.DatabaseAnalyticsModule;
@@ -68,7 +69,7 @@ public interface FreeFormSqlQueryDAO {
     /**
      * Reads the finished {@code system.query_log} entries of {@code queryId}, initial and shard-side, from every
      * replica, with the tables covered by the applied row policies that apply to {@code user}, the account the query
-     * ran as. One read, narrowed to the query id and the last 15 minutes. Runs on the main analytics account: the read-only ones cannot read the log.
+     * ran as, and the workspace and project settings each entry ran with. One read, narrowed to the query id and the last 15 minutes. Runs on the main analytics account: the read-only ones cannot read the log.
      */
     CompletableFuture<List<FreeFormSqlQueryLogEntry>> fetchQueryLog(String queryId, String user);
 
@@ -90,7 +91,8 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
 
     /**
      * Each applied policy resolved to the table it covers through system.row_policies, among the policies that apply
-     * to the account the query ran as; any other, or an unknown one, covers nothing.
+     * to the account the query ran as; any other, or an unknown one, covers nothing. The scope settings are read as
+     * each entry logged them, which is what its row policies filtered on.
      */
     static final String QUERY_LOG_ENTRIES = """
             SELECT is_initial_query, user, tables,
@@ -99,7 +101,8 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
                         WHERE apply_to_all OR has(apply_to_list, {user:String})),
                     (SELECT groupArray(concat(database, '.', table)) FROM system.row_policies
                         WHERE apply_to_all OR has(apply_to_list, {user:String})), ''),
-                    used_row_policies)) AS policy_covered_tables
+                    used_row_policies)) AS policy_covered_tables,
+                Settings['SQL_workspace_id'] AS workspace_id, Settings['SQL_project_id'] AS project_id
             FROM clusterAllReplicas('{cluster}', system.query_log)
             WHERE event_date >= yesterday() AND event_time >= now() - INTERVAL 15 MINUTE
                 AND initial_query_id = {query_id:String} AND type = 'QueryFinish'
@@ -187,11 +190,20 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
                             .user(row.getString("user"))
                             .tables(row.<String>getList("tables"))
                             .policyCoveredTables(row.<String>getList("policy_covered_tables"))
+                            .workspaceId(unquote(row.getString("workspace_id")))
+                            .projectId(unquote(row.getString("project_id")))
                             .build())
                     .toList();
         } catch (Exception e) {
             throw e instanceof RuntimeException re ? re : new RuntimeException(e);
         }
+    }
+
+    /** The log holds a string setting as a quoted literal ({@code 'id'}); anything else is kept as logged. */
+    static String unquote(String loggedSetting) {
+        return loggedSetting.length() >= 2 && loggedSetting.startsWith("'") && loggedSetting.endsWith("'")
+                ? loggedSetting.substring(1, loggedSetting.length() - 1)
+                : loggedSetting;
     }
 
     /**
@@ -211,6 +223,10 @@ class FreeFormSqlQueryDAOImpl implements FreeFormSqlQueryDAO {
 
     private static FreeFormSqlResult readResult(Records records) {
         try (records) {
+            var columns = records.getSchema().getColumns();
+            if (columns.size() != 1 || !RESULT_COLUMN.equals(columns.getFirst().getColumnName())) {
+                throw new NoSuchColumnException("Free-form SQL must return exactly one result column");
+            }
             List<JsonNode> rows = StreamSupport.stream(records.spliterator(), false)
                     .map(record -> JsonUtils.getJsonNodeFromString(record.getString(RESULT_COLUMN)))
                     .toList();

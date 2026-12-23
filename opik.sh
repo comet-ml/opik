@@ -10,6 +10,7 @@ init_worktree_ports
 INFRA_CONTAINERS=("${COMPOSE_PROJECT_NAME}-clickhouse-1" "${COMPOSE_PROJECT_NAME}-mysql-1" "${COMPOSE_PROJECT_NAME}-redis-1" "${COMPOSE_PROJECT_NAME}-minio-1" "${COMPOSE_PROJECT_NAME}-zookeeper-1")
 BACKEND_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1" "${COMPOSE_PROJECT_NAME}-backend-1")
 OPIK_CONTAINERS=("${COMPOSE_PROJECT_NAME}-frontend-1")
+MCP_CONTAINER="${COMPOSE_PROJECT_NAME}-opik-mcp-1"
 LOCAL_BE_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1" "${COMPOSE_PROJECT_NAME}-frontend-1")
 LOCAL_BE_FE_CONTAINERS=("${COMPOSE_PROJECT_NAME}-python-backend-1")
 
@@ -44,6 +45,9 @@ set_containers_for_profile() {
   else
     # Full Opik (default)
     CONTAINERS=("${INFRA_CONTAINERS[@]}" "${BACKEND_CONTAINERS[@]}" "${OPIK_CONTAINERS[@]}")
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      CONTAINERS+=("$MCP_CONTAINER")
+    fi
   fi
   
   # Add guardrails containers if enabled
@@ -66,6 +70,9 @@ get_verify_cmd() {
   fi
   if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
     cmd="$cmd $(guardrails_flag)"
+  fi
+  if [[ "$MCP_ENABLED" != "true" ]]; then
+    cmd="$cmd --no-mcp"
   fi
   echo "$cmd --verify"
 }
@@ -92,6 +99,9 @@ get_start_cmd() {
   fi
   if [[ "$GUARDRAILS_ENABLED" == "true" ]]; then
     cmd="$cmd $(guardrails_flag)"
+  fi
+  if [[ "$MCP_ENABLED" != "true" ]]; then
+    cmd="$cmd --no-mcp"
   fi
   echo "$cmd"
 }
@@ -120,7 +130,7 @@ record_timing() {
   local name="$1" value="$2" overwrite="${3:-false}" i
   for i in "${!timing_labels[@]}"; do
     if [[ "${timing_labels[$i]}" == "$name" ]]; then
-      [[ "$overwrite" == true ]] && timing_values[$i]="$value"
+      [[ "$overwrite" == true ]] && timing_values[i]="$value"
       return 0
     fi
   done
@@ -182,11 +192,13 @@ get_system_info() {
   if command -v uname >/dev/null 2>&1; then
     os_info=$(uname -s 2>/dev/null || echo "unknown")
     if [[ "$os_info" == "Darwin" ]]; then
-      local os_version=$(sw_vers -productVersion 2>/dev/null || echo "")
+      local os_version
+      os_version=$(sw_vers -productVersion 2>/dev/null || echo "")
       [[ -n "$os_version" ]] && os_info="macOS ${os_version}" || os_info="macOS"
     elif [[ "$os_info" == "Linux" ]]; then
       if [[ -f /etc/os-release ]]; then
-        local distro=$(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"' || echo "Linux")
+        local distro
+        distro=$(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"' || echo "Linux")
         [[ -n "$distro" ]] && os_info="$distro" || os_info="Linux"
       fi
     fi
@@ -195,7 +207,8 @@ get_system_info() {
   # Docker version - safe with fallback
   local docker_version="unknown"
   if command -v docker >/dev/null 2>&1; then
-    local docker_output=$(docker --version 2>/dev/null || echo "")
+    local docker_output
+    docker_output=$(docker --version 2>/dev/null || echo "")
     if [[ -n "$docker_output" ]]; then
       # Extract version: "Docker version 26.1.4, build..." -> "26.1.4"
       docker_version=$(echo "$docker_output" | sed -n 's/^Docker version \([^,]*\).*/\1/p' || echo "unknown")
@@ -208,7 +221,8 @@ get_system_info() {
   local docker_compose_version="unknown"
   if command -v docker >/dev/null 2>&1; then
     # Try Docker Compose V2 (plugin)
-    local compose_output=$(docker compose version 2>/dev/null || echo "")
+    local compose_output
+    compose_output=$(docker compose version 2>/dev/null || echo "")
     if [[ -n "$compose_output" ]]; then
       # Extract version: "Docker Compose version v2.27.1-desktop.1" -> "v2.27.1-desktop.1"
       docker_compose_version=$(echo "$compose_output" | sed -n 's/^Docker Compose version \(.*\)$/\1/p' || echo "unknown")
@@ -247,6 +261,9 @@ get_docker_compose_cmd() {
   else
     # Full Opik (default) - includes all dependencies
     cmd="$cmd --profile opik"
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      cmd="$cmd --profile mcp"
+    fi
   fi
 
   # Always add guardrails profile if enabled
@@ -272,7 +289,8 @@ create_opik_config_if_missing() {
   
   debugLog "[DEBUG] Creating .opik.config file at $config_file"
   
-  local ui_url=$(get_ui_url)
+  local ui_url
+  ui_url=$(get_ui_url)
   
   cat > "$config_file" << EOF
 [opik]
@@ -300,6 +318,7 @@ print_usage() {
   echo "  --local-be-fe   Start only infrastructure + Python backend (for local backend + frontend development)"
   echo "  --guardrails    Enable guardrails (GPU image; runs on CPU when no GPU is present)"
   echo "  --guardrails-cpu  Enable guardrails using the CPU-only image built from source (no GPU required)"
+  echo "  --no-mcp        Don't start the MCP server (served at /api/v1/mcp with the full suite)"
   echo "  --help          Show this help message"
   echo ""
   echo "If no option is passed, the script will start missing containers and then show the system status."
@@ -406,6 +425,10 @@ start_missing_containers() {
   local cmd
   cmd=$(get_docker_compose_cmd)
   $cmd up -d ${BUILD_MODE:+--build}
+  if [[ "${MCP_ENABLED:-}" == "false" ]]; then
+    # Compose leaves a container from an earlier start running when its profile is off.
+    $cmd --profile mcp rm -sf opik-mcp
+  fi
 
   # Anchor every container's startup time to the moment compose returns. The loop below is
   # sequential while the containers start in parallel, so timing from when the loop reaches a
@@ -597,6 +620,11 @@ print_banner() {
     echo "║  🛠️  Install the Python SDK:                                     ║"
     echo "║     \$ python --version                                          ║"
     echo "║     \$ pip install opik                                          ║"
+    if [[ "$MCP_ENABLED" == "true" ]]; then
+      echo "║                                                                 ║"
+      echo "║  🔌 Connect an MCP client:                                      ║"
+      echo "║     $ui_url/api/v1/mcp                            ║"
+    fi
   fi
   echo "║                                                                 ║"
   echo "║  📚 Documentation: https://www.comet.com/docs/opik/             ║"
@@ -724,16 +752,31 @@ GUARDRAILS_ENABLED=false
 GUARDRAILS_MODE=gpu
 export TOGGLE_GUARDRAILS_ENABLED=false
 export OPIK_FRONTEND_FLAVOR=default
+# Default: MCP server on (full suite only)
+MCP_ENABLED=true
 # Default: full opik (all profiles)
 INFRA=false
 BACKEND=false
 LOCAL_BE=false
 LOCAL_BE_FE=false
 
+# Rebuilds REMAINING_ARGS from the rest of the arguments minus every exact match of
+# $1, so `set -- "${REMAINING_ARGS[@]}"` drops the flag while keeping arguments
+# that contain spaces intact.
+remove_flag() {
+  local flag="$1" arg
+  shift
+  REMAINING_ARGS=()
+  for arg in "$@"; do
+    [[ "$arg" == "$flag" ]] || REMAINING_ARGS+=("$arg")
+  done
+}
+
 if [[ "$*" == *"--build"* ]]; then
   BUILD_MODE=true
   # Remove the flag from arguments
-  set -- ${@/--build/}
+  remove_flag --build "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 if [[ "$*" == *"--debug"* ]]; then
@@ -741,20 +784,23 @@ if [[ "$*" == *"--debug"* ]]; then
   echo "🐞 Debug mode enabled."
   log_worktree_config
   # Remove the flag from arguments
-  set -- ${@/--debug/}
+  remove_flag --debug "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 if [[ "$*" == *"--port-mapping"* ]]; then
   PORT_MAPPING=true
   # Remove the flag from arguments
-  set -- ${@/--port-mapping/}
+  remove_flag --port-mapping "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 # Check for profile flags
 if [[ "$*" == *"--infra"* ]]; then
   INFRA=true
   # Remove the flag from arguments
-  set -- ${@/--infra/}
+  remove_flag --infra "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 if [[ "$*" == *"--backend"* ]]; then
@@ -762,7 +808,8 @@ if [[ "$*" == *"--backend"* ]]; then
   # Enable CORS for frontend development
   export CORS=true
   # Remove the flag from arguments
-  set -- ${@/--backend/}
+  remove_flag --backend "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 # Check --local-be-fe BEFORE --local-be (more specific first or regex will cause a script failure)
@@ -771,7 +818,8 @@ if [[ "$*" == *"--local-be-fe"* ]]; then
   PORT_MAPPING=true  # Required for local processes to connect to infrastructure
   export OPIK_REVERSE_PROXY_URL="http://host.docker.internal:8080"
   # Remove the flag from arguments
-  set -- ${@/--local-be-fe/}
+  remove_flag --local-be-fe "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 if [[ "$*" == *"--local-be"* ]]; then
@@ -779,7 +827,8 @@ if [[ "$*" == *"--local-be"* ]]; then
   PORT_MAPPING=true  # Required for local processes to connect to infrastructure
   export OPIK_FRONTEND_FLAVOR=local_be
   # Remove the flag from arguments
-  set -- ${@/--local-be/}
+  remove_flag --local-be "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 # Check for guardrails flags. --guardrails-cpu must be handled before --guardrails
@@ -793,7 +842,8 @@ if [[ "$*" == *"--guardrails-cpu"* ]]; then
   fi
   export TOGGLE_GUARDRAILS_ENABLED=true
   # Remove the flag from arguments
-  set -- ${@/--guardrails-cpu/}
+  remove_flag --guardrails-cpu "$@"
+  set -- "${REMAINING_ARGS[@]}"
 elif [[ "$*" == *"--guardrails"* ]]; then
   GUARDRAILS_ENABLED=true
   GUARDRAILS_MODE=gpu
@@ -803,7 +853,14 @@ elif [[ "$*" == *"--guardrails"* ]]; then
   fi
   export TOGGLE_GUARDRAILS_ENABLED=true
   # Remove the flag from arguments
-  set -- ${@/--guardrails/}
+  remove_flag --guardrails "$@"
+  set -- "${REMAINING_ARGS[@]}"
+fi
+
+if [[ "$*" == *"--no-mcp"* ]]; then
+  MCP_ENABLED=false
+  remove_flag --no-mcp "$@"
+  set -- "${REMAINING_ARGS[@]}"
 fi
 
 # Count active partial profiles
@@ -846,10 +903,13 @@ case "$1" in
     fi
     ;;
   --stop)
+    # Include the MCP server even with --no-mcp, so it never outlives the stack.
+    MCP_ENABLED=true
     stop_containers
     exit $?
     ;;
   --clean)
+    MCP_ENABLED=true
     clean_data
     exit $?
     ;;
@@ -870,6 +930,7 @@ case "$1" in
       print_banner
     else
       echo "⚠️  Some containers are still not healthy. Please check manually using '$(get_verify_cmd)'"
+      [[ "$MCP_ENABLED" == "true" ]] && echo "   If only opik-mcp failed, Opik works without it: start with --no-mcp."
       exit 1
     fi
     ;;

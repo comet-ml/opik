@@ -3,6 +3,7 @@ package com.comet.opik.infrastructure;
 import com.comet.opik.infrastructure.llm.AnthropicClientConfig;
 import com.comet.opik.infrastructure.llm.OpenAiClientConfig;
 import com.comet.opik.infrastructure.llm.VertexAIClientConfig;
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.dropwizard.util.DataSize;
@@ -19,15 +20,30 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.util.concurrent.TimeUnit;
 
 @Data
+@Builder(toBuilder = true)
+@NoArgsConstructor
+@AllArgsConstructor(access = AccessLevel.PRIVATE, onConstructor_ = @JsonIgnore)
 public class LlmProviderClientConfig {
 
     @NotNull @Min(1) private Integer maxAttempts;
 
+    /**
+     * Retries a judge's provider client makes on its own. {@code ChatCompletionService.scoreTrace} already retries every
+     * judge call and the scoring stream redelivers it, so a client's own retries multiply the attempts, holding a scoring
+     * slot that much longer while a provider hangs.
+     */
+    @NotNull @Min(0) @Max(3) private Integer judgeMaxRetries;
+
+    @Builder.Default
     @Min(1) private int delayMillis = 500;
 
     @Positive private Double jitterScale;
@@ -67,6 +83,13 @@ public class LlmProviderClientConfig {
     @NotNull private DestinationGuard.Mode destinationGuard;
 
     /**
+     * Private ranges that provider base URLs may still reach when {@link #destinationGuard} is {@code strict}, for
+     * providers behind a private link. Empty by default.
+     */
+    @Builder.Default
+    @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;
+
+    /**
      * Schemes allowed for user-configured provider base URLs: {@code plaintext_or_tls} also accepts http, which
      * self-hosted model servers commonly use; {@code https_only} refuses it.
      */
@@ -78,6 +101,13 @@ public class LlmProviderClientConfig {
      * themselves. The URL comes from any caller's message, or from trace data for online scoring.
      */
     @NotNull private DestinationGuard.Mode videoUrlDestinationGuard;
+
+    /**
+     * Private ranges that media URLs may still reach when {@link #videoUrlDestinationGuard} is {@code strict}. Empty by
+     * default.
+     */
+    @Builder.Default
+    @NotNull private AllowedCidrs videoUrlDestinationGuardAllowedCidrs = AllowedCidrs.NONE;
 
     /**
      * Schemes allowed for the media URLs downloaded for Gemini and Vertex AI: {@code plaintext_or_tls} also accepts

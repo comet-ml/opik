@@ -11,7 +11,10 @@ from unittest.mock import ANY, Mock, patch
 import httpx
 import pytest
 
+import opik
 from opik import exceptions
+from opik.anonymizer import anonymizer
+from opik.anonymizer import factory as anonymizer_factory
 from opik.api_objects import constants
 from opik.api_objects.experiment import (
     bulk_converters,
@@ -383,6 +386,23 @@ class TestBulkUploadItemsSerialization:
 
         assert "trace" not in sent_item
         assert sent_item["evaluate_task_result"] == {"answer": "a"}
+
+    def test_batch_upload_items__tuple_key_in_output__is_stringified_not_rejected(
+        self, respx_mock: Any
+    ) -> None:
+        sent_item = self._sent_items(
+            respx_mock,
+            [
+                _record(
+                    trace=bulk_item.ExperimentItemBulkTrace(
+                        start_time=START_TIME,
+                        output={"docs": {("doc", 1): "v"}},
+                    )
+                )
+            ],
+        )[0]
+
+        assert sent_item["trace"]["output"] == {"docs": {"('doc', 1)": "v"}}
 
     def test_batch_upload_items__no_spans_or_scores__keys_are_omitted(
         self, respx_mock: Any
@@ -1596,3 +1616,124 @@ class TestBulkUploadItemsRestRetry:
         experiment.batch_upload_items([_record()], num_threads=1)
 
         assert order == ["retry-wrapped", "rate-limit-entered", "retry-ran"]
+
+
+def test_batch_upload_items__anonymizer_registered__trace_span_and_task_result_anonymized():
+    email = "jane.doe@example.com"
+    error_info = {
+        "exception_type": "ValueError",
+        "message": f"bad user {email}",
+        "traceback": f"tb {email}",
+    }
+    opik.hooks.add_anonymizer(
+        anonymizer_factory.create_anonymizer(
+            [{"regex": r"[\w.+-]+@[\w-]+\.[\w.]+", "replace": "[EMAIL]"}]
+        )
+    )
+    try:
+        experiment, mock_rest_client = _create_experiment()
+        experiment.batch_upload_items(
+            [
+                _record(
+                    dataset_item_id="with-trace",
+                    trace=bulk_item.ExperimentItemBulkTrace(
+                        start_time=START_TIME,
+                        input={"question": email},
+                        output={"answer": email},
+                        metadata={"user": email},
+                        error_info=error_info,
+                    ),
+                    spans=[
+                        bulk_item.ExperimentItemBulkSpan(
+                            start_time=START_TIME,
+                            input={"question": email},
+                            output={"answer": email},
+                            metadata={"user": email},
+                            error_info=error_info,
+                        )
+                    ],
+                ),
+                _record(
+                    dataset_item_id="with-task-result",
+                    evaluate_task_result={"output": email},
+                ),
+            ]
+        )
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    body = b"".join(mock_rest_client.transport.bodies).decode()
+    assert email not in body
+    sent = {
+        item.dataset_item_id: item
+        for call in mock_rest_client.experiments.experiment_items_bulk.call_args_list
+        for item in call.kwargs["items"]
+    }
+    for entity in (sent["with-trace"].trace, sent["with-trace"].spans[0]):
+        assert entity.input == {"question": "[EMAIL]"}
+        assert entity.output == {"answer": "[EMAIL]"}
+        assert entity.metadata == {"user": "[EMAIL]"}
+        assert entity.error_info == {
+            "exception_type": "ValueError",
+            "message": "bad user [EMAIL]",
+            "traceback": "tb [EMAIL]",
+        }
+    assert sent["with-task-result"].evaluate_task_result == {"output": "[EMAIL]"}
+
+
+@pytest.mark.parametrize("as_iterator", [False, True])
+def test_batch_upload_items__anonymizer_registered__runs_once_per_field(as_iterator):
+    class _Counting(anonymizer.Anonymizer):
+        def __init__(self) -> None:
+            self.calls: List[str] = []
+
+        def anonymize(self, data: Any, **kwargs: Any) -> Any:
+            self.calls.append(kwargs["field_name"])
+            return data
+
+    counting = _Counting()
+    record = _record(
+        trace=bulk_item.ExperimentItemBulkTrace(
+            start_time=START_TIME, input={"q": "x"}, output={"a": "y"}
+        )
+    )
+    opik.hooks.add_anonymizer(counting)
+    try:
+        experiment, mock_rest_client = _create_experiment()
+        experiment.batch_upload_items(iter([record]) if as_iterator else [record])
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert sorted(counting.calls) == ["input", "output"]
+    assert _sent_dataset_item_ids(mock_rest_client) == ["dataset-item-id"]
+
+
+def test_batch_upload_items__anonymizer_registered_after_check__oversized_record_rejected():
+    class _Growing(anonymizer.Anonymizer):
+        def anonymize(self, data: Any, **kwargs: Any) -> Any:
+            return "y" * 2_000_000
+
+    validate_and_size = experiment_module.Experiment._validate_and_size
+
+    def _validate_then_register(self, *args: Any, **kwargs: Any) -> Any:
+        result = validate_and_size(self, *args, **kwargs)
+        opik.hooks.add_anonymizer(_Growing())
+        return result
+
+    record = _record(
+        trace=bulk_item.ExperimentItemBulkTrace(start_time=START_TIME, input={"q": "x"})
+    )
+    experiment, mock_rest_client = _create_experiment()
+    try:
+        with patch.object(constants, "EXPERIMENT_ITEMS_BULK_MAX_BATCH_SIZE_MB", 1.0):
+            with patch.object(
+                experiment_module.Experiment,
+                "_validate_and_size",
+                _validate_then_register,
+            ):
+                with pytest.raises(exceptions.ValidationError, match="at or above the"):
+                    experiment.batch_upload_items([record])
+    finally:
+        opik.hooks.clear_anonymizers()
+
+    assert mock_rest_client.experiments.experiment_items_bulk.call_count == 0

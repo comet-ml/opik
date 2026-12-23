@@ -1,6 +1,9 @@
 package com.comet.opik.infrastructure.db;
 
+import com.comet.opik.utils.TruncationUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.util.RawValue;
 import com.google.common.base.Preconditions;
 import jakarta.annotation.Nullable;
 import lombok.NonNull;
@@ -25,6 +28,12 @@ import java.util.Map;
  */
 @UtilityClass
 public class JsonRowValues {
+
+    /**
+     * The longest payload JSON, as bounded by {@link TruncationUtils#isSlimSameAndShort}, held in memory to fill both
+     * of its columns from one serialization. A longer payload streams into each column from its node, as before.
+     */
+    static final int MAX_SHARED_PAYLOAD_CHARS = 16_384;
 
     /**
      * A blank column name is as wrong as a null one -- {@code node.put("", value)} produces a row
@@ -113,5 +122,41 @@ public class JsonRowValues {
         checkField(field);
 
         node.put(field, value);
+    }
+
+    /**
+     * Writes a payload ({@code input}, {@code output}) and its slim copy into their {@code String} columns.
+     *
+     * <p>An object or array is embedded in the row as raw JSON, written from the node when the row is serialized.
+     * The cells hold the same text as {@link TruncationUtils#toJsonWithSlim(JsonNode)} only under this contract:
+     * <ul>
+     *   <li>the target columns are {@code String}, and</li>
+     *   <li>the insert sets {@code input_format_json_read_objects_as_strings} and
+     *   {@code input_format_json_read_arrays_as_strings}, which store a raw object or array verbatim, as
+     *   {@link JsonEachRowBulkInsert} does.</li>
+     * </ul>
+     *
+     * <p>Anything else is written as that text: ClickHouse would store a raw root string without its quotes and
+     * a raw {@code null} as an empty string, which is not the text {@link TruncationUtils#toJsonWithSlim(JsonNode)} gives.
+     */
+    public void putJsonWithSlim(@NonNull ObjectNode node, String field, String slimField,
+            @Nullable JsonNode value) {
+        checkField(field);
+        checkField(slimField);
+        if (value != null && value.isContainerNode()) {
+            if (TruncationUtils.isSlimSameAndShort(value, MAX_SHARED_PAYLOAD_CHARS)) {
+                // Its slim JSON is its full JSON, and short: serialized once, the text fills both columns.
+                var json = new RawValue(value.toString());
+                node.putRawValue(field, json);
+                node.putRawValue(slimField, json);
+                return;
+            }
+            node.putRawValue(field, new RawValue(TruncationUtils.fullJsonSerializable(value)));
+            node.putRawValue(slimField, new RawValue(TruncationUtils.slimJsonSerializable(value)));
+            return;
+        }
+        var columns = TruncationUtils.toJsonWithSlim(value);
+        node.put(field, columns.json());
+        node.put(slimField, columns.slim());
     }
 }

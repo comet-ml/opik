@@ -18,6 +18,7 @@ import useLLMProviderModelsData from "@/hooks/useLLMProviderModelsData";
 import useProviderKeys from "@/api/provider-keys/useProviderKeys";
 import { PROVIDER_MODEL_TYPE, PROVIDER_TYPE } from "@/types/providers";
 import { getRoutableProviderModelValue } from "@/lib/modelUtils";
+import { isRegionalOpenRouterRegion } from "@/lib/openRouterRegion";
 import { useModelOptions } from "@/v2/pages-shared/llm/PromptModelSelect/useModelOptions";
 import { X } from "lucide-react";
 import { Button } from "@/ui/button";
@@ -91,6 +92,8 @@ const NewRunSidebarForm: React.FC<NewRunSidebarFormProps> = ({
   const {
     providerModels,
     calculateModelProvider,
+    calculateDefaultModel,
+    openRouterRegion,
     isFetched: isRegistryFetched,
     hasRegistryModels,
   } = useLLMProviderModelsData();
@@ -185,6 +188,20 @@ const NewRunSidebarForm: React.FC<NewRunSidebarFormProps> = ({
     configuredProvidersList,
   ]);
 
+  // On an EU or US host the first listed OpenRouter model can be a `~` alias, which the regional hosts don't list,
+  // so a new run there starts on the model a new Playground prompt gets.
+  const firstSeedModel = seedModels[0] as PROVIDER_MODEL_TYPE | undefined;
+  const regionalOpenRouterModel =
+    firstSeedModel &&
+    isRegionalOpenRouterRegion(openRouterRegion) &&
+    calculateModelProvider(firstSeedModel) === PROVIDER_TYPE.OPEN_ROUTER
+      ? calculateDefaultModel(
+          "",
+          [PROVIDER_TYPE.OPEN_ROUTER],
+          PROVIDER_TYPE.OPEN_ROUTER,
+        )
+      : undefined;
+
   // Only resolve the default once providers are genuinely known: the keys query
   // has settled AND (no providers configured OR their models have loaded).
   // Otherwise "configured providers, models still loading" would briefly look
@@ -213,10 +230,17 @@ const NewRunSidebarForm: React.FC<NewRunSidebarFormProps> = ({
       ...convertOptimizationStudioToFormData(
         seedSource,
         providersReady ? seedModels : [],
+        regionalOpenRouterModel,
       ),
       messages: stableMessages,
     }),
-    [seedSource, providersReady, seedModels, stableMessages],
+    [
+      seedSource,
+      providersReady,
+      seedModels,
+      regionalOpenRouterModel,
+      stableMessages,
+    ],
   );
 
   const rerunModel = rerunData?.studio_config?.llm_model?.model;

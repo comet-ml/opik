@@ -18,7 +18,7 @@ Use this judge when you have to gate user-facing answers in domains like finance
 from opik.evaluation.metrics import ComplianceRiskJudge
 
 metric = ComplianceRiskJudge(
-    model="gpt-4o-mini",  # optional – defaults to gpt-5-nano
+    model="gpt-4o-mini",  # optional – defaults to gpt-6-luna
     temperature=0.0,
 )
 
@@ -42,7 +42,7 @@ print(score.reason)
 
 | Parameter | Default | Notes |
 | --- | --- | --- |
-| `model` | `gpt-5-nano` | Any LiteLLM-supported chat model. |
+| `model` | `gpt-6-luna` | Any LiteLLM-supported chat model. |
 | `temperature` | `0.0` | Adjust to trade off reproducibility vs. rubric diversity. |
 | `track` | `True` | Set to `False` to skip logging traces in Opik. |
 | `project_name` | `None` | Override the project used when tracking results. |

@@ -89,6 +89,11 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     [checkNullablePermission],
   );
 
+  const canViewProjectData = useMemo(
+    () => checkNullablePermission(ManagementPermissionsNames.PROJECT_DATA_VIEW),
+    [checkNullablePermission],
+  );
+
   const canDeleteDatasets = useMemo(
     () => checkNullablePermission(ManagementPermissionsNames.DATASET_DELETE),
     [checkNullablePermission],
@@ -223,6 +228,20 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     [checkNullablePermission],
   );
 
+  const canViewGuardrailPolicies = useMemo(
+    () =>
+      checkNullablePermission(ManagementPermissionsNames.GUARDRAIL_POLICY_VIEW),
+    [checkNullablePermission],
+  );
+
+  const canUpdateGuardrailPolicies = useMemo(
+    () =>
+      checkNullablePermission(
+        ManagementPermissionsNames.GUARDRAIL_POLICY_UPDATE,
+      ),
+    [checkNullablePermission],
+  );
+
   const canViewAlerts = useMemo(
     () => checkNullablePermission(ManagementPermissionsNames.ALERT_VIEW),
     [checkNullablePermission],
@@ -288,6 +307,7 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     canViewDatasets,
     canCreateDatasets,
     canEditDatasets,
+    canViewProjectData,
     canDeleteDatasets,
     canCreateProjects,
     canDeleteProjects,
@@ -304,6 +324,8 @@ const useUserPermission = (config?: { enabled?: boolean }) => {
     canUpdateAIProviders,
     canViewOnlineEvaluationRules,
     canUpdateOnlineEvaluationRules,
+    canViewGuardrailPolicies,
+    canUpdateGuardrailPolicies,
     canViewAlerts,
     canUpdateAlerts,
     canAnnotateTraceSpanThread,

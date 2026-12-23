@@ -10,6 +10,7 @@ export type LlmModelDefinition = {
   reasoning: boolean;
   supported_parameters?: string[];
   reasoning_efforts?: string[];
+  regions?: string[];
   params?: ModelParams;
 };
 

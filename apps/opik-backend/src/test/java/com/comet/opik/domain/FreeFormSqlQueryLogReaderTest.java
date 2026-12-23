@@ -28,7 +28,7 @@ class FreeFormSqlQueryLogReaderTest {
 
     private static FreeFormSqlQueryLogEntry entry(String user) {
         return FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(List.of())
-                .policyCoveredTables(List.of()).build();
+                .policyCoveredTables(List.of()).workspaceId("").projectId("").build();
     }
 
     private FreeFormSqlQueryLogReader reader(int maxAttempts) {

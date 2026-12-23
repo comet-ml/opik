@@ -80,6 +80,7 @@ export const formatLocalTimeAsUtc = (localTime: string): string => {
 export const formatRelativeDateTime = (
   value: string,
   includeTime = true,
+  timeFormat = "h:mm A",
 ): string => {
   if (!isString(value)) return "";
 
@@ -87,11 +88,14 @@ export const formatRelativeDateTime = (
   if (!date.isValid()) return "";
 
   const now = dayjs();
-  const fallback = includeTime ? formatDate(value) : date.format("D MMM YYYY");
+  // Older dates keep the caller's time format too; the default matches DEFAULT_DATE_FORMAT.
+  const fallback = date.format(
+    includeTime ? `D MMM YYYY, ${timeFormat}` : "D MMM YYYY",
+  );
 
   if (date.isAfter(now)) return fallback;
 
-  const time = includeTime ? `, ${date.format("h:mm A")}` : "";
+  const time = includeTime ? `, ${date.format(timeFormat)}` : "";
 
   if (date.isSame(now, "day")) return `Today${time}`;
   if (date.isSame(now.subtract(1, "day"), "day")) return `Yesterday${time}`;

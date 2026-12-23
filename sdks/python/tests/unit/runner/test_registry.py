@@ -135,6 +135,13 @@ class TestExtractParams:
         assert params[0].type == "string"
         assert params[0].presence == "required"
 
+    def test_extract_params__pep_604_optional__uses_inner_type(self):
+        def fn(top_k: int | None = None) -> None:
+            pass
+
+        params = extract_params(fn)
+        assert [(param.name, param.type) for param in params] == [("top_k", "integer")]
+
     def test_extract_params__var_keyword__skipped(self):
         def fn(query: str, **params) -> None:
             pass

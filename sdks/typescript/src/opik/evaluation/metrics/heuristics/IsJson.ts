@@ -30,19 +30,23 @@ export class IsJson extends BaseMetric {
   async score(input: Input): Promise<EvaluationScoreResult> {
     const { output } = input;
 
-    try {
-      JSON.parse(output as string);
-      return {
-        name: this.name,
-        value: 1.0,
-        reason: "IsJson: Output is valid JSON.",
-      };
-    } catch {
-      return {
-        name: this.name,
-        value: 0.0,
-        reason: "IsJson: Output is not valid JSON",
-      };
+    if (typeof output === "string") {
+      try {
+        JSON.parse(output);
+        return {
+          name: this.name,
+          value: 1.0,
+          reason: "IsJson: Output is valid JSON.",
+        };
+      } catch {
+        // Fall through to invalid JSON result
+      }
     }
+
+    return {
+      name: this.name,
+      value: 0.0,
+      reason: "IsJson: Output is not valid JSON",
+    };
   }
 }

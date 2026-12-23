@@ -11,7 +11,6 @@ import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.SpansCountResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse;
 import com.comet.opik.api.UsageByWorkspaceProjectUserResponse.WorkspaceProjectUserCount;
-import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.error.ErrorMessage;
 import com.comet.opik.api.error.IdentifierMismatchException;
 import com.comet.opik.api.events.SpansCreated;
@@ -20,7 +19,8 @@ import com.comet.opik.api.events.SpansUpdated;
 import com.comet.opik.domain.attachment.AttachmentReinjectorService;
 import com.comet.opik.domain.attachment.AttachmentService;
 import com.comet.opik.domain.attachment.AttachmentStripperService;
-import com.comet.opik.domain.attachment.AttachmentUtils;
+import com.comet.opik.domain.cost.ModelPriceService;
+import com.comet.opik.domain.cost.PriceLayers;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils;
 import com.comet.opik.domain.utils.DemoDataExclusionUtils.WorkspaceProjectCount;
 import com.comet.opik.infrastructure.OpikConfiguration;
@@ -38,6 +38,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -84,6 +85,7 @@ public class SpanService {
     private final @NonNull DeletionEventDAO deletionEventDAO;
     private final @NonNull SpanWeeksDAO spanWeeksDAO;
     private final @NonNull @Config OpikConfiguration config;
+    private final @NonNull ModelPriceService modelPriceService;
 
     @WithSpan
     public Mono<Span.SpanPage> find(int page, int size, @NonNull SpanSearchCriteria searchCriteria) {
@@ -94,9 +96,8 @@ public class SpanService {
                         .flatMap(spanPage -> {
                             // If stripAttachments=false, reinject attachments into all spans
                             if (!resolvedCriteria.stripAttachments()) {
-                                return Flux.fromIterable(spanPage.content())
-                                        .concatMap(span -> attachmentReinjectorService.reinjectAttachments(span,
-                                                !resolvedCriteria.stripAttachments()))
+                                return attachmentReinjectorService
+                                        .reinjectSpans(Flux.fromIterable(spanPage.content()))
                                         .collectList()
                                         .map(reinjectedSpans -> spanPage.toBuilder()
                                                 .content(reinjectedSpans)
@@ -145,8 +146,7 @@ public class SpanService {
 
         log.info("Getting spans for '{}' traces", traceIds.size());
 
-        return spanDAO.getByTraceIds(traceIds)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByTraceIds(traceIds));
     }
 
     /**
@@ -174,8 +174,7 @@ public class SpanService {
 
         log.info("Getting '{}' spans by IDs", ids.size());
 
-        return spanDAO.getByIds(ids)
-                .flatMap(span -> attachmentReinjectorService.reinjectAttachments(span, true));
+        return attachmentReinjectorService.reinjectSpans(spanDAO.getByIds(ids));
     }
 
     @WithSpan
@@ -227,7 +226,8 @@ public class SpanService {
                                 .projectId(project.id())
                                 .projectName(projectName)
                                 .build();
-                        return spanDAO.insert(processedSpan)
+                        return priceLayersFor(List.of(processedSpan))
+                                .flatMap(priceLayers -> spanDAO.insert(processedSpan, priceLayers))
                                 .doOnSuccess(__ -> eventBus.post(
                                         new SpansCreated(List.of(savedSpan), workspaceId, userName, workspaceName)))
                                 .thenReturn(processedSpan.id());
@@ -276,7 +276,9 @@ public class SpanService {
 
             return validateSpanReferencesAsync(batchUpdate.update().traceId(),
                     batchUpdate.update().parentSpanId())
-                    .then(spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags))
+                    .then(priceLayersFor(batchUpdate.update()))
+                    .flatMap(priceLayers -> spanDAO.bulkUpdate(batchUpdate.ids(), batchUpdate.update(), mergeTags,
+                            priceLayers))
                     .onErrorResume(TagOperations::mapTagLimitError)
                     .doOnSuccess(__ -> {
                         log.info("Completed batch update for '{}' spans", batchUpdate.ids().size());
@@ -294,7 +296,9 @@ public class SpanService {
             // Strip attachments OUTSIDE the database transaction
             return attachmentStripperService.stripAttachments(
                     spanUpdate, id, workspaceId, userName, projectName)
-                    .flatMap(processedUpdate -> spanDAO.partialInsert(id, project.id(), processedUpdate));
+                    .flatMap(processedUpdate -> priceLayersFor(processedUpdate)
+                            .flatMap(priceLayers -> spanDAO.partialInsert(id, project.id(), processedUpdate,
+                                    priceLayers)));
         });
     }
 
@@ -365,19 +369,15 @@ public class SpanService {
                     spanUpdate, id, workspaceId, userName, projectName)
                     .flatMap(processedUpdate ->
             // Step 3: Update the span in database transaction
-            spanDAO.update(id, processedUpdate, existingSpan)
+            priceLayersFor(processedUpdate)
+                    .flatMap(priceLayers -> spanDAO.update(id, processedUpdate, existingSpan, priceLayers))
                     .flatMap(updateResult -> {
-                        // Step 4: Delete only auto-stripped attachments from the old data
+                        // Step 4: Delete only auto-stripped attachments of the fields this update replaced
                         // User-uploaded attachments are preserved unless explicitly removed by user
-                        List<AttachmentInfo> autoStrippedAttachments = AttachmentUtils
-                                .filterAutoStrippedAttachments(existingAttachments);
-
-                        if (!autoStrippedAttachments.isEmpty()) {
-                            return attachmentService.deleteSpecificAttachments(autoStrippedAttachments,
-                                    id, SPAN, existingSpan.projectId())
-                                    .thenReturn(updateResult);
-                        }
-                        return Mono.just(updateResult);
+                        return attachmentService.deleteReplacedAttachments(existingAttachments,
+                                processedUpdate.input(), processedUpdate.output(), processedUpdate.metadata(),
+                                id, SPAN, existingSpan.projectId())
+                                .thenReturn(updateResult);
                     })));
         });
     }
@@ -398,6 +398,22 @@ public class SpanService {
 
     @WithSpan
     public Mono<Long> create(@NonNull SpanBatch batch) {
+        return create(batch, projectNames -> Flux.fromIterable(projectNames)
+                .flatMap(projectService::getOrCreate)
+                .map(ProjectIdName::from)
+                .collectList());
+    }
+
+    /**
+     * Creates spans of one project the caller already resolved, for callers that store many batches of one project.
+     */
+    @WithSpan
+    public Mono<Long> create(@NonNull SpanBatch batch, @NonNull ProjectIdName project) {
+        return create(batch, __ -> Mono.just(List.of(project)));
+    }
+
+    private Mono<Long> create(SpanBatch batch,
+            Function<List<String>, Mono<List<ProjectIdName>>> projectsByNames) {
 
         Preconditions.checkArgument(!batch.spans().isEmpty(), "Batch spans must not be empty");
 
@@ -438,17 +454,27 @@ public class SpanService {
                     String workspaceName = ctx.getOrDefault(RequestContext.WORKSPACE_NAME, "");
                     String userName = ctx.get(RequestContext.USER_NAME);
 
-                    Mono<List<Span>> resolveProjects = Flux.fromIterable(projectNames)
-                            .flatMap(projectService::getOrCreate)
-                            .collectList()
+                    Mono<List<Span>> resolveProjects = projectsByNames.apply(projectNames)
                             .map(projects -> bindSpanToProjectAndId(dedupedSpans, projects));
 
                     return resolveProjects
                             .flatMap(this::stripAttachmentsFromSpanBatch)
-                            .flatMap(spans -> spanDAO.batchInsert(spans)
+                            .flatMap(spans -> priceLayersFor(spans)
+                                    .flatMap(priceLayers -> spanDAO.batchInsert(spans, priceLayers))
                                     .doOnSuccess(__ -> eventBus.post(
                                             new SpansCreated(spans, workspaceId, userName, workspaceName))));
                 }));
+    }
+
+    // Loaded once per write and only when a span has usage to price, so spans that need no price cost no lookup.
+    private Mono<PriceLayers> priceLayersFor(List<Span> spans) {
+        boolean anyToPrice = spans.stream()
+                .anyMatch(span -> span.totalEstimatedCost() == null && MapUtils.isNotEmpty(span.usage()));
+        return anyToPrice ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
+    }
+
+    private Mono<PriceLayers> priceLayersFor(SpanUpdate spanUpdate) {
+        return SpanDAO.repricesSpan(spanUpdate) ? modelPriceService.layersFor() : Mono.just(PriceLayers.NOT_NEEDED);
     }
 
     private Mono<List<Span>> stripAttachmentsFromSpanBatch(List<Span> spans) {
@@ -511,8 +537,8 @@ public class SpanService {
         });
     }
 
-    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<Project> projects) {
-        Map<String, Project> projectPerName = projects.stream()
+    private List<Span> bindSpanToProjectAndId(List<Span> spans, List<ProjectIdName> projects) {
+        Map<String, ProjectIdName> projectPerName = projects.stream()
                 .collect(Collectors.toMap(
                         WorkspaceUtils::stripProjectName,
                         Function.identity(),
@@ -523,7 +549,7 @@ public class SpanService {
                 .stream()
                 .map(span -> {
                     String projectName = WorkspaceUtils.getProjectName(span.projectName());
-                    Project project = projectPerName.get(projectName);
+                    ProjectIdName project = projectPerName.get(projectName);
 
                     if (project == null) {
                         log.warn("Project not found for span project '{}' and default '{}'", span.projectName(),

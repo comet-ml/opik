@@ -32,4 +32,21 @@ class FeatureFlagsTest {
         assertThat(featureFlags.isGuardrailsValidationsEnabled()).isTrue();
         assertThatCode(featureFlags::checkGuardrailsValidationsEnabled).doesNotThrowAnyException();
     }
+
+    @Test
+    void guardrailsFineTuningOffIsForbiddenEvenWithValidationsOn() {
+        var featureFlags = featureFlags(true);
+
+        assertThatThrownBy(featureFlags::checkGuardrailsFineTuningEnabled)
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Guardrail fine-tuning is not enabled");
+    }
+
+    @Test
+    void guardrailsFineTuningOnPasses() {
+        var configuration = new OpikConfiguration();
+        configuration.getServiceToggles().setGuardrailsFineTuningEnabled(true);
+
+        assertThatCode(new FeatureFlags(configuration)::checkGuardrailsFineTuningEnabled).doesNotThrowAnyException();
+    }
 }

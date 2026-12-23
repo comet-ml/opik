@@ -19,6 +19,7 @@ import com.comet.opik.api.SpanSearchStreamRequest;
 import com.comet.opik.api.SpanUpdate;
 import com.comet.opik.api.Trace;
 import com.comet.opik.api.Visibility;
+import com.comet.opik.api.attachment.Attachment;
 import com.comet.opik.api.attachment.AttachmentInfo;
 import com.comet.opik.api.attachment.EntityType;
 import com.comet.opik.api.error.ErrorMessage;
@@ -30,9 +31,11 @@ import com.comet.opik.api.resources.utils.AuthTestUtils;
 import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.DurationUtils;
+import com.comet.opik.api.resources.utils.ExpectContinueUpload;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MinIOContainerUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.PayloadCases;
 import com.comet.opik.api.resources.utils.RandomTestUtils;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
@@ -72,8 +75,6 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.inject.AbstractModule;
 import com.redis.testcontainers.RedisContainer;
 import jakarta.ws.rs.HttpMethod;
-import jakarta.ws.rs.NotFoundException;
-import jakarta.ws.rs.client.ClientBuilder;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -85,10 +86,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.awaitility.Awaitility;
-import org.glassfish.jersey.client.ClientConfig;
-import org.glassfish.jersey.client.ClientProperties;
-import org.glassfish.jersey.client.RequestEntityProcessing;
-import org.glassfish.jersey.grizzly.connector.GrizzlyConnectorProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -113,6 +110,8 @@ import uk.co.jemos.podam.api.PodamUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -130,6 +129,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -146,8 +146,6 @@ import static com.comet.opik.api.resources.utils.FeedbackScoreAssertionUtils.ass
 import static com.comet.opik.api.resources.utils.QuotaLimitTestUtils.ERR_USAGE_LIMIT_EXCEEDED;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NAME_NOT_FOUND_MESSAGE;
-import static com.comet.opik.api.resources.utils.TestHttpClientUtils.PROJECT_NOT_FOUND_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
 import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.domain.SpanService.PARENT_SPAN_IS_MISMATCH;
@@ -267,10 +265,6 @@ class SpansResourceTest {
 
     private void mockTargetWorkspace(String apiKey, String workspaceName, String workspaceId) {
         AuthTestUtils.mockTargetWorkspace(wireMock.server(), apiKey, workspaceName, workspaceId, USER);
-    }
-
-    private void mockGetWorkspaceIdByName(String workspaceName, String workspaceId) {
-        AuthTestUtils.mockGetWorkspaceIdByName(wireMock.server(), workspaceName, workspaceId);
     }
 
     private void createAndAssert(UUID entityId, FeedbackScore score, String workspaceName, String apiKey) {
@@ -729,14 +723,15 @@ class SpansResourceTest {
                     arguments("", false, NO_API_KEY_RESPONSE));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its data readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(okApikey, PRIVATE, 200),
-                    arguments(okApikey, PUBLIC, 200),
-                    arguments("", PRIVATE, 404),
-                    arguments("", PUBLIC, 200),
-                    arguments(fakeApikey, PRIVATE, 404),
-                    arguments(fakeApikey, PUBLIC, 200));
+                    arguments(okApikey, PRIVATE, true, null),
+                    arguments(okApikey, PUBLIC, true, null),
+                    arguments("", PRIVATE, false, NO_API_KEY_RESPONSE),
+                    arguments("", PUBLIC, false, NO_API_KEY_RESPONSE),
+                    arguments(fakeApikey, PRIVATE, false, UNAUTHORIZED_RESPONSE),
+                    arguments(fakeApikey, PUBLIC, false, UNAUTHORIZED_RESPONSE));
         }
 
         @BeforeEach
@@ -858,9 +853,9 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -868,7 +863,6 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
 
@@ -881,21 +875,22 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = actualResponse.readEntity(Span.SpanPage.class);
                     assertThat(expectedSpans.content()).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnSpanStats(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -903,19 +898,32 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
             spanResourceClient.createSpan(span, okApikey, workspaceName);
 
-            spanResourceClient.getSpansStats(project.name(), null, List.of(), apiKey, workspaceName, Map.of(),
-                    expectedCode);
+            try (var actualResponse = client.target(URL_TEMPLATE.formatted(baseURI))
+                    .path("stats")
+                    .queryParam("project_name", span.projectName())
+                    .request()
+                    .header(HttpHeaders.AUTHORIZATION, apiKey)
+                    .header(WORKSPACE_HEADER, workspaceName)
+                    .get()) {
+
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
+                }
+            }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenApiKeyIsPresent__thenReturnSpanFeedbackScoresNames(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
             String workspaceId = UUID.randomUUID().toString();
 
@@ -923,7 +931,6 @@ class SpansResourceTest {
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, okApikey, workspaceName);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             var span = podamFactory.manufacturePojo(Span.class).toBuilder().projectName(project.name()).build();
             spanResourceClient.createSpan(span, okApikey, workspaceName);
@@ -935,10 +942,12 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -1035,13 +1044,12 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void search__whenApiKeyIsPresent__thenReturnProperResponse(String apiKey,
-                Visibility visibility, int expectedCode) {
+                Visibility visibility, boolean expected, io.dropwizard.jersey.errors.ErrorMessage errorMessage) {
             String workspaceName = UUID.randomUUID().toString();
 
             mockTargetWorkspace(okApikey, workspaceName, WORKSPACE_ID);
-            mockGetWorkspaceIdByName(workspaceName, WORKSPACE_ID);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, okApikey, workspaceName);
@@ -1058,13 +1066,14 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .post(Entity.json(SpanSearchStreamRequest.builder().projectName(span.projectName()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = spanResourceClient.getStreamedItems(actualResponse);
                     assertThat(expectedSpans).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(span.projectName()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(errorMessage);
                 }
             }
         }
@@ -1097,12 +1106,13 @@ class SpansResourceTest {
                     arguments(fakeSessionToken, false, UUID.randomUUID().toString()));
         }
 
-        Stream<Arguments> publicCredentials() {
+        // A PUBLIC project must not make its data readable without valid credentials.
+        Stream<Arguments> credentialsWithProjectVisibility() {
             return Stream.of(
-                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), 200),
-                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), 200),
-                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), 404),
-                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), 200));
+                    arguments(sessionToken, PRIVATE, "OK_" + UUID.randomUUID(), true),
+                    arguments(sessionToken, PUBLIC, "OK_" + UUID.randomUUID(), true),
+                    arguments(fakeSessionToken, PRIVATE, UUID.randomUUID().toString(), false),
+                    arguments(fakeSessionToken, PUBLIC, UUID.randomUUID().toString(), false));
         }
 
         @BeforeEach
@@ -1225,16 +1235,15 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1249,28 +1258,28 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = actualResponse.readEntity(Span.SpanPage.class);
                     assertThat(expectedSpans.content()).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnSpanStats(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1286,25 +1295,26 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(project.name()));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void get__whenSessionTokenIsPresent__thenReturnFeedbackScoresNames(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             var projectId = projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1320,10 +1330,12 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .get()) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 404) {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NOT_FOUND_MESSAGE.formatted(projectId));
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
+                } else {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -1420,16 +1432,15 @@ class SpansResourceTest {
         }
 
         @ParameterizedTest
-        @MethodSource("publicCredentials")
+        @MethodSource("credentialsWithProjectVisibility")
         void search__whenSessionTokenIsPresent__thenReturnProperResponse(String sessionToken,
                 Visibility visibility,
-                String workspaceName, int expectedCode) {
+                String workspaceName, boolean expected) {
             var workspaceId = UUID.randomUUID().toString();
             var apiKey = UUID.randomUUID().toString();
 
             mockTargetWorkspace(apiKey, workspaceName, workspaceId);
             mockSessionCookieTargetWorkspace(this.sessionToken, workspaceName, workspaceId);
-            mockGetWorkspaceIdByName(workspaceName, workspaceId);
 
             Project project = podamFactory.manufacturePojo(Project.class).toBuilder().visibility(visibility).build();
             projectResourceClient.createProject(project, apiKey, workspaceName);
@@ -1444,13 +1455,14 @@ class SpansResourceTest {
                     .header(WORKSPACE_HEADER, workspaceName)
                     .post(Entity.json(SpanSearchStreamRequest.builder().projectName(span.projectName()).build()))) {
 
-                assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(expectedCode);
-                if (expectedCode == 200) {
+                if (expected) {
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_OK);
                     var expectedSpans = spanResourceClient.getStreamedItems(actualResponse);
                     assertThat(expectedSpans).hasSize(1);
                 } else {
-                    assertThat(actualResponse.readEntity(NotFoundException.class).getMessage())
-                            .isEqualTo(PROJECT_NAME_NOT_FOUND_MESSAGE.formatted(span.projectName()));
+                    assertThat(actualResponse.getStatusInfo().getStatusCode()).isEqualTo(HttpStatus.SC_UNAUTHORIZED);
+                    assertThat(actualResponse.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                            .isEqualTo(UNAUTHORIZED_RESPONSE);
                 }
             }
         }
@@ -1477,6 +1489,21 @@ class SpansResourceTest {
             try (var actualResponse = spanResourceClient.callCreateSpan(span, API_KEY, TEST_WORKSPACE)) {
                 assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
                 var expectedError = new ErrorMessage(List.of("projectName cannot exceed 150 characters"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        void create__whenTraceIdIsNull__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .traceId(null)
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callCreateSpan(span, API_KEY, TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("traceId must not be null"));
                 assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
             }
         }
@@ -2192,6 +2219,32 @@ class SpansResourceTest {
             }
         }
 
+        @Test
+        void batch__whenTraceIdIsNull__thenReturnUnprocessableEntity() {
+            var span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .traceId(null)
+                    .parentSpanId(null)
+                    .feedbackScores(null)
+                    .build();
+
+            try (var actualResponse = spanResourceClient.callBatchCreateSpans(List.of(span), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("spans[0].traceId must not be null"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
+        @Test
+        void batch__whenSpanIsNull__thenReturnUnprocessableEntity() {
+            try (var actualResponse = spanResourceClient.callBatchCreateSpans(Arrays.asList((Span) null), API_KEY,
+                    TEST_WORKSPACE)) {
+                assertThat(actualResponse.getStatus()).isEqualTo(HttpStatus.SC_UNPROCESSABLE_ENTITY);
+                var expectedError = new ErrorMessage(List.of("spans[0].<list element> must not be null"));
+                assertThat(actualResponse.readEntity(ErrorMessage.class)).isEqualTo(expectedError);
+            }
+        }
+
         @ParameterizedTest
         @MethodSource
         void batch__whenSendingMultipleSpansWithSameId__dedupeSpans__thenReturnNoContent(
@@ -2523,6 +2576,64 @@ class SpansResourceTest {
                         })))
                         .defaultIfEmpty(0L);
             }).block();
+        }
+    }
+
+    @Nested
+    @DisplayName("Payload storage:")
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class PayloadStorage {
+
+        Stream<JsonNode> batchAndSingleCreateStoreTheSamePayload() {
+            return PayloadCases.payloads();
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        @DisplayName("a batch create and a single create store the same input and output")
+        void batchAndSingleCreateStoreTheSamePayload(JsonNode payload) {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchSpan = PayloadCases.span(podamFactory, projectName, payload);
+            var singleSpan = PayloadCases.span(podamFactory, projectName, payload);
+
+            spanResourceClient.batchCreateSpans(List.of(batchSpan), API_KEY, TEST_WORKSPACE);
+            spanResourceClient.createSpan(singleSpan, API_KEY, TEST_WORKSPACE);
+
+            getAndAssert(batchSpan, API_KEY, TEST_WORKSPACE);
+            getAndAssert(singleSpan, API_KEY, TEST_WORKSPACE);
+        }
+
+        @Test
+        @DisplayName("the deepest payload a batch create and a single create accept is stored and read back as sent")
+        void storeTheDeepestPayload() {
+            var payload = PayloadCases.deepestPayload();
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var batchSpan = PayloadCases.span(podamFactory, projectName, payload);
+            var singleSpan = PayloadCases.span(podamFactory, projectName, payload);
+
+            spanResourceClient.batchCreateSpans(List.of(batchSpan), API_KEY, TEST_WORKSPACE);
+            spanResourceClient.createSpan(singleSpan, API_KEY, TEST_WORKSPACE);
+
+            var expectedSpans = List.of(batchSpan, singleSpan);
+            var actualSpans = expectedSpans.stream()
+                    .map(span -> spanResourceClient.getById(span.id(), TEST_WORKSPACE, API_KEY))
+                    .toList();
+            var actualPayloads = actualSpans.stream()
+                    .map(span -> List.of(span.input().toString(), span.output().toString()))
+                    .toList();
+            assertThat(actualPayloads).isEqualTo(PayloadCases.storedAsText(payload, 2));
+            SpanAssertions.assertSpan(withoutPayload(actualSpans), withoutPayload(expectedSpans), USER);
+        }
+
+        /**
+         * Drops {@code input} and {@code output}, which the test compares as text: the recursive comparison in
+         * {@link SpanAssertions} overflows the stack at the deepest payload's depth.
+         */
+        private List<Span> withoutPayload(List<Span> spans) {
+            return spans.stream()
+                    .map(SpanAssertions.EXCLUDE_FUNCTIONS.get(Span.SpanField.INPUT))
+                    .map(SpanAssertions.EXCLUDE_FUNCTIONS.get(Span.SpanField.OUTPUT))
+                    .toList();
         }
     }
 
@@ -3501,6 +3612,68 @@ class SpansResourceTest {
             SpanMapper.INSTANCE.updateSpanBuilder(expectedSpanBuilder, spanUpdate);
             expectedSpan = (expectedSpanBuilder.projectName(expectedSpan.projectName()).build());
             getAndAssert(expectedSpan, API_KEY, TEST_WORKSPACE);
+        }
+
+        Stream<Arguments> update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept() {
+            return Stream.of(
+                    arguments("only tags",
+                            (Function<Span, SpanUpdate>) span -> SpanUpdate.builder()
+                                    .projectName(span.projectName())
+                                    .traceId(span.traceId())
+                                    .parentSpanId(span.parentSpanId())
+                                    .tags(Set.of(RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "output", "metadata")),
+                    arguments("only output",
+                            (Function<Span, SpanUpdate>) span -> SpanUpdate.builder()
+                                    .projectName(span.projectName())
+                                    .traceId(span.traceId())
+                                    .parentSpanId(span.parentSpanId())
+                                    .output(JsonUtils.createObjectNode().put("answer",
+                                            RandomStringUtils.secure().nextAlphanumeric(10)))
+                                    .build(),
+                            Set.of("input", "metadata")),
+                    arguments("input sent back with its attachment reference",
+                            (Function<Span, SpanUpdate>) span -> SpanUpdate.builder()
+                                    .projectName(span.projectName())
+                                    .traceId(span.traceId())
+                                    .parentSpanId(span.parentSpanId())
+                                    .input(span.input())
+                                    .build(),
+                            Set.of("input", "output", "metadata")));
+        }
+
+        @ParameterizedTest(name = "when the update has {0}")
+        @MethodSource
+        @DisplayName("when updating a span, then attachments of the fields it does not replace are kept")
+        void update__whenFieldsAreNotReplaced__thenTheirAttachmentsAreKept(String description,
+                Function<Span, SpanUpdate> update, Set<String> keptFields) {
+            var newSpan = podamFactory.manufacturePojo(Span.class).toBuilder()
+                    .projectName(RandomStringUtils.secure().nextAlphanumeric(10))
+                    .input(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .output(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargePngBase64()))
+                    .metadata(JsonUtils.createObjectNode().put("image",
+                            AttachmentPayloadUtilsTest.createLargeJpegBase64()))
+                    .build();
+            var id = spanResourceClient.createSpan(newSpan, API_KEY, TEST_WORKSPACE);
+            var projectId = projectResourceClient.getByName(newSpan.projectName(), API_KEY, TEST_WORKSPACE).id();
+            var path = Base64.getUrlEncoder().encodeToString(baseURI.getBytes());
+            Supplier<List<Attachment>> listAttachments = () -> attachmentResourceClient.attachmentList(projectId,
+                    EntityType.SPAN, id, path, API_KEY, TEST_WORKSPACE, HttpStatus.SC_OK).content();
+            Awaitility.await().untilAsserted(() -> assertThat(listAttachments.get()).hasSize(3));
+            var attachments = listAttachments.get();
+
+            var storedSpan = spanResourceClient.getById(id, TEST_WORKSPACE, API_KEY, true);
+            spanResourceClient.updateSpan(id, update.apply(storedSpan), API_KEY, TEST_WORKSPACE);
+
+            var expectedAttachments = attachments.stream()
+                    .filter(attachment -> keptFields
+                            .contains(StringUtils.substringBefore(attachment.fileName(), "-attachment-")))
+                    .toList();
+            assertThat(expectedAttachments).hasSameSizeAs(keptFields);
+            assertThat(listAttachments.get()).containsExactlyInAnyOrderElementsOf(expectedAttachments);
         }
 
         @Test
@@ -4895,34 +5068,22 @@ class SpansResourceTest {
         @Test
         @DisplayName("Create span request whose Content-Length exceeds maxRequestSizeBytes - should return 413")
         void createSpan__whenRequestContentLengthExceedsLimit__thenReject413() {
-            // The default test client (GrizzlyConnectorProvider) streams chunked and never sends a
-            // Content-Length, so it bypasses RequestSizeLimitFilter. A BUFFERED client sets
-            // Content-Length, exercising the pre-parse 413 guard (OPIK-7333) end-to-end.
+            // The default test client streams chunked and never sends a Content-Length, so it bypasses
+            // RequestSizeLimitFilter. This request sends one, exercising the pre-parse 413 guard end to end.
             String oversizedJson = "\"" + "a".repeat(51 * 1024 * 1024) + "\""; // 51MB, over the request cap; valid JSON
 
-            // Grizzly connector + Expect: 100-continue so the server can reject on the Content-Length
-            // header before the body is sent. (BUFFERED makes a real Content-Length be sent; without
-            // Expect-continue the JDK connector throws "error writing to server" when the server 413s
-            // mid-upload.)
-            var config = new ClientConfig();
-            config.connectorProvider(new GrizzlyConnectorProvider());
-            config.property(ClientProperties.REQUEST_ENTITY_PROCESSING, RequestEntityProcessing.BUFFERED);
-            config.property(ClientProperties.EXPECT_100_CONTINUE, true);
+            var response = ExpectContinueUpload.post(
+                    URI.create("%s/v1/private/spans".formatted(baseURI)),
+                    Map.of(HttpHeaders.AUTHORIZATION, API_KEY,
+                            WORKSPACE_HEADER, TEST_WORKSPACE,
+                            HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON),
+                    oversizedJson.getBytes(StandardCharsets.UTF_8));
 
-            try (var bufferedClient = ClientBuilder.newClient(config)) {
-                try (Response response = bufferedClient.target("%s/v1/private/spans".formatted(baseURI))
-                        .request()
-                        .header(HttpHeaders.AUTHORIZATION, API_KEY)
-                        .header(WORKSPACE_HEADER, TEST_WORKSPACE)
-                        .post(Entity.json(oversizedJson))) {
-
-                    assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG); // 413
-                    var body = response.readEntity(JsonNode.class);
-                    assertThat(body.path("code").asInt()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG);
-                    assertThat(body.path("message").asText())
-                            .containsIgnoringCase("exceeds the maximum allowed size");
-                }
-            }
+            var expectedError = new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_REQUEST_TOO_LONG,
+                    "Request body exceeds the maximum allowed size of 52428800 bytes");
+            assertThat(response.statusCode()).isEqualTo(HttpStatus.SC_REQUEST_TOO_LONG); // 413
+            assertThat(JsonUtils.readValue(response.body(), io.dropwizard.jersey.errors.ErrorMessage.class))
+                    .isEqualTo(expectedError);
         }
     }
 

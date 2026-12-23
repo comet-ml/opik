@@ -26,6 +26,7 @@ import com.comet.opik.api.resources.utils.ClickHouseContainerUtils;
 import com.comet.opik.api.resources.utils.ClientSupportUtils;
 import com.comet.opik.api.resources.utils.MigrationUtils;
 import com.comet.opik.api.resources.utils.MySQLContainerUtils;
+import com.comet.opik.api.resources.utils.MySQLTextOrder;
 import com.comet.opik.api.resources.utils.RedisContainerUtils;
 import com.comet.opik.api.resources.utils.TestDropwizardAppExtensionUtils;
 import com.comet.opik.api.resources.utils.TestUtils;
@@ -107,6 +108,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.comet.opik.api.resources.utils.ClickHouseContainerUtils.DATABASE_NAME;
+import static com.comet.opik.api.resources.utils.EnvironmentAssertionUtils.assertEnvironments;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.FAKE_API_KEY_MESSAGE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.NO_API_KEY_RESPONSE;
 import static com.comet.opik.api.resources.utils.TestHttpClientUtils.UNAUTHORIZED_RESPONSE;
@@ -121,6 +123,7 @@ import static com.comet.opik.api.sorting.SortableFields.LAST_UPDATED_AT;
 import static com.comet.opik.api.sorting.SortableFields.LAST_UPDATED_BY;
 import static com.comet.opik.api.sorting.SortableFields.NAME;
 import static com.comet.opik.api.sorting.SortableFields.TAGS;
+import static com.comet.opik.domain.ProjectService.DEFAULT_PROJECT;
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
 import static com.comet.opik.infrastructure.auth.RequestContext.WORKSPACE_HEADER;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -1016,6 +1019,15 @@ class PromptResourceTest {
                 });
     }
 
+    private void assertEventSentAs(String eventType, String property, String value, String identity) {
+        var event = AnalyticsService.EVENT_PREFIX + eventType;
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(
+                () -> wireMock.server().verify(postRequestedFor(urlPathEqualTo("/v1/notify/event"))
+                        .withRequestBody(matchingJsonPath("$.event_type", equalTo(event))
+                                .and(matchingJsonPath("$.event_properties." + property, equalTo(value)))
+                                .and(matchingJsonPath("$.anonymous_id", equalTo(identity))))));
+    }
+
     private CreatePromptVersion createPromptVersionRequest(String name, PromptVersion version,
             TemplateStructure templateStructure) {
         return CreatePromptVersion.builder()
@@ -1195,7 +1207,7 @@ class PromptResourceTest {
                                     .withComparatorForType(PromptResourceTest::comparatorForCreateAtAndUpdatedAt,
                                             Instant.class)
                                     .build())
-                    .isEqualTo(updatedPrompt);
+                    .isEqualTo(withDefaultProject(List.of(updatedPrompt), API_KEY, TEST_WORKSPACE).getFirst());
         }
 
         @Test
@@ -1653,17 +1665,16 @@ class PromptResourceTest {
         private Stream<Arguments> getPrompts__whenSortingByValidFields__thenReturnTracePromptsSorted() {
             // Comparators for all sortable fields
             Comparator<Prompt> idComparator = Comparator.comparing(Prompt::id);
-            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, String.CASE_INSENSITIVE_ORDER);
+            Comparator<Prompt> nameComparator = Comparator.comparing(Prompt::name, MySQLTextOrder.TEXT);
             Comparator<Prompt> descriptionComparator = Comparator.comparing(
-                    prompt -> prompt.description() != null ? prompt.description().toLowerCase() : "",
-                    String.CASE_INSENSITIVE_ORDER);
+                    prompt -> prompt.description() != null ? prompt.description() : "", MySQLTextOrder.TEXT);
             Comparator<Prompt> createdAtComparator = Comparator.comparing(Prompt::createdAt);
             Comparator<Prompt> lastUpdatedAtComparator = Comparator.comparing(Prompt::lastUpdatedAt);
             Comparator<Prompt> createdByComparator = Comparator.comparing(Prompt::createdBy,
                     String.CASE_INSENSITIVE_ORDER);
             Comparator<Prompt> lastUpdatedByComparator = Comparator.comparing(Prompt::lastUpdatedBy,
                     String.CASE_INSENSITIVE_ORDER);
-            Comparator<Prompt> tagsComparator = Comparator.comparing(prompt -> prompt.tags().toString().toLowerCase());
+            Comparator<Prompt> tagsComparator = Comparator.comparing(Prompt::tags, MySQLTextOrder.TAGS);
             Comparator<Prompt> versionCountComparator = Comparator.comparing(Prompt::versionCount);
 
             Comparator<Prompt> idComparatorReversed = Comparator.comparing(Prompt::id).reversed();
@@ -2096,6 +2107,7 @@ class PromptResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
 
             var actualPrompt = response.readEntity(Prompt.class);
+            expectedPrompt = withDefaultProject(List.of(expectedPrompt), apiKey, workspaceName).getFirst();
 
             assertThat(actualPrompt)
                     .usingRecursiveComparison(
@@ -3227,8 +3239,8 @@ class PromptResourceTest {
         }
 
         @Test
-        @DisplayName("when prompt has no project and project_name is provided, then fall back to workspace-level and return it")
-        void whenPromptHasNoProjectAndProjectNameProvided__thenFallBackToWorkspaceAndReturnIt() {
+        @DisplayName("when prompt is in the Default Project and another project_name is provided, then return not found")
+        void whenPromptInDefaultProjectAndOtherProjectNameProvided__thenReturnNotFound() {
             var projectName = "project-" + UUID.randomUUID();
             projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE);
 
@@ -3240,41 +3252,7 @@ class PromptResourceTest {
                     .templateStructure(TemplateStructure.TEXT)
                     .build();
 
-            // Create prompt version with no project (workspace-level)
-            var createRequest = CreatePromptVersion.builder()
-                    .name(prompt.name())
-                    .version(factory.manufacturePojo(PromptVersion.class).toBuilder()
-                            .createdBy(USER)
-                            .build())
-                    .build();
-
-            var createdPromptVersion = createPromptVersion(createRequest, API_KEY, TEST_WORKSPACE);
-
-            // Retrieve with a project name: project-level lookup misses, falls back to workspace-wide and finds it
-            var retrieveRequest = PromptVersionRetrieve.builder()
-                    .name(prompt.name())
-                    .projectName(projectName)
-                    .build();
-
-            retrievePromptVersionAndAssert(retrieveRequest, createdPromptVersion, API_KEY, TEST_WORKSPACE);
-        }
-
-        @Test
-        @DisplayName("when the prompt has no project, fall back to the legacy prompt and return X-Opik-Deprecation header")
-        void whenProjectNameDoesNotMatch__thenReturnDeprecationHeader() {
-            var projectName = "project-" + UUID.randomUUID();
-            projectResourceClient.createProject(projectName, API_KEY, TEST_WORKSPACE);
-
-            var prompt = buildPrompt()
-                    .lastUpdatedBy(USER)
-                    .createdBy(USER)
-                    .template(null)
-                    .latestVersion(null)
-                    .templateStructure(TemplateStructure.TEXT)
-                    .build();
-
-            // No project on the create request: this is a legacy project-less prompt, the only kind the
-            // deprecated workspace fallback is meant to resolve.
+            // Create prompt version with no project, so in the Default Project
             var createRequest = CreatePromptVersion.builder()
                     .name(prompt.name())
                     .version(factory.manufacturePojo(PromptVersion.class).toBuilder()
@@ -3291,10 +3269,7 @@ class PromptResourceTest {
 
             try (var response = promptResourceClient.callRetrievePromptVersion(retrieveRequest, API_KEY,
                     TEST_WORKSPACE)) {
-                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
-                assertThat(response.getHeaderString(RequestContext.WORKSPACE_FALLBACK_HEADER))
-                        .isEqualTo(RequestContext.WORKSPACE_FALLBACK_MESSAGE_TEMPLATE.formatted("Prompt",
-                                prompt.name()));
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
             }
         }
 
@@ -3731,8 +3706,24 @@ class PromptResourceTest {
             assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
 
             var promptPage = response.readEntity(Prompt.PromptPage.class);
-            assertPromptsPage(promptPage, expectedPrompts, expectedTotal, page);
+            assertPromptsPage(promptPage, withDefaultProject(expectedPrompts, apiKey, workspaceName), expectedTotal,
+                    page);
         }
+    }
+
+    /**
+     * Prompts created without a project are created in the Default Project.
+     */
+    private List<Prompt> withDefaultProject(List<Prompt> expectedPrompts, String apiKey, String workspaceName) {
+        if (expectedPrompts.stream().allMatch(prompt -> prompt.projectId() != null)) {
+            return expectedPrompts;
+        }
+        var defaultProjectId = projectResourceClient.getByName(DEFAULT_PROJECT, apiKey, workspaceName).id();
+        return expectedPrompts.stream()
+                .map(prompt -> prompt.projectId() == null
+                        ? prompt.toBuilder().projectId(defaultProjectId).build()
+                        : prompt)
+                .toList();
     }
 
     private void findProjectPromptsAndAssertPage(List<Prompt> expectedPrompts, String apiKey, String workspaceName,
@@ -4598,7 +4589,7 @@ class PromptResourceTest {
                     .comparing((PromptVersion v) -> v.type().ordinal(), Comparator.reverseOrder())
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var tagsComparator = Comparator
-                    .comparing((PromptVersion v) -> v.tags().toString(), String.CASE_INSENSITIVE_ORDER)
+                    .comparing(PromptVersion::tags, MySQLTextOrder.TAGS)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
             var createdAtComparator = Comparator.comparing(PromptVersion::createdAt)
                     .thenComparing(PromptVersion::id, Comparator.reverseOrder());
@@ -5453,6 +5444,57 @@ class PromptResourceTest {
 
             getPromptVersionAndAssert(saved.id(), saved, API_KEY, TEST_WORKSPACE);
             assertWorkspaceContainsEnvironment(env);
+        }
+
+        @Test
+        void createVersionWithEnvironmentAndNewProjectSendsEventsAsUser() {
+            var projectName = "project-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var env = uniqueEnvName("identity");
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER).versionType(PromptVersionType.PROMPT_VERSION).environments(Set.of(env)).build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectName(projectName)
+                    .version(version)
+                    .build();
+
+            createPromptVersion(request, API_KEY, TEST_WORKSPACE);
+
+            assertEventSentAs("environment_created", "environment_name", env, USER);
+            assertEventSentAs("project_created", "project_name", projectName, USER);
+        }
+
+        @Test
+        @DisplayName("Create version with environments and non-existing project_id returns not found and registers no environment")
+        void createPromptVersionWithEnvironmentsAndNonExistingProjectId() {
+            var apiKey = UUID.randomUUID().toString();
+            var workspaceName = "workspace-" + RandomStringUtils.secure().nextAlphanumeric(32);
+            var workspaceId = UUID.randomUUID().toString();
+            mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+
+            var projectId = factory.manufacturePojo(UUID.class);
+            var version = factory.manufacturePojo(PromptVersion.class).toBuilder()
+                    .createdBy(USER)
+                    .versionType(PromptVersionType.PROMPT_VERSION)
+                    .environments(Set.of(uniqueEnvName("first"), uniqueEnvName("second")))
+                    .build();
+            var request = CreatePromptVersion.builder()
+                    .name("prompt-" + RandomStringUtils.secure().nextAlphanumeric(32))
+                    .projectId(projectId)
+                    .version(version)
+                    .build();
+
+            try (var response = promptResourceClient.callCreatePromptVersion(request, apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_NOT_FOUND);
+                assertThat(response.readEntity(io.dropwizard.jersey.errors.ErrorMessage.class))
+                        .isEqualTo(new io.dropwizard.jersey.errors.ErrorMessage(HttpStatus.SC_NOT_FOUND,
+                                "Project id: %s not found".formatted(projectId)));
+            }
+
+            try (var response = environmentsResourceClient.callFind(apiKey, workspaceName)) {
+                assertThat(response.getStatus()).isEqualTo(HttpStatus.SC_OK);
+                assertEnvironments(List.of(), response.readEntity(Environment.EnvironmentPage.class).content(), USER);
+            }
         }
 
         @Test

@@ -8,6 +8,7 @@ import {
   FlaskConical,
   House,
   LayoutDashboard,
+  LayoutGrid,
   ListChecks,
   Radar,
   Rows3,
@@ -25,6 +26,7 @@ import {
 } from "@/v2/layout/SideBar/MenuItem/SidebarMenuItem";
 import PlaygroundNavBadge from "@/v2/layout/SideBar/MenuItem/PlaygroundNavBadge";
 import DiagnosticsNavBadge from "@/v2/layout/SideBar/MenuItem/DiagnosticsNavBadge";
+import TopicsNavBadge from "@/v2/layout/SideBar/MenuItem/TopicsNavBadge";
 const getMenuItems = ({
   projectId,
   canViewExperiments,
@@ -39,6 +41,7 @@ const getMenuItems = ({
   showHomePage,
   showOlliePage,
   showDiagnostics,
+  showTopics,
 }: {
   projectId: string | null;
   canViewExperiments: boolean;
@@ -53,6 +56,7 @@ const getMenuItems = ({
   showHomePage: boolean;
   showOlliePage: boolean;
   showDiagnostics: boolean;
+  showTopics: boolean;
 }): MenuItemGroup[] => {
   const projectPrefix = projectId
     ? "/$workspaceName/projects/$projectId"
@@ -113,6 +117,19 @@ const getMenuItems = ({
                 label: "Diagnostics",
                 disabled: !projectPrefix,
                 badge: DiagnosticsNavBadge,
+              },
+            ]
+          : []),
+        ...(showTopics
+          ? [
+              {
+                id: "topics",
+                path: projectPath("/topics"),
+                type: MENU_ITEM_TYPE.router as const,
+                icon: LayoutGrid,
+                label: "Topics",
+                disabled: !projectPrefix,
+                badge: TopicsNavBadge,
               },
             ]
           : []),

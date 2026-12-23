@@ -1,5 +1,6 @@
 package com.comet.opik.infrastructure;
 
+import com.comet.opik.infrastructure.net.AllowedCidrs;
 import com.comet.opik.infrastructure.net.DestinationGuard;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.dropwizard.util.Duration;
@@ -41,8 +42,8 @@ public class LlmProviderTokenAuthConfig {
             .seconds(10);
 
     /**
-     * Lease time for the cross-pod single-flight lock around a token fetch. Must comfortably cover
-     * one fetch, so a pod dying mid-fetch doesn't block the others for long.
+     * Lease time for the cross-pod single-flight lock around a token fetch, on top of
+     * {@code fetchTimeout}: the lease is their sum, so a fetch always ends inside it.
      */
     @JsonProperty
     @NotNull @MinDuration(value = 1, unit = TimeUnit.MILLISECONDS)
@@ -59,4 +60,11 @@ public class LlmProviderTokenAuthConfig {
      */
     @JsonProperty
     @NotNull private DestinationGuard.Mode destinationGuard = DestinationGuard.Mode.STRICT;
+
+    /**
+     * Private ranges that token URLs may still reach when {@link #destinationGuard} is {@code strict}, for token
+     * endpoints behind a private link. Empty by default.
+     */
+    @JsonProperty
+    @NotNull private AllowedCidrs destinationGuardAllowedCidrs = AllowedCidrs.NONE;
 }

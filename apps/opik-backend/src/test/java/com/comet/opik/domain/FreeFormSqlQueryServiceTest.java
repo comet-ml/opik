@@ -7,15 +7,23 @@ import com.comet.opik.infrastructure.DatabaseAnalyticsReadOnlyFreeFormSqlConfig;
 import com.comet.opik.infrastructure.FreeFormSqlPostRunCheckConfig;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ServiceUnavailableException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.Response;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -30,10 +38,13 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -104,16 +115,221 @@ class FreeFormSqlQueryServiceTest {
 
     private void givenQueryLog(String user, List<String> tables, List<String> policies) {
         // Stubbed for the account the query runs as only; checksTheExecutedQuery pins the query id.
-        when(queryLogReader.entries(anyString(), eq(user)))
-                .thenReturn(CompletableFuture.completedFuture(List.of(
-                        FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
-                                .policyCoveredTables(policies).build())));
+        doAnswer(invocation -> CompletableFuture.completedFuture(List.of(
+                logEntry(user, tables, policies, executedWith(1), executedWith(2)))))
+                .when(queryLogReader).entries(anyString(), eq(user));
+    }
+
+    private static FreeFormSqlQueryLogEntry logEntry(String user, List<String> tables, List<String> policies,
+            String workspaceId, String projectId) {
+        return FreeFormSqlQueryLogEntry.builder().initial(true).user(user).tables(tables)
+                .policyCoveredTables(policies).workspaceId(workspaceId).projectId(projectId).build();
+    }
+
+    /** An argument of the query's execution: its log entry reports the scope it was executed with. */
+    private String executedWith(int argument) {
+        return mockingDetails(dao).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("execute"))
+                .reduce((first, last) -> last).orElseThrow().getArgument(argument);
+    }
+
+    /** The query's log entry, under its policy, reports that it ran with the given scope. */
+    private void givenQueryRanWith(String workspaceId, String projectId) {
+        doReturn(CompletableFuture.completedFuture(List.of(logEntry(STANDARD_USER, List.of("opik.traces"),
+                List.of("opik.traces"), workspaceId, projectId))))
+                .when(queryLogReader).entries(anyString(), eq(STANDARD_USER));
     }
 
     private static DatabaseAnalyticsReadOnlyFreeFormSqlConfig account(String user) {
         var config = new DatabaseAnalyticsReadOnlyFreeFormSqlConfig();
         config.setUsername(user);
         return config;
+    }
+
+    @Test
+    @DisplayName("a table function is rejected before its arguments can be resolved")
+    void tableFunctionIsRejectedBeforeResolution() {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainAst(FreeFormSqlAccount.STANDARD, QUERY)).thenReturn(CompletableFuture.completedFuture(List.of(
+                "SelectQuery (children 1)", "  TableExpression (children 1)", "   Function remote (children 1)")));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
+                });
+        verify(dao, never()).explainQueryTree(any(), anyString(), anyString(), anyString());
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    private static Stream<Arguments> forbiddenResolvedTables() {
+        return Stream.of(
+                arguments("system catalog", FreeFormSqlAccount.STANDARD, "TABLE id: 1, table_name: system.tables"),
+                arguments("information schema", FreeFormSqlAccount.STANDARD,
+                        "TABLE id: 1, table_name: information_schema.tables"),
+                arguments("other database", FreeFormSqlAccount.STANDARD, "TABLE id: 1, table_name: other.traces"),
+                arguments("extended-only table", FreeFormSqlAccount.STANDARD,
+                        "TABLE id: 1, table_name: opik.experiments"),
+                arguments("ungranted analytics table", FreeFormSqlAccount.EXTENDED,
+                        "TABLE id: 1, table_name: opik.projects"),
+                arguments("physical local table", FreeFormSqlAccount.EXTENDED,
+                        "TABLE id: 1, table_name: opik.traces_local"),
+                arguments("missing table name", FreeFormSqlAccount.STANDARD, "TABLE id: 1, alias: hidden"),
+                arguments("table function", FreeFormSqlAccount.STANDARD,
+                        "TABLE_FUNCTION id: 1, table_function_name: merge"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("forbiddenResolvedTables")
+    @DisplayName("resolved reads outside the account's tables are rejected in audit mode")
+    void forbiddenResolvedTableIsRejected(String label, FreeFormSqlAccount account, String tableNode) {
+        givenClickHouseReturnsOneRow();
+        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
+        when(dao.explainQueryTree(account, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY))
+                .thenReturn(
+                        CompletableFuture.completedFuture(List.of("QUERY id: 0", "  JOIN TREE", "    " + tableNode)));
+
+        assertThatThrownBy(() -> service.executeQuery(account, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
+                });
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    private static Stream<Arguments> forbiddenAstNodes() {
+        return Stream.of(
+                arguments("forbidden function call", "Function currentUser (children 1)"),
+                arguments("alias spelling of a forbidden function", "Function authUser (children 1)"),
+                arguments("bare forbidden name", "Identifier currentUser"),
+                arguments("bare forbidden name with an alias", "Identifier database (alias n)"),
+                arguments("forbidden name as an expression alias", "Literal UInt64_1 (alias currentUser)"),
+                arguments("forbidden name as a function alias", "Function count (alias USER) (children 1)"),
+                arguments("forbidden name as a CTE reference", "TableIdentifier currentDatabase"),
+                arguments("forbidden name as a table alias", "TableIdentifier traces (alias schema)"),
+                arguments("catalog table", "TableIdentifier system.tables"),
+                arguments("catalog column without FROM", "Identifier system.one.dummy"),
+                arguments("information schema column", "Identifier INFORMATION_SCHEMA.TABLES.table_name"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("forbiddenAstNodes")
+    @DisplayName("forbidden names and catalog references are rejected on the AST, before ClickHouse analyses the query")
+    void forbiddenAstNodeIsRejectedBeforeAnalysis(String label, String node) {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainAst(FreeFormSqlAccount.STANDARD, QUERY)).thenReturn(CompletableFuture.completedFuture(
+                List.of("SelectWithUnionQuery (children 1)", "    " + node)));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
+                });
+        verify(dao, never()).explainQueryTree(any(), anyString(), anyString(), anyString());
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a setting the resolved tree shows on the query or a subquery is rejected before execution")
+    void scopedSettingsInResolvedTreeAreRejected() {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(List.of("QUERY id: 0", "  JOIN TREE",
+                        "    QUERY id: 3, alias: __table1, is_subquery: 1", "      JOIN TREE",
+                        "        TABLE id: 5, table_name: opik.traces",
+                        "      SETTINGS SQL_workspace_id=%s".formatted(UUID.randomUUID()))));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SETTINGS_CLAUSE_MESSAGE)));
+                });
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    private static Stream<Arguments> allowedAstNodes() {
+        return Stream.of(
+                arguments("column qualified by a table alias", "Identifier t.user"),
+                arguments("name containing a forbidden name", "Identifier user_count (alias users)"),
+                arguments("alias named after a function ClickHouse never calls bare",
+                        "Identifier trace_id (alias tid)"),
+                arguments("string literal mentioning an alias", "Literal \\'x (alias user)\\'"),
+                arguments("allowed table", "TableIdentifier traces (alias t)"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("allowedAstNodes")
+    @DisplayName("names that only contain, qualify or reuse a forbidden name safely pass the AST check")
+    void allowedAstNodePassesToAnalysis(String label, String node) {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainAst(FreeFormSqlAccount.STANDARD, QUERY)).thenReturn(CompletableFuture.completedFuture(
+                List.of("SelectWithUnionQuery (children 1)", "    " + node)));
+
+        service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join();
+
+        verify(dao).explainQueryTree(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a function the AST check misses is rejected by its resolved name, as a backstop")
+    void resolvedFunctionAliasIsRejected() {
+        givenClickHouseReturnsOneRow();
+        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
+        when(dao.explainAst(FreeFormSqlAccount.STANDARD, QUERY))
+                .thenReturn(CompletableFuture.completedFuture(List.of("Function unexpectedAlias")));
+        when(dao.explainQueryTree(FreeFormSqlAccount.STANDARD, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY))
+                .thenReturn(CompletableFuture.completedFuture(List.of(
+                        "QUERY id: 0", "  FUNCTION id: 1, function_name: currentUser, result_type: String")));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
+                });
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a failed resolved-tree preflight withholds execution in audit mode")
+    void resolvedTreeFailureBlocksExecution() {
+        givenClickHouseReturnsOneRow();
+        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
+        when(dao.explainQueryTree(FreeFormSqlAccount.STANDARD, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("tree unavailable")));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(FreeFormSqlQueryServiceTest::assertExecutionFailed);
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a FUNCTION node whose name cannot be read is rejected, so a tree format change fails closed")
+    void unreadableFunctionNodeIsRejected() {
+        givenClickHouseReturnsOneRow();
+        when(dao.explainQueryTree(FreeFormSqlAccount.STANDARD, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY))
+                .thenReturn(CompletableFuture.completedFuture(List.of(
+                        "QUERY id: 0", "  FUNCTION id: 1, alias: u, function_name: currentUser, result_type: String")));
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join())
+                .cause().satisfies(error -> {
+                    assertThat(error).isExactlyInstanceOf(BadRequestException.class);
+                    assertThat(((WebApplicationException) error).getResponse().getEntity())
+                            .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.ACCESS_DENIED_MESSAGE)));
+                });
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    private static void assertExecutionFailed(Throwable error) {
+        assertThat(error).isExactlyInstanceOf(ServiceUnavailableException.class);
+        var response = ((WebApplicationException) error).getResponse();
+        assertThat(response.getStatus()).isEqualTo(Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
+        assertThat(response.getEntity())
+                .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.EXECUTION_FAILED_MESSAGE)));
     }
 
     @Test
@@ -163,6 +379,40 @@ class FreeFormSqlQueryServiceTest {
         assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY)
                 .join()).cause().satisfies(withheld(500));
         verify(enricher, never()).enrich(any(), anyString());
+    }
+
+    static Stream<Arguments> otherScopes() {
+        String project = UUID.randomUUID().toString();
+        return Stream.of(
+                arguments("another workspace", project, UUID.randomUUID().toString(), project),
+                arguments("another project", project, WORKSPACE, UUID.randomUUID().toString()),
+                arguments("every project", project, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL),
+                arguments("no scope", project, "", ""));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("otherScopes")
+    @DisplayName("results are withheld when the query ran with another scope than the requested one")
+    void resultsWithheldWhenScopeDiffers(String name, String project, String ranWorkspace, String ranProject) {
+        givenClickHouseReturnsOneRow();
+        givenQueryRanWith(ranWorkspace, ranProject);
+
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE,
+                UUID.fromString(project), QUERY).join()).cause().satisfies(withheld(500));
+        verify(enricher, never()).enrich(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("audit: a scope mismatch is reported but the results are returned")
+    void auditReturnsResultsDespiteScopeMismatch() {
+        givenClickHouseReturnsOneRow();
+        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
+        givenQueryRanWith(UUID.randomUUID().toString(), FreeFormSqlQueryDAO.PROJECT_ID_ALL);
+
+        var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
+
+        assertThat(response.results()).isEqualTo(chRows);
+        verify(queryLogReader).entries(anyString(), eq(STANDARD_USER));
     }
 
     @Test
@@ -245,24 +495,93 @@ class FreeFormSqlQueryServiceTest {
     void checksTheExecutedQuery() {
         givenClickHouseReturnsOneRow();
 
-        service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
+        var projectId = UUID.randomUUID();
+        service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, projectId, QUERY).join();
+
+        verify(dao).explainAst(FreeFormSqlAccount.STANDARD, QUERY);
+        verify(dao).explainQueryTree(FreeFormSqlAccount.STANDARD, WORKSPACE, projectId.toString(), QUERY);
 
         var queryId = ArgumentCaptor.forClass(String.class);
-        verify(dao).execute(any(), anyString(), anyString(), anyString(), queryId.capture());
+        verify(dao).execute(eq(FreeFormSqlAccount.STANDARD), eq(WORKSPACE), eq(projectId.toString()), eq(QUERY),
+                queryId.capture());
         verify(queryLogReader).entries(queryId.getValue(), STANDARD_USER);
     }
 
-    @Test
-    @DisplayName("enforce: a scalar subquery reading a table is rejected before running, with the rewrite")
-    void enforceRejectsScalarReads() {
+    @ParameterizedTest
+    @EnumSource(FreeFormSqlPostRunCheckConfig.Mode.class)
+    @DisplayName("a scalar subquery reading a table is rejected before execution in every mode")
+    void rejectsScalarReadsBeforeExecution(FreeFormSqlPostRunCheckConfig.Mode mode) {
         givenClickHouseReturnsOneRow();
+        inMode(mode);
         givenScalarReadOfSpans();
 
         assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY)
-                .join()).cause().isInstanceOf(BadRequestException.class)
-                .satisfies(error -> assertThat(String.valueOf(((WebApplicationException) error).getResponse()
-                        .getEntity())).contains("this one reads spans"));
+                .join()).cause().isExactlyInstanceOf(BadRequestException.class)
+                .satisfies(error -> assertThat(((WebApplicationException) error).getResponse().getEntity())
+                        .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SCALAR_SUBQUERY_MESSAGE
+                                .formatted("spans")))));
         verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("validate runs the parse and resolve checks, with the project bound, and never executes")
+    void validateChecksWithoutExecuting() {
+        givenClickHouseReturnsOneRow();
+        var projectId = UUID.randomUUID();
+
+        service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, projectId, QUERY).join();
+
+        verify(dao).explainAst(FreeFormSqlAccount.EXTENDED, QUERY);
+        verify(dao).explainQueryTree(FreeFormSqlAccount.EXTENDED, WORKSPACE, projectId.toString(), QUERY);
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+        verify(dao, never()).explainPlan(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("validate rejects what a run rejects, with the same 400 and message")
+    void validateRejectsLikeRun() {
+        givenClickHouseReturnsOneRow();
+        givenScalarReadOfSpans();
+
+        assertThatThrownBy(() -> service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join())
+                .cause().isExactlyInstanceOf(BadRequestException.class)
+                .satisfies(error -> assertThat(((WebApplicationException) error).getResponse().getEntity())
+                        .isEqualTo(new ErrorMessage(List.of(FreeFormSqlQueryService.SCALAR_SUBQUERY_MESSAGE
+                                .formatted("spans")))));
+        verify(dao).explainQueryTree(FreeFormSqlAccount.EXTENDED, WORKSPACE, FreeFormSqlQueryDAO.PROJECT_ID_ALL, QUERY);
+    }
+
+    @Test
+    @DisplayName("the duration histogram tags runs as operation=run and save checks, accepted or rejected, as operation=save")
+    void durationTaggedByOperation() {
+        var reader = InMemoryMetricReader.create();
+        var meterProvider = SdkMeterProvider.builder().registerMetricReader(reader).build();
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(OpenTelemetrySdk.builder().setMeterProvider(meterProvider).build());
+        try {
+            givenClickHouseReturnsOneRow();
+            // The instruments bind to the global meter when the service is built, so build it after the swap.
+            inMode(FreeFormSqlPostRunCheckConfig.Mode.ENFORCE);
+
+            service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, null, QUERY).join();
+            service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join();
+            givenScalarReadOfSpans();
+            assertThatThrownBy(() -> service.validate(FreeFormSqlAccount.EXTENDED, WORKSPACE, null, QUERY).join())
+                    .cause().isExactlyInstanceOf(BadRequestException.class);
+
+            assertThat(reader.collectAllMetrics().stream()
+                    .filter(metric -> metric.getName()
+                            .equals(FreeFormSqlQueryService.METRIC_NAMESPACE + ".duration"))
+                    .flatMap(metric -> metric.getHistogramData().getPoints().stream())
+                    .map(point -> List.of(point.getAttributes().get(AttributeKey.stringKey("operation")),
+                            point.getAttributes().get(AttributeKey.stringKey("result")),
+                            String.valueOf(point.getCount()))))
+                    .containsExactlyInAnyOrder(List.of("run", "success", "1"), List.of("save", "success", "1"),
+                            List.of("save", "rejected", "1"));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+            meterProvider.close();
+        }
     }
 
     @Test
@@ -286,8 +605,6 @@ class FreeFormSqlQueryServiceTest {
         inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
         when(dao.explainPlan(any(), anyString(), anyString(), anyString()))
                 .thenThrow(new IllegalStateException("thrown before any future"));
-        when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
-                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("query tree unavailable")));
 
         var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
 
@@ -295,62 +612,45 @@ class FreeFormSqlQueryServiceTest {
     }
 
     @Test
-    @DisplayName("audit: a query tree that cannot be explained still leaves the log and plan checked")
-    void auditChecksDespiteTreeFailure() {
+    @DisplayName("audit: a query tree that cannot be explained blocks execution")
+    void auditRejectsTreeFailureBeforeCheck() {
         givenClickHouseReturnsOneRow();
         inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
         when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("query tree unavailable")));
 
-        var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
-
-        assertThat(response.results()).isEqualTo(chRows);
-        verify(dao).explainPlan(any(), anyString(), anyString(), anyString());
-        verify(queryLogReader).entries(anyString(), eq(STANDARD_USER));
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY)
+                .join()).cause().satisfies(FreeFormSqlQueryServiceTest::assertExecutionFailed);
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
+        verify(dao, never()).explainPlan(any(), anyString(), anyString(), anyString());
     }
 
     @Test
-    @DisplayName("audit: a returned tree that cannot be classified fails the check rather than counting as unavailable")
-    void auditClassifierFailureFailsTheCheck() {
+    @DisplayName("audit: a malformed resolved tree blocks execution")
+    void auditRejectsMalformedTreeBeforeCheck() {
         givenClickHouseReturnsOneRow();
         inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
         // A null line makes the parser throw on a tree ClickHouse did return.
         when(dao.explainQueryTree(any(), anyString(), anyString(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(Stream.of("QUERY id: 0", (String) null).toList()));
 
-        var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
-
-        assertThat(response.results()).isEqualTo(chRows);
+        assertThatThrownBy(() -> service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY)
+                .join()).cause().satisfies(FreeFormSqlQueryServiceTest::assertExecutionFailed);
+        verify(dao, never()).execute(any(), anyString(), anyString(), anyString(), anyString());
         verify(dao, never()).explainPlan(any(), anyString(), anyString(), anyString());
         verify(queryLogReader, never()).entries(anyString(), anyString());
     }
 
     @Test
-    @DisplayName("audit: a scalar subquery reading a table is reported, and the query runs; its tree is explained after")
-    void auditRunsScalarReads() {
-        givenClickHouseReturnsOneRow();
-        inMode(FreeFormSqlPostRunCheckConfig.Mode.AUDIT);
-        givenScalarReadOfSpans();
-
-        var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
-
-        assertThat(response.results()).isEqualTo(chRows);
-        var order = inOrder(dao);
-        order.verify(dao).execute(any(), anyString(), anyString(), anyString(), anyString());
-        order.verify(dao).explainQueryTree(any(), anyString(), anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("off: neither the scalar subquery gate nor the post-run check runs")
+    @DisplayName("off: a valid query runs without the post-run check")
     void offRunsNoCheck() {
         givenClickHouseReturnsOneRow();
         inMode(FreeFormSqlPostRunCheckConfig.Mode.OFF);
-        givenScalarReadOfSpans();
 
         var response = service.executeQuery(FreeFormSqlAccount.STANDARD, WORKSPACE, UUID.randomUUID(), QUERY).join();
 
         assertThat(response.results()).isEqualTo(chRows);
-        verify(dao, never()).explainQueryTree(any(), anyString(), anyString(), anyString());
+        verify(dao).explainQueryTree(any(), anyString(), anyString(), anyString());
         verify(dao, never()).explainPlan(any(), anyString(), anyString(), anyString());
         verify(queryLogReader, never()).entries(anyString(), anyString());
     }

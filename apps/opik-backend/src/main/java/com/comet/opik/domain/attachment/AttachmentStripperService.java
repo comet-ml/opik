@@ -22,6 +22,7 @@ import io.opentelemetry.context.Scope;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.InternalServerErrorException;
+import lombok.Builder;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.tika.Tika;
@@ -240,6 +241,7 @@ public class AttachmentStripperService {
      * Context for attachment processing operations.
      * Encapsulates the entity and workspace information needed throughout the attachment stripping process.
      */
+    @Builder(toBuilder = true)
     private record AttachmentContext(
             UUID entityId,
             EntityType entityType,
@@ -285,12 +287,16 @@ public class AttachmentStripperService {
             Supplier<T> buildFunction) {
 
         // Create context records for each field (input, output, metadata)
-        AttachmentContext inputCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "input");
-        AttachmentContext outputCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "output");
-        AttachmentContext metadataCtx = new AttachmentContext(entityId, entityType, workspaceId, userName, projectName,
-                "metadata");
+        AttachmentContext baseCtx = AttachmentContext.builder()
+                .entityId(entityId)
+                .entityType(entityType)
+                .workspaceId(workspaceId)
+                .userName(userName)
+                .projectName(projectName)
+                .build();
+        AttachmentContext inputCtx = baseCtx.toBuilder().fieldContext(AttachmentUtils.INPUT_CONTEXT).build();
+        AttachmentContext outputCtx = baseCtx.toBuilder().fieldContext(AttachmentUtils.OUTPUT_CONTEXT).build();
+        AttachmentContext metadataCtx = baseCtx.toBuilder().fieldContext(AttachmentUtils.METADATA_CONTEXT).build();
 
         Mono<Optional<JsonNode>> inputMono = processField(input, inputCtx);
         Mono<Optional<JsonNode>> outputMono = processField(output, outputCtx);

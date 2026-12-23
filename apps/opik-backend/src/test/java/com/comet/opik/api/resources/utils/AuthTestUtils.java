@@ -11,10 +11,8 @@ import java.util.List;
 import java.util.Map;
 
 import static com.comet.opik.infrastructure.auth.RequestContext.SESSION_COOKIE;
-import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.forbidden;
-import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.matching;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
@@ -87,16 +85,6 @@ public class AuthTestUtils {
                                 quotas))));
     }
 
-    public static void mockGetWorkspaceIdByName(
-            WireMockServer server, String workspaceName, String workspaceId) {
-        server.stubFor(
-                get(urlPathEqualTo("/workspaces/workspace-id"))
-                        .withQueryParam("name", equalTo(workspaceName))
-                        .willReturn(aResponse()
-                                .withStatus(200)
-                                .withBody(workspaceId)));
-    }
-
     public static void mockTargetWorkspaceDenyPermission(
             WireMockServer server, String apiKey, String workspaceName, String requiredPermission) {
         server.stubFor(
@@ -139,5 +127,15 @@ public class AuthTestUtils {
                         .withRequestBody(matchingJsonPath("$.path", matching("/v1/private/.*")))
                         .willReturn(okJson(AuthTestUtils.newWorkspaceAuthResponse(user, workspaceId, "",
                                 quotas))));
+    }
+
+    /** The platform's answer on whether the workspace's organization has a feature, guardrails for the guardrails tests. */
+    public static void mockWorkspaceFeature(WireMockServer server, String apiKey, String workspaceName, String feature,
+            boolean enabled) {
+        server.stubFor(post(urlPathEqualTo("/opik/workspace-features"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo(apiKey))
+                .withRequestBody(matchingJsonPath("$.workspaceName", equalTo(workspaceName)))
+                .willReturn(okJson("{\"workspaceName\":\"%s\",\"features\":{\"%s\":%s}}"
+                        .formatted(workspaceName, feature, enabled))));
     }
 }
