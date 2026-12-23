@@ -8,6 +8,10 @@ import com.comet.opik.infrastructure.auth.RequiredPermissions;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.infrastructure.ratelimit.RateLimited;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -27,10 +31,13 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
 
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.function.Function;
 
 /**
@@ -43,6 +50,7 @@ import java.util.function.Function;
 @Consumes(MediaType.APPLICATION_JSON)
 @Timed
 @Slf4j
+@RequiredArgsConstructor(onConstructor_ = @Inject)
 @Tag(name = "Cost Intelligence skills", description = "Internal forwarding of skill library and review calls to cost-api")
 public class CostIntelligenceSkillsResource {
 
@@ -52,24 +60,19 @@ public class CostIntelligenceSkillsResource {
     /** Matches cost-api's review body cap. */
     static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
 
-    private final CostIntelligenceSkillsClient skillsClient;
-    private final Provider<RequestContext> requestContext;
-    private final ServiceTogglesConfig serviceToggles;
-
-    // Hand-written rather than Lombok's: image builds do not read lombok.config, so a generated constructor loses the
-    // @Config qualifier.
-    @Inject
-    public CostIntelligenceSkillsResource(@NonNull CostIntelligenceSkillsClient skillsClient,
-            @NonNull Provider<RequestContext> requestContext,
-            @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles) {
-        this.skillsClient = skillsClient;
-        this.requestContext = requestContext;
-        this.serviceToggles = serviceToggles;
-    }
+    private final @NonNull CostIntelligenceSkillsClient skillsClient;
+    private final @NonNull Provider<RequestContext> requestContext;
+    private final @NonNull @Config("serviceToggles") ServiceTogglesConfig serviceToggles;
 
     @GET
     @Path("/library")
-    @Operation(operationId = "listCostIntelligenceSkills", summary = "List the skill library")
+    @Operation(operationId = "listCostIntelligenceSkills", summary = "List the skill library", responses = {
+            @ApiResponse(responseCode = "200", description = "cost-api's response, unchanged"),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace, or not allowed in it"),
+            @ApiResponse(responseCode = "429", description = "Too many requests"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "502", description = "cost-api can't be reached")})
+    @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response listSkills(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
         return forward(workspace -> skillsClient.get("/library", authorization, workspace));
@@ -77,7 +80,13 @@ public class CostIntelligenceSkillsResource {
 
     @GET
     @Path("/library/{name}/versions")
-    @Operation(operationId = "listCostIntelligenceSkillVersions", summary = "List the versions of a skill")
+    @Operation(operationId = "listCostIntelligenceSkillVersions", summary = "List the versions of a skill", responses = {
+            @ApiResponse(responseCode = "200", description = "cost-api's response, unchanged"),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace, or not allowed in it"),
+            @ApiResponse(responseCode = "429", description = "Too many requests"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "502", description = "cost-api can't be reached")})
+    @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response listVersions(@PathParam("name") @NotNull @Pattern(regexp = NAME_PATTERN) String name,
             @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
@@ -86,7 +95,13 @@ public class CostIntelligenceSkillsResource {
 
     @GET
     @Path("/library/{name}/versions/{version}")
-    @Operation(operationId = "getCostIntelligenceSkillVersion", summary = "Get one version of a skill, with its files")
+    @Operation(operationId = "getCostIntelligenceSkillVersion", summary = "Get one version of a skill, with its files", responses = {
+            @ApiResponse(responseCode = "200", description = "cost-api's response, unchanged"),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace, or not allowed in it"),
+            @ApiResponse(responseCode = "429", description = "Too many requests"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "502", description = "cost-api can't be reached")})
+    @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response getVersion(@PathParam("name") @NotNull @Pattern(regexp = NAME_PATTERN) String name,
             @PathParam("version") @Min(1) int version,
@@ -97,25 +112,50 @@ public class CostIntelligenceSkillsResource {
 
     @GET
     @Path("/reviews/state")
-    @Operation(operationId = "getCostIntelligenceSkillReviewsState", summary = "Get what was reviewed and decided per skill")
+    @Operation(operationId = "getCostIntelligenceSkillReviewsState", summary = "Get what was reviewed and decided per skill", responses = {
+            @ApiResponse(responseCode = "200", description = "cost-api's response, unchanged"),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace, or not allowed in it"),
+            @ApiResponse(responseCode = "429", description = "Too many requests"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "502", description = "cost-api can't be reached")})
+    @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response getReviewsState(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
         return forward(workspace -> skillsClient.get("/reviews/state", authorization, workspace));
     }
 
+    /** A view permission on a write: it is all the agent's account holds, and cost-api accepts no other account. */
     @POST
     @Path("/reviews")
-    @Operation(operationId = "createCostIntelligenceSkillReview", summary = "Record a skill review outcome")
+    @Operation(operationId = "createCostIntelligenceSkillReview", summary = "Record a skill review outcome", responses = {
+            @ApiResponse(responseCode = "201", description = "cost-api's response, unchanged"),
+            @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace, or not allowed in it"),
+            @ApiResponse(responseCode = "413", description = "Review over 2 MiB"),
+            @ApiResponse(responseCode = "429", description = "Too many requests"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "502", description = "cost-api can't be reached")})
     @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
-    public Response createReview(@NotNull String body,
+    public Response createReview(
+            @RequestBody(required = true, content = @Content(schema = @Schema(type = "object"))) InputStream body,
             @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization) {
-        if (body.getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES) {
-            throw new ClientErrorException("Review body is too large", Response.Status.REQUEST_ENTITY_TOO_LARGE);
-        }
-        return forward(workspace -> skillsClient.post("/reviews", body, authorization, workspace));
+        return forward(workspace -> skillsClient.post("/reviews", readCapped(body), authorization, workspace));
     }
 
+    /** Reads at most one byte past the cap: the global size limit doesn't cover a chunked body that isn't parsed. */
+    private static byte[] readCapped(InputStream body) {
+        try {
+            byte[] bytes = body.readNBytes(MAX_BODY_BYTES + 1);
+            if (bytes.length > MAX_BODY_BYTES) {
+                throw new ClientErrorException("Review body is too large", Response.Status.REQUEST_ENTITY_TOO_LARGE);
+            }
+            return bytes;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read the review body", e);
+        }
+    }
+
+    /** Checks the caller first, so a refused request does no other work, not even reading its body. */
     private Response forward(Function<String, Response> call) {
         var context = requestContext.get();
         SkillReviewsGuard.check(serviceToggles, context);
@@ -129,7 +169,7 @@ public class CostIntelligenceSkillsResource {
             }
             return forwarded.build();
         } catch (ProcessingException e) {
-            log.warn("cost-api skills call failed", e);
+            log.warn("cost-api skills call failed, workspace '{}'", context.getWorkspaceId(), e);
             return Response.status(Response.Status.BAD_GATEWAY).build();
         }
     }

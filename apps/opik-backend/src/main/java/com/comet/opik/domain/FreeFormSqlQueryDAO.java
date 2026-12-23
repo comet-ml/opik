@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.StreamSupport;
 
 /**
- * Read-only ClickHouse access for caller-supplied free-form SQL. Queries run on one of two dedicated accounts,
+ * Read-only ClickHouse access for caller-supplied free-form SQL. Queries run on one of the dedicated accounts,
  * chosen per call by {@link FreeFormSqlAccount}; the workspace/project bounds are passed as server settings
  * (URL params) so the SQL text is never modified. Higher-level validation, metrics and error mapping live in
  * {@link FreeFormSqlQueryService}.

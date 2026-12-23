@@ -9,16 +9,17 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 /**
- * The checks shared by every skill reviews route: the toggle, then a Cost Intelligence workspace. Callers are admin
- * only without a check here: in an {@code __ai_spend_} workspace the platform's auth refuses any required permission
- * to a non-admin member, so {@code @RequiredPermissions} passes only for org admins and the company's service account.
+ * The checks shared by every skill reviews route: the toggle, then a Cost Intelligence workspace. There is no admin
+ * check here: in an {@code __ai_spend_} workspace the platform's auth refuses any required permission to a non-admin
+ * member, so {@code @RequiredPermissions} passes only for org admins and service accounts allowed in the workspace.
  */
 @UtilityClass
 class SkillReviewsGuard {
 
+    /** Not the older __cc_ workspaces, which hold no skill flags. The platform reserves both prefixes. */
     static final String WORKSPACE_PREFIX = "__ai_spend_";
 
-    /** @throws ServerErrorException 501 when skill reviews are off; ForbiddenException outside an AI Spend workspace. */
+    /** Throws 501 when skill reviews are off and 403 outside a Cost Intelligence workspace. */
     static void check(@NonNull ServiceTogglesConfig serviceToggles, @NonNull RequestContext context) {
         if (!serviceToggles.isSkillReviewsActive()) {
             throw new ServerErrorException(Response.Status.NOT_IMPLEMENTED);

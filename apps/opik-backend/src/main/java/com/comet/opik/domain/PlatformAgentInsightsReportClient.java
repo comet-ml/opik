@@ -43,7 +43,7 @@ public class PlatformAgentInsightsReportClient implements AgentInsightsReportCli
         UUID projectId = trigger.projectId();
 
         var payload = AgentInsightsTriggerRequest.builder()
-                .reportType(trigger.reportType() != null ? trigger.reportType() : REPORT_TYPE_AGENT_INSIGHTS)
+                .reportType(trigger.reportType())
                 .reportId(reportId)
                 .projectId(projectId)
                 .workspaceId(trigger.workspaceId())
@@ -67,7 +67,6 @@ public class PlatformAgentInsightsReportClient implements AgentInsightsReportCli
                         "Agent Insights trigger returned %d for report '%s'".formatted(response.getStatus(),
                                 reportId));
             }
-            log.info("Agent Insights trigger accepted for report '{}', project '{}'", reportId, projectId);
         }
     }
 

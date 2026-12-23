@@ -69,10 +69,10 @@ class PlatformAgentInsightsReportClientTest {
     }
 
     private void trigger(String reportId, String guidance) {
-        trigger(reportId, guidance, null);
+        trigger(reportId, guidance, AgentInsightsReportType.AGENT_INSIGHTS);
     }
 
-    private void trigger(String reportId, String guidance, String reportType) {
+    private void trigger(String reportId, String guidance, AgentInsightsReportType reportType) {
         client.triggerAgentInsights(AgentInsightsReportClient.Trigger.builder()
                 .reportId(reportId)
                 .projectId(UUID.randomUUID())
@@ -175,8 +175,8 @@ class PlatformAgentInsightsReportClientTest {
         var diagnosticsId = UUID.randomUUID().toString();
         var skillId = UUID.randomUUID().toString();
 
-        trigger(diagnosticsId, null, null);
-        trigger(skillId, null, AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS);
+        trigger(diagnosticsId, null, AgentInsightsReportType.AGENT_INSIGHTS);
+        trigger(skillId, null, AgentInsightsReportType.SKILL_REVIEWS);
 
         wireMock.server().verify(postRequestedFor(urlPathEqualTo(TRIGGER_PATH))
                 .withRequestBody(matchingJsonPath("$.report_id", equalTo(diagnosticsId)))
@@ -195,7 +195,7 @@ class PlatformAgentInsightsReportClientTest {
 
         assertThatExceptionOfType(AgentInsightsTriggerException.class)
                 .isThrownBy(() -> trigger(UUID.randomUUID().toString(), null,
-                        AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS))
+                        AgentInsightsReportType.SKILL_REVIEWS))
                 .extracting(AgentInsightsTriggerException::getReason)
                 .isEqualTo(AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED);
     }

@@ -4,6 +4,7 @@ import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.metadata.NoSuchColumnException;
 import com.comet.opik.api.AnalyticsQueryResponse;
 import com.comet.opik.api.error.ErrorMessage;
+import com.comet.opik.domain.llm.ProviderFailures;
 import com.comet.opik.infrastructure.DatabaseAnalyticsFactory;
 import com.comet.opik.infrastructure.DatabaseAnalyticsReadOnlyFreeFormSqlConfig;
 import com.comet.opik.infrastructure.FreeFormSqlPostRunCheckConfig;
@@ -444,15 +445,16 @@ public class FreeFormSqlQueryService {
             check(account, workspaceId, projectScope, query, queryId, subqueryReads)
                     .whenComplete((outcome, error) -> {
                         if (error != null) {
-                            log.warn("Free-form SQL post-run policy check could not run for query '{}'", queryId,
-                                    error);
+                            log.warn("Free-form SQL post-run policy check could not run for query '{}', {}", queryId,
+                                    errorCode(error), withoutMessages(error));
                             count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
                         } else {
                             count(outcome, account, Operation.RUN);
                         }
                     });
         } catch (RuntimeException e) {
-            log.warn("Free-form SQL post-run policy check could not start for query '{}'", queryId, e);
+            log.warn("Free-form SQL post-run policy check could not start for query '{}', {}", queryId, errorCode(e),
+                    withoutMessages(e));
             count(CheckOutcome.CHECK_FAILED, account, Operation.RUN);
         }
     }
@@ -467,7 +469,8 @@ public class FreeFormSqlQueryService {
                 if (isTooManySimultaneousQueries(error)) {
                     throw busy(call, error);
                 }
-                log.error("Free-form SQL post-run policy check could not run for query '{}'", queryId, error);
+                log.error("Free-form SQL post-run policy check could not run for query '{}', {}", queryId,
+                        errorCode(error), withoutMessages(error));
                 throw fail(Outcome.POLICY_CHECK_FAILED, call, Response.Status.SERVICE_UNAVAILABLE,
                         "Query result withheld: its scope could not be verified");
             }
@@ -644,7 +647,7 @@ public class FreeFormSqlQueryService {
 
         int code = serverException.getCode();
         if (CH_LIMIT_CODES.contains(code)) {
-            // Constant message: the raw ClickHouse text (which can carry schema/tenant details) stays in logs only.
+            // Constant message: the raw ClickHouse text can carry schema and tenant details.
             return error(Outcome.CH_LIMIT, call, Response.Status.BAD_REQUEST,
                     code == ClickHouseErrorCodes.TOO_MANY_BYTES ? BYTES_LIMIT_MESSAGE : LIMIT_MESSAGE, error);
         }
@@ -660,7 +663,7 @@ public class FreeFormSqlQueryService {
     }
 
     private WebApplicationException reject(Outcome outcome, Call call, String message, Throwable cause) {
-        log.info("Free-form SQL query rejected: {}", message, cause);
+        log.info("Free-form SQL query rejected: {}, {}", message, errorCode(cause), withoutMessages(cause));
         return fail(outcome, call, Response.Status.BAD_REQUEST, message);
     }
 
@@ -671,8 +674,19 @@ public class FreeFormSqlQueryService {
 
     private WebApplicationException error(Outcome outcome, Call call, Response.Status status, String message,
             Throwable cause) {
-        log.warn("Free-form SQL query failed: {}", message, cause);
+        log.warn("Free-form SQL query failed: {}, {}", message, errorCode(cause), withoutMessages(cause));
         return fail(outcome, call, status, message);
+    }
+
+    /** ClickHouse quotes the values a query read in its errors, so they are logged without their messages. */
+    private static Throwable withoutMessages(@Nullable Throwable error) {
+        return error == null ? null : ProviderFailures.redacted(error);
+    }
+
+    /** The ClickHouse code, which with the error's class is what a log without the message has left to go on. */
+    private static String errorCode(@Nullable Throwable error) {
+        ServerException serverException = findCause(error, ServerException.class);
+        return "ClickHouse error code '%s'".formatted(serverException == null ? "none" : serverException.getCode());
     }
 
     private WebApplicationException fail(Outcome outcome, Call call, Response.Status status, String message) {
@@ -690,11 +704,13 @@ public class FreeFormSqlQueryService {
     }
 
     private static <T extends Throwable> T findCause(Throwable throwable, Class<T> type) {
-        return Throwables.getCausalChain(throwable).stream()
-                .filter(type::isInstance)
-                .map(type::cast)
-                .findFirst()
-                .orElse(null);
+        return throwable == null
+                ? null
+                : Throwables.getCausalChain(throwable).stream()
+                        .filter(type::isInstance)
+                        .map(type::cast)
+                        .findFirst()
+                        .orElse(null);
     }
 
     private static boolean isSyntaxError(Throwable error) {

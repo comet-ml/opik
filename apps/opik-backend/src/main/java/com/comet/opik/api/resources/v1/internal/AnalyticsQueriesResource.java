@@ -53,7 +53,7 @@ import java.util.concurrent.CompletionException;
  * restricted to {@code project_id} when supplied and cover the workspace when it is not, while {@code experiments},
  * {@code experiment_items} and {@code dataset_items} always cover the workspace. Gated on {@code ollieEnabled} and
  * {@code customCharts.enabled}.</li>
- * <li>{@code POST /projects/{projectId}} — scope in the path, and the older of the two. Three tables, every one
+ * <li>{@code POST /projects/{projectId}} — scope in the path, and the oldest. Three tables, every one
  * bound to workspace <em>and</em> project; its request body has no project field at all. Gated on
  * {@code ollieEnabled}. It is expected to be removed once its callers move to the endpoint above, which is why
  * that one carries no qualifier in its path.</li>
@@ -106,15 +106,7 @@ public class AnalyticsQueriesResource {
             return Response.status(Response.Status.NOT_IMPLEMENTED).build();
         }
 
-        // The caller chooses the projection, so rewriting the result is not enforceable: a value returned
-        // through base64() or substring() matches no rule written against the plain text.
-        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(), "Agent Insights free-form SQL");
-
-        String workspaceId = requestContext.get().getWorkspaceId();
-
-        log.info("Executing Agent Insights free-form SQL for workspace '{}', project '{}'", workspaceId, projectId);
-
-        return execute(FreeFormSqlAccount.STANDARD, workspaceId, projectId, request.query());
+        return execute(FreeFormSqlAccount.STANDARD, "Agent Insights", projectId, request.query());
     }
 
     @POST
@@ -131,14 +123,7 @@ public class AnalyticsQueriesResource {
             return Response.status(Response.Status.NOT_IMPLEMENTED).build();
         }
 
-        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(), "Custom Charts free-form SQL");
-
-        String workspaceId = requestContext.get().getWorkspaceId();
-
-        log.info("Executing Custom Charts SQL for workspace '{}', project '{}'", workspaceId,
-                request.projectId() == null ? "all" : request.projectId());
-
-        return execute(FreeFormSqlAccount.EXTENDED, workspaceId, request.projectId(), request.query());
+        return execute(FreeFormSqlAccount.EXTENDED, "Custom Charts", request.projectId(), request.query());
     }
 
     @POST
@@ -148,7 +133,9 @@ public class AnalyticsQueriesResource {
             @ApiResponse(responseCode = "400", description = "Bad Request", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "403", description = "Not a Cost Intelligence workspace", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
             @ApiResponse(responseCode = "422", description = "Unprocessable Content", content = @Content(schema = @Schema(implementation = ErrorMessage.class))),
-            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled")})
+            @ApiResponse(responseCode = "429", description = "Too many requests, or queries running"),
+            @ApiResponse(responseCode = "501", description = "Skill reviews are not enabled"),
+            @ApiResponse(responseCode = "503", description = "ClickHouse can't be reached, or the result's scope can't be verified")})
     @RateLimited
     @RequiredPermissions(WorkspaceUserPermission.PROJECT_DATA_VIEW)
     public Response executeCostIntelligenceQuery(@PathParam("projectId") @NotNull UUID projectId,
@@ -156,24 +143,26 @@ public class AnalyticsQueriesResource {
 
         SkillReviewsGuard.check(serviceToggles, requestContext.get());
 
-        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(),
-                "Cost Intelligence free-form SQL");
-
-        String workspaceId = requestContext.get().getWorkspaceId();
-
-        log.info("Executing Cost Intelligence free-form SQL for workspace '{}', project '{}'", workspaceId,
-                projectId);
-
-        return execute(FreeFormSqlAccount.COST_INTELLIGENCE, workspaceId, projectId, request.query());
+        return execute(FreeFormSqlAccount.COST_INTELLIGENCE, "Cost Intelligence", projectId, request.query());
     }
 
     /**
-     * The service stays async (ClickHouse v2 client); terminate here, the last responsible moment, since Dropwizard
-     * is not reactive. join() wraps any failure in CompletionException — unwrap so the mapped WebApplicationException
-     * (and its HTTP status) reaches the JAX-RS exception handling unchanged.
+     * What every endpoint does once its own access checks pass: refuse a caller whose reads are redacted, then run the
+     * query as {@code account}, bound to the caller's workspace.
      */
-    private Response execute(FreeFormSqlAccount account, String workspaceId, @Nullable UUID projectId,
-            String query) {
+    private Response execute(FreeFormSqlAccount account, String feature, @Nullable UUID projectId, String query) {
+        // The caller chooses the projection, so rewriting the result is not enforceable: a value returned
+        // through base64() or substring() matches no rule written against the plain text.
+        RedactionGuard.rejectUnmaskable(requestContext.get().isRedactResponse(),
+                "%s free-form SQL".formatted(feature));
+
+        String workspaceId = requestContext.get().getWorkspaceId();
+
+        log.info("Executing free-form SQL, feature '{}', workspace '{}', project '{}'", feature, workspaceId,
+                projectId == null ? "all" : projectId);
+
+        // The service stays async, so it is joined here. join() wraps a failure in CompletionException: unwrap it, so
+        // the mapped WebApplicationException reaches the JAX-RS exception handling unchanged.
         try {
             AnalyticsQueryResponse response = freeFormSqlQueryService
                     .executeQuery(account, workspaceId, projectId, query)

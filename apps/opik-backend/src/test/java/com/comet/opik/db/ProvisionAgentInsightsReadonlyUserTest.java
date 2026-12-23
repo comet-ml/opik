@@ -23,6 +23,7 @@ import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -123,6 +124,35 @@ class ProvisionAgentInsightsReadonlyUserTest {
 
     @Test
     @Order(3)
+    @DisplayName("the Cost Intelligence account can't read who a person is, even after an earlier, wider grant")
+    void costIntelligenceReadsNoPersonalColumns() throws Exception {
+        for (var table : List.of("cipx_trace_identities", "traces")) {
+            admin.queryAll("GRANT SELECT ON %s.%s TO %s".formatted(DATABASE_NAME, table,
+                    COST_INTELLIGENCE.getUsername()));
+        }
+
+        assertThat(provision().exitCode()).isZero();
+
+        assertThat(readableColumns("cipx_trace_identities")).containsExactlyInAnyOrder("workspace_id", "project_id",
+                "trace_id", "session_id", "user_uuid", "harness", "start_time", "last_updated_at");
+        for (var table : List.of("traces", "traces_local")) {
+            assertThat(readableColumns(table)).as(table).containsExactlyInAnyOrder("workspace_id", "project_id", "id",
+                    "name", "start_time", "end_time", "thread_id", "input", "output", "input_slim", "output_slim",
+                    "error_info", "last_updated_at");
+        }
+    }
+
+    /** The columns granted to the Cost Intelligence account; a grant on the whole table reads as null. */
+    private List<String> readableColumns(String table) {
+        return admin.queryAll("""
+                SELECT column FROM system.grants
+                WHERE user_name = '%s' AND database = '%s' AND table = '%s' AND access_type = 'SELECT'
+                """.formatted(COST_INTELLIGENCE.getUsername(), DATABASE_NAME, table)).stream()
+                .map(row -> row.getString("column")).toList();
+    }
+
+    @Test
+    @Order(4)
     @DisplayName("a table the account can read without a row policy fails the provisioning")
     void grantWithoutPolicyFails() throws Exception {
         admin.queryAll("GRANT SELECT ON %s.projects TO %s".formatted(DATABASE_NAME, STANDARD.getUsername()));

@@ -258,9 +258,20 @@ databaseAnalyticsReadOnlyFreeFormExtendedSql:
 # Description: credentials for the Cost Intelligence read-only user (skill reviews). Required even when the feature is
 # off: an absent block fails config validation at boot.
 databaseAnalyticsReadOnlyCostIntelligenceSql:
+  #  Default: comet_readonly_cost_intelligence_sql_user
+  #  Description: The read-only username used to connect to the server
   username: comet_readonly_cost_intelligence_sql_user
   password: opik
   socketTimeout: 200s
+
+# Calls forwarded to cost-api for the skill library and skill reviews. The base URL is cipxTokenValidation.url.
+costIntelligenceSkills:
+  # Default: 5s
+  # Description: Maximum time to open a connection to cost-api. Between 100ms and 30s
+  connectTimeout: 5s
+  # Default: 30s
+  # Description: Maximum time between bytes of a cost-api response. Between 100ms and 2m
+  readTimeout: 30s
 
 # Description: the free-form SQL post-run check, defense in depth on top of the row policies. It verifies from each
 #   query's system.query_log entries and plan that every table it read was read under a row policy.
@@ -1464,6 +1475,10 @@ serviceToggles:
   # Default: false
   # Description: Whether Agent Insights project guidance is enabled, effective only while Agent Insights is active.
   agentInsightsGuidanceEnabled: "false"
+  # Default: false
+  # Description: Whether skill reviews are enabled, effective only while ollieEnabled is on. Gates the nightly skill
+  #   reviews sweep, the Cost Intelligence query route and the skill library forwarding routes (501 when off).
+  skillReviewsEnabled: "false"
   # Default: false
   # Description: Whether evaluation starters are enabled. Tests flip this on, and ollieEnabled for builds.
   evaluationStartersEnabled: "false"

@@ -7,6 +7,7 @@ import com.comet.opik.domain.CipxSkillFlagsDAO;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.infrastructure.redis.RedisErrors;
 import com.google.common.annotations.VisibleForTesting;
 import io.dropwizard.jobs.Job;
 import io.opentelemetry.api.metrics.LongHistogram;
@@ -36,8 +37,8 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
  * single replica runs the sweep per day, so no extra once-per-day guard is needed. Mirrors
  * {@code OllieDailyReportJob} (distributed lock + per-item failure isolation).
  * <p>
- * When skill reviews are on, the same run also enqueues one skill reviews run per (workspace, project) with skill flags
- * analyzed in that day; Diagnostics and skill reviews are independent of each other.
+ * When skill reviews are on, the same run also enqueues one skill reviews run per project with skill flags analyzed in
+ * that day, up to {@code skillReviewsMaxProjectsPerWorkspace} a workspace. The two sweeps are independent.
  * <p>
  * Projects enrolled in the auto-first-run rollout get their free first diagnostic from
  * {@link AgentInsightsAutoFirstRunJob} instead; this sweep only runs projects whose daily schedule is enabled.
@@ -108,24 +109,22 @@ public class AgentInsightsReportJob extends Job {
         });
     }
 
-    // Visible for testing: ONE ClickHouse query for the (workspace, project) pairs with skill flags analyzed in the
-    // window; each is enqueued with per-item failure isolation. A missing flags table (migration not deployed) or
-    // any failed read is logged and enqueues nothing.
+    /** Fails if the flags can't be read, so that isn't mistaken for a day without flags. */
     @VisibleForTesting
     public Mono<Void> runSkillReviewsSweep(Instant periodStart, Instant periodEnd) {
-        return skillFlagsDAO.findFlaggedWorkspaceProjects(periodStart, periodEnd)
-                .onErrorResume(e -> {
-                    // Debug: until the flags table's migration ships this repeats every night.
-                    log.debug("Could not read cipx_session_skill_flags, enqueuing no skill reviews runs", e);
-                    return Mono.empty();
-                })
-                .flatMapMany(Flux::fromIterable)
-                .concatMap(pair -> reportPublisher
-                        .enqueueSkillReviews(pair.projectId(), pair.workspaceId(), periodStart, periodEnd,
-                                AgentInsightsMetrics.SCHEDULED)
+        return skillFlagsDAO
+                .findFlaggedWorkspaceProjects(periodStart, periodEnd,
+                        config.getAgentInsightsReport().getSkillReviewsMaxProjectsPerWorkspace())
+                .concatMap(project -> reportPublisher
+                        .enqueueSkillReviews(project.projectId(), project.workspaceId(), periodStart, periodEnd)
+                        .doOnNext(__ -> AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
+                                AgentInsightsMetrics.ENQUEUE_SKILL_REVIEWS_SUCCESS))
                         .then()
                         .onErrorResume(e -> {
-                            log.error("Failed to enqueue skill reviews run for project '{}'", pair.projectId(), e);
+                            AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
+                                    AgentInsightsMetrics.ENQUEUE_SKILL_REVIEWS_FAILURE);
+                            log.error("Failed to enqueue skill reviews run for project '{}'", project.projectId(),
+                                    RedisErrors.sanitized(e));
                             return Mono.empty();
                         }))
                 .then();
@@ -158,7 +157,7 @@ public class AgentInsightsReportJob extends Job {
                                         AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
                                                 AgentInsightsMetrics.ENQUEUE_SCHEDULED_FAILURE);
                                         log.error("Failed to enqueue Agent Insights run for project '{}'",
-                                                job.projectId(), e);
+                                                job.projectId(), RedisErrors.sanitized(e));
                                         return Mono.empty();
                                     }))
                             .then();

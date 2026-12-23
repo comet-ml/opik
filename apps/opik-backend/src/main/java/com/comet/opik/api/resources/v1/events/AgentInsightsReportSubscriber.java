@@ -5,18 +5,21 @@ import com.comet.opik.domain.AgentInsightsJobService;
 import com.comet.opik.domain.AgentInsightsMetrics;
 import com.comet.opik.domain.AgentInsightsReportClient;
 import com.comet.opik.domain.AgentInsightsReportMessage;
+import com.comet.opik.domain.AgentInsightsReportType;
 import com.comet.opik.domain.AgentInsightsRunGuidanceService;
 import com.comet.opik.domain.AgentInsightsTriggerException;
 import com.comet.opik.infrastructure.AgentInsightsReportConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.utils.Offload;
 import jakarta.inject.Inject;
 import lombok.NonNull;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonReactiveClient;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 import ru.vyarus.dropwizard.guice.module.installer.feature.eager.EagerSingleton;
 import ru.vyarus.dropwizard.guice.module.yaml.bind.Config;
+
+import java.util.function.Consumer;
 
 /**
  * Consumes queued Agent Insights report triggers (published by {@code AgentInsightsReportPublisher}) and
@@ -83,7 +86,7 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                 ? message.triggerSource()
                 : AgentInsightsMetrics.SCHEDULED;
 
-        if (message.isSkillReviews()) {
+        if (message.reportType() == AgentInsightsReportType.SKILL_REVIEWS) {
             return processSkillReviews(message, triggerSource);
         }
         // Skill reviews alone keep the subscriber running; stale Diagnostics messages are dropped, not consumed.
@@ -103,44 +106,14 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
             stamped = AgentInsightsRunGuidanceService.NO_GUIDANCE;
         }
         int stampedForRun = stamped;
-        var trigger = AgentInsightsReportClient.Trigger.builder()
-                .reportId(message.reportId())
-                .projectId(message.projectId())
-                .workspaceId(message.workspaceId())
-                .periodStart(message.periodStart())
-                .periodEnd(message.periodEnd())
-                .triggerSource(triggerSource)
-                .guidance(guidance)
-                .build();
-
-        return Mono.fromRunnable(() -> reportClient.triggerAgentInsights(trigger))
-                .subscribeOn(Schedulers.boundedElastic())
-                .then()
-                .doOnSuccess(unused -> {
-                    // The base class records every message as success because processEvent swallows failures
-                    // (at-most-once drop), so its processing-errors metric never fires for a failed trigger.
-                    // This counter restores the success/failure outcome signal for the platform trigger call.
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1,
-                            AgentInsightsMetrics.TRIGGERED_AGENT_INSIGHTS_SUCCESS);
-                    log.info("Triggered Agent Insights report: reportId='{}', project='{}'",
-                            message.reportId(), message.projectId());
-                })
-                .onErrorResume(throwable -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1,
-                            AgentInsightsMetrics.TRIGGERED_AGENT_INSIGHTS_FAILURE);
-                    // At-most-once on purpose: report generation is a non-idempotent side effect (Ollie
-                    // compute + a user-facing report), and the trigger isn't deduplicated downstream, so a
-                    // redelivery would run the same report twice. We ack on failure (log + complete) rather
-                    // than rethrow; the run is dropped (best-effort daily briefing) instead of duplicated.
-                    // reportId is carried on the message as the idempotency key if downstream dedup is added.
-                    log.error("Failed to trigger Agent Insights report, dropping reportId='{}', project='{}'",
-                            message.reportId(), message.projectId(), throwable);
-                    // Ollie never ran, so it can't report this itself: record the reason so the UI stops.
-                    markRunFailed(message, throwable);
-                    // Nor did it get the guidance, so a later report must not be recorded under this stamp.
-                    replaceRunGuidanceStamp(message, stampedForRun, null);
-                    return Mono.empty();
-                });
+        return trigger(message, triggerSource, guidance, throwable -> {
+            log.error("Failed to trigger Agent Insights report, dropping reportId='{}', project='{}'",
+                    message.reportId(), message.projectId(), throwable);
+            // Ollie never ran, so it can't report this itself: record the reason so the UI stops.
+            markRunFailed(message, throwable);
+            // Nor did it get the guidance, so a later report must not be recorded under this stamp.
+            replaceRunGuidanceStamp(message, stampedForRun, null);
+        });
     }
 
     /**
@@ -153,6 +126,25 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                     message.reportId(), message.projectId());
             return Mono.empty();
         }
+        return trigger(message, triggerSource, null, throwable -> {
+            String reason = failureReason(throwable);
+            // Comet's budget running out is expected, and says nothing about this run.
+            if (AgentInsightsJob.FailureReason.SKILL_REVIEWS_BUDGET_EXHAUSTED.equals(reason)) {
+                log.warn("Skill reviews budget exhausted, dropping reportId='{}', project='{}'", message.reportId(),
+                        message.projectId());
+                return;
+            }
+            log.error("Failed to trigger skill reviews run, dropping reportId='{}', project='{}', reason='{}'",
+                    message.reportId(), message.projectId(), reason, throwable);
+        });
+    }
+
+    /**
+     * At-most-once on purpose: the platform doesn't deduplicate triggers, so a redelivery would run it twice. A failure
+     * goes to {@code onFailure} and is acked, so the base class counts it as a success and the outcome is counted here.
+     */
+    private Mono<Void> trigger(AgentInsightsReportMessage message, String triggerSource, String guidance,
+            Consumer<Throwable> onFailure) {
         var trigger = AgentInsightsReportClient.Trigger.builder()
                 .reportId(message.reportId())
                 .projectId(message.projectId())
@@ -160,24 +152,19 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
                 .periodStart(message.periodStart())
                 .periodEnd(message.periodEnd())
                 .triggerSource(triggerSource)
-                .reportType(AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS)
+                .guidance(guidance)
+                .reportType(message.reportType())
                 .build();
 
-        return Mono.fromRunnable(() -> reportClient.triggerAgentInsights(trigger))
-                .subscribeOn(Schedulers.boundedElastic())
-                .then()
+        return Offload.blocking(() -> reportClient.triggerAgentInsights(trigger))
                 .doOnSuccess(unused -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.TRIGGERED_SKILL_REVIEWS_SUCCESS);
-                    log.info("Triggered skill reviews run: reportId='{}', project='{}'", message.reportId(),
-                            message.projectId());
+                    AgentInsightsMetrics.recordTriggered(message.reportType(), AgentInsightsMetrics.SUCCESS);
+                    log.info("Triggered run: reportType='{}', reportId='{}', project='{}'",
+                            message.reportType().getValue(), message.reportId(), message.projectId());
                 })
                 .onErrorResume(throwable -> {
-                    AgentInsightsMetrics.REPORTS_TRIGGERED.add(1, AgentInsightsMetrics.TRIGGERED_SKILL_REVIEWS_FAILURE);
-                    String reason = throwable instanceof AgentInsightsTriggerException triggerFailure
-                            ? triggerFailure.getReason()
-                            : AgentInsightsJob.FailureReason.DID_NOT_START;
-                    log.error("Failed to trigger skill reviews run, dropping reportId='{}', project='{}', reason='{}'",
-                            message.reportId(), message.projectId(), reason, throwable);
+                    AgentInsightsMetrics.recordTriggered(message.reportType(), AgentInsightsMetrics.FAILURE);
+                    onFailure.accept(throwable);
                     return Mono.empty();
                 });
     }
@@ -197,10 +184,14 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
         }
     }
 
-    private void markRunFailed(AgentInsightsReportMessage message, Throwable throwable) {
-        String reason = throwable instanceof AgentInsightsTriggerException triggerFailure
+    private static String failureReason(Throwable throwable) {
+        return throwable instanceof AgentInsightsTriggerException triggerFailure
                 ? triggerFailure.getReason()
                 : AgentInsightsJob.FailureReason.DID_NOT_START;
+    }
+
+    private void markRunFailed(AgentInsightsReportMessage message, Throwable throwable) {
+        String reason = failureReason(throwable);
         if (AgentInsightsJob.FailureReason.FREE_POOL_EXHAUSTED.equals(reason)) {
             if (AgentInsightsMetrics.AUTO_FIRST_RUN.equals(message.triggerSource())) {
                 cancelAutoFirstRunRollout(message);
@@ -230,7 +221,7 @@ public class AgentInsightsReportSubscriber extends BaseRedisSubscriber<AgentInsi
         }
     }
 
-    // The same stream carries skill reviews runs, so either feature keeps the subscriber running.
+    /** The same stream carries skill reviews runs, so either feature keeps the subscriber running. */
     private boolean isDisabled() {
         if (!serviceToggles.isAgentInsightsActive() && !serviceToggles.isSkillReviewsActive()) {
             log.info("Agent Insights and skill reviews are disabled, skipping report subscriber lifecycle operation");

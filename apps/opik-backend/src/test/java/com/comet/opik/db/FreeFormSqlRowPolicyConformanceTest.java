@@ -26,6 +26,7 @@ import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -279,16 +280,6 @@ class FreeFormSqlRowPolicyConformanceTest {
     @MethodSource("costIntelligenceTables")
     @DisplayName("the Cost Intelligence account reads only its workspace and project, never '*' or another workspace")
     void costIntelligenceTablesAreScoped(String table) {
-        // Not on main until the skill flags migration ships, so created here when absent.
-        admin.queryAll("""
-                CREATE TABLE IF NOT EXISTS %s.cipx_session_skill_flags ON CLUSTER '{cluster}'
-                (workspace_id String, project_id FixedString(36), skill String, flag LowCardinality(String),
-                 session_id String, turn UInt32, trace_id FixedString(36), pass_version UInt16,
-                 analyzed_at DateTime64(6, 'UTC') DEFAULT now64(6), is_deleted UInt8 DEFAULT 0)
-                ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/%s/cipx_session_skill_flags',
-                    '{replica}', analyzed_at, is_deleted)
-                ORDER BY (workspace_id, project_id, skill, flag, session_id, turn)
-                """.formatted(DATABASE_NAME, DATABASE_NAME));
         String workspace = UUID.randomUUID().toString();
         String otherWorkspace = UUID.randomUUID().toString();
         String project = UUID.randomUUID().toString();
@@ -306,6 +297,19 @@ class FreeFormSqlRowPolicyConformanceTest {
                     project)).as("another workspace").isEqualTo("0");
             assertThat(single(account, "SELECT (%s)".formatted(count), workspace, project)).as("scalar subquery")
                     .isEqualTo("1");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}.{1}")
+    @CsvSource({"cipx_trace_identities, user_email", "cipx_trace_identities, user_display_name",
+            "cipx_trace_identities, device_id", "traces, metadata"})
+    @DisplayName("the Cost Intelligence account can't read the columns that say who a person is")
+    void costIntelligencePersonalColumnsAreDenied(String table, String column) {
+        var project = data.a1();
+        try (var account = client(COST_INTELLIGENCE)) {
+            assertThatThrownBy(() -> single(account, "SELECT count(%s) FROM %s.%s".formatted(column, DATABASE_NAME,
+                    table), project.workspace().id(), project.id().toString()))
+                    .hasStackTraceContaining("ACCESS_DENIED");
         }
     }
 

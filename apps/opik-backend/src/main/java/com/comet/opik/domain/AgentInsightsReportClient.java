@@ -16,19 +16,15 @@ import java.util.UUID;
 @ImplementedBy(PlatformAgentInsightsReportClient.class)
 public interface AgentInsightsReportClient {
 
-    String REPORT_TYPE_AGENT_INSIGHTS = "agent_insights";
-    String REPORT_TYPE_SKILL_REVIEWS = "skill_reviews";
-
     void triggerAgentInsights(Trigger trigger);
 
     /**
      * @param triggerSource "manual", "scheduled" or "auto_first_run", forwarded so Ollie can tag its BI events.
      * @param guidance      the project guidance, or null when there is none or guidance is not active.
-     * @param reportType    "agent_insights" or "skill_reviews"; null means "agent_insights".
      */
     @Builder(toBuilder = true)
     record Trigger(@NonNull String reportId, @NonNull UUID projectId, @NonNull String workspaceId,
             @NonNull Instant periodStart, @NonNull Instant periodEnd, @NonNull String triggerSource,
-            String guidance, String reportType) {
+            String guidance, @NonNull AgentInsightsReportType reportType) {
     }
 }

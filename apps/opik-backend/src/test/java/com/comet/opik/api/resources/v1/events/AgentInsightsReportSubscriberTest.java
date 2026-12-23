@@ -5,10 +5,13 @@ import com.comet.opik.domain.AgentInsightsJobService;
 import com.comet.opik.domain.AgentInsightsMetrics;
 import com.comet.opik.domain.AgentInsightsReportClient;
 import com.comet.opik.domain.AgentInsightsReportMessage;
+import com.comet.opik.domain.AgentInsightsReportType;
 import com.comet.opik.domain.AgentInsightsRunGuidanceService;
 import com.comet.opik.domain.AgentInsightsTriggerException;
 import com.comet.opik.infrastructure.AgentInsightsReportConfig;
 import com.comet.opik.infrastructure.ServiceTogglesConfig;
+import com.comet.opik.utils.JsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -209,7 +212,7 @@ class AgentInsightsReportSubscriberTest {
 
     private static AgentInsightsReportMessage skillMessage() {
         return message(AgentInsightsMetrics.SCHEDULED).toBuilder()
-                .reportType(AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS)
+                .reportType(AgentInsightsReportType.SKILL_REVIEWS)
                 .build();
     }
 
@@ -228,7 +231,7 @@ class AgentInsightsReportSubscriberTest {
                 .periodStart(message.periodStart())
                 .periodEnd(message.periodEnd())
                 .triggerSource(AgentInsightsMetrics.SCHEDULED)
-                .reportType(AgentInsightsReportClient.REPORT_TYPE_SKILL_REVIEWS)
+                .reportType(AgentInsightsReportType.SKILL_REVIEWS)
                 .build());
         verifyNoInteractions(jobService, runGuidanceService);
     }
@@ -268,7 +271,9 @@ class AgentInsightsReportSubscriberTest {
     @Test
     @DisplayName("A message queued before reportType existed is a Diagnostics run")
     void processEvent__nullReportType__isDiagnosticsRun() {
-        var message = message();
+        var json = (ObjectNode) JsonUtils.getJsonNodeFromString(JsonUtils.writeValueAsString(message()));
+        json.remove("reportType");
+        var message = JsonUtils.readValue(json.toString(), AgentInsightsReportMessage.class);
 
         StepVerifier.create(subscriber.processEvent(message)).verifyComplete();
 
@@ -285,6 +290,7 @@ class AgentInsightsReportSubscriberTest {
                 .periodEnd(message.periodEnd())
                 .triggerSource(AgentInsightsMetrics.MANUAL)
                 .guidance(guidance)
+                .reportType(AgentInsightsReportType.AGENT_INSIGHTS)
                 .build();
     }
 }
