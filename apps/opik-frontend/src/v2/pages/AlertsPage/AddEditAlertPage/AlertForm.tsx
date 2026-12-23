@@ -80,6 +80,8 @@ const AlertForm: React.FunctionComponent<AlertFormProps> = ({ alert }) => {
     const formData = form.watch();
 
     return {
+      // lets a webhook test resolve the masked header values of the saved alert
+      id: alert?.id,
       name: formData.name.trim(),
       enabled: formData.enabled,
       alert_type: formData.alertType,
@@ -115,7 +117,7 @@ const AlertForm: React.FunctionComponent<AlertFormProps> = ({ alert }) => {
       },
       triggers: formTriggersToAlertTriggers(formData.triggers),
     };
-  }, [form, activeProjectId, alert?.metadata]);
+  }, [form, activeProjectId, alert?.id, alert?.metadata]);
 
   const { testConnection, testTrigger, isTestPending } = useWebhookTest({
     getAlert,
