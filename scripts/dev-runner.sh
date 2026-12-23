@@ -17,6 +17,8 @@ ORIGINAL_COMMAND="$0 $*"
 # Exported here so this single variable controls both the provisioning gate and the JAR-mode backend (config.yml).
 export TOGGLE_OLLIE_ENABLED="${TOGGLE_OLLIE_ENABLED:-false}"
 export ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED:-false}"
+export ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED:-false}"
+export TOGGLE_SKILL_REVIEWS_ENABLED="${TOGGLE_SKILL_REVIEWS_ENABLED:-false}"
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
@@ -959,6 +961,8 @@ start_backend() {
         # Exported even when the extended account is off, so the script and the backend always agree on its name.
         export ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER:-comet_readonly_freeform_extended_sql_user}"
         export ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_PASS="${ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_PASS:-opik}"
+        export ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER:-comet_readonly_cost_intelligence_sql_user}"
+        export ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS="${ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS:-opik}"
         bash "$BACKEND_DIR/provision_agent_insights_readonly_user.sh"
         log_debug "  TOGGLE_OLLIE_ENABLED=true (read-only CH user: ${ANALYTICS_DB_READ_ONLY_FREEFORM_SQL_USER})"
     fi

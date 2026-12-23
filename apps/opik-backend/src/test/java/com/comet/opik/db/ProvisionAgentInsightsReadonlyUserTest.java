@@ -23,6 +23,7 @@ import org.testcontainers.lifecycle.Startables;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +47,8 @@ class ProvisionAgentInsightsReadonlyUserTest {
             .getDatabaseAnalyticsReadOnlyFreeFormSql();
     private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig EXTENDED = TestConfigUtils.loadConfigTest()
             .getDatabaseAnalyticsReadOnlyFreeFormExtendedSql();
+    private static final DatabaseAnalyticsReadOnlyFreeFormSqlConfig COST_INTELLIGENCE = TestConfigUtils
+            .loadConfigTest().getDatabaseAnalyticsReadOnlyCostIntelligenceSql();
     private static final IdGenerator ID_GENERATOR = TestIdGeneratorFactory.create();
     /** The script's own admin account; the script defaults an empty password, so it needs one. */
     private static final String ADMIN = "provisioning_admin";
@@ -88,7 +91,7 @@ class ProvisionAgentInsightsReadonlyUserTest {
 
     @Test
     @Order(1)
-    @DisplayName("provisions both accounts, each scoped by its row policies, with the local tables covered")
+    @DisplayName("provisions all three accounts, each scoped by its row policies, with the local tables covered")
     void provisionsScopedAccounts() throws Exception {
         assertThat(provision().exitCode()).isZero();
 
@@ -96,9 +99,12 @@ class ProvisionAgentInsightsReadonlyUserTest {
         assertThat(count(EXTENDED, WORKSPACE_A, "*")).as("optional project: the whole workspace")
                 .isEqualTo(2 * ROWS);
         assertThat(count(STANDARD, WORKSPACE_A, "*")).as("the standard account stays project-bound").isZero();
+        assertThat(count(COST_INTELLIGENCE, WORKSPACE_A, PROJECT_A1)).as("cost intelligence: workspace and project")
+                .isEqualTo(ROWS);
+        assertThat(count(COST_INTELLIGENCE, WORKSPACE_A, "*")).as("cost intelligence stays project-bound").isZero();
         for (var table : new String[]{"traces_local", "spans_local"}) {
             assertThat(single("SELECT count() FROM system.row_policies WHERE database = '%s' AND table = '%s'"
-                    .formatted(DATABASE_NAME, table))).as(table).isEqualTo("2");
+                    .formatted(DATABASE_NAME, table))).as(table).isEqualTo("3");
         }
         assertThat(single("""
                 SELECT count() FROM system.settings_profile_elements
@@ -118,6 +124,40 @@ class ProvisionAgentInsightsReadonlyUserTest {
 
     @Test
     @Order(3)
+    @DisplayName("the Cost Intelligence account can't read who a person is, even after an earlier, wider grant")
+    void costIntelligenceReadsNoPersonalColumns() throws Exception {
+        for (var table : List.of("cipx_trace_identities", "traces", "spans")) {
+            admin.queryAll("GRANT SELECT ON %s.%s TO %s".formatted(DATABASE_NAME, table,
+                    COST_INTELLIGENCE.getUsername()));
+        }
+
+        assertThat(provision().exitCode()).isZero();
+
+        assertThat(readableColumns("cipx_trace_identities")).containsExactlyInAnyOrder("workspace_id", "project_id",
+                "trace_id", "session_id", "user_uuid", "harness", "start_time", "last_updated_at");
+        for (var table : List.of("traces", "traces_local")) {
+            assertThat(readableColumns(table)).as(table).containsExactlyInAnyOrder("workspace_id", "project_id", "id",
+                    "name", "start_time", "end_time", "thread_id", "input", "output", "input_slim", "output_slim",
+                    "error_info", "last_updated_at");
+        }
+        for (var table : List.of("spans", "spans_local")) {
+            assertThat(readableColumns(table)).as(table).containsExactlyInAnyOrder("workspace_id", "project_id", "id",
+                    "trace_id", "parent_span_id", "name", "type", "start_time", "end_time", "input", "output",
+                    "input_slim", "output_slim", "metadata", "error_info", "last_updated_at");
+        }
+    }
+
+    /** The columns granted to the Cost Intelligence account; a grant on the whole table reads as null. */
+    private List<String> readableColumns(String table) {
+        return admin.queryAll("""
+                SELECT column FROM system.grants
+                WHERE user_name = '%s' AND database = '%s' AND table = '%s' AND access_type = 'SELECT'
+                """.formatted(COST_INTELLIGENCE.getUsername(), DATABASE_NAME, table)).stream()
+                .map(row -> row.getString("column")).toList();
+    }
+
+    @Test
+    @Order(4)
     @DisplayName("a table the account can read without a row policy fails the provisioning")
     void grantWithoutPolicyFails() throws Exception {
         admin.queryAll("GRANT SELECT ON %s.projects TO %s".formatted(DATABASE_NAME, STANDARD.getUsername()));
@@ -140,6 +180,9 @@ class ProvisionAgentInsightsReadonlyUserTest {
         process.environment().putAll(Map.ofEntries(
                 Map.entry("TOGGLE_OLLIE_ENABLED", "true"),
                 Map.entry("ANALYTICS_DB_READ_ONLY_FREEFORM_EXTENDED_SQL_USER_ENABLED", "true"),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER_ENABLED", "true"),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_USER", COST_INTELLIGENCE.getUsername()),
+                Map.entry("ANALYTICS_DB_READ_ONLY_COST_INTELLIGENCE_SQL_PASS", COST_INTELLIGENCE.getPassword()),
                 Map.entry("ANALYTICS_DB_HOST", clickHouse.getHost()),
                 Map.entry("ANALYTICS_DB_PORT", String.valueOf(clickHouse.getMappedPort(8123))),
                 Map.entry("ANALYTICS_DB_USERNAME", ADMIN),
