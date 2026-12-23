@@ -116,6 +116,6 @@ def _stored_score_results(
             category_name=rest_operations.SUITE_ASSERTION_CATEGORY,
         )
         for assertion in item.assertion_results
-        if assertion.get("value") is not None and assertion.get("passed") is not None
+        if assertion.get("value") and assertion.get("passed") is not None
     ]
     return scores + assertions

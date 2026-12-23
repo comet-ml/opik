@@ -223,6 +223,7 @@ class TestReconstructPreviousTestResults:
             {"value": "is polite", "passed": None, "reason": None},
             {"value": "is polite"},
             {"value": None, "passed": True, "reason": None},
+            {"value": "", "passed": True, "reason": None},
         ],
     )
     def test_assertion_without_name_or_verdict__skipped_not_failed(
