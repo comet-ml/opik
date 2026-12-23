@@ -111,7 +111,7 @@ Short examples of this going wrong and what the better decision was. Add one eac
 - **What would have been right:** treat copying the closest screen as a default, not as proof. When it looks accidental, ask, and fix it once in the shared empty state.
 - **What we changed in the guides because of it:** `avoid.md` lists two create buttons in one empty state, and design took a follow-up to make the empty states consistent.
 
-### Case: "View in test suite" from an experiment (September 2026, OPIK-8595)
+### Case: "View in test suite" from an experiment (September 2026)
 
 - **The problem as it was described:** people reviewing an experiment item wanted to see its source item.
 - **What was built:** the button left the experiment, went to the test suite or dataset page, and opened an empty item panel there.

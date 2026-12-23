@@ -11,7 +11,7 @@ The best agent-ready design systems win on three things: agents work from real c
 | Agents' most common design failures: excess empty space (70% of runs), data and visual mismatch (68%), misalignment (65%), overflow or clipping (54%) | FigmaEval benchmark, Nov 2026 | 4, 5 |
 | Accessibility linters pass generic button labels and vague link text | [designsystems.one](http://designsystems.one) | 4 |
 | Text-only agent replies cap the experience; agents need components | Shopify Engineering | 1 |
-| Opik reviews, Dec 2025 to Dec 2026: design-system drift (8 reviews), unneeded text (8), missing states (7), prose where a pattern fits (6), inconsistent words (6), additions nobody asked for (5), wrong control (5) | Slack, Jira, Notion; details in the second tab of the source doc | 1, 2, 3, 4 |
+| Opik reviews, Dec 2025 to Dec 2026: design-system drift (8 reviews), unneeded text (8), missing states (7), prose where a pattern fits (6), inconsistent words (6), additions nobody asked for (5), wrong control (5) | Slack, Jira, Notion (Comet staff only) | 1, 2, 3, 4 |
 
 ## Experience principles
 
@@ -48,7 +48,7 @@ Drift was the most frequent review finding (wrong type tokens, 16 px gaps where 
 
 Reviewers removed buttons, links and controls that were never designed, and Ollie changed the time range when asked only to sort.
 
-- MUST build only the elements in the spec or Figma frame. List anything else under "Not in spec" in the PR.
+- MUST build only the elements in the spec, the issue or the Figma frame. List anything else under "Not in spec" in the PR.
 - MUST change only what a follow-up asks, and name any other setting that had to change.
 - MUST keep one primary action per view.
 - MUST state uncertain choices in the PR (which component or token, and why), so reviewers know where to look.
@@ -158,4 +158,4 @@ The system principles (7 to 9) do not compete with these; they decide how the ru
 - [Google Labs DESIGN.md spec](https://blog.google/innovation-and-ai/models-and-research/google-labs/stitch-design-md/)
 - [Shopify Engineering: MCP UI, breaking the text wall](https://shopify.engineering/mcp-ui-breaking-the-text-wall)
 - [Carbon for AI](https://carbondesignsystem.com/guidelines/carbon-for-ai/) and [Microsoft HAX guidelines](https://www.microsoft.com/en-us/haxtoolkit/ai-guidelines/)
-- Opik internal: design-review threads in Slack, Jira tickets and Notion reviews listed in the second tab of the source doc
+- Opik internal (Comet staff only): design-review threads in Slack, Jira tickets and Notion reviews

@@ -38,14 +38,14 @@ Specific mistakes and what to do instead. `principles.md` says why; this file li
 
 | Avoid | Instead |
 | --- | --- |
-| A message titled only "Error" | Name what failed and the next step. If no clear error use "Something went wrong. Try again." |
+| A message titled only "Error" | Name what failed and the next step. If the cause is unknown, still name the action that failed and offer a retry: "Couldn't load traces. Try again." |
 | Content that never finishes loading, with no message | After a set time, show the failed state with a retry |
 | A spinner while content loads | A `Skeleton`. Also for a whole page or panel. `Loader` is being removed |
 | An empty area with no message | `PageEmptyState`, `NoData` or `DataTableNoData` |
 | Helper text, subtitles or tooltips that explain the UI | A clearer label. If the design shows no hint, propose one in the PR instead of adding it |
 | The same message twice, such as a toast and an inline alert, or a toast and a link to the result | Say it once |
 | A question-mark or info icon next to a label, tab or column header | A clearer label, and no icon. If the label gets too long ask for info icon approval. |
-| An internal error shown to users, such as "project_id must be a UUID" | What failed in plain words and what to do next. Keep the details in the logs. If no clear error use "Something went wrong." |
+| An internal error shown to users, such as "project_id must be a UUID" | What failed in plain words and what to do next. Keep the details in the logs. If the cause is unknown, name the action that failed: "Couldn't save the rule. Try again." |
 | Two create primary buttons in one empty state | One create action, multiple suggested actions possible. |
 | A tab or section disabled because it has no content yet | Keep it enabled and show its empty state |
 

@@ -109,7 +109,7 @@ Opik is moving to DS 2.0: tokens named by meaning and one component per job. Unt
 
 ### Status badges
 
-One spec covers every badge type: `components/Badge.md`. Once built, each type is imported from `@/shared/Badge`. The components are in Figma (DS 2.0, Badge). They are not in the code yet. Until each ships, use the component in "Today" and do not add a new status style. When it ships, the "Today" component moves to "Don't use".
+One spec covers every badge type: `components/Badge.md`, a draft that is not in the repo yet. Once built, each type is imported from `@/shared/Badge`. The components are in Figma (DS 2.0, Badge; Comet staff only). They are not in the code yet. Until each ships, use the component in "Today" and do not add a new status style. When it ships, the "Today" component moves to "Don't use".
 
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ Map API values to a status through the mapping function next to the component. N
 
 ### Chips
 
-One component for an entity the screen points to and for short facts about it: `components/Chip.md`. Not in the code yet. Until it ships, use the component in "Today" and do not add a new pill.
+One component for an entity the screen points to and for short facts about it: `components/Chip.md`, a draft that is not in the repo yet. Not in the code yet. Until it ships, use the component in "Today" and do not add a new pill.
 
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |
@@ -135,7 +135,7 @@ One component for an entity the screen points to and for short facts about it: `
 
 ### Tags
 
-One Tag, neutral, with no color prop: `components/Tag.md`. Code in text is `CodeToken`: `components/CodeToken.md`. Not in the code yet. Until they ship, follow the rules below, and never give a tag a color to make it stand out or to mean something.
+One Tag, neutral, with no color prop: `components/Tag.md`. Code in text is `CodeToken`: `components/CodeToken.md`. Both specs are drafts and not in the repo yet. Not in the code yet. Until they ship, follow the rules below, and never give a tag a color to make it stand out or to mean something.
 
 | Use when | Today | Becomes | Don't use |
 | --- | --- | --- | --- |

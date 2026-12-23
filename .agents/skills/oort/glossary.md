@@ -80,13 +80,13 @@ Use the shared formatter, never format by hand. They live in `lib/date.ts`, `lib
 | Date and time | Day, short month, year, 12-hour time | 8 Dec 2026, 4:29 PM | `formatDate` |
 | Recent date | Today, Yesterday or N days ago, up to 7 days, then the full date | Yesterday, 4:29 PM | `formatRelativeDateTime` |
 | Duration | Seconds, up to 3 decimals for short spans | 1.2s, 0.008s | `formatDuration` |
-| Cost | Dollars, 2 decimals, rounded down. Under one cent shows as below a cent | $0.42, <$0.01 | `formatCost` |
+| Cost | Dollars, 2 decimals, rounded to the nearest cent. Under one cent shows as below a cent | $0.42, <$0.01 | `formatCost` |
 | Exact cost, in tooltips | Up to 6 significant digits | $0.004213 | `formatExactCost` |
-| Score | 2 decimals in tables, 4 in charts | 0.83 | `formatScoreDisplay`, `formatScoreChartValue` |
+| Score | Up to 2 decimals in tables, 4 in charts, no trailing zeros | 0.83, 0.5 | `formatScoreDisplay`, `formatScoreChartValue` |
 | Large number | K, M or B with 1 decimal | 12.3K | `formatNumberInK` |
 | Count with a noun | Number and singular or plural noun | 1 trace, 3 traces | `formatCount` |
 | Percentage | No space before %, up to 1 decimal, no trailing .0. Above zero but under 0.1% shows as <0.1%. Never rounds up to 100% | 50%, 12.5%, <0.1%, 99.9% | None yet |
-| Zero | 0, with the decimals the column uses | $0.00, 0.00, 0s | Cost formatter needs a change: it shows "-" today |
+| Zero | 0, with the decimals the column uses | $0.00, 0, 0s | Cost formatter needs a change: it shows "-" today |
 | Missing value | N/A, for a value that does not exist or was not computed | N/A | Cost and duration need a change: they show "-" and "NA" today |
 
 ## Statuses from the API
