@@ -78,6 +78,8 @@ export const OpikEvent = {
     "opik_annotation_queue_view_ollie_clicked",
   ANNOTATION_QUEUE_VIEW_FAILED: "opik_annotation_queue_view_failed",
   COST_CENTER_LINK_CLICKED: "opik_cost_center_link_clicked",
+  COST_BREAKDOWN_OPENED: "opik_cost_breakdown_opened",
+  COST_BREAKDOWN_DOCS_CLICKED: "opik_cost_breakdown_docs_clicked",
 } as const;
 
 type OpikEventValues = (typeof OpikEvent)[keyof typeof OpikEvent];
