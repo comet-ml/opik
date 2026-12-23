@@ -206,6 +206,31 @@ def send_prepared_json(
     return client.request("PUT", url, content=body, headers=request_headers)
 
 
+# Headers meant only for the Opik server: credentials, the client id, the debug
+# versions and the cookies the server set.
+_OPIK_ONLY_HEADERS = (
+    "Authorization",
+    "Comet-Workspace",
+    CLIENT_ID_HEADER,
+    "X-OPIK-DEBUG-SDK-VERSION",
+    "X-OPIK-DEBUG-PY-VERSION",
+    "Cookie",
+)
+
+
+def send_without_opik_credentials(
+    client: httpx.Client, request: httpx.Request, stream: bool = False
+) -> httpx.Response:
+    """Send `request` through `client` without the Opik-only headers or client auth.
+
+    Everything else the client is configured with -- TLS verification, proxy,
+    timeouts, redirects -- still applies, and redirects keep the headers removed.
+    """
+    for header in _OPIK_ONLY_HEADERS:
+        request.headers.pop(header, None)
+    return client.send(request, stream=stream, auth=None)
+
+
 class OpikHttpxClient(httpx.Client):
     def __init__(
         self,
