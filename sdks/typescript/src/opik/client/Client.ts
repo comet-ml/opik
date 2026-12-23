@@ -80,6 +80,7 @@ import {
   EnvironmentConfigurationError,
 } from "@/errors/environment/errors";
 import { DEFAULT_CONFIG } from "@/config/Config";
+import type { RequestOptions } from "@/types/request";
 
 interface TraceData extends Omit<ITrace, "startTime"> {
   startTime?: Date;
@@ -1575,6 +1576,9 @@ export class OpikClient {
 
     const resolvedProjectName = this.resolveProjectName(options.projectName);
 
+    // One snapshot for the cache key, the fetch and its later refreshes: api.setHeaders must not move them
+    // to another workspace.
+    const requestOptions = { ...this.api.requestOptions };
     const fetchFn = async (maskId?: string | null): Promise<T | null> => {
       try {
         let promptData: OpikApi.PromptPublic | undefined;
@@ -1584,7 +1588,7 @@ export class OpikClient {
           versionData = await this.api.prompts.getPromptVersionById(
             maskId,
             {},
-            this.api.requestOptions
+            requestOptions
           );
           if (!versionData.promptId) {
             return null;
@@ -1592,7 +1596,7 @@ export class OpikClient {
           promptData = await this.api.prompts.getPromptById(
             versionData.promptId,
             {},
-            this.api.requestOptions
+            requestOptions
           );
         } else {
           let projectId: string | undefined;
@@ -1610,7 +1614,7 @@ export class OpikClient {
               size: 1,
               ...(projectId && { projectId }),
             },
-            this.api.requestOptions
+            requestOptions
           );
 
           promptData = searchResponse.content?.[0];
@@ -1631,7 +1635,7 @@ export class OpikClient {
 
           versionData = await this.api.prompts.retrievePromptVersion(
             retrieveRequest,
-            this.api.requestOptions
+            requestOptions
           );
         }
 
@@ -1665,7 +1669,7 @@ export class OpikClient {
       }
     };
 
-    const cacheWorkspace = await this.workspaceForCaches();
+    const cacheWorkspace = await this.workspaceForCaches(requestOptions);
     const unmasked = await promptCacheGetOrFetch<T>(
       options.name,
       options.commit,
@@ -2483,8 +2487,8 @@ export class OpikClient {
     });
   }
 
-  private requestHeader(name: string): string | undefined {
-    const values = Object.entries(this.api.requestOptions.headers ?? {})
+  private requestHeader(requestOptions: RequestOptions, name: string): string | undefined {
+    const values = Object.entries(requestOptions.headers ?? {})
       .filter(([key, value]) => key.toLowerCase() === name && typeof value === "string")
       .map(([, value]) => value as string);
     return values.at(-1);
@@ -2497,16 +2501,16 @@ export class OpikClient {
    * If that fails, the client gets a name no other client or workspace can have (a header cannot carry
    * "\u0000"): it keeps its own entries and never reads another workspace's.
    */
-  private workspaceForCaches(): Promise<string> {
+  private workspaceForCaches(requestOptions: RequestOptions): Promise<string> {
     // Constructor headers win over the config in every request.
-    const workspaceName = this.requestHeader("comet-workspace") ?? this.config.workspaceName;
-    const apiKey = this.requestHeader("authorization") ?? this.config.apiKey;
+    const workspaceName = this.requestHeader(requestOptions, "comet-workspace") ?? this.config.workspaceName;
+    const apiKey = this.requestHeader(requestOptions, "authorization") ?? this.config.apiKey;
     if (workspaceName !== "default" || !apiKey) {
       return Promise.resolve(workspaceName);
     }
     if (this.cacheWorkspace?.apiKey !== apiKey) {
       const name = this.api.check
-        .getWorkspaceName({ ...this.api.requestOptions, timeoutInSeconds: WORKSPACE_LOOKUP_TIMEOUT_SECONDS, maxRetries: 0 })
+        .getWorkspaceName({ ...requestOptions, timeoutInSeconds: WORKSPACE_LOOKUP_TIMEOUT_SECONDS, maxRetries: 0 })
         .then((holder) => holder.workspaceName)
         .catch((error: unknown) => {
           logger.debug(`Workspace name lookup failed: ${error instanceof Error ? error.name : typeof error}`);
@@ -2541,7 +2545,7 @@ export class OpikClient {
       blueprintName, isLatest, hasNamedVersion, namedVersion,
       effectiveEnv, maskId, projectName, effectiveVersion, fallback,
     } = opts;
-    const cacheWorkspace = await this.workspaceForCaches();
+    const cacheWorkspace = await this.workspaceForCaches(manager.requestOptions);
 
     const cacheEntry = getCachedBlueprint(projectName, effectiveEnv, maskId ?? null, effectiveVersion, this.cacheServerUrl, cacheWorkspace);
 
@@ -2670,7 +2674,7 @@ export class OpikClient {
       }
     }
 
-    const cacheWorkspace = await this.workspaceForCaches();
+    const cacheWorkspace = await this.workspaceForCaches(manager.requestOptions);
     initBlueprintCacheEntry(projectName, effectiveEnv, maskId ?? null, blueprint, null, effectiveVersion, this.cacheServerUrl, cacheWorkspace);
     return blueprint;
   }

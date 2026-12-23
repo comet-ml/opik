@@ -1,5 +1,6 @@
 import type { OpikClient } from "@/client/Client";
 import type * as OpikApi from "@/rest_api/api";
+import type { RequestOptions } from "@/types/request";
 import { Prompt } from "@/prompt/Prompt";
 import { ChatPrompt } from "@/prompt/ChatPrompt";
 import { PromptVersion } from "@/prompt/PromptVersion";
@@ -51,7 +52,8 @@ export class Blueprint {
 
   static async fromApiResponse(
     response: OpikApi.AgentBlueprintPublic,
-    opik?: OpikClient
+    opik?: OpikClient,
+    requestOptions?: RequestOptions
   ): Promise<Blueprint> {
     if (!response.id) {
       throw new Error("Invalid API response: missing required field 'id'");
@@ -67,11 +69,11 @@ export class Blueprint {
       values: response.values,
       opik,
     });
-    await blueprint.resolvePrompts();
+    await blueprint.resolvePrompts(requestOptions);
     return blueprint;
   }
 
-  private async resolvePrompts(): Promise<void> {
+  private async resolvePrompts(requestOptions?: RequestOptions): Promise<void> {
     if (!this._opik) return;
 
     for (const v of this._rawValues) {
@@ -81,7 +83,7 @@ export class Blueprint {
       const promptDetail = await this._opik.api.prompts.getPromptByCommit(
         v.value,
         {},
-        this._opik.api.requestOptions
+        requestOptions ?? this._opik.api.requestOptions
       );
       const versionDetail = promptDetail.requestedVersion;
       if (!versionDetail) continue;

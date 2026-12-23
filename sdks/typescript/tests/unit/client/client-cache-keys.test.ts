@@ -254,4 +254,68 @@ describe("prompt and config caches across clients", () => {
       expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ timeoutInSeconds: 5, maxRetries: 0 }));
     });
   });
+
+  describe("headers changed with api.setHeaders while a read is in progress", () => {
+    type Options = { headers?: Record<string, unknown> } | undefined;
+    const sentWorkspace = (options: Options) => String(options?.headers?.["Comet-Workspace"] ?? "workspace-a");
+
+    function switchingClient() {
+      const { client, retrieve, getByEnv } = makeClient("unused", "unused", { workspaceName: "workspace-a" });
+      retrieve.mockImplementation((_request, options) =>
+        createMockHttpResponsePromise({
+          id: "version-id",
+          promptId: "prompt-id",
+          commit: "abc12345",
+          template: `template of ${sentWorkspace(options as Options)}`,
+          type: "mustache",
+          templateStructure: "text",
+        } as OpikApi.PromptVersionDetail)
+      );
+      getByEnv.mockImplementation((_env, _projectId, _request, options) =>
+        createMockHttpResponsePromise({
+          id: `bp-${sentWorkspace(options as Options)}`,
+          type: "blueprint",
+          values: [{ key: "model", value: `model of ${sentWorkspace(options as Options)}`, type: "string" }],
+        } as OpikApi.AgentBlueprintPublic)
+      );
+      const switchOnProjectLookup = () =>
+        vi.spyOn(client.api.projects, "retrieveProject").mockImplementationOnce(() => {
+          client.api.setHeaders({ "Comet-Workspace": "workspace-b" });
+          return createMockHttpResponsePromise({ id: "project-id", name: "agent" } as OpikApi.ProjectPublic);
+        });
+      return { client, retrieve, switchOnProjectLookup };
+    }
+
+    it("keeps a prompt in the workspace the read started in", async () => {
+      const a = switchingClient();
+      a.switchOnProjectLookup();
+      const other = makeClient("template of workspace-a", "model-a", { workspaceName: "workspace-a" });
+
+      expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of workspace-a");
+      expect((await other.client.getPrompt({ name: "system" }))?.prompt).toBe("template of workspace-a");
+    });
+
+    it("refreshes a prompt in the workspace it was read in", async () => {
+      const a = switchingClient();
+      await a.client.getPrompt({ name: "system" });
+      a.client.api.setHeaders({ "Comet-Workspace": "workspace-b" });
+
+      const entries = (getGlobalCache() as unknown as { entries: Map<string, { refreshCallback?: () => Promise<unknown> }> })
+        .entries;
+      for (const entry of entries.values()) await entry.refreshCallback?.();
+
+      expect(sentWorkspace(a.retrieve.mock.calls.at(-1)?.[1] as Options)).toBe("workspace-a");
+    });
+
+    it("keeps a config in the workspace the read started in", async () => {
+      const a = switchingClient();
+      a.switchOnProjectLookup();
+      const other = makeClient("template of workspace-a", "model of workspace-a", { workspaceName: "workspace-a" });
+      const fallback = { model: "fallback" };
+
+      expect((await insideTrack(() => a.client.getOrCreateConfig({ fallback }))).model).toBe("model of workspace-a");
+      expect((await insideTrack(() => other.client.getOrCreateConfig({ fallback }))).model).toBe("model of workspace-a");
+      expect(other.getByEnv).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -4,6 +4,7 @@ import * as OpikApi from "@/rest_api/api";
 import { generateId } from "@/utils/generateId";
 import { logger } from "@/utils/logger";
 import { Blueprint } from "./Blueprint";
+import type { RequestOptions } from "@/types/request";
 
 export interface CreateBlueprintOptions {
   values: OpikApi.AgentConfigValueWrite[];
@@ -20,16 +21,20 @@ export interface GetBlueprintOptions {
 export class ConfigManager {
   private readonly projectName: string;
   private readonly opik: OpikClient;
+  // Taken once, so a later api.setHeaders cannot move this manager's reads, or its cache refreshes, to
+  // another workspace.
+  readonly requestOptions: RequestOptions;
 
   constructor(projectName: string, opik: OpikClient) {
     this.projectName = projectName;
     this.opik = opik;
+    this.requestOptions = { ...opik.api.requestOptions };
   }
 
   private async getProjectId(): Promise<string> {
     const project = await this.opik.api.projects.retrieveProject(
       { name: this.projectName },
-      this.opik.api.requestOptions
+      this.requestOptions
     );
     if (!project?.id) {
       throw new Error(`Project "${this.projectName}" not found`);
@@ -57,10 +62,10 @@ export class ConfigManager {
         description: options.description,
         values: options.values,
       },
-    }, this.opik.api.requestOptions);
+    }, this.requestOptions);
 
-    const response = await this.opik.api.agentConfigs.getBlueprintById(id, {}, this.opik.api.requestOptions);
-    return await Blueprint.fromApiResponse(response, this.opik);
+    const response = await this.opik.api.agentConfigs.getBlueprintById(id, {}, this.requestOptions);
+    return await Blueprint.fromApiResponse(response, this.opik, this.requestOptions);
   }
 
   /**
@@ -81,10 +86,10 @@ export class ConfigManager {
         description: options.description,
         values: options.values,
       },
-    }, this.opik.api.requestOptions);
+    }, this.requestOptions);
 
-    const response = await this.opik.api.agentConfigs.getBlueprintById(id, {}, this.opik.api.requestOptions);
-    return await Blueprint.fromApiResponse(response, this.opik);
+    const response = await this.opik.api.agentConfigs.getBlueprintById(id, {}, this.requestOptions);
+    return await Blueprint.fromApiResponse(response, this.opik, this.requestOptions);
   }
 
   /**
@@ -108,7 +113,7 @@ export class ConfigManager {
         description: options.description,
         values: options.values,
       },
-    }, this.opik.api.requestOptions);
+    }, this.requestOptions);
 
     return id;
   }
@@ -138,7 +143,7 @@ export class ConfigManager {
         response = await this.opik.api.agentConfigs.getBlueprintById(
           id,
           { maskId },
-          this.opik.api.requestOptions
+          this.requestOptions
         );
       } else if (name) {
         const projectId = await this.getProjectId();
@@ -149,7 +154,7 @@ export class ConfigManager {
           projectId,
           name,
           { maskId },
-          this.opik.api.requestOptions
+          this.requestOptions
         );
       } else if (env) {
         const projectId = await this.getProjectId();
@@ -160,7 +165,7 @@ export class ConfigManager {
           env,
           projectId,
           { maskId },
-          this.opik.api.requestOptions
+          this.requestOptions
         );
       } else {
         const projectId = await this.getProjectId();
@@ -168,11 +173,11 @@ export class ConfigManager {
         response = await this.opik.api.agentConfigs.getLatestBlueprint(
           projectId,
           { maskId },
-          this.opik.api.requestOptions
+          this.requestOptions
         );
       }
 
-      return await Blueprint.fromApiResponse(response, this.opik);
+      return await Blueprint.fromApiResponse(response, this.opik, this.requestOptions);
     } catch (error) {
       if (error instanceof OpikApiError && error.statusCode === 404) {
         return null;
