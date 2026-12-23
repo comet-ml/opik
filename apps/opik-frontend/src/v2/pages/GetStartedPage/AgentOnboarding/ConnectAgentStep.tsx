@@ -7,7 +7,7 @@ import { FeatureToggleKeys } from "@/types/feature-toggles";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/ui/tabs";
 import Slack from "@/icons/slack.svg?react";
 import usePluginsStore from "@/store/PluginsStore";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import useSandboxConnectionStatus from "@/api/agent-sandbox/useSandboxConnectionStatus";
 import { RunnerConnectionStatus } from "@/types/agent-sandbox";
 import { OpikEvent } from "@/lib/analytics/tracking";

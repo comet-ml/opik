@@ -1,6 +1,7 @@
 import React from "react";
 import { useAgentOnboarding } from "./AgentOnboardingContext";
-import { useUserApiKey, useActiveWorkspaceName } from "@/store/AppStore";
+import { useActiveWorkspaceName } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { buildDocsUrl } from "@/v2/lib/utils";
 import { BASE_API_URL } from "@/api/api";
 import TimelineStep from "@/shared/TimelineStep/TimelineStep";

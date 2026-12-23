@@ -3,7 +3,7 @@ import copy from "clipboard-copy";
 import { Check, Key } from "lucide-react";
 import { Button } from "@/ui/button";
 import TooltipWrapper from "@/shared/TooltipWrapper/TooltipWrapper";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import { maskAPIKey } from "@/lib/utils";
 import { OpikEvent } from "@/lib/analytics/tracking";
 import { useTrackOnboardingEvent } from "@/v2/pages-shared/onboarding/useOnboardingFlow";

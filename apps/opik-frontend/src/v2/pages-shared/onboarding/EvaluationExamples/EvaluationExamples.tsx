@@ -7,7 +7,7 @@ import IntegrationListLayout from "../IntegrationListLayout/IntegrationListLayou
 import IntegrationTabs from "../IntegrationTabs/IntegrationTabs";
 import IntegrationTemplate from "../FrameworkIntegrations/IntegrationTemplate";
 import UsingPlaygroundTab from "./UsingPlaygroundTab";
-import { useUserApiKey } from "@/store/AppStore";
+import useUserApiKey from "@/api/auth/useUserApiKey";
 import useActiveProjectName from "@/hooks/useActiveProjectName";
 import { PIP_INSTALL_OPIK_EVALUATION_COMMAND } from "@/constants/shared";
 
