@@ -204,7 +204,7 @@ class RqWorkerManager:
 
             # Create queues with JSONSerializer (default RQ contract)
             queues = [
-                Queue(name, connection=redis_client, serializer=JSONSerializer())
+                Queue(name, connection=redis_client, serializer=JSONSerializer)
                 for name in self.queue_names
             ]
 
@@ -214,7 +214,7 @@ class RqWorkerManager:
             worker = MetricsWorker(
                 queues,
                 connection=redis_client,
-                serializer=JSONSerializer(),
+                serializer=JSONSerializer,
                 name=f"{socket.gethostname()}-{os.getpid()}-{worker_thread.index}",
             )
 
