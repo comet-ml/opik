@@ -26,12 +26,17 @@ public class MaskedSecretTokenSerializer extends JsonSerializer<String> {
     }
 
     /** The masked token that a read returns for the stored, encrypted one. */
-    public static String mask(@NonNull String encrypted) {
+    private static String mask(String encrypted) {
+        return EncryptionUtils.maskApiKey(decryptOrKeep(encrypted));
+    }
+
+    /** The value a read masks: the decrypted token, or the stored one when it can't be decrypted. */
+    public static String decryptOrKeep(@NonNull String encrypted) {
         try {
-            return EncryptionUtils.maskApiKey(EncryptionUtils.decrypt(encrypted));
+            return EncryptionUtils.decrypt(encrypted);
         } catch (SecurityException e) {
-            log.debug("Failed to decrypt API key for masking, returning masked value directly.", e);
-            return EncryptionUtils.maskApiKey(encrypted);
+            log.debug("Failed to decrypt the secret token, using the stored value.", e);
+            return encrypted;
         }
     }
 }

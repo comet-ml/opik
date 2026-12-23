@@ -105,6 +105,7 @@ import ru.vyarus.dropwizard.guice.test.jupiter.param.Jit;
 import uk.co.jemos.podam.api.PodamFactory;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -1869,6 +1870,34 @@ class AlertResourceTest {
             }
 
             assertThat(externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH)))).isEmpty();
+        }
+
+        @Test
+        void updateAlert__whenTheStoredSecretTokenIsItselfAMask__thenItHasToBeEnteredAgain() throws SQLException {
+            var mock = prepareMockWorkspace();
+            externalWebhookServer.stubFor(post(urlEqualTo(WEBHOOK_PATH)).willReturn(aResponse().withStatus(200)));
+            var storedMask = maskApiKey(RandomStringUtils.secure().nextAlphanumeric(32));
+            var alertId = createAlertWithSecretToken(RandomStringUtils.secure().nextAlphanumeric(32), mock);
+            try (var connection = MYSQL.createConnection("");
+                    var statement = connection.prepareStatement(
+                            "UPDATE webhooks SET secret_token = ? WHERE id = (SELECT webhook_id FROM alerts WHERE id = ?)")) {
+                statement.setString(1, EncryptionUtils.encrypt(storedMask));
+                statement.setString(2, alertId.toString());
+                assertThat(statement.executeUpdate()).isEqualTo(1);
+            }
+            var read = alertResourceClient.getAlertById(alertId, mock.getLeft(), mock.getRight(), HttpStatus.SC_OK);
+            assertThat(readSecretToken(read)).isEqualTo(storedMask);
+
+            alertResourceClient.updateAlert(alertId, withSecretToken(read, storedMask), mock.getLeft(),
+                    mock.getRight(), HttpStatus.SC_BAD_REQUEST);
+
+            var newToken = RandomStringUtils.secure().nextAlphanumeric(32);
+            alertResourceClient.updateAlert(alertId, withSecretToken(read, newToken), mock.getLeft(),
+                    mock.getRight(), HttpStatus.SC_NO_CONTENT);
+            alertResourceClient.testWebhook(withSecretToken(read, maskApiKey(newToken)), mock.getLeft(),
+                    mock.getRight());
+            var request = externalWebhookServer.findAll(postRequestedFor(urlEqualTo(WEBHOOK_PATH))).getFirst();
+            assertThat(request.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo(BEARER_PREFIX + newToken);
         }
 
         private Stream<Arguments> updateAlert__whenMaskedValueDoesNotMatchTheStoredOne__thenRejected() {

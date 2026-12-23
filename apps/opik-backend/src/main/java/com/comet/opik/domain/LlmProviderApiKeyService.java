@@ -14,11 +14,12 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.llm.customllm.AuthTokenException;
 import com.comet.opik.infrastructure.llm.customllm.AuthTokenProvider;
+import com.comet.opik.infrastructure.llm.customllm.InterceptingHttpClient;
 import com.comet.opik.infrastructure.llm.customllm.ProviderBaseUrlGuard;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterDecisionModel;
 import com.comet.opik.infrastructure.llm.openrouter.OpenRouterRegion;
 import com.comet.opik.infrastructure.net.DestinationGuardException;
-import com.comet.opik.utils.MaskedHeaderValues;
+import com.comet.opik.utils.MaskedValues;
 import com.google.inject.ImplementedBy;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -75,8 +76,6 @@ public interface LlmProviderApiKeyService {
 @RequiredArgsConstructor(onConstructor_ = @Inject)
 class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
 
-    // read by the custom LLM client: the API key or fetched token goes out under this header name
-    private static final String AUTH_HEADER_NAME_CONFIG_KEY = "auth_header_name";
     private static final String PROVIDER_API_KEY_ALREADY_EXISTS = "Api key for this provider already exists";
     private static final String TOKEN_URL_REFUSED = "the auth_config token_url was refused: it must be a valid https URL"
             + " that resolves to a public address (self-hosted deployments with internal auth services can set"
@@ -177,8 +176,7 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
         }
         validateHeaders(providerApiKey.headers());
         validateAuthHeaderName(providerApiKey.configuration());
-        // nothing is stored yet, so this only refuses a masked value or a Host header
-        MaskedHeaderValues.unmask(providerApiKey.headers(), Map.of(), false);
+        MaskedValues.validateNoMaskedValues(providerApiKey.headers());
         validateDestinations(providerApiKey.baseUrl(), providerApiKey.provider(),
                 providerApiKey.authConfig() == null ? null : providerApiKey.authConfig().value());
         UUID apiKeyId = idGenerator.generateId();
@@ -240,7 +238,7 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
             boolean sameBaseUrl = providerApiKeyUpdate.baseUrl() == null
                     || Objects.equals(providerApiKeyUpdate.baseUrl(), providerApiKey.baseUrl());
             var update = providerApiKeyUpdate.toBuilder()
-                    .headers(MaskedHeaderValues.unmask(
+                    .headers(MaskedValues.unmask(
                             providerApiKeyUpdate.headers(), providerApiKey.headers(), sameBaseUrl))
                     .build();
             var authConfigUpdate = resolveAuthConfigUpdate(update, providerApiKey);
@@ -376,7 +374,7 @@ class LlmProviderApiKeyServiceImpl implements LlmProviderApiKeyService {
 
     private static void validateAuthHeaderName(Map<String, String> configuration) {
         if (configuration != null) {
-            MaskedHeaderValues.validateNotHost(configuration.get(AUTH_HEADER_NAME_CONFIG_KEY));
+            MaskedValues.validateNotHost(configuration.get(InterceptingHttpClient.AUTH_HEADER_NAME_CONFIG_KEY));
         }
     }
 

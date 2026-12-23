@@ -24,8 +24,8 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.auth.RequestContext;
 import com.comet.opik.infrastructure.cache.Cacheable;
 import com.comet.opik.infrastructure.net.LoggableUrl;
-import com.comet.opik.utils.MaskedHeaderValues;
 import com.comet.opik.utils.MaskedSecretTokenSerializer;
+import com.comet.opik.utils.MaskedValues;
 import com.comet.opik.utils.RetryUtils;
 import com.fasterxml.uuid.Generators;
 import com.google.inject.ImplementedBy;
@@ -464,7 +464,7 @@ class AlertServiceImpl implements AlertService {
         boolean sameUrl = stored != null && Objects.equals(webhook.url(), storedWebhook.url());
         return alert.toBuilder()
                 .webhook(webhook.toBuilder()
-                        .headers(MaskedHeaderValues.unmask(webhook.headers(), storedWebhook.headers(), sameUrl))
+                        .headers(MaskedValues.unmask(webhook.headers(), storedWebhook.headers(), sameUrl))
                         .secretToken(storedSecretTokenIfMasked(webhook.secretToken(), storedWebhook.secretToken(),
                                 sameUrl))
                         .build())
@@ -479,10 +479,11 @@ class AlertServiceImpl implements AlertService {
         if (secretToken == null) {
             return null;
         }
-        String storedMask = storedSecretToken == null ? null : MaskedSecretTokenSerializer.mask(storedSecretToken);
-        return MaskedHeaderValues.validateIsStoredValue("secret_token", EncryptionUtils.decrypt(secretToken),
-                storedMask,
-                sameUrl) ? storedSecretToken : secretToken;
+        String storedValue = storedSecretToken == null
+                ? null
+                : MaskedSecretTokenSerializer.decryptOrKeep(storedSecretToken);
+        return MaskedValues.validateIsStoredValue("secret_token", EncryptionUtils.decrypt(secretToken),
+                storedValue, sameUrl) ? storedSecretToken : secretToken;
     }
 
     private static WebhookEvent<Map<String, Object>> mapAlertToWebhookEvent(Alert alert, String workspaceId) {

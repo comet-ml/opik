@@ -24,7 +24,7 @@ import com.comet.opik.infrastructure.EncryptionUtils;
 import com.comet.opik.infrastructure.auth.WorkspaceUserPermission;
 import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
-import com.comet.opik.utils.MaskedHeaderValues;
+import com.comet.opik.utils.MaskedValues;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.redis.testcontainers.RedisContainer;
 import io.dropwizard.jersey.errors.ErrorMessage;
@@ -484,6 +484,31 @@ class LlmProviderApiKeyResourceTest {
                 HttpStatus.SC_NO_CONTENT);
 
         assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(expected.apply(storedHeaders));
+    }
+
+    @Test
+    @DisplayName("Update provider Api Key - header values read back masked keep the stored values without a base url")
+    void updateWithHeaderValuesReadBackMaskedAndNoBaseUrl() {
+        String workspaceName = UUID.randomUUID().toString();
+        String apiKey = UUID.randomUUID().toString();
+        String workspaceId = UUID.randomUUID().toString();
+        mockTargetWorkspace(apiKey, workspaceName, workspaceId);
+        var storedHeaders = Map.of(LONG_HEADER, RandomStringUtils.secure().nextAlphanumeric(32));
+        var created = llmProviderApiKeyResourceClient.createProviderApiKey(
+                createProviderApiKey().toBuilder()
+                        .provider(LlmProvider.OPEN_AI)
+                        .providerName(null)
+                        .baseUrl(null)
+                        .headers(storedHeaders)
+                        .build(),
+                apiKey, workspaceName, HttpStatus.SC_CREATED);
+        var read = llmProviderApiKeyResourceClient.getById(created.id(), workspaceName, apiKey, HttpStatus.SC_OK);
+
+        llmProviderApiKeyResourceClient.updateProviderApiKey(created.id(),
+                ProviderApiKeyUpdate.builder().headers(read.headers()).build(), apiKey, workspaceName,
+                HttpStatus.SC_NO_CONTENT);
+
+        assertThat(storedHeaders(created.id(), workspaceId)).isEqualTo(storedHeaders);
     }
 
     private Stream<Arguments> updateWithMaskedHeaderValueThatCannotBeResolved() {
@@ -1516,7 +1541,7 @@ class LlmProviderApiKeyResourceTest {
 
         // We should decrypt api key in order to compare, since it encrypts on deserialization
         assertThat(decrypt(actualEntity.apiKey())).isEqualTo(maskApiKey(expected.apiKey()));
-        assertThat(actualEntity.headers()).isEqualTo(MaskedHeaderValues.mask(expected.headers()));
+        assertThat(actualEntity.headers()).isEqualTo(MaskedValues.mask(expected.headers()));
         assertThat(actualEntity.createdAt()).isAfter(expected.createdAt());
         assertThat(actualEntity.createdBy()).isEqualTo(expected.createdBy());
         assertThat(actualEntity.lastUpdatedAt()).isAfter(expected.lastUpdatedAt());
@@ -1548,7 +1573,7 @@ class LlmProviderApiKeyResourceTest {
 
             // We should decrypt api key in order to compare, since it encrypts on deserialization
             assertThat(decrypt(actualEntity.apiKey())).isEqualTo(maskApiKey(expectedEntity.apiKey()));
-            assertThat(actualEntity.headers()).isEqualTo(MaskedHeaderValues.mask(expectedEntity.headers()));
+            assertThat(actualEntity.headers()).isEqualTo(MaskedValues.mask(expectedEntity.headers()));
             assertThat(actualEntity.createdAt()).isAfter(expectedEntity.createdAt());
             assertThat(actualEntity.createdBy()).isEqualTo(expectedEntity.createdBy());
             assertThat(actualEntity.lastUpdatedAt()).isAfter(expectedEntity.lastUpdatedAt());

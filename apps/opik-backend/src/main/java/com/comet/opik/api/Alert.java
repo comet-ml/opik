@@ -1,6 +1,6 @@
 package com.comet.opik.api;
 
-import com.comet.opik.utils.MaskedHeaderValues;
+import com.comet.opik.utils.MaskedValues;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -78,7 +78,7 @@ public record Alert(
         return webhook == null
                 ? this
                 : toBuilder()
-                        .webhook(webhook.toBuilder().headers(MaskedHeaderValues.mask(webhook.headers())).build())
+                        .webhook(webhook.toBuilder().headers(MaskedValues.mask(webhook.headers())).build())
                         .build();
     }
 
