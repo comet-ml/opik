@@ -23,15 +23,12 @@ def _format_pass_rate(suite_result: _result_mod.TestSuiteResult) -> str:
     if suite_result.pass_rate is None:
         return "N/A"
     rate_value = f"{suite_result.pass_rate:.1%}"
-    checked = [
-        item_result.passed
-        for item_result in suite_result.item_results.values()
-        if item_result.has_assertions
-    ]
+    checked = suite_result.items_with_assertions
     if len(checked) == suite_result.items_total:
         return rate_value
     # "Items passed" above counts every item, so say what this rate is out of.
-    return f"{rate_value} ({sum(checked)}/{len(checked)} items with assertions)"
+    passed = sum(1 for item_result in checked if item_result.passed)
+    return f"{rate_value} ({passed}/{len(checked)} items with assertions)"
 
 
 def display_suite_results(
