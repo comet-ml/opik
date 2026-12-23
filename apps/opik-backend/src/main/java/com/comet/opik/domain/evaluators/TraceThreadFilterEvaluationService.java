@@ -1,5 +1,6 @@
 package com.comet.opik.domain.evaluators;
 
+import com.comet.opik.api.filter.FieldType;
 import com.comet.opik.api.filter.Operator;
 import com.comet.opik.api.filter.TraceThreadField;
 import com.comet.opik.api.filter.TraceThreadFilter;
@@ -10,11 +11,9 @@ import jakarta.inject.Singleton;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.Strings;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,7 +65,8 @@ public class TraceThreadFilterEvaluationService {
                         filter.value(), filter.operator(), fieldValue);
             }
 
-            boolean result = evaluateOperator(filter.operator(), fieldValue, filter.value());
+            boolean result = evaluateOperator(threadField.getType(), filter.operator(), fieldValue,
+                    filter.value());
 
             // Log result for duration filters
             if (threadField == TraceThreadField.DURATION) {
@@ -129,7 +129,7 @@ public class TraceThreadFilterEvaluationService {
     /**
      * Evaluates an operator against field value and filter value.
      */
-    private boolean evaluateOperator(Operator operator, Object fieldValue, String filterValue) {
+    private boolean evaluateOperator(FieldType fieldType, Operator operator, Object fieldValue, String filterValue) {
         // Handle date/time fields specifically
         if (fieldValue instanceof Instant) {
             return evaluateDateTimeOperator(operator, (Instant) fieldValue, filterValue);
@@ -140,8 +140,8 @@ public class TraceThreadFilterEvaluationService {
             case NOT_EQUAL -> !evaluateEquals(fieldValue, filterValue);
             case CONTAINS -> evaluateContains(fieldValue, filterValue);
             case NOT_CONTAINS -> !evaluateContains(fieldValue, filterValue);
-            case STARTS_WITH -> evaluateStartsWith(fieldValue, filterValue);
-            case ENDS_WITH -> evaluateEndsWith(fieldValue, filterValue);
+            case STARTS_WITH -> AffixMatcher.startsWith(fieldType, fieldValue, filterValue);
+            case ENDS_WITH -> AffixMatcher.endsWith(fieldType, fieldValue, filterValue);
             case GREATER_THAN -> evaluateGreaterThan(fieldValue, filterValue);
             case GREATER_THAN_EQUAL -> evaluateGreaterThanEqual(fieldValue, filterValue);
             case LESS_THAN -> evaluateLessThan(fieldValue, filterValue);
@@ -209,20 +209,6 @@ public class TraceThreadFilterEvaluationService {
 
         // Handle string fields
         return fieldValue.toString().toLowerCase().contains(filterValue.toLowerCase());
-    }
-
-    private boolean evaluateStartsWith(Object fieldValue, String filterValue) {
-        if (fieldValue instanceof Collection<?> values) {
-            return values.stream().anyMatch(item -> Strings.CI.startsWith(Objects.toString(item, null), filterValue));
-        }
-        return Strings.CI.startsWith(Objects.toString(fieldValue, null), filterValue);
-    }
-
-    private boolean evaluateEndsWith(Object fieldValue, String filterValue) {
-        if (fieldValue instanceof Collection<?> values) {
-            return values.stream().anyMatch(item -> Strings.CI.endsWith(Objects.toString(item, null), filterValue));
-        }
-        return Strings.CI.endsWith(Objects.toString(fieldValue, null), filterValue);
     }
 
     private boolean evaluateGreaterThan(Object fieldValue, String filterValue) {

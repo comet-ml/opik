@@ -16,10 +16,13 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -34,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -85,14 +89,6 @@ class TraceFilterEvaluationServiceTest {
                     arguments(TraceField.NAME, "Test Trace", Operator.CONTAINS, "Missing", false),
                     arguments(TraceField.NAME, "Test Trace", Operator.NOT_CONTAINS, "Missing", true),
                     arguments(TraceField.NAME, "Test Trace", Operator.NOT_CONTAINS, "Test", false),
-                    arguments(TraceField.NAME, "alpha", Operator.STARTS_WITH, "alp", true),
-                    arguments(TraceField.NAME, "Alpha", Operator.STARTS_WITH, "aLP", true), // case insensitive
-                    arguments(TraceField.NAME, "alpha", Operator.STARTS_WITH, "pha", false),
-                    arguments(TraceField.NAME, "beta", Operator.STARTS_WITH, "alp", false),
-                    arguments(TraceField.NAME, "alpha", Operator.ENDS_WITH, "pha", true),
-                    arguments(TraceField.NAME, "AlPHA", Operator.ENDS_WITH, "Pha", true), // case insensitive
-                    arguments(TraceField.NAME, "alpha", Operator.ENDS_WITH, "alp", false),
-                    arguments(TraceField.NAME, "beta", Operator.ENDS_WITH, "pha", false),
                     arguments(TraceField.NAME, "", Operator.IS_EMPTY, "", true),
                     arguments(TraceField.NAME, "Test Trace", Operator.IS_EMPTY, "", false),
                     arguments(TraceField.NAME, "Test Trace", Operator.IS_NOT_EMPTY, "", true),
@@ -331,34 +327,6 @@ class TraceFilterEvaluationServiceTest {
             assertThat(result).isTrue();
         }
 
-        static Stream<Arguments> tagsStartsOrEndsWithTestCases() {
-            return Stream.of(
-                    arguments(Operator.STARTS_WITH, "PROD", true),
-                    arguments(Operator.STARTS_WITH, "priority", false),
-                    arguments(Operator.ENDS_WITH, "PRIORITY", true),
-                    arguments(Operator.ENDS_WITH, "high", false));
-        }
-
-        @ParameterizedTest
-        @MethodSource("tagsStartsOrEndsWithTestCases")
-        void matchesFilterWithTagsStartsOrEndsWith(Operator operator, String filterValue, boolean expectedResult) {
-            // Given
-            var trace = podamFactory.manufacturePojo(Trace.class).toBuilder()
-                    .tags(Set.of("production", "high-priority"))
-                    .build();
-            var filter = TraceFilter.builder()
-                    .field(TraceField.TAGS)
-                    .operator(operator)
-                    .value(filterValue)
-                    .build();
-
-            // When
-            var result = traceFilterEvaluationService.matchesFilter(filter, trace);
-
-            // Then
-            assertThat(result).isEqualTo(expectedResult);
-        }
-
         @Test
         void matchesFilterWhenTagsIsEmpty() {
             // Given
@@ -501,6 +469,63 @@ class TraceFilterEvaluationServiceTest {
     }
 
     @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class StartsWithAndEndsWithFiltering {
+
+        private final String prefix = RandomStringUtils.secure().nextAlphabetic(8);
+        private final String suffix = RandomStringUtils.secure().nextAlphabetic(8);
+        private final String value = "%s-%s".formatted(prefix, suffix);
+        private final String otherValue = RandomStringUtils.secure().nextNumeric(8);
+
+        Stream<Arguments> matchesFilter() {
+            return Stream.of(
+                    testCases(TraceField.NAME, null, true),
+                    testCases(TraceField.TAGS, null, true),
+                    testCases(TraceField.METADATA, "text", true),
+                    testCases(TraceField.METADATA, "array", true),
+                    testCases(TraceField.THREAD_ID, null, false),
+                    Stream.of(
+                            arguments(TraceField.METADATA, "missing", Operator.STARTS_WITH, prefix, false),
+                            arguments(TraceField.METADATA, "missing", Operator.ENDS_WITH, suffix, false)))
+                    .flatMap(Function.identity());
+        }
+
+        private Stream<Arguments> testCases(TraceField field, String key, boolean ignoresCase) {
+            return Stream.of(
+                    arguments(field, key, Operator.STARTS_WITH, prefix, true),
+                    arguments(field, key, Operator.STARTS_WITH, suffix, false),
+                    arguments(field, key, Operator.STARTS_WITH, StringUtils.swapCase(prefix), ignoresCase),
+                    arguments(field, key, Operator.ENDS_WITH, suffix, true),
+                    arguments(field, key, Operator.ENDS_WITH, prefix, false),
+                    arguments(field, key, Operator.ENDS_WITH, StringUtils.swapCase(suffix), ignoresCase));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void matchesFilter(TraceField field, String key, Operator operator, String filterValue,
+                boolean expectedResult) {
+            var metadata = JsonUtils.createObjectNode().put("text", value);
+            metadata.putArray("array").add(otherValue).add(value);
+            var trace = podamFactory.manufacturePojo(Trace.class).toBuilder()
+                    .name(value)
+                    .tags(Set.of(otherValue, value))
+                    .metadata(metadata)
+                    .threadId(value)
+                    .build();
+            var filter = TraceFilter.builder()
+                    .field(field)
+                    .key(key)
+                    .operator(operator)
+                    .value(filterValue)
+                    .build();
+
+            var result = traceFilterEvaluationService.matchesFilter(filter, trace);
+
+            assertThat(result).isEqualTo(expectedResult);
+        }
+    }
+
+    @Nested
     @DisplayName("Metadata and JSON Field Filtering")
     class MetadataFiltering {
 
@@ -526,39 +551,6 @@ class TraceFilterEvaluationServiceTest {
 
             // Then
             assertThat(result).isTrue();
-        }
-
-        static Stream<Arguments> metadataStartsOrEndsWithTestCases() {
-            return Stream.of(
-                    arguments(Operator.STARTS_WITH, "prod", true),
-                    arguments(Operator.STARTS_WITH, "duction", false),
-                    arguments(Operator.ENDS_WITH, "TION", true),
-                    arguments(Operator.ENDS_WITH, "prod", false));
-        }
-
-        @ParameterizedTest
-        @MethodSource("metadataStartsOrEndsWithTestCases")
-        void matchesFilterWithMetadataStartsOrEndsWith(Operator operator, String filterValue,
-                boolean expectedResult) {
-            // Given
-            ObjectNode metadata = JsonUtils.createObjectNode();
-            metadata.put("environment", "Production");
-
-            var trace = podamFactory.manufacturePojo(Trace.class).toBuilder()
-                    .metadata(metadata)
-                    .build();
-            var filter = TraceFilter.builder()
-                    .field(TraceField.METADATA)
-                    .key("environment")
-                    .operator(operator)
-                    .value(filterValue)
-                    .build();
-
-            // When
-            var result = traceFilterEvaluationService.matchesFilter(filter, trace);
-
-            // Then
-            assertThat(result).isEqualTo(expectedResult);
         }
 
         @Test
