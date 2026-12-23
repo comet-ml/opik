@@ -38,6 +38,7 @@ import useChunkReloadStore from "@/store/ChunkReloadStore";
 const PlaygroundPage = lazy(
   () => import("@/v2/pages/PlaygroundPage/PlaygroundPage"),
 );
+const OortPage = lazy(() => import("@/v2/pages/OortPage/OortPage"));
 import useAppStore from "@/store/AppStore";
 import Loader from "@/shared/Loader/Loader";
 import ConfigurationPage from "@/v2/pages/ConfigurationPage/ConfigurationPage";
@@ -158,6 +159,12 @@ const pairingRouteOssAlias = createRoute({
 // Browser lands here after the backend's GET /oauth/authorize 302-redirects with the OAuth
 // request parameters preserved. The page reads them from window.location.search.
 const oauthConsentRoute = createOAuthConsentRoute(rootRoute);
+
+const oortRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oort",
+  component: OortPage,
+});
 
 // ----------- base redirect
 const baseRoute = createRoute({
@@ -704,6 +711,7 @@ const routeTree = rootRoute.addChildren([
   pairingRoute,
   pairingRouteOssAlias,
   oauthConsentRoute,
+  oortRoute,
   workspaceGuardEmptyLayoutRoute.addChildren([automationLogsRoute]),
   workspaceGuardPartialLayoutRoute.addChildren([
     quickstartRoute,
