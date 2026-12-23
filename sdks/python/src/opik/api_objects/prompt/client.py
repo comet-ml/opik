@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional, Tuple, Type, TypeVar
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type, TypeVar
 import json
 import dataclasses
 import logging
@@ -62,11 +62,12 @@ class PromptClient:
         self,
         client: rest_client.OpikApi,
         server_url: Optional[str] = None,
-        workspace: Optional[str] = None,
+        get_workspace: Optional[Callable[[], str]] = None,
     ):
         self._rest_client = client
         self._server_url = server_url
-        self._workspace = workspace
+        # Called only when the cache is used: it may send a request.
+        self._get_workspace = get_workspace
 
     def create_prompt(
         self,
@@ -328,7 +329,7 @@ class PromptClient:
                 version=version,
                 environment=environment,
                 server_url=self._server_url,
-                workspace=self._workspace,
+                workspace=self._get_workspace() if self._get_workspace else None,
             )
 
         unmasked = _cached_fetch()

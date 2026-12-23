@@ -2483,6 +2483,13 @@ export class OpikClient {
     });
   }
 
+  private requestHeader(name: string): string | undefined {
+    const values = Object.entries(this.api.requestOptions.headers ?? {})
+      .filter(([key, value]) => key.toLowerCase() === name && typeof value === "string")
+      .map(([, value]) => value as string);
+    return values.at(-1);
+  }
+
   /**
    * Workspace name the process-wide prompt and config caches key this client by.
    * With an API key, "default" stands for the key's own workspace, so it is resolved once, on first use.
@@ -2490,7 +2497,9 @@ export class OpikClient {
    * "\u0000"): it keeps its own entries and never reads another workspace's.
    */
   private workspaceForCaches(): Promise<string> {
-    const { workspaceName, apiKey } = this.config;
+    // Constructor headers win over the config in every request.
+    const workspaceName = this.requestHeader("comet-workspace") ?? this.config.workspaceName;
+    const apiKey = this.requestHeader("authorization") ?? this.config.apiKey;
     if (workspaceName !== "default" || !apiKey) {
       return Promise.resolve(workspaceName);
     }

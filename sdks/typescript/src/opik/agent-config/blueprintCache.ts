@@ -72,7 +72,7 @@ export class BlueprintCacheRegistry {
     serverUrl = "",
     workspaceName = ""
   ): CacheEntry {
-    const key = `${serverUrl}::${workspaceName}::${projectName}::${env ?? ""}::${maskId ?? ""}::${version ?? ""}`;
+    const key = JSON.stringify([serverUrl, workspaceName, projectName, env ?? "", maskId ?? "", version ?? ""]);
     let entry = this._entries.get(key);
     if (!entry) {
       entry = new CacheEntry(getTtlSeconds());

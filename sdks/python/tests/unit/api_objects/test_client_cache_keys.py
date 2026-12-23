@@ -184,6 +184,20 @@ def test_get_prompt__no_api_key_or_explicit_workspace__no_workspace_lookup(
     rest.check.get_workspace_name.assert_not_called()
 
 
+@pytest.mark.parametrize("getter", ["get_prompt", "get_chat_prompt"])
+def test_get_prompt__cache_not_used__no_workspace_lookup(getter):
+    rest = _rest_client("template", "model")
+    rest.prompts.retrieve_prompt_version.side_effect = RuntimeError("fetched")
+    client = _client("default", rest, api_key="key")
+
+    with pytest.raises(RuntimeError, match="fetched"):
+        getattr(client, getter)("system", no_cache=True)
+    with pytest.raises(ValueError):
+        getattr(client, getter)("system", version="v1", environment="prod")
+
+    rest.check.get_workspace_name.assert_not_called()
+
+
 def test_get_prompt__workspace_lookup_fails__reads_its_own_prompt():
     rest_a = _rest_client("template of a", "model-a")
     rest_a.check.get_workspace_name.side_effect = RuntimeError("unavailable")

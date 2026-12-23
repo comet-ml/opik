@@ -2778,7 +2778,7 @@ class Opik:
         return prompt_client.PromptClient(
             self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=self._workspace_for_caches,
         ).get_prompt_with_cache(
             name=name,
             commit=commit,
@@ -2834,7 +2834,7 @@ class Opik:
         return prompt_client.PromptClient(
             self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=self._workspace_for_caches,
         ).get_prompt_with_cache(
             name=name,
             commit=commit,
@@ -3302,7 +3302,7 @@ class Opik:
         return prompt_client.PromptClient(
             self._rest_client,
             server_url=self._cache_server_url,
-            workspace=self._workspace_for_caches(),
+            get_workspace=self._workspace_for_caches,
         )
 
     def _create_annotation_queue(

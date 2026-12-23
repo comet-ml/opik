@@ -10,6 +10,7 @@ type ClientOptions = {
   apiUrl?: string;
   apiKey?: string;
   projectName?: string;
+  headers?: Record<string, string>;
 };
 
 function resolveWorkspaceTo(client: Opik, workspace: string | Error) {
@@ -114,7 +115,43 @@ describe("prompt and config caches across clients", () => {
     expect(b.getByEnv).toHaveBeenCalledTimes(1);
   });
 
+  it("keys the cache by the workspace header when one is set", async () => {
+    const a = makeClient("template of a", "model-a", { workspaceName: "workspace" });
+    const b = makeClient("template of b", "model-b", {
+      workspaceName: "workspace",
+      headers: { "comet-workspace": "workspace-b" },
+    });
+    const c = makeClient("template of b", "model-b", { workspaceName: "workspace-b" });
+    const fallback = { model: "fallback" };
+
+    expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+    expect((await b.client.getPrompt({ name: "system" }))?.prompt).toBe("template of b");
+    expect((await insideTrack(() => a.client.getOrCreateConfig({ fallback }))).model).toBe("model-a");
+    expect((await insideTrack(() => b.client.getOrCreateConfig({ fallback }))).model).toBe("model-b");
+    await c.client.getPrompt({ name: "system" });
+    expect(c.retrieve).not.toHaveBeenCalled();
+  });
+
+  it("keeps config entries apart when a name contains the old separator", () => {
+    const registry = getGlobalBlueprintRegistry();
+
+    expect(registry.getOrCreate("project", "a::b", null)).not.toBe(registry.getOrCreate("project::a", "b", null));
+  });
+
   describe("workspace default with an API key", () => {
+    it("looks up the workspace when the API key is set through a header", async () => {
+      const { client } = makeClient("template", "model", {
+        workspaceName: "default",
+        apiKey: "",
+        headers: { Authorization: "key" },
+      });
+      const lookup = resolveWorkspaceTo(client, "workspace");
+
+      await client.getPrompt({ name: "system" });
+
+      expect(lookup).toHaveBeenCalledTimes(1);
+    });
+
     it("gives keys of different workspaces their own prompt and config", async () => {
       const a = makeClient("template of a", "model-a", { workspaceName: "default", apiKey: "key-a" });
       const b = makeClient("template of b", "model-b", { workspaceName: "default", apiKey: "key-b" });
