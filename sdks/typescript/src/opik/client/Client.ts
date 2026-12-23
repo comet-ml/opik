@@ -121,7 +121,7 @@ export class OpikClient {
   private lastProjectNameLogged: string | undefined;
   // Process-wide prompt and config caches key their entries by server and workspace.
   private readonly cacheServerUrl: string;
-  private cacheWorkspace: Promise<string> | undefined;
+  private cacheWorkspace: { apiKey: string; name: Promise<string> } | undefined;
 
   constructor(explicitConfig?: Partial<ConstructorOpikConfig>) {
     logger.debug("Initializing OpikClient with config:", explicitConfig);
@@ -2492,7 +2492,8 @@ export class OpikClient {
 
   /**
    * Workspace name the process-wide prompt and config caches key this client by.
-   * With an API key, "default" stands for the key's own workspace, so it is resolved once, on first use.
+   * With an API key, "default" stands for the key's own workspace, so it is resolved once,
+   * on first use, and again only if the API key changes through `api.setHeaders`.
    * If that fails, the client gets a name no other client or workspace can have (a header cannot carry
    * "\u0000"): it keeps its own entries and never reads another workspace's.
    */
@@ -2503,15 +2504,18 @@ export class OpikClient {
     if (workspaceName !== "default" || !apiKey) {
       return Promise.resolve(workspaceName);
     }
-    this.cacheWorkspace ??= this.api.check
-      .getWorkspaceName({ ...this.api.requestOptions, timeoutInSeconds: WORKSPACE_LOOKUP_TIMEOUT_SECONDS, maxRetries: 0 })
-      .then((holder) => holder.workspaceName)
-      .catch((error: unknown) => {
-        logger.debug(`Workspace name lookup failed: ${error instanceof Error ? error.name : typeof error}`);
-        return undefined;
-      })
-      .then((name) => name || `\u0000unresolved-${++unresolvedWorkspaces}`);
-    return this.cacheWorkspace;
+    if (this.cacheWorkspace?.apiKey !== apiKey) {
+      const name = this.api.check
+        .getWorkspaceName({ ...this.api.requestOptions, timeoutInSeconds: WORKSPACE_LOOKUP_TIMEOUT_SECONDS, maxRetries: 0 })
+        .then((holder) => holder.workspaceName)
+        .catch((error: unknown) => {
+          logger.debug(`Workspace name lookup failed: ${error instanceof Error ? error.name : typeof error}`);
+          return undefined;
+        })
+        .then((resolved) => resolved || `\u0000unresolved-${++unresolvedWorkspaces}`);
+      this.cacheWorkspace = { apiKey, name };
+    }
+    return this.cacheWorkspace.name;
   }
 
   /**

@@ -165,6 +165,20 @@ describe("prompt and config caches across clients", () => {
       expect((await insideTrack(() => b.client.getOrCreateConfig({ fallback }))).model).toBe("model-b");
     });
 
+    it("looks up the workspace again after the API key header changes", async () => {
+      const { client, retrieve } = makeClient("template", "model", { workspaceName: "default", apiKey: "key-a" });
+      const lookup = resolveWorkspaceTo(client, "workspace-a");
+      await client.getPrompt({ name: "system" });
+      await client.getPrompt({ name: "system" });
+      expect(lookup).toHaveBeenCalledTimes(1);
+
+      resolveWorkspaceTo(client, "workspace-b");
+      client.api.setHeaders({ authorization: "key-b" });
+      await client.getPrompt({ name: "system" });
+
+      expect(retrieve).toHaveBeenCalledTimes(2);
+    });
+
     it("shares the cache between keys of one workspace", async () => {
       const a = makeClient("template", "model", { workspaceName: "default", apiKey: "key-a" });
       const b = makeClient("template", "model", { workspaceName: "default", apiKey: "key-b" });
