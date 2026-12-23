@@ -25,6 +25,8 @@ class _OpikState:
     blueprint_id: typing.Optional[str] = None
     blueprint_version: typing.Optional[str] = None
     is_fallback: bool = True
+    server_url: typing.Optional[str] = None
+    workspace: typing.Optional[str] = None
 
 
 def _infer_python_type(value: typing.Any) -> typing.Any:
@@ -106,6 +108,8 @@ def _init_fallback_cache_entry(
         field_types,
         manager,
         version=version,
+        server_url=manager.server_url,
+        workspace=manager.workspace,
     )
 
 
@@ -193,6 +197,8 @@ def _build_live_instance(
     state.blueprint_id = bp.id
     state.blueprint_version = bp.name
     state.is_fallback = False
+    state.server_url = manager.server_url
+    state.workspace = manager.workspace
 
     cache_mod.init_cache_entry(
         project_name,
@@ -202,6 +208,8 @@ def _build_live_instance(
         manager,
         blueprint=bp,
         version=version,
+        server_url=manager.server_url,
+        workspace=manager.workspace,
     )
     return instance
 
@@ -312,7 +320,12 @@ class Config:
         state = self._state
         project = typing.cast(str, state.project)
         instance_cache = cache_mod.get_cached_config(
-            project, state.env, state.mask_id, state.version
+            project,
+            state.env,
+            state.mask_id,
+            state.version,
+            server_url=state.server_url,
+            workspace=state.workspace,
         )
         state.blueprint_id = instance_cache.blueprint_id
         state.blueprint_version = instance_cache.blueprint_version

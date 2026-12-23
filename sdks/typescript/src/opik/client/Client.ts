@@ -105,6 +105,9 @@ export function resetDefaultProjectWarning() {
 
 const AGENT_CONFIG_PROMPT_READY_TIMEOUT_MS = PROMPT_SYNC_TIMEOUT_MS + 500;
 
+let unresolvedWorkspaces = 0;
+const WORKSPACE_LOOKUP_TIMEOUT_SECONDS = 5;
+
 export class OpikClient {
   public api: OpikApiClientTemp;
   public config: OpikConfig;
@@ -116,11 +119,16 @@ export class OpikClient {
   public datasetBatchQueue: DatasetBatchQueue;
 
   private lastProjectNameLogged: string | undefined;
+  // Process-wide prompt and config caches key their entries by server and workspace.
+  private readonly cacheServerUrl: string;
+  private cacheWorkspace: Promise<string> | undefined;
 
   constructor(explicitConfig?: Partial<ConstructorOpikConfig>) {
     logger.debug("Initializing OpikClient with config:", explicitConfig);
 
     this.config = loadConfig(explicitConfig);
+    // One server written with and without a trailing "/" is one cache entry.
+    this.cacheServerUrl = (this.config.apiUrl ?? "").replace(/\/+$/, "");
     const apiConfig: OpikApiClientTempOptions = {
       apiKey: this.config.apiKey,
       environment: this.config.apiUrl,
@@ -1657,6 +1665,7 @@ export class OpikClient {
       }
     };
 
+    const cacheWorkspace = await this.workspaceForCaches();
     const unmasked = await promptCacheGetOrFetch<T>(
       options.name,
       options.commit,
@@ -1666,7 +1675,9 @@ export class OpikClient {
       this.config.promptCacheTtlSeconds,
       undefined,
       options.version,
-      options.environment
+      options.environment,
+      this.cacheServerUrl,
+      cacheWorkspace
     );
 
     const activeMaskId = unmasked?.id
@@ -1681,7 +1692,10 @@ export class OpikClient {
           () => fetchFn(activeMaskId),
           this.config.promptCacheTtlSeconds,
           activeMaskId,
-          options.version
+          options.version,
+          undefined,
+          this.cacheServerUrl,
+          cacheWorkspace
         )
       : unmasked;
 
@@ -2470,6 +2484,28 @@ export class OpikClient {
   }
 
   /**
+   * Workspace name the process-wide prompt and config caches key this client by.
+   * With an API key, "default" stands for the key's own workspace, so it is resolved once, on first use.
+   * If that fails, the client gets a name no other client or workspace can have (a header cannot carry
+   * "\u0000"): it keeps its own entries and never reads another workspace's.
+   */
+  private workspaceForCaches(): Promise<string> {
+    const { workspaceName, apiKey } = this.config;
+    if (workspaceName !== "default" || !apiKey) {
+      return Promise.resolve(workspaceName);
+    }
+    this.cacheWorkspace ??= this.api.check
+      .getWorkspaceName({ ...this.api.requestOptions, timeoutInSeconds: WORKSPACE_LOOKUP_TIMEOUT_SECONDS, maxRetries: 0 })
+      .then((holder) => holder.workspaceName)
+      .catch((error: unknown) => {
+        logger.debug(`Workspace name lookup failed: ${error instanceof Error ? error.name : typeof error}`);
+        return undefined;
+      })
+      .then((name) => name || `\u0000unresolved-${++unresolvedWorkspaces}`);
+    return this.cacheWorkspace;
+  }
+
+  /**
    * Fetches a blueprint from the backend (or returns the cached one).
    * Returns null if the backend returned no result (not an error path).
    * On network error, returns the fallback config if one is provided; otherwise re-throws.
@@ -2492,8 +2528,9 @@ export class OpikClient {
       blueprintName, isLatest, hasNamedVersion, namedVersion,
       effectiveEnv, maskId, projectName, effectiveVersion, fallback,
     } = opts;
+    const cacheWorkspace = await this.workspaceForCaches();
 
-    const cacheEntry = getCachedBlueprint(projectName, effectiveEnv, maskId ?? null, effectiveVersion);
+    const cacheEntry = getCachedBlueprint(projectName, effectiveEnv, maskId ?? null, effectiveVersion, this.cacheServerUrl, cacheWorkspace);
 
     if (!cacheEntry.isStale()) {
       return cacheEntry.getBlueprint();
@@ -2526,7 +2563,7 @@ export class OpikClient {
           : () => manager.getBlueprint({ env: effectiveEnv!, maskId: undefined })
         : null;
 
-    initBlueprintCacheEntry(projectName, effectiveEnv, maskId ?? null, blueprint, refreshCallback, effectiveVersion);
+    initBlueprintCacheEntry(projectName, effectiveEnv, maskId ?? null, blueprint, refreshCallback, effectiveVersion, this.cacheServerUrl, cacheWorkspace);
     return blueprint;
   }
 
@@ -2620,7 +2657,8 @@ export class OpikClient {
       }
     }
 
-    initBlueprintCacheEntry(projectName, effectiveEnv, maskId ?? null, blueprint, null, effectiveVersion);
+    const cacheWorkspace = await this.workspaceForCaches();
+    initBlueprintCacheEntry(projectName, effectiveEnv, maskId ?? null, blueprint, null, effectiveVersion, this.cacheServerUrl, cacheWorkspace);
     return blueprint;
   }
 

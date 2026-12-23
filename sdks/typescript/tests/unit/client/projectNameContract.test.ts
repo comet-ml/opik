@@ -17,6 +17,7 @@ import {
   mockAPIFunction,
   createMockHttpResponsePromise,
   mockAPIFunctionWithStream,
+  mockWorkspaceNameLookup,
 } from "../../mockUtils";
 
 function setupPromptMocks(targetClient: Opik) {
@@ -58,6 +59,10 @@ function setupPromptMocks(targetClient: Opik) {
   );
 }
 
+
+beforeEach(() => {
+  mockWorkspaceNameLookup();
+});
 describe("projectName contract tests", () => {
   const DEFAULT_PROJECT = "my-default-project";
   const EXPLICIT_PROJECT = "my-explicit-project";

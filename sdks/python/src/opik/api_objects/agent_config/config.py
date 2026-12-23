@@ -21,13 +21,25 @@ class ConfigManager:
         self,
         project_name: str,
         rest_client_: rest_client.OpikApi,
+        server_url: typing.Optional[str] = None,
+        workspace: typing.Optional[str] = None,
     ) -> None:
         self._project_name = project_name
         self._rest_client = rest_client_
+        self._server_url = server_url
+        self._workspace = workspace
 
     @property
     def project_name(self) -> str:
         return self._project_name
+
+    @property
+    def server_url(self) -> typing.Optional[str]:
+        return self._server_url
+
+    @property
+    def workspace(self) -> typing.Optional[str]:
+        return self._workspace
 
     @staticmethod
     def _resolve_fields_with_values(
@@ -219,7 +231,14 @@ class ConfigManager:
             self._rest_client, self._project_name
         )
         # Use the cached blueprint_id when available to skip a round-trip.
-        cached = cache_mod.get_cached_config(self._project_name, None, None, version)
+        cached = cache_mod.get_cached_config(
+            self._project_name,
+            None,
+            None,
+            version,
+            server_url=self._server_url,
+            workspace=self._workspace,
+        )
         blueprint_id = cached.blueprint_id
         if blueprint_id is None:
             blueprint = self._rest_client.agent_configs.get_blueprint_by_name(

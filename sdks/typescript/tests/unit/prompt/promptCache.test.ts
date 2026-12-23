@@ -192,24 +192,24 @@ describe("PromptCache", () => {
 describe("buildCacheKey", () => {
   it("builds key from all parameters", () => {
     const key = buildCacheKey("my-prompt", "abc123", "my-project", "text");
-    expect(key).toBe(JSON.stringify(["my-prompt", "abc123", "my-project", "text", "", ""]));
+    expect(key).toBe(JSON.stringify(["", "", "my-prompt", "abc123", "my-project", "text", "", ""]));
   });
 
   it("handles undefined commit and project", () => {
     const key = buildCacheKey("my-prompt", undefined, undefined, "chat");
-    expect(key).toBe(JSON.stringify(["my-prompt", "", "", "chat", "", ""]));
+    expect(key).toBe(JSON.stringify(["", "", "my-prompt", "", "", "chat", "", ""]));
   });
 
   it("includes maskId in key", () => {
     const key = buildCacheKey("my-prompt", undefined, "proj", "text", "mask-1");
-    expect(key).toBe(JSON.stringify(["my-prompt", "", "proj", "text", "", "mask-1"]));
+    expect(key).toBe(JSON.stringify(["", "", "my-prompt", "", "proj", "text", "", "mask-1"]));
   });
 
   it("includes environment in the key when provided", () => {
     const keyA = buildCacheKey("p", undefined, undefined, "text", undefined, undefined, "staging");
     const keyB = buildCacheKey("p", undefined, undefined, "text", undefined, undefined, "production");
     expect(keyA).not.toBe(keyB);
-    expect(keyA).toBe(JSON.stringify(["p", "", "", "text", "staging", ""]));
+    expect(keyA).toBe(JSON.stringify(["", "", "p", "", "", "text", "staging", ""]));
   });
 
   it("produces different keys for different parameters", () => {
@@ -218,6 +218,14 @@ describe("buildCacheKey", () => {
     const key3 = buildCacheKey("prompt", "commit1", "project", "chat");
     expect(key1).not.toBe(key2);
     expect(key1).not.toBe(key3);
+  });
+
+  it("starts the key with the server and workspace, so other servers and workspaces never share it", () => {
+    const key = (serverUrl: string, workspace: string) =>
+      buildCacheKey("p", undefined, "proj", "text", undefined, undefined, undefined, serverUrl, workspace);
+    expect(key("http://a/api", "w1")).toBe(JSON.stringify(["http://a/api", "w1", "p", "", "proj", "text", "", ""]));
+    expect(key("http://a/api", "w2")).not.toBe(key("http://a/api", "w1"));
+    expect(key("http://b/api", "w1")).not.toBe(key("http://a/api", "w1"));
   });
 
   it("produces different keys for same prompt with and without maskId", () => {
@@ -278,16 +286,16 @@ describe("module-level getOrFetch", () => {
   });
 
   it("reuses the commit slot for the version pin (no extra entry in the key array)", () => {
-    // Key layout is [name, commit_or_version, projectName, templateStructure, environment, maskId].
+    // Key layout is [serverUrl, workspace, name, commit_or_version, projectName, templateStructure, environment, maskId].
     const key = buildCacheKey("p", undefined, "project", "text", undefined, "v3");
-    expect(JSON.parse(key)).toHaveLength(6);
-    expect(JSON.parse(key)[1]).toBe("v3");
+    expect(JSON.parse(key)).toHaveLength(8);
+    expect(JSON.parse(key)[3]).toBe("v3");
   });
 
   it("version takes precedence over commit when both are provided", () => {
     // (Client.ts validates this is impossible, but the helper should still be defined.)
     const key = buildCacheKey("p", "abc12345", "project", "text", undefined, "v3");
-    expect(JSON.parse(key)[1]).toBe("v3");
+    expect(JSON.parse(key)[3]).toBe("v3");
   });
 });
 

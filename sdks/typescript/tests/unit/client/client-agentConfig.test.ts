@@ -12,6 +12,7 @@ import { PromptType } from "@/prompt/types";
 import {
   mockAPIFunction,
   createMockHttpResponsePromise,
+  mockWorkspaceNameLookup,
 } from "../../mockUtils";
 
 const mockBlueprintResponse: OpikApi.AgentBlueprintPublic = {
@@ -30,6 +31,10 @@ const mockBlueprintResponse: OpikApi.AgentBlueprintPublic = {
 };
 
 
+
+beforeEach(() => {
+  mockWorkspaceNameLookup();
+});
 describe("ConfigManager", () => {
   let client: Opik;
   let createAgentConfigSpy: MockInstance<

@@ -1,0 +1,178 @@
+import { Opik } from "opik";
+import { getGlobalCache } from "@/prompt/promptCache";
+import { getGlobalBlueprintRegistry } from "@/agent-config/blueprintCache";
+import { trackStorage } from "@/decorators/track";
+import * as OpikApi from "@/rest_api/api";
+import { createMockHttpResponsePromise, mockWorkspaceNameLookup } from "../../mockUtils";
+
+type ClientOptions = {
+  workspaceName: string;
+  apiUrl?: string;
+  apiKey?: string;
+  projectName?: string;
+};
+
+function resolveWorkspaceTo(client: Opik, workspace: string | Error) {
+  return vi.spyOn(client.api.check, "getWorkspaceName").mockImplementation(() =>
+    workspace instanceof Error
+      ? (Promise.reject(workspace) as ReturnType<typeof client.api.check.getWorkspaceName>)
+      : createMockHttpResponsePromise({ workspaceName: workspace } as OpikApi.WorkspaceNameHolder)
+  );
+}
+
+function makeClient(template: string, model: string, options: ClientOptions) {
+  const client = new Opik({
+    apiUrl: "http://127.0.0.1:9/api",
+    projectName: "agent",
+    ...options,
+  });
+  vi.spyOn(client.api.projects, "retrieveProject").mockImplementation(() =>
+    createMockHttpResponsePromise({ id: "project-id", name: "agent" } as OpikApi.ProjectPublic)
+  );
+  vi.spyOn(client.api.prompts, "getPrompts").mockImplementation(() =>
+    createMockHttpResponsePromise({
+      content: [{ id: "prompt-id", name: "system", templateStructure: "text" }],
+    } as OpikApi.PromptPagePublic)
+  );
+  const retrieve = vi.spyOn(client.api.prompts, "retrievePromptVersion").mockImplementation(() =>
+    createMockHttpResponsePromise({
+      id: "version-id",
+      promptId: "prompt-id",
+      commit: "abc12345",
+      template,
+      type: "mustache",
+      templateStructure: "text",
+    } as OpikApi.PromptVersionDetail)
+  );
+  const getByEnv = vi.spyOn(client.api.agentConfigs, "getBlueprintByEnv").mockImplementation(() =>
+    createMockHttpResponsePromise({
+      id: `bp-${model}`,
+      type: "blueprint",
+      values: [{ key: "model", value: model, type: "string" }],
+    } as OpikApi.AgentBlueprintPublic)
+  );
+  return { client, retrieve, getByEnv };
+}
+
+function insideTrack<T>(fn: () => Promise<T>): Promise<T> {
+  return trackStorage.run(
+    { span: { update: vi.fn() }, trace: { update: vi.fn() } } as unknown as Parameters<
+      typeof trackStorage.run
+    >[0],
+    fn
+  );
+}
+
+describe("prompt and config caches across clients", () => {
+  beforeEach(() => {
+    getGlobalCache().clear();
+    getGlobalBlueprintRegistry().clear();
+    mockWorkspaceNameLookup();
+  });
+
+  it("gives each workspace its own prompt", async () => {
+    const a = makeClient("template of a", "model-a", { workspaceName: "workspace-a" });
+    const b = makeClient("template of b", "model-b", { workspaceName: "workspace-b" });
+
+    expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+    expect((await b.client.getPrompt({ name: "system" }))?.prompt).toBe("template of b");
+    expect(b.retrieve).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each server its own prompt when both use the workspace default", async () => {
+    const a = makeClient("template of a", "model-a", { workspaceName: "default" });
+    const b = makeClient("template of b", "model-b", { workspaceName: "default", apiUrl: "http://127.0.0.2:9/api" });
+
+    expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+    expect((await b.client.getPrompt({ name: "system" }))?.prompt).toBe("template of b");
+  });
+
+  it.each([
+    ["the same settings", {}],
+    ["another API key", { apiKey: "other-key" }],
+    ["the URL with a trailing slash", { apiUrl: "http://127.0.0.1:9/api/" }],
+  ])("shares the cache between two clients of one workspace with %s", async (_label, override) => {
+    const a = makeClient("template", "model", { workspaceName: "workspace", apiKey: "key" });
+    const b = makeClient("template", "model", { workspaceName: "workspace", apiKey: "key", ...override });
+
+    await a.client.getPrompt({ name: "system" });
+    expect((await b.client.getPrompt({ name: "system" }))?.prompt).toBe("template");
+
+    expect(b.retrieve).not.toHaveBeenCalled();
+  });
+
+  it("gives each workspace its own config", async () => {
+    const a = makeClient("t", "model-a", { workspaceName: "workspace-a" });
+    const b = makeClient("t", "model-b", { workspaceName: "workspace-b" });
+    const fallback = { model: "fallback" };
+
+    const configA = await insideTrack(() => a.client.getOrCreateConfig({ fallback }));
+    const configB = await insideTrack(() => b.client.getOrCreateConfig({ fallback }));
+
+    expect(configA.model).toBe("model-a");
+    expect(configB.model).toBe("model-b");
+    expect(b.getByEnv).toHaveBeenCalledTimes(1);
+  });
+
+  describe("workspace default with an API key", () => {
+    it("gives keys of different workspaces their own prompt and config", async () => {
+      const a = makeClient("template of a", "model-a", { workspaceName: "default", apiKey: "key-a" });
+      const b = makeClient("template of b", "model-b", { workspaceName: "default", apiKey: "key-b" });
+      resolveWorkspaceTo(a.client, "workspace-a");
+      resolveWorkspaceTo(b.client, "workspace-b");
+      const fallback = { model: "fallback" };
+
+      expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+      expect((await b.client.getPrompt({ name: "system" }))?.prompt).toBe("template of b");
+      expect((await insideTrack(() => a.client.getOrCreateConfig({ fallback }))).model).toBe("model-a");
+      expect((await insideTrack(() => b.client.getOrCreateConfig({ fallback }))).model).toBe("model-b");
+    });
+
+    it("shares the cache between keys of one workspace", async () => {
+      const a = makeClient("template", "model", { workspaceName: "default", apiKey: "key-a" });
+      const b = makeClient("template", "model", { workspaceName: "default", apiKey: "key-b" });
+      resolveWorkspaceTo(a.client, "workspace");
+      resolveWorkspaceTo(b.client, "workspace");
+
+      await a.client.getPrompt({ name: "system" });
+      await b.client.getPrompt({ name: "system" });
+
+      expect(b.retrieve).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no API key", { workspaceName: "default", apiKey: "" }],
+      ["an explicit workspace", { workspaceName: "workspace", apiKey: "key" }],
+    ])("sends no workspace lookup with %s", async (_label, options) => {
+      const { client } = makeClient("template", "model", options);
+      const lookup = resolveWorkspaceTo(client, "workspace");
+
+      await client.getPrompt({ name: "system" });
+
+      expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it("reads its own prompt when the lookup fails", async () => {
+      const a = makeClient("template of a", "model-a", { workspaceName: "default", apiKey: "key-a" });
+      const b = makeClient("template of b", "model-b", { workspaceName: "default", apiKey: "" });
+      const lookup = resolveWorkspaceTo(a.client, new Error("unavailable"));
+
+      await b.client.getPrompt({ name: "system" });
+
+      expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+      expect((await a.client.getPrompt({ name: "system" }))?.prompt).toBe("template of a");
+      expect(lookup).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends one lookup for parallel first calls", async () => {
+      const { client } = makeClient("template", "model", { workspaceName: "default", apiKey: "key" });
+      const lookup = resolveWorkspaceTo(client, "workspace");
+
+      const prompts = await Promise.all(Array.from({ length: 8 }, () => client.getPrompt({ name: "system" })));
+
+      expect(new Set(prompts.map((prompt) => prompt?.prompt))).toEqual(new Set(["template"]));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ timeoutInSeconds: 5, maxRetries: 0 }));
+    });
+  });
+});

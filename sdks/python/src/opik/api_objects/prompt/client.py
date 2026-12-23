@@ -58,8 +58,15 @@ def _validate_prompt_pin(
 
 
 class PromptClient:
-    def __init__(self, client: rest_client.OpikApi):
+    def __init__(
+        self,
+        client: rest_client.OpikApi,
+        server_url: Optional[str] = None,
+        workspace: Optional[str] = None,
+    ):
         self._rest_client = client
+        self._server_url = server_url
+        self._workspace = workspace
 
     def create_prompt(
         self,
@@ -320,6 +327,8 @@ class PromptClient:
                 mask_id=mask_id,
                 version=version,
                 environment=environment,
+                server_url=self._server_url,
+                workspace=self._workspace,
             )
 
         unmasked = _cached_fetch()

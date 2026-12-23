@@ -41,6 +41,8 @@ def mock_opik_client(mock_rest_client):
     client = opik_client.Opik.__new__(opik_client.Opik)
     client._rest_client = mock_rest_client
     client._project_name = "test-project"
+    client._cache_server_url = None
+    client._workspace = None
     return client
 
 

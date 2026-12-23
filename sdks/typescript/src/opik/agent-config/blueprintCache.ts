@@ -68,9 +68,11 @@ export class BlueprintCacheRegistry {
     projectName: string,
     env: string | null,
     maskId: string | null,
-    version: string | null = null
+    version: string | null = null,
+    serverUrl = "",
+    workspaceName = ""
   ): CacheEntry {
-    const key = `${projectName}::${env ?? ""}::${maskId ?? ""}::${version ?? ""}`;
+    const key = `${serverUrl}::${workspaceName}::${projectName}::${env ?? ""}::${maskId ?? ""}::${version ?? ""}`;
     let entry = this._entries.get(key);
     if (!entry) {
       entry = new CacheEntry(getTtlSeconds());
@@ -121,9 +123,11 @@ export function getCachedBlueprint(
   projectName: string,
   env: string | null,
   maskId: string | null,
-  version: string | null = null
+  version: string | null = null,
+  serverUrl = "",
+  workspaceName = ""
 ): CacheEntry {
-  return _registry.getOrCreate(projectName, env, maskId, version);
+  return _registry.getOrCreate(projectName, env, maskId, version, serverUrl, workspaceName);
 }
 
 export function initBlueprintCacheEntry(
@@ -132,9 +136,11 @@ export function initBlueprintCacheEntry(
   maskId: string | null,
   blueprint: Blueprint | null,
   refreshCallback: RefreshCallback | null,
-  version: string | null = null
+  version: string | null = null,
+  serverUrl = "",
+  workspaceName = ""
 ): void {
-  const entry = _registry.getOrCreate(projectName, env, maskId, version);
+  const entry = _registry.getOrCreate(projectName, env, maskId, version, serverUrl, workspaceName);
   if (blueprint !== null) {
     entry.update(blueprint);
   }
