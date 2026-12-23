@@ -39,9 +39,7 @@ def errors_handled_by_caller(*error_types: Type[Exception]) -> Iterator[None]:
     themselves — retrying here too would multiply the attempts. Other
     retryable errors still retry.
     """
-    token = _errors_handled_by_caller.set(
-        _errors_handled_by_caller.get() + error_types
-    )
+    token = _errors_handled_by_caller.set(        _errors_handled_by_caller.get() + error_types    )
     try:
         yield
     finally:
