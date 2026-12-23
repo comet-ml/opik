@@ -24,10 +24,15 @@ public class RedisContainerUtils {
 
     private static final DockerImageName REDIS_IMAGE = DockerImageName.parse("redis:7.2.4-alpine3.19");
     private static final String SENTINEL_SCRIPT = "redis/sentinel-topology.sh";
+    /** Makes the reusable container of one test JVM differ from the one of another. */
+    static final String FORK_LABEL = "opik.test.fork";
 
     public static RedisContainer newRedisContainer() {
-        return new RedisContainer(REDIS_IMAGE)
+        var container = new RedisContainer(REDIS_IMAGE)
                 .withReuse(true);
+        // A server for each test JVM: the stream and consumer group names are fixed, so on one server the app of a JVM
+        // would consume the messages of the other
+        return ForkDatabases.ENABLED ? container.withLabel(FORK_LABEL, ForkDatabases.forkLabel()) : container;
     }
 
     @Builder(toBuilder = true)
