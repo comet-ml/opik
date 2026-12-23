@@ -194,7 +194,7 @@ class HFBucketMessageProcessor(BaseMessageProcessor):
 
     def flush(self, timeout: Optional[float] = None) -> bool:
         """Request a sync and wait no longer than the caller's time budget."""
-        files = list(self._bucket_staging_root.rglob("*.parquet"))
+        files = list(self._staging_dir.rglob("*.parquet"))
         if not files:
             return True
         with self._sync_condition:
@@ -233,7 +233,14 @@ class HFBucketMessageProcessor(BaseMessageProcessor):
                 self._sync_requested.clear()
             with self._sync_condition:
                 sync_id = self._requested_sync_id
-            result = self._sync_staged()
+            try:
+                result = self._sync_staged()
+            except Exception:
+                result = False
+                LOGGER.warning(
+                    "Failed to sync staged Opik data to Hugging Face Bucket",
+                    exc_info=True,
+                )
             if sync_id:
                 with self._sync_condition:
                     self._completed_sync_id = max(self._completed_sync_id, sync_id)
@@ -241,27 +248,27 @@ class HFBucketMessageProcessor(BaseMessageProcessor):
                     self._sync_condition.notify_all()
 
     def _sync_staged(self) -> bool:
-        successful = True
-        owner_dirs = [
-            path for path in self._bucket_staging_root.iterdir() if path.is_dir()
-        ]
-        for owner_dir in owner_dirs:
+        owner_dir = self._staging_dir
+        try:
             files = list(owner_dir.rglob("*.parquet"))
+            for temporary_path in owner_dir.rglob("*.parquet.tmp"):
+                temporary_path.unlink(missing_ok=True)
             if not files:
-                continue
-            try:
-                with self._lock:
-                    self._api.sync_bucket(
-                        str(owner_dir),
-                        self._bucket_uri,
-                        ignore_existing=True,
-                    )
-                    for file_path in files:
-                        file_path.unlink(missing_ok=True)
-            except Exception:
-                successful = False
-                LOGGER.warning(
-                    "Failed to sync staged Opik data to Hugging Face Bucket",
-                    exc_info=True,
+                return True
+            with self._lock:
+                self._api.sync_bucket(
+                    str(owner_dir),
+                    self._bucket_uri,
+                    ignore_existing=True,
                 )
-        return successful
+                for file_path in files:
+                    file_path.unlink(missing_ok=True)
+            return True
+        except FileNotFoundError:
+            return True
+        except Exception:
+            LOGGER.warning(
+                "Failed to sync staged Opik data to Hugging Face Bucket",
+                exc_info=True,
+            )
+            return False

@@ -148,7 +148,7 @@ def test_constructor__same_staging_root__isolates_bucket_processors(
         second.close(flush=False)
 
 
-def test_flush__new_processor__retries_files_from_previous_processor(
+def test_flush__new_processor__does_not_upload_another_owner_files(
     exporter_modules, tmp_path
 ):
     staging_root = tmp_path / "shared-staging"
@@ -170,15 +170,9 @@ def test_flush__new_processor__retries_files_from_previous_processor(
     try:
         assert current._staging_dir != previous._staging_dir
         assert current.flush()
-        assert all(not file_path.exists() for file_path in old_files)
+        assert all(file_path.exists() for file_path in old_files)
         api = FakeBucketApi.instances[-1]
-        assert api.calls == [
-            (
-                str(previous._staging_dir),
-                "hf://buckets/org/shared",
-                True,
-            )
-        ]
+        assert api.calls == []
     finally:
         current.close(flush=False)
 
@@ -273,6 +267,59 @@ def test_flush__sync_fails__keeps_files_for_retry(exporter):
     assert exporter.flush()
     assert list(exporter._staging_dir.rglob("*.parquet")) == []
     assert len(api.calls) == 2
+
+
+def test_sync_staged__ignores_other_owner_and_removes_temporary_files(exporter):
+    foreign_dir = exporter._bucket_staging_root / "another-owner"
+    foreign_dir.mkdir()
+    (foreign_dir / "foreign.parquet").write_bytes(b"foreign")
+    temporary_path = exporter._staging_dir / "traces" / "unfinished.parquet.tmp"
+    temporary_path.parent.mkdir(parents=True)
+    temporary_path.write_bytes(b"partial")
+
+    assert exporter._sync_staged()
+
+    assert temporary_path.exists() is False
+    assert (foreign_dir / "foreign.parquet").exists()
+    assert FakeBucketApi.instances[-1].calls == []
+
+
+def test_sync_staged__missing_staging_root_is_empty_and_worker_survives(exporter):
+    exporter._bucket_staging_root.rename(
+        exporter._bucket_staging_root.with_name("gone")
+    )
+
+    assert exporter._sync_staged()
+    item = SimpleNamespace(as_payload_dict=lambda: {"id": "after-removal"})
+    exporter.process(_batch_message(messages.CreateTraceBatchMessage, [item]))
+    assert exporter.flush(timeout=1)
+
+
+def test_flush__other_processor_syncs_while_failing_processor_keeps_files(
+    exporter_modules, tmp_path
+):
+    root = tmp_path / "shared"
+    failing = hf_bucket_processor.HFBucketMessageProcessor(
+        "hf://buckets/org/shared", staging_dir=str(root), sync_interval_seconds=3600
+    )
+    succeeding = hf_bucket_processor.HFBucketMessageProcessor(
+        "hf://buckets/org/shared", staging_dir=str(root), sync_interval_seconds=3600
+    )
+    item = SimpleNamespace(as_payload_dict=lambda: {"id": "trace"})
+    failing.process(_batch_message(messages.CreateTraceBatchMessage, [item]))
+    succeeding.process(_batch_message(messages.CreateTraceBatchMessage, [item]))
+    failing_api, succeeding_api = FakeBucketApi.instances[-2:]
+    failing_api.error = RuntimeError("upload failed")
+    try:
+        with mock.patch.object(hf_bucket_processor.LOGGER, "warning"):
+            assert not failing.flush()
+        assert failing.flush() is False
+        assert succeeding.flush()
+        assert len(list(failing._staging_dir.rglob("*.parquet"))) == 1
+        assert list(succeeding._staging_dir.rglob("*.parquet")) == []
+    finally:
+        failing.close(flush=False)
+        succeeding.close(flush=False)
 
 
 def test_flush__timeout_expires__returns_without_waiting_for_sync(exporter):
