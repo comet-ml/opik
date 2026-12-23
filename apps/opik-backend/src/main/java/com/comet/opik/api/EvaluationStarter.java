@@ -17,8 +17,9 @@ public enum EvaluationStarter {
     FIND_AND_FIX("find_and_fix", "Find and fix where your agent goes wrong", "improves", DatasetType.DATASET,
             "Traces where something went wrong: an error, a low score, an open Diagnostics "
                     + "issue, or an answer that breaks the instructions. About three in five cases show a "
-                    + "problem; the rest show the agent doing it right. The candidates point only at errors: for "
-                    + "open issues, read the project's Diagnostics issues and the traces behind them.",
+                    + "problem; the rest show the agent doing it right. Candidates are traces with an error, "
+                    + "then recent ones to compare with. For open issues, read the project's Diagnostics issues "
+                    + "and the traces behind them.",
             "One check per failure pattern you found."),
     PROMPT_REGRESSION("prompt_regression", "Change your prompt or model without causing regression", "improves",
             DatasetType.TEST_SUITE,
