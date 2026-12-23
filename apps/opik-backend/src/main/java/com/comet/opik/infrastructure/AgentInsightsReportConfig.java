@@ -56,6 +56,11 @@ public class AgentInsightsReportConfig implements StreamConfiguration {
     @Valid @JsonProperty
     @Min(0) @Max(10) private int autoFirstRunMaxRetries = 3;
 
+    // Skill reviews runs queued per workspace and day. Comet pays for each one, and a company's devices can create
+    // projects, so this bounds what one company can spend.
+    @Valid @JsonProperty
+    @Min(1) @Max(100) private int skillReviewsMaxProjectsPerWorkspace = 3;
+
     @Valid @JsonProperty
     @NotNull @MinDuration(value = 1, unit = TimeUnit.MINUTES)
     @MaxDuration(value = 1, unit = TimeUnit.HOURS)
