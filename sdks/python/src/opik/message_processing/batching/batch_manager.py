@@ -72,12 +72,15 @@ class BatchManager:
         """
         with self._lock:
             first_exception = None
-            for batcher in self._message_to_batcher_mapping.values():
+            for message_type, batcher in self._message_to_batcher_mapping.items():
                 try:
                     batcher.flush()
                 except Exception as exception:
                     LOGGER.exception(
-                        "Batcher flush failed; remaining batchers will still be flushed."
+                        "Batcher flush failed for message type %s (%s); "
+                        "remaining batchers will still be flushed.",
+                        getattr(message_type, "__name__", message_type),
+                        type(exception).__name__,
                     )
                     if first_exception is None:
                         first_exception = exception
