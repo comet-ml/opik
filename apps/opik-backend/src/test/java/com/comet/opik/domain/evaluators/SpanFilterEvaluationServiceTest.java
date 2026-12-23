@@ -10,10 +10,13 @@ import com.comet.opik.podam.PodamFactoryUtils;
 import com.comet.opik.utils.JsonUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -27,6 +30,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,6 +39,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @ExtendWith(MockitoExtension.class)
 @DisplayName("Span Filter Evaluation Service Test")
 class SpanFilterEvaluationServiceTest {
+
+    // Letters at both ends, so that changing the case changes the value
+    private static final UUID ID = UUID.fromString("abcdef01-2345-7678-9012-345678fedcba");
 
     private final PodamFactory podamFactory = PodamFactoryUtils.newPodamFactory();
 
@@ -133,6 +140,53 @@ class SpanFilterEvaluationServiceTest {
 
             // Then
             assertThat(result).isTrue();
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class StartsWithAndEndsWithFiltering {
+
+        private final String prefix = RandomStringUtils.secure().nextAlphabetic(8);
+        private final String suffix = RandomStringUtils.secure().nextAlphabetic(8);
+        private final String value = "%s-%s".formatted(prefix, suffix);
+        private final Span span = podamFactory.manufacturePojo(Span.class).toBuilder()
+                .id(ID)
+                .name(value)
+                .model(value)
+                .provider(value)
+                .build();
+
+        Stream<Arguments> matchesFilter() {
+            return Stream.concat(
+                    Stream.of(SpanField.NAME, SpanField.MODEL, SpanField.PROVIDER).flatMap(this::testCases),
+                    Stream.of(
+                            arguments(SpanField.ID, Operator.STARTS_WITH, "abcdef", true),
+                            arguments(SpanField.ID, Operator.STARTS_WITH, "ABCDEF", false),
+                            arguments(SpanField.ID, Operator.ENDS_WITH, "fedcba", true),
+                            arguments(SpanField.ID, Operator.ENDS_WITH, "FEDCBA", false)));
+        }
+
+        private Stream<Arguments> testCases(SpanField field) {
+            return Stream.of(
+                    arguments(field, Operator.STARTS_WITH, StringUtils.swapCase(prefix), true),
+                    arguments(field, Operator.STARTS_WITH, suffix, false),
+                    arguments(field, Operator.ENDS_WITH, StringUtils.swapCase(suffix), true),
+                    arguments(field, Operator.ENDS_WITH, prefix, false));
+        }
+
+        @ParameterizedTest
+        @MethodSource
+        void matchesFilter(SpanField field, Operator operator, String filterValue, boolean expectedResult) {
+            var filter = SpanFilter.builder()
+                    .field(field)
+                    .operator(operator)
+                    .value(filterValue)
+                    .build();
+
+            var result = spanFilterEvaluationService.matchesFilter(filter, span);
+
+            assertThat(result).isEqualTo(expectedResult);
         }
     }
 

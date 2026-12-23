@@ -59,6 +59,7 @@ public class ModelPriceCatalog {
     private static final CustomModelPriceCatalog WITHOUT_ORGANIZATION = CustomModelPriceCatalog.builder()
             .version(0)
             .entries(DEFAULTS.stream().map(Default::entry).toList())
+            .customRatesEnabled(true)
             .build();
 
     @Builder(toBuilder = true)
@@ -78,12 +79,11 @@ public class ModelPriceCatalog {
     }
 
     /**
-     * The catalog carries the list's version, fields and rows exactly as the list returns them for the same read, so
-     * custom rates follow the list's toggle rules and a save sends back a version that matches its fields.
+     * The catalog carries the list's version, fields and rows exactly as the list returns them for the same read, so a
+     * save sends back a version that matches its fields.
      */
-    CustomModelPriceCatalog of(@NonNull String organizationId, @NonNull ModelPriceRows rows,
-            boolean customRatesEnabled) {
-        CustomModelPriceList list = ModelPriceMapper.INSTANCE.toList(rows, customRatesEnabled);
+    CustomModelPriceCatalog of(@NonNull String organizationId, @NonNull ModelPriceRows rows) {
+        CustomModelPriceList list = ModelPriceMapper.INSTANCE.toList(rows);
         var catalog = WITHOUT_ORGANIZATION.toBuilder()
                 .version(list.version())
                 .fields(list.fields())
@@ -97,10 +97,9 @@ public class ModelPriceCatalog {
                 .version(rows.version())
                 .rows(rows.rows().stream().map(ModelPriceRow::price).toList())
                 .build()
-                .toLayers(customRatesEnabled);
+                .toLayers();
         List<RowEntry> rowEntries = IntStream.range(0, rows.rows().size())
-                .mapToObj(index -> rowEntry(rows.rows().get(index), list.rows().get(index), layers,
-                        customRatesEnabled))
+                .mapToObj(index -> rowEntry(rows.rows().get(index), list.rows().get(index), layers))
                 .toList();
         Map<BuiltInModelPrice, CustomModelPriceCatalogEntry> takingRows = new HashMap<>();
         rowEntries.forEach(rowEntry -> rowEntry.replaces()
@@ -147,17 +146,7 @@ public class ModelPriceCatalog {
                 && ModelPriceTable.rowModelName(model).equals(ModelPriceTable.rowModelName(builtIn.modelName()));
     }
 
-    // Spans skip a row the toggle sets aside, but the pages still list it and send it back on a save, so it stands in
-    // for the default of its own name: the pages key both by model and provider and would list that model twice.
-    private List<BuiltInModelPrice> namesakesOf(CustomModelPrice row) {
-        return DEFAULTS.stream()
-                .map(Default::builtIn)
-                .filter(builtIn -> isNamedLike(row.modelName(), row.provider(), builtIn))
-                .toList();
-    }
-
-    private RowEntry rowEntry(ModelPriceRow row, CustomModelPriceRow listedRow, PriceLayers layers,
-            boolean customRatesEnabled) {
+    private RowEntry rowEntry(ModelPriceRow row, CustomModelPriceRow listedRow, PriceLayers layers) {
         CustomModelPrice price = row.price();
         Optional<PriceMatch> match = ModelPriceResolver.resolve(price.modelName(), price.provider(), layers);
         var entry = CustomModelPriceCatalogEntry.builder()
@@ -167,14 +156,15 @@ public class ModelPriceCatalog {
         return switch (price.kind()) {
             case FIXED -> {
                 Optional<BuiltInModelPrice> base = match.map(PriceMatch::builtIn);
-                boolean layered = ModelPriceList.isLayered(price, customRatesEnabled);
                 yield RowEntry.builder()
-                        .entry(entry.type(fixedType(base.isPresent(), layered))
+                        .entry(entry.type(base.isPresent()
+                                ? CustomModelPriceCatalogType.OVERRIDE
+                                : CustomModelPriceCatalogType.CUSTOM)
                                 .mode(base.map(BuiltInModelPrice::mode).orElse(null))
                                 .builtIn(base.map(ModelPriceCatalog::builtInRates).orElse(null))
                                 .prices(match.map(ModelPriceCatalog::pricesOf).orElse(CustomModelPriceRates.NONE))
                                 .build())
-                        .replaces(layered ? replacedBy(price, base, layers) : namesakesOf(price))
+                        .replaces(replacedBy(price, base, layers))
                         .build();
             }
             case ALIAS -> {
@@ -192,14 +182,6 @@ public class ModelPriceCatalog {
                         .build();
             }
         };
-    }
-
-    // A row the toggle sets aside prices nothing, so its spans pay the built-in price, as its default's would.
-    private CustomModelPriceCatalogType fixedType(boolean hasBase, boolean layered) {
-        if (!hasBase) {
-            return CustomModelPriceCatalogType.CUSTOM;
-        }
-        return layered ? CustomModelPriceCatalogType.OVERRIDE : CustomModelPriceCatalogType.DEFAULT;
     }
 
     // A row can find its base through a looser spelling (a date stripped) or the vendor its name starts with, while

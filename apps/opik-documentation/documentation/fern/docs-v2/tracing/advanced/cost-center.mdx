@@ -7,17 +7,45 @@ og:title: Cost center - Your own model prices in Opik
 title: Cost center
 ---
 
-The Cost center holds the model prices Opik uses to estimate the cost of LLM spans. Opik ships public prices for
-thousands of models. In the Cost center you replace them with the prices your organization really pays, add prices for
-models Opik doesn't know, and add per-unit rates such as web searches, images or video seconds.
+The Cost center lets you view, add and change the prices Opik uses to estimate what your LLM calls cost.
 
-In self-hosted Opik it is under **Configuration → Cost center**. On Comet it is in the organization's admin settings,
-under **Opik cost center**.
+Opik comes with public list prices for thousands of models. In the Cost center you can:
+
+- Enter the rates you actually pay. If your organization has negotiated discounts or committed-use pricing, your
+  estimates reflect those rates instead of the public price list.
+- Cover models Opik doesn't recognize, like a new release or an internal model.
+- Price usage that input and output prices don't cover. You can charge per unit for web searches, generated images,
+  audio tokens or GPU time on your own servers with [custom rates](#custom-rates).
+
+Where to find it:
+
+<Tabs>
+  <Tab title="Comet (cloud)">
+    In the organization's admin settings: **Admin → Organization → Opik cost center**.
+
+    <Frame caption="The Cost center in Comet's organization admin settings">
+      <img src="/img/tracing/cost-center/comet-admin-settings.png" alt="Opik cost center in Comet's organization admin settings, with one custom row above Opik's public prices" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    In Opik: **Configuration → Cost center**.
+
+    <Frame caption="The Cost center tab under Configuration in self-hosted Opik">
+      <img src="/img/tracing/cost-center/self-hosted-configuration.png" alt="The Cost center tab under Configuration in self-hosted Opik, with three custom rows above Opik's public prices" />
+    </Frame>
+  </Tab>
+</Tabs>
 
 ## Who can change prices
 
-There is one price list per organization, shared by every workspace in it. Organization admins can change it.
-Everyone else sees it read-only.
+There is one price list per organization, shared by every workspace in it.
+
+- **On Comet**, only organization admins can open the Cost center, in the organization's admin settings. Members don't
+  see it, but the costs on their traces and spans use its prices.
+- **In self-hosted Opik**, anyone who can open **Configuration** can change it.
+
+Every save is kept in [History](#history-and-export), so you can see who made each change and what it was.
+Self-hosted Opik has no sign-in, so there every change shows as made by `admin`.
 
 ## Where a price comes from
 
@@ -31,13 +59,16 @@ Each model in the table shows where its price comes from:
 A custom price can be:
 
 - **your price for a model Opik knows**. A price you leave empty uses Opik's price.
-- **a model Opik has no price for**. A price you leave empty bills nothing.
+- **a model Opik has no price for**. Any price you leave empty counts as \$0.
 - **a model priced like another one**. It uses the other model's prices and custom rates, and follows them when they
   change.
 
-A model name with a date, like `gpt-4.1-2025-04-14`, uses your row for `gpt-4.1` when it has no row of its own.
+<Tip>
+  A model name with a date, like `gpt-4.1-2025-04-14`, uses your row for `gpt-4.1` when it has no row of its own. You
+  don't need a row for every dated version.
+</Tip>
 
-## How a span's cost is computed
+## How costs are computed
 
 Opik prices an `llm` span from its `model`, `provider` and `usage`:
 
@@ -46,24 +77,39 @@ Opik prices an `llm` span from its `model`, `provider` and `usage`:
   input price.
 - **Audio and reasoning tokens.** When a model has a price for them, they are taken out of the input or output tokens
   and billed at that price.
-- **Custom rates.** Each rate bills `amount ÷ per × rate`. For example, 3 web searches at $9 per 1K requests cost
-  3 ÷ 1,000 × $9 = $0.027.
+- **Custom rates.** Each rate bills the amount, divided by the amount it is quoted per, times the rate:
+
+$$
+\text{cost} = \frac{\text{amount}}{\text{per}} \times \text{rate}
+$$
+
+For example, 3 web searches at \$9 per 1K requests:
+
+$$
+\frac{3}{1000} \times \$9 = \$0.027
+$$
 
 The span's cost is the sum. A trace's cost is the sum of its spans.
 
 **Worked example.** A span reports 1,000 input tokens, 100 output tokens, 2 API calls, 1 image and 3 web searches.
-The model's prices are $2.50 and $10 per 1M tokens, $0.002 per API call, $0.04 per image and $9 per 1K web searches:
+The model's prices are \$2.50 and \$10 per 1M tokens, \$0.002 per API call, \$0.04 per image and \$9 per 1K web searches:
 
-| Line | Amount | Rate | Cost |
-| --- | --- | --- | --- |
-| Input | 1,000 tokens | $2.50 / 1M tokens | $0.0025 |
-| Output | 100 tokens | $10.00 / 1M tokens | $0.001 |
-| API calls | 2 | $0.002 / unit | $0.004 |
-| Image count | 1 | $0.04 / image | $0.04 |
-| Web searches | 3 | $9 / 1K requests | $0.027 |
-| **Total** | | | **$0.0745** |
+| Line | Calculation | Cost |
+| --- | --- | --- |
+| Input | 1,000 ÷ 1M × \$2.50 | \$0.0025 |
+| Output | 100 ÷ 1M × \$10 | \$0.001 |
+| API calls | 2 × \$0.002 | \$0.004 |
+| Images | 1 × \$0.04 | \$0.04 |
+| Web searches | 3 ÷ 1,000 × \$9 | \$0.027 |
+| **Total** | | **\$0.0745** |
 
-Open a span's estimated cost in the trace view to see the same breakdown, with a link to the Cost center.
+Open a span's estimated cost in the trace view to see the same breakdown. On Comet, organization admins also get a
+link to the Cost center, and other members see a note that an admin can manage prices. In self-hosted Opik, everyone
+gets the link.
+
+<Frame caption="A span's cost breakdown: each line shows its tokens, its rate and its cost">
+  <img src="/img/tracing/cost-center/span-cost-breakdown.png" alt="The estimated cost card of a Claude span in the trace view, with input, cache write and output lines and a link to the Cost center" />
+</Frame>
 
 <Note>
   If your application sends its own `total_cost` for a span, Opik keeps it and doesn't estimate one.
@@ -71,21 +117,50 @@ Open a span's estimated cost in the trace view to see the same breakdown, with a
 
 ## When new prices apply
 
-- A saved price applies to spans logged after the save.
-- Spans logged before keep their estimated cost.
-- A span update that changes its usage, model or provider is priced again with the current prices. This is true for a
-  single span and for a batch update of spans.
+- A saved price applies only to spans **logged after the save**.
+- Spans logged **before the save** keep the cost they got when they were logged. Changing a price doesn't recalculate
+  them.
+- A span update that changes its usage, model or provider is priced again with the current prices.
+
+<Accordion title="How an older span shows a price change">
+  When prices have changed since a span was logged, its cost card says so. It still shows the prices the span ran at,
+  and tells you what the span would cost at today's prices.
+
+  <Frame caption="A span logged before a price change">
+    <img src="/img/tracing/cost-center/span-price-changed.png" alt="A span's cost card with a note that prices changed since the span ran, from price list v1 to v2, and what it would cost at today's prices" />
+  </Frame>
+</Accordion>
 
 ## Custom rates
 
-A custom rate charges for something that isn't tokens. It has two parts:
+A custom rate charges a price per unit for any usage your spans report: web searches, images, GPU time, or tokens that
+input and output prices don't cover, like audio or reasoning tokens. It has two parts:
 
-- **A field**, shared by the whole organization. It names the usage key spans send, a label, a unit and the amount the
-  rate is quoted per (for example per 1 request, or per 1K requests).
-- **A rate** on each model that charges for it.
+- **A field**, shared by the whole organization. It has:
+  - a **usage key**: the key your spans send, like `gpu_ms`;
+  - a **label** people see, like "GPU time";
+  - a **unit**: what one count of the usage key is: `second`, `millisecond`, `minute`, `character`, `image`, `frame`,
+    `request`, `token` or `unit` (`unit` is for anything else you count, like PDF pages or credits);
+  - a **per amount**: how many units the rate is quoted for, like per 1 request or per 1K requests.
+- **A rate** on each model that charges for it, like \$9 per 1K requests.
 
-Units are `second`, `millisecond`, `minute`, `character`, `image`, `frame`, `request`, `token` and `unit`. Once a model
-prices a field, the field's unit and per amount can't change.
+Once a model prices a field, the field's unit and per amount can't change, so the rates already set keep their meaning.
+
+To add one, open a model, click **Add price** and type the usage key your spans send. A key Opik doesn't know yet
+becomes a new field, where you set its name, its unit and the amount the rate is quoted per.
+
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="A new GPU time field on a self-hosted model, priced per 1K milliseconds">
+      <img src="/img/tracing/cost-center/comet-custom-field.png" alt="The New model drawer in Comet's admin settings with a new gpu_ms field, priced per 1K and with the unit list open" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="A new GPU time field on a self-hosted model, priced per 1K milliseconds">
+      <img src="/img/tracing/cost-center/self-hosted-custom-field.png" alt="The New model drawer in self-hosted Opik with a new gpu_ms field, priced per 1K and with the unit list open" />
+    </Frame>
+  </Tab>
+</Tabs>
 
 Opik has built-in fields for usage it already understands:
 
@@ -99,7 +174,8 @@ Opik has built-in fields for usage it already understands:
 
 ### Usage keys
 
-A rate charges only when the span's `usage` has its key. A rate on a key spans don't send charges nothing.
+A rate only charges when a span's `usage` includes its key. If your spans never send that key, the rate adds nothing to
+their cost, so check the key name your spans really use.
 
 - The SDK integrations log the provider's own usage under `original_usage.`. Opik reads that key first, then the key
   without the prefix.
@@ -107,12 +183,36 @@ A rate charges only when the span's `usage` has its key. A rate on a key spans d
 - Each provider names usage differently. For example, Anthropic reports web searches as
   `server_tool_use.web_search_requests` and web fetches as `server_tool_use.web_fetch_requests`. The field picker
   offers Anthropic's web search key, quoted per 1K requests.
-- OpenAI's API doesn't report web searches in a response's usage. To price them, count them in your app (for example
-  the `web_search_call` items in a Responses output) and send that count under your own key.
+- OpenAI reports billable web searches in a response's `tool_usage`, not in its usage. The OpenAI integrations
+  (`track_openai` in Python, `trackOpenAI` in TypeScript, and the OpenAI Agents integration) log that count as
+  `web_search_requests`. For a response without `tool_usage`, they count its `search` actions. The field picker offers
+  that key too, quoted per 1K requests. If your app counts searches itself, send them under the same key.
 
-Before you add a rate, open a real span in Opik and check the keys in its **Token usage**.
+<Accordion title="Not sure what your spans should send?">
+  Open a model in the Cost center and expand **What your spans should send**. It shows an example `usage` with every
+  key the model's custom rates read. Compare it with the **Token usage** of a real span in Opik: a rate whose key is
+  missing, or spelled differently, charges nothing.
 
-To send your own amounts, add them to the span's usage:
+  <Tabs>
+    <Tab title="Comet (cloud)">
+      <Frame caption="The keys a span must send for this model's GPU time rate">
+        <img src="/img/tracing/cost-center/comet-usage-hint.png" alt="The What your spans should send panel in Comet's admin settings, with an example usage containing gpu_ms" />
+      </Frame>
+    </Tab>
+    <Tab title="Self-hosted">
+      <Frame caption="The keys a span must send for this model's GPU time rate">
+        <img src="/img/tracing/cost-center/self-hosted-usage-hint.png" alt="The What your spans should send panel in self-hosted Opik, with an example usage containing gpu_ms" />
+      </Frame>
+    </Tab>
+  </Tabs>
+</Accordion>
+
+To send your own amounts, add them to the span's `usage`, next to the token counts. Each custom field is one more key,
+named exactly like the field's usage key:
+
+<Tabs>
+  <Tab title="Web searches on a hosted model">
+    An app that calls OpenAI without one of Opik's integrations counts its web searches and sends `web_search_requests`:
 
 ```python wordWrap
 from opik import track, opik_context
@@ -131,37 +231,203 @@ def llm_call(input):
   )
   return "Hello, world!"
 ```
+  </Tab>
+  <Tab title="GPU time on your own model">
+    A model on your own server sends its compute time as `gpu_ms`, next to Ollama's own token counts:
 
-## Add a model
+```python wordWrap
+from opik import track, opik_context
+
+@track(type="llm")
+def llm_call(input):
+  opik_context.update_current_span(
+    provider="ollama",
+    model="gemma3:4b",
+    usage={
+      "prompt_eval_count": 217,
+      "eval_count": 40,
+      "gpu_ms": 6216,
+    },
+  )
+  return "Hello, world!"
+```
+  </Tab>
+</Tabs>
+
+## Add models and prices
+
+There are three ways to add models and prices. Each one shows what will change before anything is saved.
+
+| Way | Best for |
+| --- | --- |
+| [**Add model**](#add-one-model) | One model at a time, typed in a form |
+| [**Batch update**](#batch-update) | Many models at once, from a CSV or JSON file |
+| [**The `opik-price` skill**](#upload-prices-with-an-ai-agent) | A price sheet in any format, read by your AI coding agent |
+
+### Add one model
 
 Click **Add model**, then choose one:
 
 - **Set prices**: type the prices.
 - **Copy from existing model**: pick a provider and model. Its prices and custom rates fill in, ready to edit.
-  - Saved as is, the new model stays linked: it follows the other model's prices when they change.
+  - Saved as is, the new model **stays linked**: it follows the other model's prices when they change.
   - Change any price and it saves your own prices instead. That is a custom price for a model Opik knows, or a new
     model otherwise.
 
-## Batch update
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="A self-hosted model priced by GPU time, with no token price">
+      <img src="/img/tracing/cost-center/comet-add-model.png" alt="The New model drawer in Comet's admin settings for gemma3:4b on ollama, with input and output at $0 and a GPU time rate" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="A self-hosted model priced by GPU time, with no token price">
+      <img src="/img/tracing/cost-center/self-hosted-add-model.png" alt="The New model drawer in self-hosted Opik for gemma3:4b on ollama, with input and output at $0 and a GPU time rate" />
+    </Frame>
+  </Tab>
+</Tabs>
 
-**Batch update** takes a file or pasted text, previews every change, and saves only when you confirm. Models not in
-the file keep their prices. It reads three formats:
+### Batch update
 
-- **CSV**, with the columns Export writes: `model`, `provider`, `type`, `priced_like`, `input_price_per_1m`,
-  `output_price_per_1m`, `cache_read_price_per_1m`, `cache_write_price_per_1m`, `note`, `last_updated_at`,
-  `custom_rates` and `custom_rate_units`. Rates are `key=rate/per; key=rate/per`, like `web_search_requests=9/1000`. Units are
-  `key=unit; key=unit`, like `clip_minutes=minute`. Rows typed `Default` are skipped.
-- **JSON** as Export writes it: a list of rows, with `custom_rates` as `{ "field_key", "rate", "rate_per", "unit" }`.
-- **LiteLLM JSON**: an object of models with LiteLLM's keys (`input_cost_per_token`, `output_cost_per_token`,
-  `cache_read_input_token_cost`, `cache_creation_input_token_cost`). These keys become rates on built-in fields:
-  - `input_cost_per_character` → input characters;
-  - `output_cost_per_second` and `output_cost_per_video_per_second` → video seconds;
-  - `input_cost_per_audio_token` and `output_cost_per_audio_token` → audio tokens;
-  - `output_cost_per_reasoning_token` → reasoning tokens.
+**Batch update** changes many prices at once, from a file or pasted text. It shows a preview of every change and saves
+only when you confirm. Models that aren't in the file keep their prices.
 
-  Any other cost key gets a warning in the preview, because Opik can't price it.
+The easiest way to use it:
 
-A unit can be written in any letter case, singular or plural. It's saved singular.
+1. **Export** your price list as CSV.
+2. Edit it in a spreadsheet: change prices, add rows for new models.
+3. Upload it with **Batch update**, check the preview, and save.
+
+Batch update also reads the JSON that Export writes, and LiteLLM's price file if you already keep prices in that
+format.
+
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="The preview lists every change, and what to check, before you save">
+      <img src="/img/tracing/cost-center/comet-batch-update.png" alt="Batch update in Comet's admin settings with a pasted CSV and a preview of 2 added models, 2 new fields and a warning" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="The preview lists every change, and what to check, before you save">
+      <img src="/img/tracing/cost-center/self-hosted-batch-update.png" alt="Batch update in self-hosted Opik with a pasted CSV and a preview of 1 added, 1 changed and 1 unchanged model" />
+    </Frame>
+  </Tab>
+</Tabs>
+
+<Accordion title="File format details">
+  - **CSV** uses the columns Export writes. Custom rates go in one cell as `key=rate/per`, separated by `;`, like
+    `gpu_ms=0.0006/1000`. Their units go in the next cell as `key=unit`, like `gpu_ms=millisecond`.
+  - **JSON** is a list of rows, with each custom rate as `{ "field_key", "rate", "rate_per", "unit" }`.
+  - **LiteLLM JSON** uses LiteLLM's cost keys, like `input_cost_per_token`. Keys for characters, video seconds, audio
+    tokens and reasoning tokens become rates on Opik's built-in fields. Any other cost key shows a warning in the
+    preview, because Opik can't price it.
+  - A usage key the file adds becomes a new field, named after its key (like "GPU (ms)" for `gpu_ms`). You can rename
+    it later.
+  - A new field on one of the field picker's provider keys, like `web_search_requests`, needs its rate to say what it
+    is per, like `web_search_requests=10/1000` or `web_search_requests=0.01/1`. The picker quotes these keys per 1K, so
+    a bare rate is refused rather than read per 1K searches.
+  - Units can be singular or plural, in any letter case.
+
+  Examples of each format. All three price the same kind of models, so you can compare them side by side.
+
+  <Tabs>
+    <Tab title="CSV">
+      Three models, one per row:
+
+      - **`claude-sonnet-5-5`**: your contract price, \$1.80 input and \$9 output per 1M tokens, plus \$9 per 1K
+        web searches.
+      - **`acme-chat-latest`**: your gateway's name for GPT-4o, so it is priced like GPT-4o.
+      - **`gemma3:4b`**: a model on your own servers. Tokens are free, GPU time costs \$0.0006 per 1K milliseconds.
+
+      Prices are per 1M tokens. A custom rate is `key=rate/per`, and its unit is `key=unit`.
+
+```csv title="model-prices.csv" wordWrap
+model,provider,type,priced_like,input_price_per_1m,output_price_per_1m,cache_read_price_per_1m,cache_write_price_per_1m,note,last_updated_at,custom_rates,custom_rate_units
+claude-sonnet-5-5,anthropic,Override,,1.8,9,0.09,2.25,"Contract price, 10% off",,server_tool_use.web_search_requests=9/1000,server_tool_use.web_search_requests=request
+acme-chat-latest,my-gateway,Alias,gpt-4o on openai,,,,,Served by our gateway,,,
+gemma3:4b,ollama,Custom,,0,0,,,Runs on our own GPU servers,,gpu_ms=0.0006/1000,gpu_ms=millisecond
+```
+    </Tab>
+    <Tab title="JSON">
+      The self-hosted model from the CSV tab, as JSON. Prices are per 1M tokens, and each custom rate says what it is
+      quoted per (`rate_per`) and in which `unit`.
+
+```json title="model-prices.json"
+[
+  {
+    "model": "gemma3:4b",
+    "provider": "ollama",
+    "type": "Custom",
+    "priced_like": "",
+    "input_price_per_1m": "0",
+    "output_price_per_1m": "0",
+    "cache_read_price_per_1m": "",
+    "cache_write_price_per_1m": "",
+    "note": "Runs on our own GPU servers",
+    "last_updated_at": "",
+    "custom_rates": [
+      { "field_key": "gpu_ms", "rate": "0.0006", "rate_per": 1000, "unit": "millisecond" }
+    ]
+  }
+]
+```
+    </Tab>
+    <Tab title="LiteLLM JSON">
+      The Claude contract price from the CSV tab, in LiteLLM's format. LiteLLM writes prices **per single token**, so
+      `0.0000018` is \$1.80 per 1M tokens: multiply by 1,000,000 to compare with Opik's prices.
+
+```json title="litellm-prices.json"
+{
+  "claude-sonnet-5-5": {
+    "litellm_provider": "anthropic",
+    "input_cost_per_token": 0.0000018,
+    "output_cost_per_token": 0.000009,
+    "cache_read_input_token_cost": 0.00000009,
+    "cache_creation_input_token_cost": 0.00000225
+  }
+}
+```
+    </Tab>
+  </Tabs>
+</Accordion>
+
+### Upload prices with an AI agent
+
+The `opik-price` skill lets your AI coding agent (Claude Code, Codex or Cursor) upload a price sheet for you. Give it the
+sheet in any format: Excel, CSV, PDF, an email table or a pasted rate card. The skill:
+
+- maps your columns to model, provider, prices in their original units, and notes;
+- runs the same checks as Batch update, and shows the updates, new models, errors and skipped rows in your agent;
+- saves only after you confirm, using the price list's version, so it can't overwrite a colleague's change made in
+  the meantime;
+- checks the saved prices and reports how many were updated, added or skipped, or explains what failed.
+
+1. Install the skill once:
+
+   ```bash
+   npx skills add comet-ml/opik-skills --skill opik-price
+   ```
+
+2. Ask your agent, for example:
+
+   ```text wordWrap
+   Upload the model prices in ./acme-llm-contract.xlsx to my Opik organization. Show me what will change and any errors, then ask me to confirm before saving.
+   ```
+
+The skill needs an Opik API key of an organization admin. The same steps are in **Batch update → Use the Opik skill**.
+
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="Batch update → Use the Opik skill">
+      <img src="/img/tracing/cost-center/comet-skill.png" alt="The Use the Opik skill tab of Batch update in Comet's admin settings, with the install command, an example prompt and what the skill does" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="Batch update → Use the Opik skill">
+      <img src="/img/tracing/cost-center/self-hosted-skill.png" alt="The Use the Opik skill tab of Batch update in self-hosted Opik, with the install command, an example prompt and what the skill does" />
+    </Frame>
+  </Tab>
+</Tabs>
 
 ## Limits
 
@@ -172,20 +438,36 @@ A unit can be written in any letter case, singular or plural. It's saved singula
 
 ## History and export
 
-- **History** lists every saved version of the price list, who saved it, and what changed.
-- **Export** downloads the list as CSV or JSON. Its `type` column keeps the words `Default`, `Override`, `Custom` and
-  `Alias`, so older files still upload.
+**History** lists every saved version of the price list: what changed, when, and who saved it.
 
-## Upload prices with an AI agent
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="Every save is a new version">
+      <img src="/img/tracing/cost-center/comet-history.png" alt="The Price history panel in Comet's admin settings, listing versions with their changes, time and author" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="Every save is a new version">
+      <img src="/img/tracing/cost-center/self-hosted-history.png" alt="The Price history panel in self-hosted Opik, listing versions with their changes, time and author" />
+    </Frame>
+  </Tab>
+</Tabs>
 
-The `opik-price` skill reads a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), maps it to
-Opik's prices, shows a preview, and saves only after you confirm. Install it in Claude Code, Codex or Cursor:
+**Export** downloads the list as CSV or JSON, the same formats Batch update reads. Its `type` column keeps the words
+`Default`, `Override`, `Custom` and `Alias`, so older files still upload.
 
-```bash
-npx skills add comet-ml/opik-skills --skill opik-price
-```
-
-The skill needs an Opik API key of an organization admin.
+<Tabs>
+  <Tab title="Comet (cloud)">
+    <Frame caption="Export as CSV or JSON">
+      <img src="/img/tracing/cost-center/comet-export.png" alt="The export menu in Comet's admin settings with Export as CSV and Export as JSON" />
+    </Frame>
+  </Tab>
+  <Tab title="Self-hosted">
+    <Frame caption="Export as CSV or JSON">
+      <img src="/img/tracing/cost-center/self-hosted-export.png" alt="The export menu in self-hosted Opik with Export as CSV and Export as JSON" />
+    </Frame>
+  </Tab>
+</Tabs>
 
 ## Next steps
 

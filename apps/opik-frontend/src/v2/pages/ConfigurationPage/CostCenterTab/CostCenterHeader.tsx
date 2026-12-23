@@ -1,5 +1,7 @@
 import React from "react";
 import { Tag } from "@/ui/tag";
+import ExplainerIcon from "@/shared/ExplainerIcon/ExplainerIcon";
+import { EXPLAINER_ID, EXPLAINERS_MAP } from "@/v2/constants/explainers";
 
 type CostCenterHeaderProps = {
   organizationName?: string;
@@ -38,7 +40,12 @@ const CostCenterHeader: React.FC<CostCenterHeaderProps> = ({
   return (
     <div className="mb-4 flex flex-col gap-1">
       <div className="flex items-center justify-between">
-        <h2 className="comet-title-xs">Cost center</h2>
+        <div className="flex items-center gap-1">
+          <h2 className="comet-title-xs">Cost center</h2>
+          <ExplainerIcon
+            {...EXPLAINERS_MAP[EXPLAINER_ID.what_is_the_cost_center]}
+          />
+        </div>
         {actions}
       </div>
       {(isViewOnly || access) && (

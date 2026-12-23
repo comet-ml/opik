@@ -20,6 +20,8 @@ import json
 import logging
 from typing import Any, Dict, Optional
 
+from opik.evaluation.suite_evaluators import prompt_json
+
 from .. import context, entity_ref
 from ..compression import (
     generic_compressor,
@@ -107,14 +109,13 @@ class ReadTool(executor.ToolExecutor):
         else:
             result = generic_compressor.compress(cached, forced_tier)
 
-        return json.dumps(
+        return prompt_json.dumps(
             {
                 "type": ref.type.value,
                 "id": ref.id,
                 "tier": result.tier.value,
                 "data": result.payload,
-            },
-            default=str,
+            }
         )
 
 

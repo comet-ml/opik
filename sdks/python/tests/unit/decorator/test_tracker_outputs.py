@@ -3252,8 +3252,10 @@ async def test_track__async_generator_closed_early_inside_tracked_consumer__clea
     assert consumer_span.metadata is None
 
 
+@pytest.mark.parametrize("read_again", [False, True])
 def test_track__generator_exhausted_then_dropped_inside_tracked_consumer__consumer_span_kept_on_context(
     fake_backend,
+    read_again,
 ):
     # The span of an exhausted generator is already ended, so closing it must not
     # push it back onto the context: popping an ended span would take the
@@ -3268,15 +3270,20 @@ def test_track__generator_exhausted_then_dropped_inside_tracked_consumer__consum
 
     @tracker.track
     def consumer():
-        for _ in stream():
-            pass
+        generator = stream()
+        assert list(generator) == ["token"]
+        if read_again:
+            assert next(generator, None) is None
+        del generator
         after_stream()
+        return "consumer-output"
 
     consumer()
     tracker.flush_tracker()
 
     assert len(fake_backend.trace_trees) == 1
     trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.output == {"output": "consumer-output"}
     assert [span.name for span in trace_tree.spans] == ["consumer"]
     assert [span.name for span in trace_tree.spans[0].spans] == [
         "stream",
@@ -3285,8 +3292,10 @@ def test_track__generator_exhausted_then_dropped_inside_tracked_consumer__consum
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("read_again", [False, True])
 async def test_track__async_generator_exhausted_then_closed_inside_tracked_consumer__consumer_span_kept_on_context(
     fake_backend,
+    read_again,
 ):
     @tracker.track
     async def stream():
@@ -3299,16 +3308,19 @@ async def test_track__async_generator_exhausted_then_closed_inside_tracked_consu
     @tracker.track
     async def consumer():
         generator = stream()
-        async for _ in generator:
-            pass
+        assert [item async for item in generator] == ["token"]
+        if read_again:
+            assert await anext(generator, None) is None
         await generator.aclose()
         await after_stream()
+        return "consumer-output"
 
     await consumer()
     tracker.flush_tracker()
 
     assert len(fake_backend.trace_trees) == 1
     trace_tree = fake_backend.trace_trees[0]
+    assert trace_tree.output == {"output": "consumer-output"}
     assert [span.name for span in trace_tree.spans] == ["consumer"]
     assert [span.name for span in trace_tree.spans[0].spans] == [
         "stream",

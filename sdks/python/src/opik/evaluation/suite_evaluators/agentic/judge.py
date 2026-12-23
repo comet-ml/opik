@@ -10,7 +10,6 @@ Sync-only for Phase 1. Async will follow in a later phase if needed —
 the tool-call loop's data shape is the same.
 """
 
-import json
 import logging
 from typing import Any, List, Optional
 
@@ -19,6 +18,7 @@ import tenacity
 from opik import exceptions
 from opik.evaluation.metrics import score_result
 from opik.evaluation.models import base_model
+from opik.evaluation.suite_evaluators import prompt_json
 from opik.evaluation.suite_evaluators.llm_judge import (
     parsers,
     strategy_selector,
@@ -48,9 +48,7 @@ def _format_value(value: Any) -> str:
         return ""
     if isinstance(value, str):
         return value
-    import json
-
-    return json.dumps(value, indent=2, default=str)
+    return prompt_json.dumps(value, indent=2)
 
 
 class AgenticLLMJudge:
@@ -114,7 +112,7 @@ class AgenticLLMJudge:
             assertions=schema.format_assertions(),
             input=_format_value(ctx.trace.input),
             output=_format_value(ctx.trace.output),
-            overview=json.dumps(overview, indent=2, default=str),
+            overview=prompt_json.dumps(overview, indent=2),
         )
         content = loop.run_agentic_judge(
             model=self._model,

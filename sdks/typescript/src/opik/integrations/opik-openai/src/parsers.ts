@@ -338,11 +338,17 @@ export const parseUsage = (
   }
 
   if (hasResponseUsage(res)) {
+    const webSearchRequests = countBillableWebSearchRequests(res);
     return {
       completion_tokens: res.usage.output_tokens,
       prompt_tokens: res.usage.input_tokens,
       total_tokens: res.usage.total_tokens,
       ...filterNumericValues(flattenObject(res.usage, "original_usage")),
+      // Logged as `web_search_requests`, so a custom rate on that key prices
+      // the searches.
+      ...(webSearchRequests > 0
+        ? { "original_usage.web_search_requests": webSearchRequests }
+        : {}),
     };
   }
 
@@ -400,6 +406,28 @@ const hasResponseUsage = (
     typeof usage.input_tokens === "number" &&
     typeof usage.output_tokens === "number"
   );
+};
+
+interface WebSearchResponseFields {
+  tool_usage?: { web_search?: { num_requests?: unknown } } | null;
+  output?: unknown;
+}
+
+const countBillableWebSearchRequests = (res: object): number => {
+  const { tool_usage, output } = res as WebSearchResponseFields;
+  const numRequests = tool_usage?.web_search?.num_requests;
+  if (typeof numRequests === "number") {
+    return numRequests;
+  }
+
+  // Older responses have no `tool_usage`. Only `search` actions are billed:
+  // `open_page` and `find_in_page` are free.
+  if (!Array.isArray(output)) {
+    return 0;
+  }
+  return output.filter(
+    (item) => item?.type === "web_search_call" && item.action?.type === "search"
+  ).length;
 };
 
 interface EmbeddingUsage {

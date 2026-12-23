@@ -878,6 +878,9 @@ datasetExport:
 # Dynamic token auth for custom LLM providers: tests hit localhost token endpoints over http
 llmProviderTokenAuth:
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that custom-provider token URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
 
 # LLM providers client configuration
 llmProviderClient:
@@ -904,6 +907,9 @@ llmProviderClient:
   # Description: Destination policy for user-configured LLM provider base URLs
   # Tests point providers at local mock servers
   destinationGuard: relaxed
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that LLM provider base URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https, as self-hosted model servers commonly run without TLS
@@ -918,6 +924,9 @@ llmProviderClient:
   #   detects the MIME type of an extensionless video URL, and the download of the image, audio, video and PDF URLs
   #   that Gemini and Vertex AI receive as inline data
   videoUrlDestinationGuard: strict
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that media URLs may still reach in strict mode
+  videoUrlDestinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https
@@ -1377,8 +1386,15 @@ jerseyClient:
 
 serviceToggles:
   # Default: false for testing. It should be enabled for test scenarios when it's relevant.
-  # Description: Whether or not Python evaluator is enabled
+  # Description: Whether or not Python evaluators are enabled: trace, thread and span rules alike
   pythonEvaluatorEnabled: "false"
+  # Default: empty
+  # Description: Comma-separated Comet user names allowed Python evaluators, matched exactly (case-sensitive, spaces
+  #   around names ignored). Empty means every user. Once set, only those users can create or edit a Python rule
+  #   or see the option in the UI, and a rule runs only while the user who last saved it is listed. Needs
+  #   pythonEvaluatorEnabled
+  # Quoted, unlike its neighbours, so a value YAML would read as syntax (a leading * or &) still binds as text.
+  pythonEvaluatorUsers: ""
   # Default: false
   # Description: Whether or not Guardrails feature is enabled
   guardrailsEnabled: "false"
@@ -1389,15 +1405,9 @@ serviceToggles:
   # Description: Whether or not workspaces fine-tune their own guardrail models: the guardrail models API, their training runs on opik-inference, and the policy rules and checks that name a model. Needs guardrailsValidationsEnabled
   # Off, as config.yml defaults it; a test that needs it on sets serviceToggles.guardrailsFineTuningEnabled in its config
   guardrailsFineTuningEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the trace thread Python evaluator
-  traceThreadPythonEvaluatorEnabled: "false"
   # Default: true
   # Description: Whether or not to enable the span LLM as Judge evaluator
   spanLlmAsJudgeEnabled: "false"
-  # Default: false
-  # Description: Whether or not to enable the span user-defined metric Python evaluator
-  spanUserDefinedMetricPythonEnabled: "false"
   # Default: false
   # Description: Whether or not OpikAI feature is enabled
   opikAIEnabled: "false"
@@ -1419,15 +1429,6 @@ serviceToggles:
   # Default: false
   # Description: Whether or not the Cost Intelligence (AI Spend) feature is enabled
   costIntelligenceEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can set custom model prices through /v1/private/model-prices
-  modelPricesEnabled: "false"
-  # Default: false
-  # Description: Whether or not organization admins can define priced fields (audio, video, requests and others) and set custom rates on model price rows. Needs modelPricesEnabled
-  customRatesEnabled: "false"
-  # Default: empty
-  # Description: Comma-separated organization ids custom rates are limited to, matched exactly (case-sensitive, spaces around ids ignored). Blank means every organization
-  customRatesOrganizations: ""
   # Default: true
   # Description: Whether or not OpenAI provider is enabled
   openaiProviderEnabled: "true"
@@ -1700,6 +1701,9 @@ webhook:
   # Default: strict
   # Description: Outbound destination policy for webhook URLs; relaxed here because tests target local mock servers
   destinationGuard: "relaxed"
+  # Default: ''
+  # Description: Comma-separated private CIDR ranges that webhook URLs may still reach in strict mode
+  destinationGuardAllowedCidrs: ""
   # Default: plaintext_or_tls
   # Values: ['plaintext_or_tls', 'https_only']
   #   - plaintext_or_tls: http and https

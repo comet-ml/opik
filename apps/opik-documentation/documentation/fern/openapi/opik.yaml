@@ -26421,6 +26421,8 @@ components:
       - openaiProviderEnabled
       - openrouterProviderEnabled
       - opikAIEnabled
+      - opikConnectEnabled
+      - optimizationStudioRunsEnabled
       - projectHomepageEnabled
       - pythonEvaluatorEnabled
       - spanLlmAsJudgeEnabled
@@ -26434,10 +26436,12 @@ components:
           type: boolean
         traceThreadPythonEvaluatorEnabled:
           type: boolean
+          readOnly: true
         spanLlmAsJudgeEnabled:
           type: boolean
         spanUserDefinedMetricPythonEnabled:
           type: boolean
+          readOnly: true
         guardrailsEnabled:
           type: boolean
         guardrailsValidationsEnabled:
@@ -26491,9 +26495,13 @@ components:
           type: boolean
         evaluationStartersEnabled:
           type: boolean
+        opikConnectEnabled:
+          type: boolean
         projectHomepageEnabled:
           type: boolean
         annotationQueueAutomationEnabled:
+          type: boolean
+        optimizationStudioRunsEnabled:
           type: boolean
         eventBridgeAlertsEnabled:
           type: boolean

@@ -1,10 +1,8 @@
 import { parsePriceUpload } from "./csvUpload";
-import {
-  SKIPPED_RATES_NOTE,
-  readUploadedRates,
-  readUploadedUnits,
-} from "./uploadRates";
+import { KNOWN_USAGE_KEYS } from "./fields";
+import { readUploadedRates, readUploadedUnits } from "./uploadRates";
 import type { ModelPriceFieldDef } from "./types";
+import { describeRatePer } from "./units";
 
 const WEB_SEARCH: ModelPriceFieldDef = {
   field_key: "web_search_requests",
@@ -176,31 +174,34 @@ describe("units in an upload", () => {
     ]);
   });
 
-  it("asks what a bare rate is per before adding a provider's confirmed usage key, which the picker quotes per 1K", () => {
-    const upload = (rates: string) =>
-      parsePriceUpload(
-        [UNITS_HEADER, `a,x,Custom,1,"${rates}",`].join("\n"),
-        FIELDS,
-      );
+  it.each(KNOWN_USAGE_KEYS)(
+    "asks what a bare rate is per before adding a provider's confirmed usage key, which the picker quotes per 1K: $key",
+    (known) => {
+      const upload = (rates: string) =>
+        parsePriceUpload(
+          [UNITS_HEADER, `a,x,Custom,1,"${rates}",`].join("\n"),
+          FIELDS.filter((field) => field.field_key !== known.key),
+        );
 
-    expect(upload("server_tool_use.web_search_requests=0.01").errors).toEqual([
-      "Line 2 (a): server_tool_use.web_search_requests would be a new field, quoted per 1K requests. Add what the rate is per after a slash (rate_per in JSON), like 0.01/1000 or 0.01/1.",
-    ]);
-    expect(
-      upload("server_tool_use.web_search_requests=10/1000").newFields,
-    ).toEqual([
-      {
-        field_key: "server_tool_use.web_search_requests",
-        label: "Web searches · Anthropic",
-        category: "request",
-        unit: "request",
-        rate_per: 1000,
-      },
-    ]);
-    expect(
-      upload("server_tool_use.web_search_requests=0.01/1").newFields,
-    ).toEqual([expect.objectContaining({ unit: "request", rate_per: 1 })]);
-  });
+      expect(upload(`${known.key}=0.01`).errors).toEqual([
+        `Line 2 (a): ${known.key} would be a new field, quoted per ${describeRatePer(
+          known.per,
+          known.unit,
+        )}. Add what the rate is per after a slash (rate_per in JSON), like 0.01/${known.per} or 0.01/1.`,
+      ]);
+      expect(upload(`${known.key}=10/${known.per}`).newFields).toEqual([
+        expect.objectContaining({
+          field_key: known.key,
+          label: known.label,
+          unit: known.unit,
+          rate_per: known.per,
+        }),
+      ]);
+      expect(upload(`${known.key}=0.01/1`).newFields).toEqual([
+        expect.objectContaining({ unit: known.unit, rate_per: 1 }),
+      ]);
+    },
+  );
 
   it("takes a unit given on any row for a new key, and refuses two different ones", () => {
     const agreed = parsePriceUpload(
@@ -373,17 +374,6 @@ describe("units in an upload", () => {
     ]);
     expect(upload.rows[0].custom_rates).toEqual([
       { field_key: "crqa_clip", rate: "0.0083" },
-    ]);
-  });
-
-  it("leaves units out, with the rates, while custom rates are off", () => {
-    const upload = parsePriceUpload(
-      [UNITS_HEADER, "a,x,Custom,1,,crqa_clip=second"].join("\n"),
-    );
-
-    expect(upload.errors).toEqual([]);
-    expect(upload.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
     ]);
   });
 });
@@ -617,37 +607,6 @@ describe("custom rates in an upload", () => {
     ).toEqual([
       "gpt-5: audio_input_tokens: At most 10 decimals.",
       "gpt-5: web_search_requests: At most 1,000,000.",
-    ]);
-  });
-
-  it("leaves rates out, as before, while custom rates are off", () => {
-    const json = parsePriceUpload(
-      JSON.stringify({
-        "gpt-5": {
-          input_cost_per_token: 0.000001,
-          custom_rates: { web_search_requests: 10 },
-        },
-      }),
-    );
-    expect(json.rows[0]).not.toHaveProperty("custom_rates");
-    expect(json.newFields).toEqual([]);
-    expect(json.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
-    ]);
-    expect(
-      parsePriceUpload(
-        JSON.stringify({
-          "gpt-5": { input_cost_per_token: 0.000001, custom_rates: {} },
-        }),
-      ).notes,
-    ).toEqual([]);
-
-    const csv = parsePriceUpload(
-      [CSV_HEADER, "a,x,Custom,1,web_search_requests=1/1000"].join("\n"),
-    );
-    expect(csv.rows[0]).not.toHaveProperty("custom_rates");
-    expect(csv.notes).toEqual([
-      "Custom rates in the file aren't imported. Models keep the rates they have; change them in each model's drawer.",
     ]);
   });
 });
@@ -934,22 +893,5 @@ describe("LiteLLM's own keys for non-token prices", () => {
       "free: no price fields found.",
       "tiny: input_characters is $0.00000000001 per 1M characters, as a LiteLLM file's rates are per one unit. At most 10 decimals.",
     ]);
-  });
-
-  it("leaves them out, like custom rates, while custom rates are off", () => {
-    const upload = parsePriceUpload(
-      JSON.stringify({
-        tts: {
-          input_cost_per_token: 0.000001,
-          input_cost_per_character: 0.000015,
-        },
-        video: { output_cost_per_second: 0.1 },
-      }),
-    );
-
-    expect(upload.rows.map((row) => row.model)).toEqual(["tts"]);
-    expect(upload.rows[0]).not.toHaveProperty("custom_rates");
-    expect(upload.errors).toEqual(["video: no price fields found."]);
-    expect(upload.notes).toEqual([SKIPPED_RATES_NOTE]);
   });
 });

@@ -18,13 +18,23 @@ To compare SDK anonymizers with the other ways to protect personal data, see [PI
 ## How it works
 
 1. You register one or more anonymizers with `opik.hooks.add_anonymizer()`.
-2. Before the SDK sends a trace or a span, each anonymizer processes its `input`, `output`, and `metadata` fields. The anonymizers run in the order that you registered them.
+2. Before the SDK sends a trace or a span, each anonymizer processes its `input`, `output`, and `metadata` fields, and the `message` and `traceback` of its `error_info`. The anonymizers run in the order that you registered them.
 3. The SDK sends only the anonymized data to Opik.
 
 <Note>
   Anonymizers do not change the other fields of a trace or span, such as its name, tags, feedback scores, and
   attachments. Do not put personal data in these fields.
 </Note>
+
+<Warning>
+  The SDK uploads large base64 values in `input`, `output`, and `metadata` (for example, images and PDFs) as
+  attachments. Anonymizers do not look inside these files, so they cannot find personal data there. To keep such files
+  out of Opik, write a [custom anonymizer](#custom-anonymizers) that removes the whole field. The SDK does not upload a
+  file from a field that an anonymizer removed.
+  An anonymizer can receive the base64 text of the value or a short reference, such as
+  `[input-attachment-abcdefghijkl.pdf]`, so select the field by its name, not by its content.
+  An anonymizer only covers attachments extracted after you register it, so register anonymizers before you log data.
+</Warning>
 
 ## Rules-based anonymizers
 
@@ -113,7 +123,7 @@ def anonymize(self, data, **kwargs):
 
 The SDK passes two keyword arguments to `anonymize()`:
 
-- `field_name`: the field that the SDK processes: `"input"`, `"output"`, or `"metadata"`.
+- `field_name`: the field that the SDK processes: `"input"`, `"output"`, `"metadata"`, `"error_info.message"`, or `"error_info.traceback"`. The two `error_info` values are always strings, and the SDK sends your result as a string. The `exception_type` of `error_info` is not anonymized.
 - `object_type`: the type of the object, `"span"` or `"trace"`.
 
 Use them to anonymize each field in a different way. If you do not need this, ignore them.
@@ -527,8 +537,8 @@ print(anonymizer.anonymize({"user": {"email": "user@example.com", "notes": "Call
   <Accordion title="The traces still show personal data">
     - Make sure that you register the anonymizer with `opik.hooks.add_anonymizer()` before your application logs its
       first trace.
-    - Make sure that the data is in the `input`, `output`, or `metadata` field. Anonymizers do not change the other
-      fields.
+    - Make sure that the data is in the `input`, `output`, or `metadata` field, or in the `message` or `traceback` of
+      `error_info`. Anonymizers do not change the other fields.
     - Test your patterns on the data, as shown in [Test your anonymizers](#test-your-anonymizers).
   </Accordion>
   <Accordion title="Anonymizers replace values that are not personal data">
