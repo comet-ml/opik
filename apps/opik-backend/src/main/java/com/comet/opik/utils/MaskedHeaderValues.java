@@ -46,7 +46,7 @@ public class MaskedHeaderValues {
                 throw new BadRequestException("header '%s' can't be set, the URL sets it".formatted(name));
             }
             String storedValue = storedValues.get(name);
-            boolean keepStored = isStoredValue("header '%s'".formatted(name), value,
+            boolean keepStored = validateIsStoredValue("header '%s'".formatted(name), value,
                     storedValue == null ? null : maskApiKey(storedValue), sameUrl);
             unmasked.put(name, keepStored ? storedValue : value);
         });
@@ -57,7 +57,7 @@ public class MaskedHeaderValues {
      * Whether {@code value} is the stored value sent back in its masked form. Any other value shaped like a mask is
      * refused, since it can't be told apart from one: it has to be entered again.
      */
-    public static boolean isStoredValue(String field, String value, String storedMask, boolean sameUrl) {
+    public static boolean validateIsStoredValue(String field, String value, String storedMask, boolean sameUrl) {
         if (!isMasked(value)) {
             return false;
         }

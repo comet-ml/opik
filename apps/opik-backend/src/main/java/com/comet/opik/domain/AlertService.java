@@ -480,7 +480,8 @@ class AlertServiceImpl implements AlertService {
             return null;
         }
         String storedMask = storedSecretToken == null ? null : MaskedSecretTokenSerializer.mask(storedSecretToken);
-        return MaskedHeaderValues.isStoredValue("secret_token", EncryptionUtils.decrypt(secretToken), storedMask,
+        return MaskedHeaderValues.validateIsStoredValue("secret_token", EncryptionUtils.decrypt(secretToken),
+                storedMask,
                 sameUrl) ? storedSecretToken : secretToken;
     }
 
