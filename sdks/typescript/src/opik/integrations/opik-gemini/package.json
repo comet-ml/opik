@@ -1,7 +1,7 @@
 {
   "name": "opik-gemini",
   "description": "Opik TypeScript and JavaScript SDK integration with Google Gemini AI",
-  "version": "2.5.13",
+  "version": "2.5.14",
   "engines": {
     "node": ">=18"
   },
@@ -64,7 +64,7 @@
   ],
   "peerDependencies": {
     "@google/genai": ">=1.0.0",
-    "opik": "^1.7.25"
+    "opik": "^1.7.25 || ^2.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

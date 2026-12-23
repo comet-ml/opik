@@ -242,6 +242,47 @@ def _recorded_guardrail_batches(guardrail, monkeypatch):
     return batches
 
 
+def test_guardrail_validate__tracing_disabled__validates_without_sending_batch(
+    fake_backend, monkeypatch
+):
+    guardrail = Guardrail(rules=[_PassingLocalRule()])
+    batches = _recorded_guardrail_batches(guardrail, monkeypatch)
+
+    opik.set_tracing_active(False)
+    try:
+        result = guardrail.validate("some text")
+    finally:
+        opik.reset_tracing_to_config_default()
+
+    assert result.validation_passed is True
+    assert len(result.validations) == 1
+    assert batches == []
+
+
+def test_guardrail_validate__distributed_trace__batch_uses_span_trace_and_project(
+    fake_backend, monkeypatch
+):
+    guardrail = Guardrail(rules=[_PassingLocalRule()])
+    batches = _recorded_guardrail_batches(guardrail, monkeypatch)
+
+    @opik.track(project_name="remote-project")
+    def validate():
+        return guardrail.validate("some text")
+
+    result = validate(
+        opik_distributed_trace_headers={
+            "opik_trace_id": "remote-trace",
+            "opik_parent_span_id": "remote-parent",
+        }
+    )
+
+    assert result.validation_passed is True
+    assert len(batches) == 1
+    item = batches[0].batch[0]
+    assert item.entity_id == "remote-trace"
+    assert item.project_name == "remote-project"
+
+
 def test_guardrail_validate__no_rules__no_guardrail_batch_sent(
     fake_backend, monkeypatch
 ):
