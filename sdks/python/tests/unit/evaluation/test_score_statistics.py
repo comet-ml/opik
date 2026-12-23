@@ -389,6 +389,23 @@ def test_calculate_aggregated_statistics__unequal_trials__ci_centered_on_reporte
     assert stats.ci_low is not None and stats.ci_high is not None
     assert (stats.ci_low + stats.ci_high) / 2 == pytest.approx(stats.mean)
 
+    # Width: cluster-robust standard error of the pooled mean, with a k / (k - 1)
+    # correction and t on k - 1 = 3 degrees of freedom:
+    # SE^2 = k / (k - 1) * sum_i (sum_j (y_ij - mean))^2 / N^2
+    items = [[1, 1, 0], [0], [1, 0, 1], [1, 1, 1]]
+    k, n = len(items), sum(len(values) for values in items)
+    mean = sum(sum(values) for values in items) / n
+    residual_sums = [sum(value - mean for value in values) for values in items]
+    standard_error = math.sqrt(k / (k - 1) * sum(r * r for r in residual_sums)) / n
+    assert stats.mean == pytest.approx(0.7)
+    assert stats.ci_low == pytest.approx(mean - 3.1824 * standard_error, abs=1e-4)
+    assert stats.ci_high == pytest.approx(mean + 3.1824 * standard_error, abs=1e-4)
+    # With unequal trials this is not the t interval over the item means,
+    # whose center would be (2/3 + 0 + 2/3 + 1) / 4 = 0.583.
+    item_means_center = sum(sum(values) / len(values) for values in items) / k
+    assert item_means_center == pytest.approx(7 / 12)
+    assert abs(item_means_center - stats.mean) > 0.1
+
 
 def test_item_clustered_ci__scores_near_float_max__no_overflow_and_scales_exactly():
     # Summing two of these overflows a float. The interval of the same scores
