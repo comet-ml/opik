@@ -1,0 +1,48 @@
+name: TypeScript SDK Integration Install Check
+run-name: "TypeScript SDK Integration Install Check ${{ github.ref_name }} by @${{ github.actor }}"
+on:
+  pull_request:
+    paths:
+      - "sdks/typescript/**"
+      # A new opik major starts here, and the integrations' peer ranges must allow it.
+      - "version.txt"
+      - ".github/scripts/check-ts-integration-installs.sh"
+      - ".github/workflows/typescript_sdk_integration_install_check.yml"
+  workflow_dispatch:
+  schedule:
+    # Daily: a release of a third-party peer can break the install with no change here.
+    - cron: "0 1 * * *"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install on Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each bundles a different npm, and they resolve peer dependencies differently.
+        node-version: [22, 24, 26]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Set opik to the next release version
+        working-directory: sdks/typescript
+        run: npm version "$(cat ../../version.txt)" --no-git-tag-version --allow-same-version
+
+      - name: Install the integrations
+        run: .github/scripts/check-ts-integration-installs.sh

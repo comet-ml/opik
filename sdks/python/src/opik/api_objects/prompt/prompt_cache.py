@@ -1,11 +1,12 @@
 import atexit
 import collections
 import logging
+import os
 import threading
 import time
 import typing
 
-from opik import config as opik_config
+from opik import config as opik_config, httpx_client
 from .base_prompt import BasePrompt
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class PromptCache:
         self._max_size = max_size
         self._thread: typing.Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        self._refresh_not_before = 0.0
 
     def get(self, key: _CacheKey) -> typing.Optional[BasePrompt]:
         with self._lock:
@@ -99,7 +101,13 @@ class PromptCache:
             entry = self._entries.get(key)
             if entry is not None:
                 self._entries.move_to_end(key)
-                return entry.prompt
+
+        if entry is not None:
+            if entry.refresh_callback is None and refresh_callback is not None:
+                # Inherited through a fork, see _reset_after_fork.
+                entry.refresh_callback = refresh_callback
+                self._ensure_refresh_thread_started()
+            return entry.prompt
 
         prompt = fetch_fn()
         if prompt is None:
@@ -133,6 +141,7 @@ class PromptCache:
             atexit.register(self._stop_refresh_thread)
 
     def _refresh_loop(self) -> None:
+        self._stop_event.wait(self._refresh_not_before - time.monotonic())
         while not self._stop_event.is_set():
             self._refresh_stale_entries()
             ttl = opik_config.OpikConfig().prompt_cache_ttl_seconds
@@ -178,8 +187,35 @@ class PromptCache:
                 "Unexpected error while waiting for prompt cache refresh thread to stop."
             )
 
+    def _reset_after_fork(self) -> None:
+        """Let a forked child refresh the prompts it inherited from its parent.
+
+        Threads do not survive ``fork()``, so nothing refreshes these prompts in the
+        child. Their callbacks belong to the parent and are dropped: the first time the
+        child reads a prompt, ``get_or_fetch`` gives it a new one and starts the thread.
+        It returns the inherited copy at once, even a stale one, like in the parent.
+
+        A client created before the fork still shares its open connections with the
+        parent. The cache cannot tell which client a child uses, so no child refreshes
+        anything until these connections have expired, even with a client of its own.
+
+        The lock and the event are replaced because a parent thread may have held them
+        at fork time.
+        """
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._refresh_not_before = (
+            time.monotonic() + httpx_client.KEEPALIVE_EXPIRY_SECONDS
+        )
+        for entry in self._entries.values():
+            entry.refresh_callback = None
+
 
 _cache = PromptCache()
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_cache._reset_after_fork)
 
 
 def get_global_cache() -> PromptCache:

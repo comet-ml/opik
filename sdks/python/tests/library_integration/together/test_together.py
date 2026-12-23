@@ -484,24 +484,15 @@ def test_patch_sync_stream__two_streams_patched_before_iteration__each_uses_its_
 
     class FakeStream(together.Stream):
         def __init__(self, items):
-            self._items = items
+            self._iterator = iter(items)
 
-    original = stream_patchers.original_stream_iter_method
-    stream_patchers.original_stream_iter_method = lambda self: iter(self._items)
-    try:
-        first = FakeStream(["a1", "a2"])
-        second = FakeStream(["b1", "b2"])
-        stream_patchers.patch_sync_stream(
-            first, "SPAN_A", None, list, make_callback("A")
-        )
-        stream_patchers.patch_sync_stream(
-            second, "SPAN_B", None, list, make_callback("B")
-        )
+    first = FakeStream(["a1", "a2"])
+    second = FakeStream(["b1", "b2"])
+    stream_patchers.patch_sync_stream(first, "SPAN_A", None, list, make_callback("A"))
+    stream_patchers.patch_sync_stream(second, "SPAN_B", None, list, make_callback("B"))
 
-        assert list(first) == ["a1", "a2"]
-        assert list(second) == ["b1", "b2"]
-    finally:
-        stream_patchers.original_stream_iter_method = original
+    assert list(first) == ["a1", "a2"]
+    assert list(second) == ["b1", "b2"]
 
     assert finalized == [
         ("A", "SPAN_A", ["a1", "a2"]),

@@ -103,7 +103,7 @@ def read_sync_file(path: Union[str, os.PathLike]) -> SyncFile:
 
 
 def _parse(file_path: pathlib.Path) -> Any:
-    text = file_path.read_text(encoding="utf-8")
+    text = file_path.read_text(encoding="utf-8-sig")
     if file_path.suffix.lower() not in (".yaml", ".yml"):
         return json.loads(text)
     try:

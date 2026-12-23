@@ -3,11 +3,14 @@ package com.comet.opik.api.resources.v1.jobs;
 import com.comet.opik.domain.AgentInsightsJobService;
 import com.comet.opik.domain.AgentInsightsMetrics;
 import com.comet.opik.domain.AgentInsightsReportPublisher;
+import com.comet.opik.domain.CipxSkillFlagsDAO;
 import com.comet.opik.domain.TraceService;
 import com.comet.opik.infrastructure.OpikConfiguration;
 import com.comet.opik.infrastructure.lock.LockService;
+import com.comet.opik.infrastructure.redis.RedisErrors;
 import com.google.common.annotations.VisibleForTesting;
 import io.dropwizard.jobs.Job;
+import io.opentelemetry.api.metrics.LongHistogram;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.NonNull;
@@ -34,6 +37,9 @@ import static com.comet.opik.infrastructure.lock.LockService.Lock;
  * single replica runs the sweep per day, so no extra once-per-day guard is needed. Mirrors
  * {@code OllieDailyReportJob} (distributed lock + per-item failure isolation).
  * <p>
+ * When skill reviews are on, the same run also enqueues one skill reviews run per project with skill flags analyzed in
+ * that day, up to {@code skillReviewsMaxProjectsPerWorkspace} a workspace. The two sweeps are independent.
+ * <p>
  * Projects enrolled in the auto-first-run rollout get their free first diagnostic from
  * {@link AgentInsightsAutoFirstRunJob} instead; this sweep only runs projects whose daily schedule is enabled.
  */
@@ -48,6 +54,7 @@ public class AgentInsightsReportJob extends Job {
     private final @NonNull AgentInsightsJobService agentInsightsJobService;
     private final @NonNull TraceService traceService;
     private final @NonNull AgentInsightsReportPublisher reportPublisher;
+    private final @NonNull CipxSkillFlagsDAO skillFlagsDAO;
     private final @NonNull LockService lockService;
     private final @NonNull OpikConfiguration config;
 
@@ -60,17 +67,20 @@ public class AgentInsightsReportJob extends Job {
         log.info("Agent Insights report job running for previous UTC day ['{}', '{}')", periodStart, periodEnd);
 
         var reportConfig = config.getAgentInsightsReport();
+        var serviceToggles = config.getServiceToggles();
         // Record duration only when the sweep actually runs (lock acquired), so a lock miss is not counted
         // as a successful sweep. Timing starts at sweep subscription, excluding the lock-wait.
         Mono<Void> timedSweep = Mono.defer(() -> {
-            long startMillis = System.currentTimeMillis();
-            return runSweep(periodStart, periodEnd)
-                    .doOnSuccess(__ -> log.info("Agent Insights report job completed"))
-                    .doFinally(signalType -> AgentInsightsMetrics.SWEEP_DURATION_MS.record(
-                            System.currentTimeMillis() - startMillis,
-                            signalType == SignalType.ON_COMPLETE
-                                    ? AgentInsightsMetrics.OUTCOME_SUCCESS
-                                    : AgentInsightsMetrics.OUTCOME_FAILURE));
+            Mono<Void> diagnosticsSweep = serviceToggles.isAgentInsightsActive()
+                    ? timed(runSweep(periodStart, periodEnd), AgentInsightsMetrics.SWEEP_DURATION_MS)
+                    : Mono.empty();
+            Mono<Void> skillReviewsSweep = serviceToggles.isSkillReviewsActive()
+                    ? timed(runSkillReviewsSweep(periodStart, periodEnd),
+                            AgentInsightsMetrics.SKILL_REVIEWS_SWEEP_DURATION_MS)
+                    : Mono.empty();
+            // Delay errors so a failed Diagnostics sweep does not skip the skill reviews one.
+            return Mono.whenDelayError(diagnosticsSweep, skillReviewsSweep)
+                    .doOnSuccess(__ -> log.info("Agent Insights report job completed"));
         });
         // holdUntilExpiry: only one replica runs the sweep per day (idempotent across replicas).
         lockService.bestEffortLock(
@@ -87,6 +97,37 @@ public class AgentInsightsReportJob extends Job {
                         __ -> {
                         },
                         error -> log.error("Agent Insights report job failed", error));
+    }
+
+    private static Mono<Void> timed(Mono<Void> sweep, LongHistogram histogram) {
+        return Mono.defer(() -> {
+            long startMillis = System.currentTimeMillis();
+            return sweep.doFinally(signalType -> histogram.record(System.currentTimeMillis() - startMillis,
+                    signalType == SignalType.ON_COMPLETE
+                            ? AgentInsightsMetrics.OUTCOME_SUCCESS
+                            : AgentInsightsMetrics.OUTCOME_FAILURE));
+        });
+    }
+
+    /** Fails if the flags can't be read, so that isn't mistaken for a day without flags. */
+    @VisibleForTesting
+    public Mono<Void> runSkillReviewsSweep(Instant periodStart, Instant periodEnd) {
+        return skillFlagsDAO
+                .findFlaggedWorkspaceProjects(periodStart, periodEnd,
+                        config.getAgentInsightsReport().getSkillReviewsMaxProjectsPerWorkspace())
+                .concatMap(project -> reportPublisher
+                        .enqueueSkillReviews(project.projectId(), project.workspaceId(), periodStart, periodEnd)
+                        .doOnNext(__ -> AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
+                                AgentInsightsMetrics.ENQUEUE_SKILL_REVIEWS_SUCCESS))
+                        .then()
+                        .onErrorResume(e -> {
+                            AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
+                                    AgentInsightsMetrics.ENQUEUE_SKILL_REVIEWS_FAILURE);
+                            log.error("Failed to enqueue skill reviews run for project '{}'", project.projectId(),
+                                    RedisErrors.sanitized(e));
+                            return Mono.empty();
+                        }))
+                .then();
     }
 
     // Visible for testing: the sweep does ONE trace query for the whole enabled set (no per-workspace or
@@ -116,7 +157,7 @@ public class AgentInsightsReportJob extends Job {
                                         AgentInsightsMetrics.REPORTS_ENQUEUED.add(1,
                                                 AgentInsightsMetrics.ENQUEUE_SCHEDULED_FAILURE);
                                         log.error("Failed to enqueue Agent Insights run for project '{}'",
-                                                job.projectId(), e);
+                                                job.projectId(), RedisErrors.sanitized(e));
                                         return Mono.empty();
                                     }))
                             .then();
