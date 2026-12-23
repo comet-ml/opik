@@ -23,15 +23,18 @@ _CREDENTIAL_NAMES: FrozenSet[str] = frozenset(
     {
         "api_key",
         "access_token",
+        "apikey",
         "auth_token",
         "authorization",
         "authorization_token",
         "client_secret",
         "domain_secrets",
+        "oci_key",
         "password",
         "private_key",
         "refresh_token",
         "secret",
+        "token",
     }
 )
 _CREDENTIAL_NAME_SUFFIXES: Tuple[str, ...] = (
@@ -71,9 +74,12 @@ _SCHEMA_ARGUMENTS: FrozenSet[str] = frozenset(
         "json_schema",
         "schema_definition",
         "properties",
-        "$defs",
-        "definitions",
     }
+)
+# Kept only inside a JSON schema: "definitions" may also name an ordinary option.
+_SCHEMA_DEFINITIONS: FrozenSet[str] = frozenset({"$defs", "definitions"})
+_SCHEMA_KEYWORDS: FrozenSet[str] = frozenset(
+    {"properties", "items", "anyOf", "oneOf", "allOf", "$ref"}
 )
 
 
@@ -96,10 +102,13 @@ def _is_credential_name(name: str) -> bool:
 
 def _clean_dict(arguments: Dict[Any, Any], ancestors: Set[int]) -> Dict[Any, Any]:
     cleaned: Dict[Any, Any] = {}
+    is_schema = not _SCHEMA_KEYWORDS.isdisjoint(arguments)
     for name, value in arguments.items():
         if isinstance(name, str):
             lowered = name.lower()
-            if lowered in _SCHEMA_ARGUMENTS:
+            if lowered in _SCHEMA_ARGUMENTS or (
+                is_schema and lowered in _SCHEMA_DEFINITIONS
+            ):
                 cleaned[name] = value
                 continue
             if _is_credential_name(name):
@@ -123,23 +132,15 @@ def _is_list_of_pairs(value: Any) -> bool:
     )
 
 
-def _has_own_encoder(value: Any) -> bool:
-    return any(
-        isinstance(value, encoded_type)
-        for encoded_type, _ in jsonable_encoder._ENCODER_EXTENSIONS
-    )
-
-
 def _clean_value(value: Any, ancestors: Set[int]) -> Any:
-    if isinstance(value, pydantic.BaseModel) and not _has_own_encoder(value):
-        # Same fields the span encoder writes for a model object.
+    if isinstance(
+        value, pydantic.BaseModel
+    ) and not jsonable_encoder.has_encoder_extension(value):
         if id(value) in ancestors or len(ancestors) >= _MAX_DEPTH:
             return HIDDEN_VALUE
         ancestors.add(id(value))
         try:
-            extra = value.__pydantic_extra__
-            fields = {**value.__dict__, **(extra if isinstance(extra, dict) else {})}
-            return _clean_dict(fields, ancestors)
+            return _clean_dict(jsonable_encoder.pydantic_model_fields(value), ancestors)
         finally:
             ancestors.discard(id(value))
     if not isinstance(value, (dict, list, tuple)):

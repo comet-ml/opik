@@ -186,6 +186,24 @@ def test_remove_credentials__schema_definitions__logged_as_given():
     assert cleaned == {"extra_body": {"guided_json": schema}}
 
 
+def test_remove_credentials__definitions_outside_a_schema__cleaned():
+    arguments = {
+        "extra_body": {
+            "definitions": {"gateway": {"region": "eu", "api_key": "fake-key"}},
+            "$defs": {"gateway": {"region": "eu", "token": "fake-token"}},
+        }
+    }
+
+    cleaned = _credential_arguments.remove_credentials(arguments)
+
+    assert cleaned == {
+        "extra_body": {
+            "definitions": {"gateway": {"region": "eu"}},
+            "$defs": {"gateway": {"region": "eu"}},
+        }
+    }
+
+
 def test_remove_credentials__dumped_response_text_format__schema_logged_as_given():
     # A dumped Responses API object names the schema field `schema_`.
     text = {
