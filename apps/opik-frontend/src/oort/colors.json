@@ -1,0 +1,542 @@
+{
+  "source": "Figma: Opik DS 2.0 Foundations (wpk4dnvfUBxXsc8d4jvopv), Semantic colors and Primitives frames. Design's work in progress.",
+  "readAt": "2026-12-23",
+  "tokens": {
+    "background/primary": {
+      "light": "#FFFFFF",
+      "dark": "#09090B",
+      "ref": {
+        "light": "base/white",
+        "dark": "neutral/950"
+      }
+    },
+    "background/primary-active": {
+      "light": "#F4F4F5",
+      "dark": "#27272A",
+      "ref": {
+        "light": "neutral/100",
+        "dark": "neutral/800"
+      }
+    },
+    "background/primary-hover": {
+      "light": "#FAFAFA",
+      "dark": "#18181B",
+      "ref": {
+        "light": "neutral/50",
+        "dark": "neutral/900"
+      }
+    },
+    "background/secondary": {
+      "light": "#F4F4F5",
+      "dark": "#27272A",
+      "ref": {
+        "light": "neutral/100",
+        "dark": "neutral/800"
+      }
+    },
+    "background/secondary-active": {
+      "light": "#D4D4D8",
+      "dark": "#52525B",
+      "ref": {
+        "light": "neutral/300",
+        "dark": "neutral/600"
+      }
+    },
+    "background/secondary-hover": {
+      "light": "#E4E4E7",
+      "dark": "#3F3F46",
+      "ref": {
+        "light": "neutral/200",
+        "dark": "neutral/700"
+      }
+    },
+    "background/subtle": {
+      "light": "#FAFAFA",
+      "dark": "#18181B",
+      "ref": {
+        "light": "neutral/50",
+        "dark": "neutral/900"
+      }
+    },
+    "text/brand": {
+      "light": "#5155F5",
+      "dark": "#6487FC",
+      "ref": {
+        "light": "primary/500",
+        "dark": "primary/400"
+      }
+    },
+    "text/disabled": {
+      "light": "#A1A1AA",
+      "dark": "#52525B",
+      "ref": {
+        "light": "neutral/400",
+        "dark": "neutral/600"
+      }
+    },
+    "text/on-action": {
+      "light": "#FFFFFF",
+      "dark": "#FFFFFF",
+      "ref": {
+        "light": "base/white",
+        "dark": "base/white"
+      }
+    },
+    "text/placeholder": {
+      "light": "#71717A",
+      "dark": "#A1A1AA",
+      "ref": {
+        "light": "neutral/500",
+        "dark": "neutral/400"
+      }
+    },
+    "text/primary": {
+      "light": "#27272A",
+      "dark": "#F4F4F5",
+      "ref": {
+        "light": "neutral/800",
+        "dark": "neutral/100"
+      }
+    },
+    "text/secondary": {
+      "light": "#71717A",
+      "dark": "#A1A1AA",
+      "ref": {
+        "light": "neutral/500",
+        "dark": "neutral/400"
+      }
+    },
+    "icon/brand": {
+      "light": "#5155F5",
+      "dark": "#6487FC",
+      "ref": {
+        "light": "primary/500",
+        "dark": "primary/400"
+      }
+    },
+    "icon/on-action": {
+      "light": "#FFFFFF",
+      "dark": "#FFFFFF",
+      "ref": {
+        "light": "base/white",
+        "dark": "base/white"
+      }
+    },
+    "icon/on-color": {
+      "light": "#27272A",
+      "dark": "#27272A",
+      "ref": {
+        "light": "neutral/800",
+        "dark": "neutral/800"
+      }
+    },
+    "icon/primary": {
+      "light": "#27272A",
+      "dark": "#E4E4E7",
+      "ref": {
+        "light": "neutral/800",
+        "dark": "neutral/200"
+      }
+    },
+    "icon/primary-active": {
+      "light": "#18181B",
+      "dark": "#FFFFFF",
+      "ref": {
+        "light": "neutral/900",
+        "dark": "base/white"
+      }
+    },
+    "icon/primary-hover": {
+      "light": "#27272A",
+      "dark": "#F4F4F5",
+      "ref": {
+        "light": "neutral/800",
+        "dark": "neutral/100"
+      }
+    },
+    "icon/secondary": {
+      "light": "#71717A",
+      "dark": "#A1A1AA",
+      "ref": {
+        "light": "neutral/500",
+        "dark": "neutral/400"
+      }
+    },
+    "icon/secondary-active": {
+      "light": "#3F3F46",
+      "dark": "#E4E4E7",
+      "ref": {
+        "light": "neutral/700",
+        "dark": "neutral/200"
+      }
+    },
+    "icon/secondary-hover": {
+      "light": "#52525B",
+      "dark": "#D4D4D8",
+      "ref": {
+        "light": "neutral/600",
+        "dark": "neutral/300"
+      }
+    },
+    "border/default": {
+      "light": "#EFEFF1",
+      "dark": "#27272A",
+      "ref": {
+        "light": "neutral/150",
+        "dark": "neutral/800"
+      }
+    },
+    "border/default-hover": {
+      "light": "#D4D4D8",
+      "dark": "#3F3F46",
+      "ref": {
+        "light": "neutral/300",
+        "dark": "neutral/700"
+      }
+    },
+    "border/focus": {
+      "light": "#5155F5",
+      "dark": "#6487FC",
+      "ref": {
+        "light": "primary/500",
+        "dark": "primary/400"
+      }
+    },
+    "border/strong": {
+      "light": "#71717A",
+      "dark": "#71717A",
+      "ref": {
+        "light": "neutral/500",
+        "dark": "neutral/500"
+      }
+    },
+    "border/strong-hover": {
+      "light": "#52525B",
+      "dark": "#A1A1AA",
+      "ref": {
+        "light": "neutral/600",
+        "dark": "neutral/400"
+      }
+    },
+    "action/primary": {
+      "light": "#5155F5",
+      "dark": "#5155F5",
+      "ref": {
+        "light": "primary/500",
+        "dark": "primary/500"
+      }
+    },
+    "action/primary-active": {
+      "light": "#3236C2",
+      "dark": "#3F43E0",
+      "ref": {
+        "light": "primary/700",
+        "dark": "primary/600"
+      }
+    },
+    "action/primary-hover": {
+      "light": "#3F43E0",
+      "dark": "#6487FC",
+      "ref": {
+        "light": "primary/600",
+        "dark": "primary/400"
+      }
+    },
+    "status/error/default": {
+      "light": "#FB2C36",
+      "dark": "#FB2C36",
+      "ref": {
+        "light": "red/500",
+        "dark": "red/500"
+      }
+    },
+    "status/error/mark": {
+      "light": "#FD4C50",
+      "dark": "#FF6467",
+      "ref": {
+        "light": "red/400",
+        "dark": "red/300"
+      }
+    },
+    "status/error/text": {
+      "light": "#DC2626",
+      "dark": "#FD4C50",
+      "ref": {
+        "light": "red/700",
+        "dark": "red/400"
+      }
+    },
+    "status/error/tile": {
+      "light": "#FF6467",
+      "dark": "#FD4C50",
+      "ref": {
+        "light": "red/300",
+        "dark": "red/400"
+      }
+    },
+    "status/success/default": {
+      "light": "#00C950",
+      "dark": "#00C950",
+      "ref": {
+        "light": "green/500",
+        "dark": "green/500"
+      }
+    },
+    "status/success/mark": {
+      "light": "#05DF72",
+      "dark": "#4DF89A",
+      "ref": {
+        "light": "green/400",
+        "dark": "green/300"
+      }
+    },
+    "status/success/text": {
+      "light": "#11834B",
+      "dark": "#05DF72",
+      "ref": {
+        "light": "green/700",
+        "dark": "green/400"
+      }
+    },
+    "status/success/tile": {
+      "light": "#4DF89A",
+      "dark": "#05DF72",
+      "ref": {
+        "light": "green/300",
+        "dark": "green/400"
+      }
+    },
+    "status/warning/default": {
+      "light": "#FE9A00",
+      "dark": "#FE9A00",
+      "ref": {
+        "light": "amber/500",
+        "dark": "amber/500"
+      }
+    },
+    "status/warning/mark": {
+      "light": "#FFAB14",
+      "dark": "#FFBB29",
+      "ref": {
+        "light": "amber/400",
+        "dark": "amber/300"
+      }
+    },
+    "status/warning/text": {
+      "light": "#BB4D00",
+      "dark": "#FFAB14",
+      "ref": {
+        "light": "amber/700",
+        "dark": "amber/400"
+      }
+    },
+    "status/warning/tile": {
+      "light": "#FFBB29",
+      "dark": "#FFAB14",
+      "ref": {
+        "light": "amber/300",
+        "dark": "amber/400"
+      }
+    },
+    "accent/cyan/mark": {
+      "light": "#00D3F2",
+      "dark": "#53EAFD",
+      "ref": {
+        "light": "cyan/400",
+        "dark": "cyan/300"
+      }
+    },
+    "accent/cyan/tile": {
+      "light": "#53EAFD",
+      "dark": "#00D3F2",
+      "ref": {
+        "light": "cyan/300",
+        "dark": "cyan/400"
+      }
+    },
+    "accent/fuchsia/mark": {
+      "light": "#ED6AFF",
+      "dark": "#F4A8FF",
+      "ref": {
+        "light": "fuchsia/400",
+        "dark": "fuchsia/300"
+      }
+    },
+    "accent/fuchsia/tile": {
+      "light": "#F4A8FF",
+      "dark": "#ED6AFF",
+      "ref": {
+        "light": "fuchsia/300",
+        "dark": "fuchsia/400"
+      }
+    },
+    "accent/lime/mark": {
+      "light": "#9AE600",
+      "dark": "#BBF451",
+      "ref": {
+        "light": "lime/400",
+        "dark": "lime/300"
+      }
+    },
+    "accent/lime/tile": {
+      "light": "#BBF451",
+      "dark": "#9AE600",
+      "ref": {
+        "light": "lime/300",
+        "dark": "lime/400"
+      }
+    },
+    "accent/pink/mark": {
+      "light": "#FB64B6",
+      "dark": "#FF90CD",
+      "ref": {
+        "light": "pink/400",
+        "dark": "pink/300"
+      }
+    },
+    "accent/pink/tile": {
+      "light": "#FF90CD",
+      "dark": "#FB64B6",
+      "ref": {
+        "light": "pink/300",
+        "dark": "pink/400"
+      }
+    },
+    "accent/teal/mark": {
+      "light": "#00D5BE",
+      "dark": "#46ECD5",
+      "ref": {
+        "light": "teal/400",
+        "dark": "teal/300"
+      }
+    },
+    "accent/teal/tile": {
+      "light": "#46ECD5",
+      "dark": "#00D5BE",
+      "ref": {
+        "light": "teal/300",
+        "dark": "teal/400"
+      }
+    },
+    "accent/violet/mark": {
+      "light": "#A684FF",
+      "dark": "#C4B4FF",
+      "ref": {
+        "light": "violet/400",
+        "dark": "violet/300"
+      }
+    },
+    "accent/violet/tile": {
+      "light": "#C4B4FF",
+      "dark": "#A684FF",
+      "ref": {
+        "light": "violet/300",
+        "dark": "violet/400"
+      }
+    },
+    "accent/yellow/mark": {
+      "light": "#FDC700",
+      "dark": "#FFDF20",
+      "ref": {
+        "light": "yellow/400",
+        "dark": "yellow/300"
+      }
+    },
+    "accent/yellow/tile": {
+      "light": "#FFDF20",
+      "dark": "#FDC700",
+      "ref": {
+        "light": "yellow/300",
+        "dark": "yellow/400"
+      }
+    },
+    "chart/error": {
+      "light": "#FD4C50",
+      "dark": "#FD4C50",
+      "ref": {
+        "light": "red/400",
+        "dark": "red/400"
+      }
+    },
+    "chart/grid": {
+      "light": "#EFEFF1",
+      "dark": "#27272A",
+      "ref": {
+        "light": "neutral/150",
+        "dark": "neutral/800"
+      }
+    },
+    "chart/series-1": {
+      "light": "#A684FF",
+      "dark": "#A684FF",
+      "ref": {
+        "light": "violet/400",
+        "dark": "violet/400"
+      }
+    },
+    "chart/series-2": {
+      "light": "#00D3F2",
+      "dark": "#00D3F2",
+      "ref": {
+        "light": "cyan/400",
+        "dark": "cyan/400"
+      }
+    },
+    "chart/series-3": {
+      "light": "#ED6AFF",
+      "dark": "#ED6AFF",
+      "ref": {
+        "light": "fuchsia/400",
+        "dark": "fuchsia/400"
+      }
+    },
+    "chart/series-4": {
+      "light": "#9AE600",
+      "dark": "#9AE600",
+      "ref": {
+        "light": "lime/400",
+        "dark": "lime/400"
+      }
+    },
+    "chart/series-5": {
+      "light": "#FDC700",
+      "dark": "#FDC700",
+      "ref": {
+        "light": "yellow/400",
+        "dark": "yellow/400"
+      }
+    },
+    "chart/series-6": {
+      "light": "#00D5BE",
+      "dark": "#00D5BE",
+      "ref": {
+        "light": "teal/400",
+        "dark": "teal/400"
+      }
+    },
+    "chart/series-7": {
+      "light": "#FB64B6",
+      "dark": "#FB64B6",
+      "ref": {
+        "light": "pink/400",
+        "dark": "pink/400"
+      }
+    },
+    "chart/success": {
+      "light": "#05DF72",
+      "dark": "#05DF72",
+      "ref": {
+        "light": "green/400",
+        "dark": "green/400"
+      }
+    },
+    "chart/warning": {
+      "light": "#FFAB14",
+      "dark": "#FFAB14",
+      "ref": {
+        "light": "amber/400",
+        "dark": "amber/400"
+      }
+    }
+  }
+}
